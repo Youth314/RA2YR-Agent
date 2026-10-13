@@ -1,0 +1,4 @@
+# Temporary workspace for agent-created scripts, notes, and artifacts.
+# Keep contents out of Git; remove files only after confirming ownership and authorization.
+*
+!.gitignore
