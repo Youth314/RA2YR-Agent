@@ -1,6 +1,6 @@
 # RA2YR-Agent
 ## 项目总览
-一个能通过 MCP 连接并操作本地 RA2YR 游戏进程的 Agent。项目将会发布到 GitHub 上并进行持续更新迭代
+一个能通过 MCP 连接并操作本地 RA2YR 游戏进程的 Agent。
 
 ## 设计与技术方案
 
