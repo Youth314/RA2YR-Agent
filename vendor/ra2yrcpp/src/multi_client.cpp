@@ -1,0 +1,135 @@
+#include "multi_client.hpp"
+
+#include "protocol/protocol.hpp"
+#include "ra2yrproto/commands_builtin.pb.h"
+
+#include "client_connection.hpp"
+#include "errors.hpp"
+#include "logging.hpp"
+#include "protocol/helpers.hpp"
+#include "websocket_connection.hpp"
+
+#include <fmt/core.h>
+
+#include <array>
+#include <exception>
+#include <memory>
+#include <stdexcept>
+#include <utility>
+
+namespace google {
+namespace protobuf {
+class Message;
+}
+}  // namespace google
+
+using namespace multi_client;
+using connection::State;
+
+namespace connection = ra2yrcpp::connection;
+
+AutoPollClient::AutoPollClient(
+    std::shared_ptr<ra2yrcpp::asio_utils::IOService> io_service,
+    AutoPollClient::Options o)
+    : opt_(o),
+      io_service_(io_service),
+      state_(State::NONE),
+      poll_thread_active_(false) {}
+
+AutoPollClient::~AutoPollClient() {
+  auto [lk, v] = state_.acquire();
+  if (*v == State::OPEN) {
+    shutdown();
+  }
+}
+
+void AutoPollClient::start() {
+  static constexpr std::array<ClientType, 2> t = {ClientType::COMMAND,
+                                                  ClientType::POLL};
+
+  auto [lk, v] = state_.acquire();
+  if (*v != State::NONE) {
+    throw std::runtime_error(
+        fmt::format("invalid state: {}", static_cast<int>(*v)));
+  }
+  for (auto i : t) {
+    auto conn = std::make_unique<InstrumentationClient>(
+        std::make_shared<connection::ClientWebsocketConnection>(
+            opt_.host, opt_.port, io_service_.get()));
+    conn->connect();
+
+    // send initial "handshake" message
+    // this will also ensure we fail early in case of connection errors
+    ra2yrproto::commands::GetSystemState cmd_gs;
+
+    auto r_resp = conn->send_command(cmd_gs, ra2yrproto::CLIENT_COMMAND);
+    auto ack =
+        ra2yrcpp::protocol::from_any<ra2yrproto::RunCommandAck>(r_resp.body());
+    queue_ids_[i] = ack.queue_id();
+    conn->poll_blocking(opt_.poll_timeout, queue_ids_[i]);
+    is_clients_.emplace(i, std::move(conn));
+  }
+  poll_thread_ = std::thread([this]() { poll_thread(); });
+}
+
+void AutoPollClient::shutdown() {
+  auto [lk, v] = state_.acquire();
+  *v = State::CLOSING;
+
+  poll_thread_active_ = false;
+  poll_thread_.join();
+
+  // stop both connections
+  get_client(ClientType::POLL)->disconnect();
+  get_client(ClientType::COMMAND)->disconnect();
+  state_.store(State::CLOSED);
+}
+
+ra2yrproto::Response AutoPollClient::send_command(const gpb::Message& cmd) {
+  // Send command
+  auto resp = get_client(ClientType::COMMAND)
+                  ->send_command(cmd, ra2yrproto::CommandType::CLIENT_COMMAND);
+  auto ack =
+      ra2yrcpp::protocol::from_any<ra2yrproto::RunCommandAck>(resp.body());
+  // Wait until item found from polled messages
+  // TODO(shmocz): signal if poll_thread dies
+  auto r = ra2yrcpp::make_response(
+      results().get(ack.id(), opt_.command_timeout), ra2yrcpp::RESPONSE_OK);
+  results().erase(ack.id());
+  return r;
+}
+
+void AutoPollClient::poll_thread() {
+  // wait connection to be established
+  get_client(ClientType::POLL)->connection()->state().wait_pred([](auto v) {
+    return v == State::OPEN;
+  });
+  state_.store(State::OPEN);
+  poll_thread_active_ = true;
+
+  while (poll_thread_active_) {
+    try {
+      // TODO(shmocz): return immediately if signaled to stop
+      auto R = get_client(ClientType::POLL)
+                   ->poll_blocking(opt_.poll_timeout,
+                                   get_queue_id(ClientType::COMMAND));
+      for (auto& r : R.result().results()) {
+        results_.put(r.command_id(), r);
+      }
+    } catch (const ra2yrcpp::system_error& e) {
+      eprintf("internal error, likely cmd connection exit: {}", e.what());
+    } catch (const std::exception& e) {
+      eprintf("fatal error: {}", e.what());
+    }
+  }
+}
+
+ResultMap& AutoPollClient::results() { return results_; }
+
+InstrumentationClient* AutoPollClient::get_client(ClientType type) {
+  return is_clients_.at(type).get();
+}
+
+u64 AutoPollClient::get_queue_id(ClientType t) const {
+  return queue_ids_.at(t);
+}

@@ -10,9 +10,13 @@ import struct
 import subprocess
 import sys
 
+if __package__:
+    from . import vendor_sources
+else:
+    import vendor_sources
+
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "third_party/ra2yrcpp"
-REVISION = "ee215f5a01f709c52b1fe4dd333d16cbe5d5f146"
+SOURCE = ROOT / "vendor/ra2yrcpp"
 
 
 def output(*args):
@@ -33,20 +37,7 @@ def prepare_build_directory(directory, source):
 
 
 def validate_source(source):
-    if output("git", "-C", str(source), "rev-parse", "HEAD") != REVISION:
-        raise ValueError("ra2yrcpp revision does not match the pinned baseline")
-    if output("git", "-C", str(source), "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"):
-        raise ValueError("ra2yrcpp and its submodules must be clean")
-    modules = output("git", "-C", str(source), "submodule", "status", "--recursive")
-    if len(modules.splitlines()) != 10 or any(line.startswith(("-", "+", "U")) for line in modules.splitlines()):
-        raise ValueError("Initialize all recursive submodules at their pinned commits")
-    paths = [source]
-    for line in modules.splitlines():
-        paths.append(source / line.split()[1])
-    for path in paths:
-        if output("git", "-C", str(path), "ls-files", "--others", "--ignored", "--exclude-standard"):
-            raise ValueError(f"Extra ignored input files in upstream checkout: {path}")
-    return modules.splitlines()
+    return vendor_sources.verify_vendor(source)
 
 
 def pe_details(path, dll):
@@ -84,7 +75,7 @@ def build(directory, jobs):
     for tool in tools:
         if shutil.which(tool) is None:
             raise ValueError(f"Missing tool: {tool}")
-    modules = validate_source(SOURCE)
+    source_info = validate_source(SOURCE)
     if output("protoc", "--version") != "libprotoc 3.21.12":
         raise ValueError("Pinned protobuf requires protoc 3.21.12")
     prepare_build_directory(directory, SOURCE)
@@ -142,9 +133,11 @@ def build(directory, jobs):
             files[imported] = pe_details(artifacts / imported, True)
             copied.add(imported.upper())
             pending.append(files[imported])
-    validate_source(SOURCE)
-    manifest = {"source_url": "https://github.com/shmocz/ra2yrcpp.git", "source_revision": REVISION,
-                "submodules": modules, "cmake": output("cmake", "--version").splitlines()[0],
+    final_source_info = validate_source(SOURCE)
+    if source_info["source_fingerprint"] != final_source_info["source_fingerprint"]:
+        raise ValueError("Vendor sources changed during the build")
+    manifest = {**source_info, "source_url": "https://github.com/shmocz/ra2yrcpp.git",
+                "cmake": output("cmake", "--version").splitlines()[0],
                 "compiler": output("i686-w64-mingw32-g++", "--version").splitlines()[0],
                 "protoc": output("protoc", "--version"), "files": files,
                 "winpthread_original_sha256": fingerprint(pthread),

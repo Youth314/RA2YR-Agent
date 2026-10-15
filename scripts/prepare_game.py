@@ -11,9 +11,13 @@ import subprocess
 import sys
 import zipfile
 
+if __package__:
+    from . import vendor_sources
+else:
+    import vendor_sources
+
 ROOT = Path(__file__).resolve().parents[1]
-UPSTREAM = ROOT / "third_party/ra2yrcpp"
-REVISION = "ee215f5a01f709c52b1fe4dd333d16cbe5d5f146"
+UPSTREAM = ROOT / "vendor/ra2yrcpp"
 SPAWNER_ARCHIVE_SHA256 = "a6d4a85cca7d5c56d864c5a36d9283214d66fb7b5e7ca47b0b65b2078a6bb95f"
 POWERSHELL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
 
@@ -88,8 +92,11 @@ def prepare(config):
     if sha256(archive) != SPAWNER_ARCHIVE_SHA256:
         raise ValueError("Spawner archive does not match the approved fingerprint")
     manifest = json.loads((artifacts / "manifest.json").read_text())
-    if manifest["source_revision"] != REVISION:
+    source_info = vendor_sources.verify_vendor(UPSTREAM)
+    if manifest["source_revision"] != source_info["source_revision"]:
         raise ValueError("Build manifest is not the pinned baseline")
+    if manifest.get("source_fingerprint") != source_info["source_fingerprint"]:
+        raise ValueError("Build artifacts do not match the current vendor sources")
     for name, info in manifest["files"].items():
         if Path(name).name != name or "\\" in name or sha256(artifacts / name) != info["sha256"]:
             raise ValueError(f"Invalid or changed build artifact: {name}")
@@ -178,7 +185,7 @@ Multi2=1
             entries.append({"file": name, "role": "runtime-config", "method": "generated", "sha256": sha256(target / name)})
         for name in ("patch_gamemd.py", "patches.txt"):
             entries.append({"file": "_setup/" + name, "role": "loader-source", "method": "copy", "sha256": sha256(setup / name)})
-        record = {"source_dir": str(source), "target_dir": str(target), "source_revision": REVISION,
+        record = {"source_dir": str(source), "target_dir": str(target), **source_info,
                   "spawner_archive_sha256": SPAWNER_ARCHIVE_SHA256, "files": entries,
                   "linked_bytes": sum(entry["size_bytes"] for entry in entries if entry["method"] == "hardlink")}
         write_exclusive(target / "game-runtime-manifest.json", (json.dumps(record, indent=2, ensure_ascii=False) + "\n").encode())
