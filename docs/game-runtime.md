@@ -77,9 +77,9 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json
 
 ## CLI 行为与限制
 
-使用显式 `--help`、`--list-commands` 或 `--name`。无参数运行会进入默认 easy-setup，其中包含 DLL 注入。固定版本列命令成功时返回 1，而发送异常后可能返回 0，应结合输出判断。
+使用显式 `--help`、`--list-commands` 或 `--name`。无参数运行会进入默认 easy-setup，其中包含 DLL 注入。`--name` 在发送前建立客户端连接，连接或发送失败时在 stderr 输出原因并返回退出码 1；`--list-commands` 成功仍返回 1，`--help` 返回 0。判定请求结果以退出码和 stderr 为准，stdout 可能包含 websocketpp 的连接日志。
 
-该固定版本的 CLI 请求入口创建 AutoPollClient 后未调用 start()，发送 GetSystemState 的预检结果为 `failed to send command: map::at`、stdout 为空、退出码 0。帮助与命令枚举可用，不等于游戏状态读取可用；当前官方 CLI 保持上游原样。
+无服务时的实际结果为退出码 1、stderr `failed to send command: failed to open connection, state=4`，并可能伴随连接未建立时的 `failed to close gracefully` 告警。该路径的启动调用与退出码是本仓库对上游 CLI 的本地修改，登记见[来源清单](../vendor/ra2yrcpp/SOURCES.json)；对活动游戏读取状态的路径尚未验收。
 
 ## 文件职责
 

@@ -75,10 +75,17 @@ void easy_setup(std::string path_dll,
   int tries = 3;
   auto client =
       get_client(iservice.server.host, std::to_string(iservice.server.port));
+  bool started = false;
 
   for (auto& s : INIT_COMMANDS) {
     while (tries > 0) {
       try {
+        if (!started) {
+          // Establish the connections before the first send, keeping
+          // connection failures inside the retry loop.
+          client->start();
+          started = true;
+        }
         fmt::print(stderr, "sending  {}\n", s);
         send_and_print(ra2yrcppcli::send_command(client.get(), s));
         fmt::print(stderr, "send cmd ok\n");
@@ -220,11 +227,14 @@ int main(int argc, char* argv[]) {
     auto client =
         get_client(opts.server.host, std::to_string(opts.server.port));
     try {
+      // start() creates the connections that send_command() requires.
+      client->start();
       send_and_print(ra2yrcppcli::send_command(client.get(), A.get("name"),
                                                A.get("args")));
     } catch (const std::exception& e) {
       std::cerr << "failed to send command: " << e.what() << std::endl;
       std::cerr << "use -l to see available commands" << std::endl;
+      return 1;
     }
     return 0;
   }

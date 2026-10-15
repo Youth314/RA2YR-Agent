@@ -37469,5 +37469,10 @@
       "component": "."
     }
   },
-  "local_changes": {}
+  "local_changes": {
+    "src/ra2yrcppcli/main.cpp": {
+      "sha256": "74a500fc08c6320288dcc315a7547cb83d561bf63ef17ea0e1642bf73efa5026",
+      "reason": "Start client connections before sending commands and exit non-zero on failure"
+    }
+  }
 }
