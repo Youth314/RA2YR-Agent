@@ -84,6 +84,15 @@ check_active_plans() {
   fi
 }
 
+# --- Plan-format gate ---
+check_plan_format() {
+  if python3 scripts/check_plan_format.py; then
+    return
+  fi
+  printf 'ERROR: plan document format check failed\n' >&2
+  failures=$((failures + 1))
+}
+
 # --- PR diff whitespace gate ---
 check_diff_whitespace() {
   local base="${CI_DIFF_BASE:-}"
@@ -150,6 +159,7 @@ check_python_tests() {
 
 # --- Run all gates and report the result ---
 check_active_plans
+check_plan_format
 check_diff_whitespace
 check_vendor_sources
 check_action_docs
