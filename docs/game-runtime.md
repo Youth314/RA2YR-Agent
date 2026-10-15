@@ -1,0 +1,78 @@
+# 游戏侧运行环境
+
+## 组成与来源
+
+使用 Steam 游戏资源、独立 CnCNet spawner 和启动时加载的 ra2yrcpp DLL。实验程序与可变文件位于独立目录，Steam 安装作为资源输入。
+
+[ra2yrcpp submodule](../third_party/ra2yrcpp/) 固定在 `ee215f5a01f709c52b1fe4dd333d16cbe5d5f146`；子模块内文件按上游许可证管理。DLL、官方 CLI 和 addscn 从同一源码构建。spawner 使用经 SHA-256 校验的外部归档，文件取自 `release/cncnet/`；归档版本识别依赖哈希，而非可漂移的 latest 标签。
+
+## 构建
+
+在 WSL 中运行，使用 CMake、make、MinGW i686、protoc 3.21.12 及对应 Windows 32 位 protobuf/zlib 库。Windows 运行程序通过现有 PowerShell 和 Python 调用。
+
+从仓库根目录初始化递归依赖并构建：
+
+```bash
+git submodule update --init --recursive
+python3 scripts/build_engine.py --jobs 4
+```
+
+[构建入口](../scripts/build_engine.py) 先构建目标静态 protobuf，再构建 DLL、CLI、addscn。原生 protoc 与目标库分别处理。为避免重复 VERSIONINFO，脚本只从输出目录中的 libwinpthread.a 副本移除 version.o；系统库保持原样。上游 CMake 即使关闭 tests 仍会获取固定 GoogleTest，首次配置可能联网。
+
+默认输出在 `build/game-runtime/`，日志记录命令与编译输出，`artifacts/manifest.json` 记录版本、工具链、架构、导入依赖和文件哈希。构建入口要求新目录；再次构建应通过 `--build-dir` 指定另一个输出目录，已有产物保留。
+
+```bash
+python3 scripts/build_engine.py --build-dir build/game-runtime-new --jobs 4
+```
+
+## 准备游戏目录
+
+参照[配置示例](../config/game-runtime.example.json)填写 `config/game-runtime.local.json`；该个人配置被 Git 忽略。
+
+| 字段 | 含义 |
+|---|---|
+| `source_dir` | Steam 游戏安装目录，使用绝对 WSL 路径 |
+| `target_dir` | 新实验目录，使用绝对 WSL 路径 |
+| `spawner_archive` | 已核验的 yr-patches.zip，使用绝对 WSL 路径 |
+| `map_file` | 已解包的纯 INI 地图，使用绝对 WSL 路径 |
+| `artifacts_dir` | 含构建清单和程序的产物目录，使用绝对 WSL 路径 |
+| `windows_python` | 运行上游 patch 工具的 Windows Python 程序路径 |
+
+地图 .mmx/.yro 是容器，不能直接当作 `map_file`。准备入口复制所提供的解包地图并记录来源和哈希。
+
+```bash
+python3 scripts/prepare_game.py --config config/game-runtime.local.json
+```
+
+[准备入口](../scripts/prepare_game.py)拒绝已有目标及源目标包含关系，在新目录中完成资源链接、程序部署、loader 生成和配置写入。失败时保留部分目录供检查，重新执行前需选择新目标或明确处理旧目录。
+
+| 实验目录内容 | 用途与管理方式 |
+|---|---|
+| `*.mix` | 图像、音效、规则等静态资源，硬链接到 Steam 安装 |
+| `BINKW32.DLL`、`Blowfish.dll`、`ddraw.dll` | 游戏运行依赖，独立复制 |
+| `RA2MD.INI`、`DDrawCompat.ini` | 从安装复制的显示配置，实验目录中独立保存 |
+| `gamemd-spawn.exe`、`cncnet5.dll` | 固定指纹归档中的非 hardened spawner |
+| `gamemd-spawn-ra2yrcpp.exe` | 上游 patch 工具生成的启动程序 |
+| `libra2yrcpp.dll` | 游戏进程内的 hooks、状态读取与 WebSocket 服务 |
+| `ra2yrcppcli.exe`、`addscn.exe` | 官方 CLI 与 loader 制备工具 |
+| `spawnmap.ini`、`spawn.ini` | 测试地图及单玩家对内置 AI 的固定对局配置 |
+| `ra2yrcpp.json` | 探针配置，仅允许本机连接，端口 14521 |
+| `_setup/` | 所用上游 patch 脚本、补丁输入与执行日志 |
+| `game-runtime-manifest.json` | 文件角色、链接/复制/生成方式、来源与哈希清单 |
+
+硬链接共享底层内容，修改实验目录中的 MIX 也会修改原安装。准备入口只链接并读取这些资源；编辑资源时应先用独立复制件替代。程序、配置、地图和日志均与原安装分离。MIX 链接要求源目标位于同一文件系统。
+
+## CLI 行为与限制
+
+使用显式 `--help`、`--list-commands` 或 `--name`。无参数运行会进入默认 easy-setup，其中包含 DLL 注入。固定版本列命令成功时返回 1，而发送异常后可能返回 0，应结合输出判断。
+
+该固定版本的 CLI 请求入口创建 AutoPollClient 后未调用 start()，发送 GetSystemState 的预检结果为 `failed to send command: map::at`、stdout 为空、退出码 0。帮助与命令枚举可用，不等于游戏状态读取可用；当前官方 CLI 保持上游原样。
+
+## 文件职责
+
+- [构建入口](../scripts/build_engine.py)：固定源码检查、构建和产物检查。
+- [准备入口](../scripts/prepare_game.py)：外部输入检查及新游戏目录制备。
+- [配置示例](../config/game-runtime.example.json)：运行环境的字段定义。
+- [构建测试](../tests/test_build_engine.py)和[准备测试](../tests/test_prepare_game.py)：离线路径保护、文件处理及基础产物校验。
+
+离线检查入口见[开发说明](development.md#检查)。它们不启动游戏；程序能编译或 CLI 能显示帮助，不能代替对局状态验收。
