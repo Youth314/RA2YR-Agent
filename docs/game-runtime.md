@@ -45,7 +45,7 @@ python3 scripts/build_engine.py --build-dir build/game-runtime --reuse --jobs 4
 | 字段 | 含义 |
 |---|---|
 | `source_dir` | Steam 游戏安装目录，使用绝对 WSL 路径 |
-| `target_dir` | 新实验目录，使用绝对 WSL 路径 |
+| `target_dir` | 实验目录，使用绝对 WSL 路径 |
 | `spawner_archive` | 已核验的 yr-patches.zip，使用绝对 WSL 路径 |
 | `map_file` | 已解包的纯 INI 地图，使用绝对 WSL 路径 |
 | `artifacts_dir` | 含构建清单和程序的产物目录，使用绝对 WSL 路径 |
@@ -57,7 +57,13 @@ python3 scripts/build_engine.py --build-dir build/game-runtime --reuse --jobs 4
 python3 scripts/prepare_game.py --config config/game-runtime.local.json
 ```
 
-[准备入口](../scripts/prepare_game.py)拒绝已有目标及源目标包含关系，在新目录中完成资源链接、程序部署、loader 生成和配置写入。失败时保留部分目录供检查，重新执行前需选择新目标或明确处理旧目录。
+[准备入口](../scripts/prepare_game.py)默认要求新目标且不与源目标重叠，在新目录中完成资源链接、程序部署、loader 生成和配置写入。失败时保留部分目录供检查，重新执行前需选择新目标或明确处理旧目录。
+
+已准备的目录改用 `--update` 就地刷新：先按清单校验现有内容，硬链接查是否仍指向源文件、其余查哈希，被修改即拒绝；再只替换变化项并重算清单。缺失项会重建，清单外的文件只报告不动，因为游戏自身会在该目录写日志和崩溃报告。
+
+```bash
+python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
+```
 
 | 实验目录内容 | 用途与管理方式 |
 |---|---|
