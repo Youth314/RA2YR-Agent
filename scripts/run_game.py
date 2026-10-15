@@ -120,6 +120,22 @@ def status(config):
     print(f"Port {port}: {'listening' if listening else 'not listening'}")
 
 
+def focus(config):
+    """Bring the game window to the front; its main loop only advances while it is focused."""
+    _, executable = target_directory(config)
+    pids = instance_pids(executable)
+    if not pids:
+        raise ValueError("No game process is running")
+    script = ('Add-Type -Namespace Ra2yr -Name Window -MemberDefinition '
+              '\'[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); '
+              '[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);\'; '
+              f'$p = Get-Process -Id {pids[0]}; '
+              '[void][Ra2yr.Window]::ShowWindow($p.MainWindowHandle, 9); '
+              '[void][Ra2yr.Window]::SetForegroundWindow($p.MainWindowHandle)')
+    powershell(script)
+    print(f"Focused: {pids[0]}")
+
+
 def stop(config, *, grace=STOP_GRACE, sleep=time.sleep, now=time.monotonic):
     _, executable = target_directory(config)
     pids = instance_pids(executable)
@@ -146,6 +162,7 @@ def main():
     actions.add_parser("start", help="launch the prepared game").add_argument(
         "--no-wait", action="store_true", help="return without waiting for the service port")
     actions.add_parser("status", help="report the game processes and the service port")
+    actions.add_parser("focus", help="bring the game window to the front")
     actions.add_parser("stop", help="kill the processes started from the configured directory")
     args = parser.parse_args()
     try:
@@ -154,6 +171,8 @@ def main():
             start(config, wait=not args.no_wait)
         elif args.action == "status":
             status(config)
+        elif args.action == "focus":
+            focus(config)
         else:
             stop(config)
     except (ValueError, KeyError, OSError, subprocess.SubprocessError) as error:

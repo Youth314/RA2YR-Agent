@@ -90,6 +90,15 @@ class GameEntryTests(unittest.TestCase):
             now=lambda: clock[0], report=lambda _: None))
         self.assertEqual(len(probes), 4)
 
+    def test_focus_requires_a_running_instance(self):
+        with tempfile.TemporaryDirectory() as root:
+            target = self._prepared_target(Path(root))
+            with patch.object(run_game, "instance_pids", return_value=[]), \
+                    patch.object(run_game, "powershell") as shell:
+                with self.assertRaisesRegex(ValueError, "No game process"):
+                    run_game.focus({"target_dir": str(target)})
+            shell.assert_not_called()
+
     def test_stop_reports_when_nothing_is_running(self):
         with tempfile.TemporaryDirectory() as root:
             target = self._prepared_target(Path(root))
