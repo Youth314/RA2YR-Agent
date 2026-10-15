@@ -127,7 +127,9 @@ def stop(config, *, grace=STOP_GRACE, sleep=time.sleep, now=time.monotonic):
         print("No game process is running")
         return
     for pid in pids:
-        subprocess.run([TASKKILL, "/PID", str(pid), "/F"], capture_output=True, text=True, timeout=60)
+        # taskkill reports in the Windows console encoding, not UTF-8.
+        subprocess.run([TASKKILL, "/PID", str(pid), "/F"], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", timeout=60)
     deadline = now() + grace
     while instance_pids(executable) and now() < deadline:
         sleep(1.0)

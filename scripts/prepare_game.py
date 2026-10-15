@@ -43,8 +43,10 @@ def quote(value):
 
 def powershell(command, timeout=60):
     encoded = base64.b64encode(command.encode("utf-16le")).decode()
+    # Windows tools answer in the console encoding; decoding must not fail the run.
     return subprocess.run([POWERSHELL, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
-                          capture_output=True, text=True, timeout=timeout, check=True)
+                          capture_output=True, text=True, encoding="utf-8", errors="replace",
+                          timeout=timeout, check=True)
 
 
 def validate_target(source, target, protected=(), *, existing=False):
