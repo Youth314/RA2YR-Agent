@@ -88,23 +88,36 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 ```bash
 python3 scripts/run_game.py start      # 启动并等待探针端口
 python3 scripts/run_game.py status     # 报告进程与端口
+python3 scripts/run_game.py focus      # 把游戏窗口置前
 python3 scripts/run_game.py stop       # 结束本目录启动的进程
 ```
 
-服务在启动后约三秒开始监听，`start` 默认最多等待 60 秒，`--no-wait` 只启动不等待。`stop` 逐个结束归属进程，未退出时报告剩余 PID。
+服务在启动后约三秒开始监听，`start` 默认最多等待 60 秒，`--no-wait` 只启动不等待。`stop` 逐个结束归属进程，未退出时报告剩余 PID，`taskkill` 的中文输出按容错解码读取。
+
+**游戏窗口失去前台时主循环暂停**，帧号不再推进而状态仍可读取。需要观察帧推进或让游戏继续运行时，先用 `focus` 置前；实测最小化状态下帧号几乎不动，置前后 6 秒推进约 260 帧。
 
 ## CLI 行为与限制
 
 使用显式 `--help`、`--list-commands` 或 `--name`。无参数运行会进入默认 easy-setup，其中包含 DLL 注入。`--name` 在发送前建立客户端连接，连接或发送失败时在 stderr 输出原因并返回退出码 1；`--list-commands` 成功仍返回 1，`--help` 返回 0。判定请求结果以退出码和 stderr 为准，stdout 可能包含 websocketpp 的连接日志。
 
-无服务时的实际结果为退出码 1、stderr `failed to send command: failed to open connection, state=4`，并可能伴随连接未建立时的 `failed to close gracefully` 告警。该路径的启动调用与退出码是本仓库对上游 CLI 的本地修改，登记见[来源清单](../vendor/ra2yrcpp/SOURCES.json)；对活动游戏读取状态的路径尚未验收。
+无服务时的实际结果为退出码 1、stderr `failed to send command: failed to open connection, state=4`，并可能伴随连接未建立时的 `failed to close gracefully` 告警。该路径的启动调用与退出码是本仓库对上游 CLI 的本地修改，登记见[来源清单](../vendor/ra2yrcpp/SOURCES.json)。
+
+对活动对局的实际结果：`GetSystemState` 返回 `state.directory`（即实验目录）和两条连接；`GetGameState` 在 `stage` 为 `STAGE_INGAME` 时返回 `currentFrame`、`objects`、`houses` 等，其中恰有一个 house 的 `currentPlayer` 为真。地图加载期间 `state` 为空，应以 `stage` 判断是否进入对局。
+
+## 故障排查
+
+- `GetGameState` 返回空 `state`：地图还没加载完，等待 `stage` 变为 `STAGE_INGAME` 后重试。
+- 帧号不推进：游戏窗口不在前台，主循环暂停；先用 `run_game.py focus` 置前。
+- `ra2yrcpp.log` 出现大量 `unknown TypeClass: 18`：解析器未处理 `AbstractType::IsotileType`，属常态噪声，不影响其他类型。
+- 实验目录出现清单外文件：游戏自身写出的 `ra2yrcpp.log`、`DDrawCompat-*.log` 和崩溃报告；`--update` 会列出但不处理它们。
+- 删除 `/mnt/d` 下的实验目录后仍报存在或无法删除：WSL 对 drvfs 的目录缓存不一致，从 WSL 侧删除，必要时 `wsl --shutdown` 后重试，不要用 Windows 资源管理器删。
 
 ## 文件职责
 
 - [来源清单](../vendor/ra2yrcpp/SOURCES.json)与[来源校验入口](../scripts/vendor_sources.py)：第三方来源、许可、原始文件记录和本地差异校验。
 - [构建入口](../scripts/build_engine.py)：固定源码检查、构建和产物检查。
 - [准备入口](../scripts/prepare_game.py)：外部输入检查、游戏目录制备与就地更新。
-- [运行入口](../scripts/run_game.py)：实验目录的启动、状态查询与进程清理。
+- [运行入口](../scripts/run_game.py)：实验目录的启动、状态查询、窗口置前与进程清理。
 - [配置示例](../config/game-runtime.example.json)：运行环境的字段定义。
 - [构建测试](../tests/test_build_engine.py)、[准备测试](../tests/test_prepare_game.py)和[运行测试](../tests/test_run_game.py)：离线路径保护、文件处理、基础产物校验与进程归属解析。
 
