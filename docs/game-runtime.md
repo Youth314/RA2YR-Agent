@@ -24,10 +24,18 @@ python3 scripts/build_engine.py --jobs 4
 
 [构建入口](../scripts/build_engine.py)从 vendor 快照构建目标静态 protobuf，再构建 DLL、CLI、addscn。原生 protoc 与目标库分别处理。为避免重复 VERSIONINFO，脚本只从输出目录中的 libwinpthread.a 副本移除 version.o；系统库保持原样。上游 CMake 即使关闭 tests 仍会获取独立固定的 GoogleTest，因此 vendor 快照不等于完全离线构建，首次配置可能联网。
 
-默认输出在 `build/game-runtime/`，日志记录命令与编译输出，`artifacts/manifest.json` 记录版本、实际源码指纹、本仓库 revision/dirty、工具链、架构、导入依赖和文件哈希。构建入口要求新目录；再次构建应通过 `--build-dir` 指定另一个输出目录，已有产物保留。
+默认输出在 `build/game-runtime/`，日志记录命令与编译输出，`artifacts/manifest.json` 记录版本、实际源码指纹、本仓库 revision/dirty、工具链、架构、导入依赖和文件哈希。
+
+构建入口默认要求新目录，已有产物保留，此时用 `--build-dir` 指定另一个输出目录：
 
 ```bash
 python3 scripts/build_engine.py --build-dir build/game-runtime-new --jobs 4
+```
+
+对已配置过的目录做增量重建时加 `--reuse`，该模式要求目录中已有引擎配置，会复用已获取的 GoogleTest 并覆盖目录中的产物：
+
+```bash
+python3 scripts/build_engine.py --build-dir build/game-runtime --reuse --jobs 4
 ```
 
 ## 准备游戏目录

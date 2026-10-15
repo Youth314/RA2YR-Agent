@@ -45,6 +45,37 @@ class BuildSafetyTests(unittest.TestCase):
             build_engine.prepare_build_directory(output, base / "source")
             self.assertTrue(output.is_dir())
 
+    def test_reuse_requires_existing_engine_configuration(self):
+        with tempfile.TemporaryDirectory() as root:
+            base = Path(root)
+            empty = base / "build"
+            empty.mkdir()
+            for output in (base / "missing", empty):
+                with self.subTest(output=output.name), self.assertRaises(ValueError):
+                    build_engine.prepare_build_directory(output, base / "source", reuse=True)
+
+    def test_reuse_keeps_existing_outputs(self):
+        with tempfile.TemporaryDirectory() as root:
+            base = Path(root)
+            output = base / "build"
+            (output / "engine").mkdir(parents=True)
+            (output / "engine/CMakeCache.txt").write_text("cache")
+            marker = output / "artifacts/keep"
+            marker.parent.mkdir()
+            marker.write_text("previous artifacts")
+            build_engine.prepare_build_directory(output, base / "source", reuse=True)
+            self.assertEqual(marker.read_text(), "previous artifacts")
+
+    def test_reuse_rejects_output_in_source_or_its_parent(self):
+        with tempfile.TemporaryDirectory() as root:
+            base = Path(root)
+            source = base / "source"
+            (source / "engine").mkdir(parents=True)
+            (source / "engine/CMakeCache.txt").write_text("cache")
+            for output in (source, source / "engine", base):
+                with self.subTest(output=output), self.assertRaises(ValueError):
+                    build_engine.prepare_build_directory(output, source, reuse=True)
+
     def test_rejects_invalid_pe_headers(self):
         with tempfile.TemporaryDirectory() as root:
             binary = Path(root) / "invalid.exe"
