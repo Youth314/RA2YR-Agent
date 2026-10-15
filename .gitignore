@@ -4,3 +4,9 @@
 !.env.example
 
 /tmp/
+
+# Game runtime build outputs and machine-specific configuration
+/build/
+/config/game-runtime.local.json
+__pycache__/
+*.pyc

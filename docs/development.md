@@ -1,6 +1,6 @@
 # 开发说明
 
-仓库尚无应用代码、依赖配置或应用测试命令。GitHub Actions 基础工作流运行计划收尾和 PR 差异空白检查，详情见 [贡献指南](../CONTRIBUTING.md#合并条件)。
+仓库提供游戏侧构建、准备脚本及标准库离线测试，运行条件见[游戏侧运行环境](game-runtime.md)。GitHub Actions 工作流运行计划收尾、vendor 完整性、离线测试和 PR 差异空白检查，详情见[贡献指南](../CONTRIBUTING.md#合并条件)。
 
 ## 工作入口
 
@@ -8,9 +8,13 @@
 - [根 Agent 指引](../AGENTS.md)：Agent 工作规则、计划入口与操作授权。
 - [文档指引](AGENTS.md)：文档编写与验证要求。
 
+## 第三方源码
+
+构建使用仓库内的 vendor 快照，不要求递归初始化 submodule。来源、许可边界与构建联网条件见[游戏侧运行环境](game-runtime.md#组成与来源)及其[构建说明](game-runtime.md#构建)。
+
 ## 检查
 
 - CI 检查：从仓库根目录执行 `CI_DIFF_BASE=main ./scripts/check-ci.sh`，要求目标分支已存在于本地。
 - 本地未提交和已暂存差异：分别执行 `git diff --check` 与 `git diff --cached --check`。
 
-当前尚无应用代码或应用测试。
+离线脚本测试从仓库根目录执行 `python3 -m unittest discover -s tests -v`，使用 Python 3.11 及以上版本，不启动游戏。

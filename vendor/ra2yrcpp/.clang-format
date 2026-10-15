@@ -1,0 +1,28 @@
+---
+# We'll use defaults from the LLVM style, but with 4 columns indentation.
+BasedOnStyle: Google
+---
+Language: Cpp
+# Force pointers to the type for C++.
+DerivePointerAlignment: false
+PointerAlignment: Left
+ReflowComments: false
+SeparateDefinitionBlocks: Always
+IncludeBlocks: Regroup
+IncludeCategories:
+  - Regex: '^"(protocol/protocol.hpp|ra2yrproto/.+)' # must be included before windows includes!
+    Priority: 1
+  - Regex: '^".+'
+    Priority: 2
+  - Regex: "^<(fmt|google|xbyak|argparse|asio|websocketpp|gtest)/.+"
+    Priority: 3
+  - Regex: "<c(stdio|stdlib|stdint|string|stddef)>"
+    Priority: 4
+  - Regex: "windows.h"
+    Priority: 5
+  - Regex: "<(errhandling|handle|libloader|memory|processthreads|ps|synch)api.h>"
+    Priority: 6
+  - Regex: "<(direct|dbghelp|malloc|minwindef|tlhelp32|winbase|winternl).h>"
+    Priority: 6
+  - Regex: "<.+>"
+    Priority: 7

@@ -1,0 +1,447 @@
+#!/usr/bin/env python3
+"""Prepare a new isolated Windows game directory, or refresh an existing one."""
+import argparse
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import zipfile
+
+if __package__:
+    from . import vendor_sources
+else:
+    import vendor_sources
+
+ROOT = Path(__file__).resolve().parents[1]
+UPSTREAM = ROOT / "vendor/ra2yrcpp"
+SPAWNER_ARCHIVE_SHA256 = "a6d4a85cca7d5c56d864c5a36d9283214d66fb7b5e7ca47b0b65b2078a6bb95f"
+POWERSHELL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+RECORD_NAME = "game-runtime-manifest.json"
+LAUNCHER = "gamemd-spawn-ra2yrcpp.exe"
+LOADER_LOGS = ("patch.stdout.txt", "patch.stderr.txt")
+#: Inputs of the generated loader, recorded so an update can prove it is still current.
+LAUNCHER_INPUTS = ("gamemd-spawn.exe", "_setup/patch_gamemd.py", "_setup/patches.txt", "addscn.exe")
+SETUP_SOURCES = (("scripts/patch_gamemd.py", "patch_gamemd.py"), ("data/patches.txt", "patches.txt"))
+
+
+def sha256(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def windows_path(path):
+    return subprocess.check_output(["wslpath", "-w", str(path)], text=True).strip()
+
+
+def quote(value):
+    return "'" + value.replace("'", "''") + "'"
+
+
+def powershell(command, timeout=60):
+    encoded = base64.b64encode(command.encode("utf-16le")).decode()
+    # Windows tools answer in the console encoding; decoding must not fail the run.
+    return subprocess.run([POWERSHELL, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+                          capture_output=True, text=True, encoding="utf-8", errors="replace",
+                          timeout=timeout, check=True)
+
+
+def validate_target(source, target, protected=(), *, existing=False):
+    source = source.resolve(strict=True)
+    resolved = target.resolve()
+    if existing:
+        if target.is_symlink() or not target.is_dir():
+            raise ValueError("Update requires an existing regular target directory")
+    elif target.exists() or target.is_symlink():
+        raise ValueError("Target must be a new directory; existing files are preserved")
+    for path in (source, *protected):
+        path = path.resolve(strict=True)
+        if resolved == path or resolved in path.parents or path in resolved.parents:
+            raise ValueError(f"Target overlaps an input path: {path}")
+    return source, resolved
+
+
+def read_config(path):
+    data = json.loads(path.read_text())
+    required = {"source_dir", "target_dir", "spawner_archive", "map_file", "artifacts_dir", "windows_python"}
+    if not isinstance(data, dict) or set(data) != required:
+        raise ValueError(f"Config must contain exactly: {', '.join(sorted(required))}")
+    if any(not isinstance(value, str) or not value for value in data.values()):
+        raise ValueError("All config values must be nonempty strings")
+    for key in required - {"windows_python"}:
+        if not Path(data[key]).is_absolute():
+            raise ValueError(f"Use an absolute WSL path for {key}")
+    return data
+
+
+def write_exclusive(path, data):
+    with path.open("xb") as stream:
+        stream.write(data)
+
+
+def transfer(source, target, link=False):
+    if target.exists() or target.is_symlink():
+        raise ValueError(f"Refusing to overwrite: {target}")
+    if link:
+        hardlink(source, target)
+    else:
+        with source.open("rb") as src, target.open("xb") as dst:
+            shutil.copyfileobj(src, dst)
+
+
+def hardlink(source, target):
+    os.link(source, target)
+    if not os.path.samefile(source, target):
+        raise ValueError(f"Hardlink verification failed: {target}")
+
+
+def replace_file(path, produce):
+    """Replace `path` with whatever `produce` writes to a temporary sibling name."""
+    temp = path.with_name(path.name + ".updating")
+    try:
+        produce(temp)
+        os.replace(temp, path)
+    finally:
+        if temp.is_file() or temp.is_symlink():
+            temp.unlink()
+
+
+class TargetWriter:
+    """Creates target files, or refreshes existing ones when updating."""
+
+    def __init__(self, root, replace):
+        self.root = root
+        self.replace = replace
+        self.created = []
+        self.replaced = []
+        self.unchanged = []
+
+    def _matches(self, path, predicate):
+        if not path.is_file() or path.is_symlink():
+            return False
+        try:
+            return bool(predicate(path))
+        except OSError:
+            return False
+
+    def _settle(self, name, existed):
+        (self.replaced if existed else self.created).append(name)
+
+    def keep(self, name):
+        self.unchanged.append(name)
+
+    def bytes(self, name, data):
+        path = self.root / name
+        existed = path.is_file() and not path.is_symlink()
+        if self.replace and existed and self._matches(path, lambda p: p.read_bytes() == data):
+            return self.keep(name)
+        if self.replace:
+            replace_file(path, lambda temp: temp.write_bytes(data))
+        else:
+            write_exclusive(path, data)
+        self._settle(name, existed)
+
+    def copy(self, name, source):
+        path = self.root / name
+        existed = path.is_file() and not path.is_symlink()
+        if self.replace and existed and self._matches(path, lambda p: sha256(p) == sha256(source)):
+            return self.keep(name)
+        if self.replace:
+            replace_file(path, lambda temp: shutil.copyfile(source, temp))
+        else:
+            transfer(source, path)
+        self._settle(name, existed)
+
+    def link(self, name, source):
+        path = self.root / name
+        existed = path.is_file() and not path.is_symlink()
+
+        def unchanged(candidate):
+            return candidate.samefile(source) and candidate.stat().st_size == source.stat().st_size
+
+        if self.replace and existed and self._matches(path, unchanged):
+            return self.keep(name)
+        if self.replace:
+            replace_file(path, lambda temp: hardlink(source, temp))
+        else:
+            transfer(source, path, link=True)
+        self._settle(name, existed)
+
+    def generate(self, name, produce):
+        """Write `name` with a producer that writes to whatever path it receives."""
+        path = self.root / name
+        existed = path.is_file() and not path.is_symlink()
+        if self.replace:
+            replace_file(path, produce)
+        else:
+            if existed or path.is_symlink():
+                raise ValueError(f"Refusing to overwrite: {path}")
+            produce(path)
+        self._settle(name, existed)
+
+
+def load_context(config, *, existing=False):
+    """Validate every input and return the resolved preparation context."""
+    source = Path(config["source_dir"])
+    archive = Path(config["spawner_archive"])
+    map_file = Path(config["map_file"])
+    artifacts = Path(config["artifacts_dir"])
+    source, target = validate_target(source, Path(config["target_dir"]),
+                                     (archive, map_file, artifacts, ROOT), existing=existing)
+    if sha256(archive) != SPAWNER_ARCHIVE_SHA256:
+        raise ValueError("Spawner archive does not match the approved fingerprint")
+    manifest = json.loads((artifacts / "manifest.json").read_text())
+    source_info = vendor_sources.verify_vendor(UPSTREAM)
+    if manifest["source_revision"] != source_info["source_revision"]:
+        raise ValueError("Build manifest is not the pinned baseline")
+    if manifest.get("source_fingerprint") != source_info["source_fingerprint"]:
+        raise ValueError("Build artifacts do not match the current vendor sources")
+    for name, info in manifest["files"].items():
+        if Path(name).name != name or "\\" in name or sha256(artifacts / name) != info["sha256"]:
+            raise ValueError(f"Invalid or changed build artifact: {name}")
+    for name in ("libra2yrcpp.dll", "ra2yrcppcli.exe", "addscn.exe"):
+        if name not in manifest["files"]:
+            raise ValueError(f"Required artifact missing: {name}")
+    map_data = map_file.read_bytes()
+    if b"[Map]" not in map_data or b"[Basic]" not in map_data or b"\0" in map_data:
+        raise ValueError("map_file must be an extracted plain INI map")
+    game_inputs = ("gamemd.exe", "BINKW32.DLL", "Blowfish.dll", "ddraw.dll", "DDrawCompat.ini", "RA2MD.INI")
+    for name in game_inputs:
+        if not (source / name).is_file():
+            raise ValueError(f"Missing game input: {name}")
+    mixes = sorted(path for path in source.iterdir() if path.is_file() and path.suffix.lower() == ".mix")
+    if not mixes:
+        raise ValueError("No game MIX resources found")
+    return {"config": config, "source": source, "target": target, "archive": archive,
+            "map_file": map_file, "artifacts": artifacts, "build": manifest,
+            "source_info": source_info, "map_data": map_data, "mixes": mixes,
+            "game_inputs": game_inputs}
+
+
+def spawn_config():
+    return """[Settings]
+Name=Agent
+Scenario=spawnmap.ini
+Side=1
+Color=6
+AIPlayers=1
+Seed=1
+ShortGame=True
+MCVRedeploy=True
+BuildOffAlly=True
+Crates=False
+UnitCount=10
+GameSpeed=1
+Credits=10000
+TechLevel=10
+FogOfWar=No
+MultiEngineer=Yes
+[HouseHandicaps]
+Multi2=2
+[HouseCountries]
+Multi2=1
+[HouseColors]
+Multi2=1
+"""
+
+
+def probe_config():
+    return json.dumps({"port": 14521, "allowedHostsRegex": "127\\.0\\.0\\.1",
+                       "logFilename": "ra2yrcpp.log"}, indent=2) + "\n"
+
+
+def patch_loader(ctx, output):
+    """Run the pinned patch tool, which also writes its own logs into `_setup`."""
+    target, setup = ctx["target"], ctx["target"] / "_setup"
+    args = [windows_path(setup / "patch_gamemd.py"), "--auto-patch", "--build-dir", windows_path(target),
+            "--raw", windows_path(setup / "patches.txt"), "--input", windows_path(target / "gamemd-spawn.exe"),
+            "--output", windows_path(output)]
+    command = ("$ErrorActionPreference='Stop'; & " + quote(ctx["config"]["windows_python"]) + " "
+               + " ".join(map(quote, args)) + "; exit $LASTEXITCODE")
+    result = powershell(command)
+    (setup / LOADER_LOGS[0]).write_text(result.stdout)
+    (setup / LOADER_LOGS[1]).write_text(result.stderr)
+
+
+def previous_entry(record, name):
+    if record is not None:
+        for entry in record.get("files", ()):
+            if entry.get("file") == name:
+                return entry
+    return None
+
+
+def loader_entry(ctx, writer, previous):
+    """Patch the spawner into a launcher, unless the recorded inputs are all unchanged."""
+    target, setup = ctx["target"], ctx["target"] / "_setup"
+    output = target / LAUNCHER
+    inputs = [{"file": name, "sha256": sha256(target / name)} for name in LAUNCHER_INPUTS]
+    recorded = previous_entry(previous, LAUNCHER)
+    if (recorded is not None and recorded.get("inputs") == inputs
+            and output.is_file() and not output.is_symlink() and sha256(output) == recorded.get("sha256")
+            and all((setup / name).is_file() for name in LOADER_LOGS)):
+        writer.keep(LAUNCHER)
+    else:
+        writer.generate(LAUNCHER, lambda temp: patch_loader(ctx, temp))
+    if not output.is_file() or output.stat().st_size <= (target / "gamemd-spawn.exe").stat().st_size:
+        raise ValueError("Loader patch did not produce the expected new executable")
+    return {"file": LAUNCHER, "role": "game-launcher", "method": "generated",
+            "source": "pinned patch_gamemd.py + patches.txt + addscn + spawner",
+            "inputs": inputs, "sha256": sha256(output)}
+
+
+def build_target(ctx, writer, previous=None):
+    """Bring the target directory to the state described by the returned entries."""
+    source, target, artifacts = ctx["source"], ctx["target"], ctx["artifacts"]
+    entries = []
+    # Immutable resource links share contents with the installation; only read them.
+    for path in ctx["mixes"]:
+        writer.link(path.name, path)
+        entries.append({"file": path.name, "role": "game-resource", "method": "hardlink",
+                        "source": str(path), "size_bytes": path.stat().st_size})
+    for name in ctx["game_inputs"][1:]:
+        writer.copy(name, source / name)
+        entries.append({"file": name, "role": "game-runtime-input", "method": "copy",
+                        "source": str(source / name), "sha256": sha256(target / name)})
+    with zipfile.ZipFile(ctx["archive"]) as zip_input:
+        for name in ("gamemd-spawn.exe", "cncnet5.dll"):
+            writer.bytes(name, zip_input.read("release/cncnet/" + name))
+            entries.append({"file": name, "role": "spawner", "method": "archive-extract",
+                            "source": str(ctx["archive"]), "member": "release/cncnet/" + name,
+                            "sha256": sha256(target / name)})
+    for name in ctx["build"]["files"]:
+        writer.copy(name, artifacts / name)
+        entries.append({"file": name, "role": "engine-build", "method": "copy",
+                        "source": str(artifacts / name), "sha256": sha256(target / name)})
+    setup = target / "_setup"
+    setup.mkdir(exist_ok=True)
+    for origin, name in SETUP_SOURCES:
+        writer.copy("_setup/" + name, UPSTREAM / origin)
+    entries.append(loader_entry(ctx, writer, previous))
+    writer.bytes("spawnmap.ini", ctx["map_data"])
+    entries.append({"file": "spawnmap.ini", "role": "test-map", "method": "copy",
+                    "source": str(ctx["map_file"]), "sha256": sha256(target / "spawnmap.ini")})
+    writer.bytes("spawn.ini", spawn_config().replace("\n", "\r\n").encode())
+    writer.bytes("ra2yrcpp.json", probe_config().encode())
+    for name in ("spawn.ini", "ra2yrcpp.json"):
+        entries.append({"file": name, "role": "runtime-config", "method": "generated",
+                        "sha256": sha256(target / name)})
+    for name, role in (("patch_gamemd.py", "loader-source"), ("patches.txt", "loader-source"),
+                       ("patch.stdout.txt", "loader-log"), ("patch.stderr.txt", "loader-log")):
+        entries.append({"file": "_setup/" + name, "role": role,
+                        "method": "copy" if role == "loader-source" else "generated",
+                        "sha256": sha256(setup / name)})
+    return entries
+
+
+def write_record(target, ctx, entries, *, replace):
+    record = {"source_dir": str(ctx["source"]), "target_dir": str(target), **ctx["source_info"],
+              "spawner_archive_sha256": SPAWNER_ARCHIVE_SHA256, "files": entries,
+              "linked_bytes": sum(entry["size_bytes"] for entry in entries if entry["method"] == "hardlink")}
+    data = (json.dumps(record, indent=2, ensure_ascii=False) + "\n").encode()
+    if replace:
+        replace_file(target / RECORD_NAME, lambda temp: temp.write_bytes(data))
+    else:
+        write_exclusive(target / RECORD_NAME, data)
+    return record
+
+
+def read_record(target):
+    path = target / RECORD_NAME
+    if not path.is_file() or path.is_symlink():
+        raise ValueError(f"Missing {RECORD_NAME}; prepare a new directory instead of updating")
+    record = json.loads(path.read_text())
+    if not isinstance(record, dict) or not isinstance(record.get("files"), list):
+        raise ValueError(f"Invalid {RECORD_NAME}")
+    for entry in record["files"]:
+        if not isinstance(entry, dict) or not isinstance(entry.get("file"), str):
+            raise ValueError(f"Invalid entry in {RECORD_NAME}")
+    return record
+
+
+def verify_existing(target, record):
+    """Refuse to update over files that changed after they were prepared.
+
+    Missing files are rebuilt by the update; unrecognized extras are only reported,
+    because the game writes its own logs and crash reports into this directory.
+    """
+    missing, extras = [], []
+    known = {entry["file"] for entry in record["files"]} | {RECORD_NAME}
+    for entry in record["files"]:
+        path = target / entry["file"]
+        if not path.is_file() or path.is_symlink():
+            missing.append(entry["file"])
+            continue
+        if entry.get("method") == "hardlink":
+            try:
+                intact = Path(entry.get("source", "")).is_file() and path.samefile(entry["source"])
+            except OSError:
+                intact = False
+            if not intact:
+                raise ValueError(f"No longer the prepared hardlink: {entry['file']}")
+        elif sha256(path) != entry.get("sha256"):
+            raise ValueError(f"Modified since preparation: {entry['file']}")
+    for directory, _, names in os.walk(target, followlinks=False):
+        for name in names:
+            path = Path(directory) / name
+            relative = path.relative_to(target).as_posix()
+            if path.is_symlink() or relative not in known:
+                extras.append(relative)
+    return missing, extras
+
+
+def prepare(config):
+    ctx = load_context(config)
+    target = ctx["target"]
+    target.mkdir(parents=True)
+    try:
+        entries = build_target(ctx, TargetWriter(target, replace=False))
+        record = write_record(target, ctx, entries, replace=False)
+    except BaseException:
+        print(f"Preparation failed; partial directory preserved for inspection: {target}", file=sys.stderr)
+        raise
+    print(f"Prepared: {target}")
+    print(f"Hardlinked resources: {record['linked_bytes'] / 1024**3:.2f} GiB")
+
+
+def update(config):
+    ctx = load_context(config, existing=True)
+    target = ctx["target"]
+    record = read_record(target)
+    missing, extras = verify_existing(target, record)
+    writer = TargetWriter(target, replace=True)
+    try:
+        entries = build_target(ctx, writer, record)
+        write_record(target, ctx, entries, replace=True)
+    except BaseException:
+        print(f"Update failed; the directory is left in its previous state: {target}", file=sys.stderr)
+        raise
+    print(f"Updated: {target}")
+    print(f"Replaced: {', '.join(writer.replaced) if writer.replaced else 'nothing'}")
+    print(f"Created: {', '.join(writer.created) if writer.created else 'nothing'}")
+    print(f"Unchanged: {len(writer.unchanged)} files")
+    if missing:
+        print(f"Was missing: {', '.join(sorted(missing))}")
+    if extras:
+        print(f"Left in place (not part of the preparation): {', '.join(sorted(extras))}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, default=ROOT / "config/game-runtime.local.json")
+    parser.add_argument("--update", action="store_true",
+                        help="Refresh an existing prepared directory instead of creating a new one")
+    args = parser.parse_args()
+    try:
+        (update if args.update else prepare)(read_config(args.config))
+    except (ValueError, KeyError, OSError, subprocess.SubprocessError, zipfile.BadZipFile) as error:
+        print(f"{'Update' if args.update else 'Preparation'} failed: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

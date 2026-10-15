@@ -1,0 +1,42 @@
+# Exclude everything
+**
+# Whitelist
+!.clang-format
+!.clang-tidy
+!.cmake-format
+!.gitignore
+!/.github
+!/.github/**
+!/data
+!/data/**
+!/docker
+!/docker/**
+!/pyra2yr
+!/pyra2yr/**
+!/scripts
+!/scripts/**
+!/src
+!/src/**
+!/test_data
+!/test_data/**
+!/tests
+!/tests/**
+!/toolchains
+!/toolchains/**
+!3rdparty
+!3rdparty/YRpp
+!3rdparty/argparse
+!3rdparty/asio
+!3rdparty/fmt
+!3rdparty/protobuf
+!3rdparty/websocketpp
+!3rdparty/xbyak
+!CMakeLists.txt
+!CPPLINT.cfg
+!Doxyfile
+!LICENSE.md
+!Makefile
+!README.md
+!docker-compose*.yml
+# Additional ignores
+*__pycache__*
