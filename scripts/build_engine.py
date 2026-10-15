@@ -10,9 +10,13 @@ import struct
 import subprocess
 import sys
 
+if __package__:
+    from . import vendor_sources
+else:
+    import vendor_sources
+
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "third_party/ra2yrcpp"
-REVISION = "ee215f5a01f709c52b1fe4dd333d16cbe5d5f146"
+SOURCE = ROOT / "vendor/ra2yrcpp"
 
 
 def output(*args):
@@ -24,29 +28,21 @@ def fingerprint(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def prepare_build_directory(directory, source):
+def prepare_build_directory(directory, source, reuse=False):
     if directory == source or source in directory.parents or directory in source.parents:
         raise ValueError("Build directory must be separate from upstream sources")
+    if reuse:
+        if directory.is_symlink() or not (directory / "engine/CMakeCache.txt").is_file():
+            raise ValueError(
+                "Reuse requires an existing regular build directory with an engine configuration")
+        return
     if directory.exists() or directory.is_symlink():
         raise ValueError("Use a new build directory; existing outputs are preserved")
     directory.mkdir(parents=True)
 
 
 def validate_source(source):
-    if output("git", "-C", str(source), "rev-parse", "HEAD") != REVISION:
-        raise ValueError("ra2yrcpp revision does not match the pinned baseline")
-    if output("git", "-C", str(source), "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"):
-        raise ValueError("ra2yrcpp and its submodules must be clean")
-    modules = output("git", "-C", str(source), "submodule", "status", "--recursive")
-    if len(modules.splitlines()) != 10 or any(line.startswith(("-", "+", "U")) for line in modules.splitlines()):
-        raise ValueError("Initialize all recursive submodules at their pinned commits")
-    paths = [source]
-    for line in modules.splitlines():
-        paths.append(source / line.split()[1])
-    for path in paths:
-        if output("git", "-C", str(path), "ls-files", "--others", "--ignored", "--exclude-standard"):
-            raise ValueError(f"Extra ignored input files in upstream checkout: {path}")
-    return modules.splitlines()
+    return vendor_sources.verify_vendor(source)
 
 
 def pe_details(path, dll):
@@ -74,7 +70,7 @@ def run_step(directory, name, command):
         subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT, check=True)
 
 
-def build(directory, jobs):
+def build(directory, jobs, reuse=False):
     if jobs < 1:
         raise ValueError("jobs must be positive")
     if directory == SOURCE or SOURCE in directory.parents or directory in SOURCE.parents:
@@ -84,10 +80,10 @@ def build(directory, jobs):
     for tool in tools:
         if shutil.which(tool) is None:
             raise ValueError(f"Missing tool: {tool}")
-    modules = validate_source(SOURCE)
+    source_info = validate_source(SOURCE)
     if output("protoc", "--version") != "libprotoc 3.21.12":
         raise ValueError("Pinned protobuf requires protoc 3.21.12")
-    prepare_build_directory(directory, SOURCE)
+    prepare_build_directory(directory, SOURCE, reuse)
     for child in ("logs", "runtime", "artifacts"):
         (directory / child).mkdir(parents=True, exist_ok=True)
     pthread = Path(output("i686-w64-mingw32-g++", "-print-file-name=libwinpthread.a")).resolve()
@@ -142,9 +138,11 @@ def build(directory, jobs):
             files[imported] = pe_details(artifacts / imported, True)
             copied.add(imported.upper())
             pending.append(files[imported])
-    validate_source(SOURCE)
-    manifest = {"source_url": "https://github.com/shmocz/ra2yrcpp.git", "source_revision": REVISION,
-                "submodules": modules, "cmake": output("cmake", "--version").splitlines()[0],
+    final_source_info = validate_source(SOURCE)
+    if source_info["source_fingerprint"] != final_source_info["source_fingerprint"]:
+        raise ValueError("Vendor sources changed during the build")
+    manifest = {**source_info, "source_url": "https://github.com/shmocz/ra2yrcpp.git",
+                "cmake": output("cmake", "--version").splitlines()[0],
                 "compiler": output("i686-w64-mingw32-g++", "--version").splitlines()[0],
                 "protoc": output("protoc", "--version"), "files": files,
                 "winpthread_original_sha256": fingerprint(pthread),
@@ -157,9 +155,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-dir", type=Path, default=ROOT / "build/game-runtime")
     parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--reuse", action="store_true",
+                        help="Rebuild and re-collect artifacts in an existing prepared directory")
     args = parser.parse_args()
     try:
-        build(args.build_dir.resolve(), args.jobs)
+        build(args.build_dir.resolve(), args.jobs, args.reuse)
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         print(f"Build failed: {error}", file=sys.stderr)
         return 1

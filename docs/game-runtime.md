@@ -4,25 +4,38 @@
 
 使用 Steam 游戏资源、独立 CnCNet spawner 和启动时加载的 ra2yrcpp DLL。实验程序与可变文件位于独立目录，Steam 安装作为资源输入。
 
-[ra2yrcpp submodule](../third_party/ra2yrcpp/) 固定在 `ee215f5a01f709c52b1fe4dd333d16cbe5d5f146`；子模块内文件按上游许可证管理。DLL、官方 CLI 和 addscn 从同一源码构建。spawner 使用经 SHA-256 校验的外部归档，文件取自 `release/cncnet/`；归档版本识别依赖哈希，而非可漂移的 latest 标签。
+[ra2yrcpp 源码快照](../vendor/ra2yrcpp/) 包含官方基线 `ee215f5a01f709c52b1fe4dd333d16cbe5d5f146` 及 10 个递归依赖，共 5337 个上游文件，约 62.6 MiB。普通 clone 即包含这些源码，无需递归初始化 submodule。快照保留原文件字节和执行位；上游 `.gitignore`、`.gitmodules`、`.gitattributes` 均添加 `.upstream` 后缀，仅供参考。
+
+组件 URL、固定提交、许可证、逐文件原始哈希与模式及 `local_changes` 声明统一维护在[来源清单](../vendor/ra2yrcpp/SOURCES.json)。[来源校验入口](../scripts/vendor_sources.py)校验来源声明、实际文件及本项目维护的差异。独立 fork 目录仅供参考，不作为构建输入。
+
+ra2yrcpp 主库按 GPL 管理，依赖分别遵循其自身许可；根 MIT 仅适用于本项目自有部分。固定提交的 YRpp 未找到明确授权，来源清单标记为 `not-found` / `unverified`；本地导入经用户知情允许，对外分发前须确认授权，不视为受 MIT 或 GPL 覆盖。
+
+DLL、官方 CLI 和 addscn 从同一源码构建。spawner 使用经 SHA-256 校验的外部归档，文件取自 `release/cncnet/`；归档版本识别依赖哈希，而非可漂移的 latest 标签。
 
 ## 构建
 
 在 WSL 中运行，使用 CMake、make、MinGW i686、protoc 3.21.12 及对应 Windows 32 位 protobuf/zlib 库。Windows 运行程序通过现有 PowerShell 和 Python 调用。
 
-从仓库根目录初始化递归依赖并构建：
+从仓库根目录构建：
 
 ```bash
-git submodule update --init --recursive
 python3 scripts/build_engine.py --jobs 4
 ```
 
-[构建入口](../scripts/build_engine.py) 先构建目标静态 protobuf，再构建 DLL、CLI、addscn。原生 protoc 与目标库分别处理。为避免重复 VERSIONINFO，脚本只从输出目录中的 libwinpthread.a 副本移除 version.o；系统库保持原样。上游 CMake 即使关闭 tests 仍会获取固定 GoogleTest，首次配置可能联网。
+[构建入口](../scripts/build_engine.py)从 vendor 快照构建目标静态 protobuf，再构建 DLL、CLI、addscn。原生 protoc 与目标库分别处理。为避免重复 VERSIONINFO，脚本只从输出目录中的 libwinpthread.a 副本移除 version.o；系统库保持原样。上游 CMake 即使关闭 tests 仍会获取独立固定的 GoogleTest，因此 vendor 快照不等于完全离线构建，首次配置可能联网。
 
-默认输出在 `build/game-runtime/`，日志记录命令与编译输出，`artifacts/manifest.json` 记录版本、工具链、架构、导入依赖和文件哈希。构建入口要求新目录；再次构建应通过 `--build-dir` 指定另一个输出目录，已有产物保留。
+默认输出在 `build/game-runtime/`，日志记录命令与编译输出，`artifacts/manifest.json` 记录版本、实际源码指纹、本仓库 revision/dirty、工具链、架构、导入依赖和文件哈希。
+
+构建入口默认要求新目录，已有产物保留，此时用 `--build-dir` 指定另一个输出目录：
 
 ```bash
 python3 scripts/build_engine.py --build-dir build/game-runtime-new --jobs 4
+```
+
+对已配置过的目录做增量重建时加 `--reuse`，该模式要求目录中已有引擎配置，会复用已获取的 GoogleTest 并覆盖目录中的产物：
+
+```bash
+python3 scripts/build_engine.py --build-dir build/game-runtime --reuse --jobs 4
 ```
 
 ## 准备游戏目录
@@ -64,12 +77,13 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json
 
 ## CLI 行为与限制
 
-使用显式 `--help`、`--list-commands` 或 `--name`。无参数运行会进入默认 easy-setup，其中包含 DLL 注入。固定版本列命令成功时返回 1，而发送异常后可能返回 0，应结合输出判断。
+使用显式 `--help`、`--list-commands` 或 `--name`。无参数运行会进入默认 easy-setup，其中包含 DLL 注入。`--name` 在发送前建立客户端连接，连接或发送失败时在 stderr 输出原因并返回退出码 1；`--list-commands` 成功仍返回 1，`--help` 返回 0。判定请求结果以退出码和 stderr 为准，stdout 可能包含 websocketpp 的连接日志。
 
-该固定版本的 CLI 请求入口创建 AutoPollClient 后未调用 start()，发送 GetSystemState 的预检结果为 `failed to send command: map::at`、stdout 为空、退出码 0。帮助与命令枚举可用，不等于游戏状态读取可用；当前官方 CLI 保持上游原样。
+无服务时的实际结果为退出码 1、stderr `failed to send command: failed to open connection, state=4`，并可能伴随连接未建立时的 `failed to close gracefully` 告警。该路径的启动调用与退出码是本仓库对上游 CLI 的本地修改，登记见[来源清单](../vendor/ra2yrcpp/SOURCES.json)；对活动游戏读取状态的路径尚未验收。
 
 ## 文件职责
 
+- [来源清单](../vendor/ra2yrcpp/SOURCES.json)与[来源校验入口](../scripts/vendor_sources.py)：第三方来源、许可、原始文件记录和本地差异校验。
 - [构建入口](../scripts/build_engine.py)：固定源码检查、构建和产物检查。
 - [准备入口](../scripts/prepare_game.py)：外部输入检查及新游戏目录制备。
 - [配置示例](../config/game-runtime.example.json)：运行环境的字段定义。

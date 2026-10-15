@@ -6,7 +6,7 @@
 
 - [贡献指南](../CONTRIBUTING.md)：问题反馈、分支、提交、PR 与合并流程。
 - [开发说明](development.md)：当前开发条件、工作入口与可用检查。
-- [游戏侧运行环境](game-runtime.md)：固定引擎构建、独立游戏副本和文件来源。
+- [游戏侧运行环境](game-runtime.md)：vendor 源码与许可边界、固定引擎构建、独立游戏副本和文件来源。
 - [文档指引](AGENTS.md)：Agent 编写和维护文档的规则。
 
 未完成任务使用 [计划目录](../.agents/plans/)，可复用的 Agent 工作流程放在 [Skills](../.agents/skills/README.md)，不在本目录维护计划或工作日志。

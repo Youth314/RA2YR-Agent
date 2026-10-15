@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from scripts import prepare_game
 
@@ -70,6 +71,30 @@ class PrepareSafetyTests(unittest.TestCase):
                 config.write_text(json.dumps(data))
                 with self.subTest(data=data), self.assertRaises(ValueError):
                     prepare_game.read_config(config)
+
+    def test_rejects_artifacts_without_current_vendor_fingerprint(self):
+        for fingerprint in (None, "different-source"):
+            with self.subTest(fingerprint=fingerprint), tempfile.TemporaryDirectory() as root:
+                base = Path(root)
+                source, artifacts, target = base / "source", base / "artifacts", base / "target"
+                source.mkdir()
+                artifacts.mkdir()
+                archive, map_file = base / "spawner.zip", base / "map.ini"
+                archive.write_bytes(b"archive")
+                map_file.write_bytes(b"[Map]\n[Basic]\n")
+                manifest = {"source_revision": "baseline", "files": {}}
+                if fingerprint is not None:
+                    manifest["source_fingerprint"] = fingerprint
+                (artifacts / "manifest.json").write_text(json.dumps(manifest))
+                config = {"source_dir": str(source), "target_dir": str(target),
+                          "spawner_archive": str(archive), "map_file": str(map_file),
+                          "artifacts_dir": str(artifacts), "windows_python": "unused"}
+                info = {"source_revision": "baseline", "source_fingerprint": "current"}
+                with patch.object(prepare_game, "SPAWNER_ARCHIVE_SHA256", prepare_game.sha256(archive)), \
+                        patch.object(prepare_game.vendor_sources, "verify_vendor", return_value=info):
+                    with self.assertRaisesRegex(ValueError, "current vendor"):
+                        prepare_game.prepare(config)
+                self.assertFalse(target.exists())
 
     def test_powershell_literal_escapes_single_quotes(self):
         self.assertEqual(prepare_game.quote("a'b"), "'a''b'")

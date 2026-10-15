@@ -116,9 +116,34 @@ check_diff_whitespace() {
   fi
 }
 
+# --- Vendor integrity and standard-library tests ---
+check_vendor_sources() {
+  local args=()
+  if [[ -n "${CI_DIFF_BASE:-}" ]]; then
+    args+=(--diff-base "$CI_DIFF_BASE" --diff-head "${CI_DIFF_HEAD:-HEAD}")
+  fi
+  if python3 scripts/vendor_sources.py "${args[@]}"; then
+    printf 'PASS: vendor sources and declared maintenance whitespace verified\n'
+  else
+    printf 'ERROR: vendor source verification failed\n' >&2
+    failures=$((failures + 1))
+  fi
+}
+
+check_python_tests() {
+  if python3 -m unittest discover -s tests -v; then
+    printf 'PASS: standard-library offline tests\n'
+  else
+    printf 'ERROR: standard-library offline tests failed\n' >&2
+    failures=$((failures + 1))
+  fi
+}
+
 # --- Run all gates and report the result ---
 check_active_plans
 check_diff_whitespace
+check_vendor_sources
+check_python_tests
 
 if (( failures > 0 )); then
   printf 'FAIL: %d CI check(s) failed\n' "$failures" >&2
