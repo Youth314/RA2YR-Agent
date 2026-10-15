@@ -81,6 +81,18 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 
 硬链接共享底层内容，修改实验目录中的 MIX 也会修改原安装。准备入口只链接并读取这些资源；编辑资源时应先用独立复制件替代。程序、配置、地图和日志均与原安装分离。MIX 链接要求源目标位于同一文件系统。
 
+## 启动与清理
+
+[运行入口](../scripts/run_game.py)管理实验目录中的游戏进程。启动经 PowerShell 与绝对路径完成，`cmd /c start` 从 WSL 启动会静默失败；进程归属按可执行文件路径核对，其他目录中的同名程序不会被误杀。
+
+```bash
+python3 scripts/run_game.py start      # 启动并等待探针端口
+python3 scripts/run_game.py status     # 报告进程与端口
+python3 scripts/run_game.py stop       # 结束本目录启动的进程
+```
+
+服务在启动后约三秒开始监听，`start` 默认最多等待 60 秒，`--no-wait` 只启动不等待。`stop` 逐个结束归属进程，未退出时报告剩余 PID。
+
 ## CLI 行为与限制
 
 使用显式 `--help`、`--list-commands` 或 `--name`。无参数运行会进入默认 easy-setup，其中包含 DLL 注入。`--name` 在发送前建立客户端连接，连接或发送失败时在 stderr 输出原因并返回退出码 1；`--list-commands` 成功仍返回 1，`--help` 返回 0。判定请求结果以退出码和 stderr 为准，stdout 可能包含 websocketpp 的连接日志。
@@ -91,8 +103,9 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 
 - [来源清单](../vendor/ra2yrcpp/SOURCES.json)与[来源校验入口](../scripts/vendor_sources.py)：第三方来源、许可、原始文件记录和本地差异校验。
 - [构建入口](../scripts/build_engine.py)：固定源码检查、构建和产物检查。
-- [准备入口](../scripts/prepare_game.py)：外部输入检查及新游戏目录制备。
+- [准备入口](../scripts/prepare_game.py)：外部输入检查、游戏目录制备与就地更新。
+- [运行入口](../scripts/run_game.py)：实验目录的启动、状态查询与进程清理。
 - [配置示例](../config/game-runtime.example.json)：运行环境的字段定义。
-- [构建测试](../tests/test_build_engine.py)和[准备测试](../tests/test_prepare_game.py)：离线路径保护、文件处理及基础产物校验。
+- [构建测试](../tests/test_build_engine.py)、[准备测试](../tests/test_prepare_game.py)和[运行测试](../tests/test_run_game.py)：离线路径保护、文件处理、基础产物校验与进程归属解析。
 
 离线检查入口见[开发说明](development.md#检查)。它们不启动游戏；程序能编译或 CLI 能显示帮助，不能代替对局状态验收。
