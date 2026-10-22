@@ -56,6 +56,16 @@ class ParsingTests(unittest.TestCase):
             (5678, ""),
         ])
 
+    def test_powershell_pins_a_windows_visible_working_directory(self):
+        """WSL cannot start Windows tools from an unshared directory such as /tmp."""
+        completed = __import__("subprocess").CompletedProcess([], 0, "", "")
+        with patch.object(process.subprocess, "run", return_value=completed) as run:
+            process.powershell("Get-Date")
+        _, kwargs = run.call_args
+        self.assertEqual(kwargs["cwd"], process.WORKDIR)
+        self.assertTrue(process.WORKDIR.is_dir())
+        self.assertFalse(str(process.WORKDIR).startswith("/tmp"))
+
     def test_normalize_ignores_separators_trailing_slashes_and_case(self):
         self.assertEqual(process.normalize("/mnt/d/Games/x.EXE"), "\\mnt\\d\\games\\x.exe")
         self.assertEqual(process.normalize("D:\\Games\\x.EXE\\"),

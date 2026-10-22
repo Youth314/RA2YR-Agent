@@ -13,6 +13,9 @@ import time
 from pathlib import Path
 
 POWERSHELL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+#: Windows tools cannot start from a directory WSL does not share, such as /tmp.
+#: Every call pins this directory instead of inheriting the caller's working directory.
+WORKDIR = Path(__file__).resolve().parents[3]
 TASKKILL = "/mnt/c/Windows/System32/taskkill.exe"
 EXE = "gamemd-spawn-ra2yrcpp.exe"
 ARGUMENT = "-SPAWN"
@@ -28,7 +31,7 @@ def powershell(command, timeout=60):
     return subprocess.run(
         [POWERSHELL, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
         capture_output=True, text=True, encoding="utf-8", errors="replace",
-        timeout=timeout, check=True)
+        timeout=timeout, check=True, cwd=WORKDIR)
 
 
 def windows_path(path):
@@ -141,4 +144,4 @@ def request_close(pid):
 def terminate(pid):
     # taskkill reports in the Windows console encoding, not UTF-8.
     subprocess.run([TASKKILL, "/PID", str(pid), "/F"], capture_output=True, text=True,
-                   encoding="utf-8", errors="replace", timeout=60)
+                   encoding="utf-8", errors="replace", timeout=60, cwd=WORKDIR)
