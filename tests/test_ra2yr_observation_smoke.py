@@ -61,6 +61,9 @@ class FakeReader:
             coordinates=SimpleNamespace(x=x, y=y, z=0),
             health=health,
             current_mission=2,
+            veterancy=-1,
+            occupants=-1,
+            max_occupants=-1,
             HasField=lambda name: name == "coordinates",
         )
 

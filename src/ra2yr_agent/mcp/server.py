@@ -25,7 +25,9 @@ def _query_tool(name: str, fields: frozenset[str]) -> dict[str, Any]:
         "description": (
             "Check current frame and query pooled observations by ID, English type name, "
             "owner and visibility. Invisible records are last-seen, possibly destroyed; "
-            "never hidden real-time data. id/visible/observed_frame are always returned."
+            "never hidden real-time data. Omitting fields returns a short default row; "
+            "fields=['*'] returns every field, and naming fields also adds "
+            "id/visible/observed_frame."
         ),
         "inputSchema": {
             "type": "object",
@@ -36,7 +38,7 @@ def _query_tool(name: str, fields: frozenset[str]) -> dict[str, Any]:
                 "visible": {"type": ["boolean", "null"], "default": True},
                 "fields": {
                     "type": ["array", "null"], "uniqueItems": True,
-                    "items": {"type": "string", "enum": sorted(fields)},
+                    "items": {"type": "string", "enum": sorted(fields) + ["*"]},
                 },
             },
             "additionalProperties": False,

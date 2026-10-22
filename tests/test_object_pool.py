@@ -32,9 +32,12 @@ class ObjectPoolTests(unittest.TestCase):
         self.assertEqual(result["current_player_house_id"], 0)
         self.assertEqual(reader.calls, ["game_state", "map_data"])
         row = result["units"][0]
-        self.assertIsNotNone(row["id"])
-        self.assertTrue(row["visible"])
-        self.assertEqual(row["observed_frame"], 42)
+        self.assertEqual(set(row), {"id", "type_name", "type_name_zh", "is_mine",
+                                    "health", "position"})
+        full = engine.query_units(fields=["*"])["units"][0]
+        self.assertIsNotNone(full["id"])
+        self.assertTrue(full["visible"])
+        self.assertEqual(full["observed_frame"], 42)
         self.assertNotIn("pointer", json.dumps(result, default=str))
 
     def test_pool_and_queries_are_unbounded_by_former_response_cap(self):
@@ -57,7 +60,7 @@ class ObjectPoolTests(unittest.TestCase):
         first = engine.query_units()["units"][0]
         reader.state.current_frame = 43
         reader.state.objects[0].health = 10
-        result = engine.query_units(id=first["id"])
+        result = engine.query_units(id=first["id"], fields=["*"])
         self.assertEqual(result["frame"], 43)
         self.assertEqual(result["units"][0]["health"]["current"], 10)
         self.assertEqual(result["units"][0]["id"], first["id"])
@@ -79,7 +82,7 @@ class ObjectPoolTests(unittest.TestCase):
 
     def test_hidden_attributes_are_frozen_and_reappearance_retains_identity(self):
         reader, engine = self.make_engine()
-        original = engine.query_units()["units"][0]
+        original = engine.query_units(fields=["*"])["units"][0]
         reader.map.cells[5].shrouded = True
         reader.state.current_frame = 43
         obj = reader.state.objects[0]
@@ -89,13 +92,13 @@ class ObjectPoolTests(unittest.TestCase):
         obj.coordinates.z = 99
         self.assertEqual(engine.query_units()["units"], [])
         self.assertEqual(engine.query_units()["units"], [])
-        hidden = engine.query_units(visible=False)["units"][0]
+        hidden = engine.query_units(visible=False, fields=["*"])["units"][0]
         self.assertEqual(hidden, {**original, "visible": False})
         self.assertEqual(engine.query_units(owner="self", visible=None)["returned"], 1)
         self.assertEqual(engine.query_units(owner=1, visible=None)["returned"], 0)
         reader.map.cells[5].shrouded = False
         reader.state.current_frame = 44
-        row = engine.query_units()["units"][0]
+        row = engine.query_units(fields=["*"])["units"][0]
         self.assertEqual(row["id"], original["id"])
         self.assertEqual(row["health"]["current"], 1)
         self.assertEqual(row["observed_frame"], 44)
@@ -103,12 +106,12 @@ class ObjectPoolTests(unittest.TestCase):
 
     def test_missing_raw_object_does_not_disclose_destruction(self):
         reader, engine = self.make_engine()
-        original = engine.query_units()["units"][0]
+        original = engine.query_units(fields=["*"])["units"][0]
         reader.state.objects = []
         reader.state.current_frame = 43
         engine.query_units()
         self.assertEqual(engine.query_units()["units"], [])
-        hidden = engine.query_units(visible=False)["units"][0]
+        hidden = engine.query_units(visible=False, fields=["*"])["units"][0]
         self.assertEqual(hidden, {**original, "visible": False})
         self.assertNotIn("alive", hidden)
         self.assertNotIn("dead", hidden)
@@ -157,16 +160,16 @@ class ObjectPoolTests(unittest.TestCase):
 
     def test_returned_nested_objects_are_deep_copies(self):
         _, engine = self.make_engine()
-        state = engine.query_units()
-        original = engine.query_units()["units"][0]
+        state = engine.query_units(fields=["*"])
+        original = engine.query_units(fields=["*"])["units"][0]
         state["units"][0]["health"]["current"] = -10
         state["units"][0]["position"]["x"] = -10
-        result = engine.query_units()
+        result = engine.query_units(fields=["*"])
         self.assertEqual(result["units"][0], original)
         result["units"][0]["health"]["current"] = -20
         result["units"][0]["position"]["x"] = -20
         result["units"].clear()
-        self.assertEqual(engine.query_units()["units"], [original])
+        self.assertEqual(engine.query_units(fields=["*"])["units"], [original])
 
     def test_reset_conditions_drop_old_rows_but_never_recycle_ids(self):
         for reset in ("stage", "rewind", "houses"):
@@ -231,7 +234,7 @@ class ObjectPoolTests(unittest.TestCase):
         reader.state.current_frame = 43
         address = reader.state.objects[0].pointer_self
         reader.state.objects = [unit(pointer_self=address, pointer_house=200, health=100)]
-        row = engine.query_units()["units"][0]
+        row = engine.query_units(fields=["*"])["units"][0]
         self.assertEqual(row["id"], original_id)
         self.assertEqual(row["owner_house_id"], 1)
         self.assertEqual(row["health"]["current"], 100)
@@ -243,7 +246,7 @@ class ObjectPoolTests(unittest.TestCase):
             reader.state.current_frame = frame
             response = server.handle({
                 "jsonrpc": "2.0", "id": frame, "method": "tools/call",
-                "params": {"name": "query_units", "arguments": {}},
+                "params": {"name": "query_units", "arguments": {"fields": ["*"]}},
             })
             self.assertFalse(response["result"]["isError"])
             data = json.loads(response["result"]["content"][0]["text"])
@@ -257,8 +260,10 @@ class ObjectPoolTests(unittest.TestCase):
 class FixedPoolStorageTests(unittest.TestCase):
     @staticmethod
     def row(health=75):
-        return {"type_name": "GI", "owner_house_id": 0,
-                "health": {"current": health, "maximum": 125}}
+        return {"type_name": "GI", "type_name_zh": "美国大兵", "owner_house_id": 0,
+                "is_mine": True, "mission": 2, "veterancy": None,
+                "health": {"current": health, "maximum": 125},
+                "position": {"x": 257, "y": 257, "z": 0, "cell_x": 1, "cell_y": 1}}
 
     def test_default_capacity_and_fixed_dictionary_slots(self):
         pool = ObjectPool()

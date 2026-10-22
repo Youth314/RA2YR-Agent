@@ -135,7 +135,7 @@ def project_state(
             "type_name": name,
             "type_name_zh": type_name_zh(name, obj.object_type),
             "owner_house_id": owner,
-            "is_owned": owner == player.array_index if owner is not None else None,
+            "is_mine": owner == player.array_index if owner is not None else None,
             "health": {
                 "current": obj.health,
                 "maximum": type_info.strength if type_info is not None and type_info.strength > 0 else None,
@@ -150,9 +150,12 @@ def project_state(
         }
         if key == "units":
             row["mission"] = _enum_or_none(Mission, obj.current_mission)
-            row["veterancy"] = None
+            row["veterancy"] = _enum_or_none(Veterancy, obj.veterancy)
         else:
-            row["garrison"] = {"current": None, "maximum": None}
+            row["garrison"] = {
+                "current": obj.occupants if obj.occupants >= 0 else None,
+                "maximum": obj.max_occupants if obj.max_occupants >= 0 else None,
+            }
         observed.append((obj.pointer_self, key, row))
     return game_info, player_state, observed
 

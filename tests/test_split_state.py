@@ -206,8 +206,11 @@ class SplitStateTests(unittest.TestCase):
         self.assertEqual(set(result), {"frame", "current_player_house_id", "buildings", "returned"})
         self.assertEqual(result["returned"], 1)
         original = result["buildings"][0]
-        self.assertEqual(set(original), {"id", "visible", "observed_frame", "type_name", "type_name_zh",
-                                         "owner_house_id", "is_owned", "health", "position", "garrison"})
+        self.assertEqual(set(original), {"id", "type_name", "type_name_zh", "is_mine",
+                                         "health", "position", "garrison"})
+        full = engine.query_buildings(fields=["*"])["buildings"][0]
+        self.assertEqual(set(full), {"id", "visible", "observed_frame", "type_name", "type_name_zh",
+                                     "owner_house_id", "is_mine", "health", "position", "garrison"})
         self.assertEqual(engine.query_buildings(owner="self")["returned"], 1)
         self.assertEqual(engine.query_buildings(owner=1)["returned"], 0)
         self.assertEqual(engine.query_buildings(type_name="GI")["returned"], 1)
@@ -220,7 +223,7 @@ class SplitStateTests(unittest.TestCase):
         reader.state.objects[0].health = 1
         reader.state.current_frame += 1
         self.assertEqual(engine.query_buildings()["returned"], 0)
-        hidden = engine.query_buildings(visible=False)["buildings"][0]
+        hidden = engine.query_buildings(visible=False, fields=["*"])["buildings"][0]
         self.assertEqual(hidden["health"]["current"], 75)
         self.assertEqual(hidden["garrison"], {"current": None, "maximum": None})
         self.assertEqual(hidden["observed_frame"], 42)

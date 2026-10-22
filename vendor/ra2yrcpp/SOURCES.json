@@ -37507,6 +37507,16 @@
     "src/ra2/list_buildable.hpp": {
       "sha256": "d8a48e385712aeea37d8db1766037a65b9b2e45b4b19d6ef51c138b41d787d01",
       "reason": "Declarations for the read-only query commands"
+    },
+    "src/protocol/ra2yrproto/ra2yrproto/ra2yr.proto": {
+      "sha256": "b9cfa4295543311d0396a36dbf1da266ec03db614fbc58220a359fe07bbf063f",
+      "mode": "100644",
+      "reason": "Export veterancy rank and building occupancy so observations can report them"
+    },
+    "src/ra2/state_parser.cpp": {
+      "sha256": "a469d055caea8a85676c476deef647fd29924d0176f8b93033b0b090a95e79e7",
+      "mode": "100644",
+      "reason": "Fill veterancy and occupancy from TechnoClass and BuildingClass"
     }
   }
 }

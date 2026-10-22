@@ -11,11 +11,17 @@ from .observations import QueryValidationError
 
 
 UNIT_FIELDS = frozenset({
-    "id", "type_name", "type_name_zh", "owner_house_id", "is_owned", "health",
+    "id", "type_name", "type_name_zh", "owner_house_id", "is_mine", "health",
     "position", "mission", "veterancy", "visible", "observed_frame",
 })
 BUILDING_FIELDS = (UNIT_FIELDS - {"mission", "veterancy"}) | {"garrison"}
+#: Always returned when the caller names fields, so a row can be referenced later.
 IDENTITY_FIELDS = ("id", "visible", "observed_frame")
+#: Returned when the caller passes no field list: what an agent needs most often.
+DEFAULT_UNIT_FIELDS = ("id", "type_name", "type_name_zh", "is_mine", "health", "position")
+DEFAULT_BUILDING_FIELDS = (*DEFAULT_UNIT_FIELDS, "garrison")
+#: `fields=["*"]` asks for every field of the kind.
+ALL_FIELDS = "*"
 
 
 def validate_query(
@@ -32,10 +38,13 @@ def validate_query(
         raise QueryValidationError("owner must be 'self', a nonnegative House ID, or null")
     if visible is not None and not isinstance(visible, bool):
         raise QueryValidationError("visible must be true, false, or null")
+    default = DEFAULT_BUILDING_FIELDS if kind == "buildings" else DEFAULT_UNIT_FIELDS
     if fields is None:
-        return None
+        return default
     if not isinstance(fields, Sequence) or isinstance(fields, (str, bytes)):
         raise QueryValidationError("fields must be a sequence of top-level field names or null")
+    if list(fields) == [ALL_FIELDS]:
+        return None
     allowed = BUILDING_FIELDS if kind == "buildings" else UNIT_FIELDS
     if any(not isinstance(field, str) or field not in allowed for field in fields):
         raise QueryValidationError(f"fields contains an unsupported {kind} field")

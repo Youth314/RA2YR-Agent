@@ -76,6 +76,15 @@ void ClassParser::Techno() {
   auto* P = reinterpret_cast<TechnoClass*>(c.src);
   T->set_pointer_house(reinterpret_cast<u32>(P->Owner));
   T->set_pointer_initial_owner(reinterpret_cast<u32>(P->InitialOwner));
+  if (P->Veterancy.IsElite()) {
+    T->set_veterancy(2);
+  } else if (P->Veterancy.IsVeteran()) {
+    T->set_veterancy(1);
+  } else if (P->Veterancy.IsRookie()) {
+    T->set_veterancy(0);
+  } else {
+    T->set_veterancy(-1);
+  }
   // TODO: armor multiplier
 }
 
@@ -114,6 +123,10 @@ void ClassParser::Building() {
   Techno();
   auto* P = reinterpret_cast<BuildingClass*>(c.src);
   set_type_class(P->Type, ra2yrproto::ra2yr::ABSTRACT_TYPE_BUILDING);
+  T->set_occupants(static_cast<i32>(P->Occupants.Count));
+  if (P->Type != nullptr) {
+    T->set_max_occupants(P->Type->MaxNumberOccupants);
+  }
 }
 
 void ClassParser::Infantry() {

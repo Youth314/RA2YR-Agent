@@ -83,9 +83,9 @@ if own["stage"] == GameStage.IN_GAME:
 | `type_name` | 精确匹配英文名称，如 `GI`、`IFV`；不接受类别整数或 INI ID |
 | `owner` | `"self"` 为己方，非负整数为指定 House 编号，`None` 不过滤；非己方不等于敌方 |
 | `visible` | `True` 仅本次观测可见，`False` 仅历史不可见记录，`None` 两者都包括 |
-| `fields` | 选择顶层字段；`None` 返回全部，空序列只返回身份字段，不支持嵌套路径或表达式 |
+| `fields` | 选择顶层字段；`None` 返回默认精简集，`["*"]` 返回全部，显式列出时额外补 `id`、`visible`、`observed_frame`；不支持嵌套路径或表达式 |
 
-结果为 `{"frame": ..., "current_player_house_id": ..., "units": [...], "returned": ...}`；建筑查询把 `units` 换成 `buildings`。始终保留 `id`、`visible`、`observed_frame`，避免把历史记录当作实时状态。选择 `health`、`position`、`garrison` 时返回对应整个字典。没有 `limit`、`filters` 或 `owner_id` 参数，不静默截断；容量耗尽明确报错。
+结果为 `{"frame": ..., "current_player_house_id": ..., "units": [...], "returned": ...}`；建筑查询把 `units` 换成 `buildings`。默认精简集是 `id`、`type_name`、`type_name_zh`、`is_mine`、`health`、`position`，建筑再加 `garrison`；需要归属编号、任务、等级或可见性时显式列出，或用 `["*"]` 取全部。选择 `health`、`position`、`garrison` 时返回对应整个字典。没有 `limit`、`filters` 或 `owner_id` 参数，不静默截断；容量耗尽明确报错。
 
 ### 对象字段
 
@@ -94,13 +94,13 @@ if own["stage"] == GameStage.IN_GAME:
 | `id` | 不透明的观测身份，单位、建筑共用编号，不是内存地址或兵种 ID |
 | `visible`、`observed_frame` | 本次刷新是否可见，以及最后可见观测帧 |
 | `type_name`、`type_name_zh` | 英文名与已确认中文名；缺少名称/翻译时对应字段为 `None` |
-| `owner_house_id`、`is_owned` | 所属 House 编号与是否己方；不能关联时为 `None` |
+| `owner_house_id`、`is_mine` | 所属 House 编号与是否属于本机玩家；`is_mine` 由前两者推导，不能关联时为 `None` |
 | `health.current`、`health.maximum` | 当前生命值、类型 `strength`；最大值缺失或非正时为 `None` |
 | `position.x/y/z` | 世界坐标，单位 lepton，每格 256 leptons |
 | `position.cell_x/cell_y` | 世界坐标除以 256 并向零截断得到的格坐标 |
 | 单位的 `mission` | `Mission` 整型枚举，未知值为 `None`，不是命令执行结果 |
-| 单位的 `veterancy` | 等级预留字段；当前 proto 无经验/等级，固定为 `None` |
-| 建筑的 `garrison.current`、`garrison.maximum` | 当前驻军数和容量；当前 proto 均未提供，固定为 `None`，不能据此判断是否可驻军 |
+| 单位的 `veterancy` | 引擎 `TechnoClass::Veterancy` 折算的等级；`0`/`1`/`2` 对应新兵/老兵/精英，未知为 `None` |
+| 建筑的 `garrison.current`、`garrison.maximum` | `BuildingClass::Occupants` 数量与 `BuildingTypeClass::MaxNumberOccupants`；未知为 `None`，`maximum` 为 0 表示该类型不可驻军 |
 
 建筑不包含 `mission`、`veterancy`，单位不包含 `garrison`；投影这些不适用字段会报错。`GameStage`、`Mission`、`Veterancy` 从 `ra2yr_agent.engine_port` 导入，均为 `IntEnum`；`Veterancy.RECRUIT=0`、`VETERAN=1`、`ELITE=2` 是包装层语义值，不是对原始经验值的强制转换。
 
@@ -110,7 +110,7 @@ if own["stage"] == GameStage.IN_GAME:
 
 确认的平民步兵描述归并为 `Civilian`／`平民`，建筑 `Building`、`ZZZ Building` 归并为 `Civilian Building`／`民用建筑`。归并有对象类别限制，不按 `CA`、`CIV` 前缀猜测，不决定所属方、驻军能力或可操作性。
 
-可见性采用 `MapData.cells[].shrouded` 表示的已探索格，不是逐玩家即时视线或隐形检测；尚未验证 Rift Generator 行为。只有在地图上、非 limbo、有位置且处于已探索格的对象才更新公开字段。历史不可见对象的名称、所属方、血量、位置、任务冻结在最后可见帧，筛选也使用这些旧值；未见过的隐藏对象不会登记。当前不提供任何游戏操作，`is_owned` 不构成操作授权。
+可见性采用 `MapData.cells[].shrouded` 表示的已探索格，不是逐玩家即时视线或隐形检测；尚未验证 Rift Generator 行为。只有在地图上、非 limbo、有位置且处于已探索格的对象才更新公开字段。历史不可见对象的名称、所属方、血量、位置、任务冻结在最后可见帧，筛选也使用这些旧值；未见过的隐藏对象不会登记。当前不提供任何游戏操作，`is_mine` 不构成操作授权。
 
 ### 对象池与身份生命周期
 

@@ -259,6 +259,11 @@ message Object {
   Mission current_mission = 18;
   bool in_limbo = 19;
   bool on_map = 20;
+  // 0 recruit, 1 veteran, 2 elite; -1 when unknown.
+  int32 veterancy = 21;
+  // Current occupants and the type's capacity; -1 when unknown.
+  int32 occupants = 22;
+  int32 max_occupants = 23;
 }
 
 enum LoadStage {

@@ -12,6 +12,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from ra2yr_agent.engine.observations import QueryValidationError
+from ra2yr_agent.engine.object_pool import UNIT_FIELDS
 from ra2yr_agent.engine.state import readable_value, type_name, type_name_zh
 from ra2yr_agent.engine.unit_names import UNIT_NAMES_ZH
 from ra2yr_agent.engine_port import EnginePort, GameStage, Mission, Veterancy
@@ -33,6 +34,7 @@ def unit(**kwargs):
     values = dict(pointer_self=next(_POINTERS), pointer_house=100, pointer_technotypeclass=700,
                   object_type=15, on_map=True, in_limbo=False, health=75,
                   coordinates=NS(x=257, y=257, z=12), current_mission=2,
+                  veterancy=-1, occupants=-1, max_occupants=-1,
                   HasField=lambda field: field == "coordinates")
     values.update(kwargs)
     return NS(**values)
@@ -64,17 +66,17 @@ class CurrentStateTests(unittest.TestCase):
         self.assertIs(result["stage"], GameStage.IN_GAME)
         self.assertEqual(result["player"]["money"], 5000)
         self.assertEqual(result["player"]["power"], {"output": 300, "drain": 100})
-        row = engine.query_units()["units"][0]
+        row = engine.query_units(fields=["*"])["units"][0]
         self.assertEqual(row["type_name"], "GI")
         self.assertEqual(row["type_name_zh"], "美国大兵")
         self.assertIs(row["mission"], Mission.MOVE)
         self.assertEqual(row["health"], {"current": 75, "maximum": 125})
         self.assertEqual(row["position"], {"x": 257, "y": 257, "z": 12, "cell_x": 1, "cell_y": 1})
-        self.assertTrue(row["is_owned"])
+        self.assertTrue(row["is_mine"])
         self.assertIsNone(row["veterancy"])
-        building = engine.query_buildings()["buildings"][0]
+        building = engine.query_buildings(fields=["*"])["buildings"][0]
         self.assertEqual(building["owner_house_id"], 1)
-        self.assertFalse(building["is_owned"])
+        self.assertFalse(building["is_mine"])
         self.assertEqual(building["garrison"], {"current": None, "maximum": None})
         text = json.dumps(readable_value(result))
         self.assertNotIn("987654", text)
@@ -123,15 +125,40 @@ class CurrentStateTests(unittest.TestCase):
                 self.assertIsNone(row["type_name_zh"])
                 self.assertIsNone(row["health"]["maximum"])
 
+    def test_default_view_is_brief_and_asterisk_returns_every_field(self):
+        reader = Reader()
+        reader.state.objects = [unit(),
+                                unit(object_type=6, occupants=2, max_occupants=5,
+                                     pointer_house=200)]
+        engine = EnginePort(reader)
+        self.assertEqual(set(engine.query_units()["units"][0]),
+                         {"id", "type_name", "type_name_zh", "is_mine", "health", "position"})
+        self.assertEqual(set(engine.query_units(fields=["*"])["units"][0]), set(UNIT_FIELDS))
+        building = engine.query_buildings()["buildings"][0]
+        self.assertEqual(set(building),
+                         {"id", "type_name", "type_name_zh", "is_mine", "health",
+                          "position", "garrison"})
+        self.assertEqual(building["garrison"], {"current": 2, "maximum": 5})
+        self.assertFalse(building["is_mine"])
+
+    def test_veterancy_rank_comes_from_the_engine_value(self):
+        for raw, expected in ((0, Veterancy.RECRUIT), (1, Veterancy.VETERAN),
+                              (2, Veterancy.ELITE), (-1, None), (9, None)):
+            with self.subTest(raw=raw):
+                reader = Reader()
+                reader.state.objects = [unit(veterancy=raw)]
+                row = EnginePort(reader).query_units(fields=["veterancy"])["units"][0]
+                self.assertIs(row["veterancy"], expected)
+
     def test_unknown_values_are_not_zero_or_fabricated(self):
         reader = Reader()
         reader.state.objects = [unit(current_mission=999, pointer_house=777)]
         reader.state.object_types[0].strength = 0
-        result = EnginePort(reader).query_units()
+        result = EnginePort(reader).query_units(fields=["*"])
         row = result["units"][0]
         self.assertIsNone(row["mission"])
         self.assertIsNone(row["owner_house_id"])
-        self.assertIsNone(row["is_owned"])
+        self.assertIsNone(row["is_mine"])
         self.assertIsNone(row["health"]["maximum"])
 
     def test_non_game_stages_do_not_read_map_or_expose_stale_state(self):
@@ -207,7 +234,7 @@ class CurrentStateTests(unittest.TestCase):
         result = call("get_player_state", {})
         self.assertFalse(result["isError"])
         self.assertEqual(result["structuredContent"]["stage"], {"value": 2, "name": "IN_GAME"})
-        result = call("query_units", {})
+        result = call("query_units", {"fields": ["*"]})
         content = result["structuredContent"]
         self.assertEqual(content["units"][0]["mission"], {"value": 2, "name": "MOVE"})
         self.assertEqual(content["units"][0]["type_name"], "GI")
