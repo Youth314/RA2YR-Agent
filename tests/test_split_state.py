@@ -18,7 +18,9 @@ class SplitStateTests(unittest.TestCase):
         public = {name for name, value in inspect.getmembers(EnginePort)
                   if not name.startswith("_") and callable(value)}
         self.assertEqual(public, {"refresh_state", "get_game_info", "get_player_state",
-                                  "query_units", "query_buildings", "list_buildable"})
+                                  "query_units", "query_buildings", "list_buildable",
+                                  "get_production_state", "produce", "place_building",
+                                  "control_production"})
         signature = inspect.signature(EnginePort.refresh_state)
         self.assertEqual(list(signature.parameters), ["self", "force"])
         self.assertEqual(signature.parameters["force"].kind, inspect.Parameter.KEYWORD_ONLY)

@@ -61,7 +61,7 @@ python3 -m unittest discover -s tests -p 'test_ra2yr_observation_smoke.py' -v
 
 ### DSH 内发现与实机读取
 
-连接成功后，五个工具应分别显示为 `mcp__ra2yr__refresh_state`、`mcp__ra2yr__get_game_info`、`mcp__ra2yr__get_player_state`、`mcp__ra2yr__query_units`、`mcp__ra2yr__query_buildings`。`ra2yr` 来自配置的 `serverName`，不是远端服务自报名称。
+连接成功后，十个工具应分别显示为 `mcp__ra2yr__refresh_state`、`mcp__ra2yr__get_game_info`、`mcp__ra2yr__get_player_state`、`mcp__ra2yr__query_units`、`mcp__ra2yr__query_buildings`、`mcp__ra2yr__list_buildable`、`mcp__ra2yr__get_production_state`、`mcp__ra2yr__produce`、`mcp__ra2yr__place_building`、`mcp__ra2yr__control_production`。`ra2yr` 来自配置的 `serverName`，不是远端服务自报名称。
 
 在游戏服务就绪后，让模型执行：
 
@@ -80,4 +80,4 @@ python3 -m unittest discover -s tests -p 'test_ra2yr_observation_smoke.py' -v
 - stdout 必须只包含 MCP JSON-RPC；调试信息使用 stderr。不要在启动命令前后加入会向 stdout 打印提示的 shell 包装。
 - DSH 默认可重连失去连接的 MCP 服务。Python 进程重启会重建对象池，之前记录的对象 ID 不可跨进程沿用，应重新查询。
 
-本示例只接入只读观测工具，不执行模型提交的 Python Action，也不实现游戏操作或事件通知。
+本示例接入 MCP 服务的全部工具，包括改变当前对局的 `produce`、`place_building` 与 `control_production`；是否允许模型调用由使用方决定。示例不执行模型提交的 Python Action，也不实现事件通知。

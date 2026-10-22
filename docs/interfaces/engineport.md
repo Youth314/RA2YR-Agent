@@ -1,6 +1,6 @@
-# EnginePort 只读观测接口
+# EnginePort 观测与生产接口
 
-`ra2yr_agent.engine_port.EnginePort` 为可信 Python 代码提供可读字典；RA2YRCpp 命令、HTTP、protobuf 和地址关联留在内部实现。当前只提供状态刷新、对局信息、己方玩家状态、单位查询、建筑查询和可建造类型查询，不提供游戏控制操作。
+`ra2yr_agent.engine_port.EnginePort` 为可信 Python 代码提供可读字典；RA2YRCpp 命令、HTTP、protobuf 和地址关联留在内部实现。它提供状态刷新、对局信息、己方玩家状态、单位查询、建筑查询、可建造类型查询，以及只作用于本机玩家自己的生产与放置命令。
 
 ## 运行前提
 
@@ -145,8 +145,24 @@ if own["stage"] == GameStage.IN_GAME:
 
 游戏窗口失焦时主循环暂停，异步命令不会执行，查询会超时。
 
+## 生产与放置
+
+三条命令只操作本机玩家自己的产线和建筑。它们经内部 `RA2YRCppGameCommands` 下发，原始 proto 与引擎地址不出现在公开接口中；类型用 `list_buildable` 返回的 `type_id` 或 `type_name` 指定（不区分大小写）。命令自身的错误以 `ValueError` 抛出，引擎拒绝以 `RA2YRCppError` 抛出。
+
+`get_production_state()` 返回 `{"frame": ..., "lines": [...]}`，固定六条产线按侧边栏顺序排列，每条包含 `line`、`has_factory`、`current`、`queue`、`ready_to_place`、`on_hold`、`paused`。`current` 是 `{"type_id", "type_name", "progress", "total"}` 或 `null`；`queue` 保留引擎顺序，连续相同类型合并为 `count`；`ready_to_place` 表示建筑已完工、等待放置；`paused` 表示玩家手动暂停，引擎因资金不足自动暂停记在 `on_hold`。
+
+产线归属不是从在产物品反推的：状态解析在 C++ 侧用 `HouseClass::Primary_For*` 六个指针标注每条工厂，因此空闲产线也归属正确。产线工厂对象在首次使用时创建，从未生产过的产线 `has_factory` 为 `false`，`current` 为 `null`。
+
+`produce(*, type, count=1)` 提交生产请求，返回 `line`、`type_id`、`type_name`、`requested`、`confirmed`、`cost_each`。`confirmed` 是引擎实际接受的条数，资金不足时可能小于 `requested`。单位在一条产线内排队：`count` 个请求依次进入引擎队列，一个产线同时只推进一个物品。建筑一次只能造一个，`count` 必须为 1；产线已有在产物时再次下单会被拒绝，而不是替换正在建造的建筑。`count` 上限 64。
+
+`place_building(*, type, x=None, y=None)` 放置已完工的建筑，返回 `type_id`、`type_name`、`cell`、`position`、`placed`。省略坐标时以本机玩家建筑的中心为锚点向外搜索，由引擎的 `PlaceQuery` 判定合法格并取最近的一个；给出 `x`、`y` 时按地图格索引放置，该格不合法则报错。`placed` 表示引擎是否已把完工对象从工厂释放，超时未释放返回 `false`。
+
+`control_production(*, action, line, type=None, count=1)` 控制单条产线：`suspend`、`resume`、`cancel_current` 分别暂停、继续和放弃当前物品，`remove_queued` 从队列移除 `count` 个指定类型。返回该产线的最新状态并附带 `changed`。取消是否退款由引擎的工厂余额决定。
+
+这些命令直接驱动玩家的工厂，不经过其他 House 的产线；`is_mine` 与可见性不构成操作授权。
+
 ## MCP 与内部诊断
 
-stdio MCP 注册与 Python 同名的六个工具：`refresh_state`、`get_game_info`、`get_player_state`、`query_units`、`query_buildings`、`list_buildable`。参数与 Python 契约一致，每个查询复用同一个 `EnginePort` 的刷新机制，没有额外强制刷新。结果同时提供文本 JSON 和相同内容的 `structuredContent`，枚举转换为 `{"value": 2, "name": "MOVE"}` 这样的值/名称组合。连接或准备失败返回工具错误，不伪装成空对局。
+stdio MCP 注册与 Python 同名的十个工具：`refresh_state`、`get_game_info`、`get_player_state`、`query_units`、`query_buildings`、`list_buildable`、`get_production_state`、`produce`、`place_building`、`control_production`。参数与 Python 契约一致，每个查询复用同一个 `EnginePort` 的刷新机制，没有额外强制刷新。`produce`、`place_building` 与 `control_production` 会改变当前对局，其余工具只读。结果同时提供文本 JSON 和相同内容的 `structuredContent`，枚举转换为 `{"value": 2, "name": "MOVE"}` 这样的值/名称组合。连接或准备失败返回工具错误，不伪装成空对局。
 
-公开 `EnginePort` 不提供原始 proto 读取或原始视图类型。调试读取由内部 `RA2YRCppObservationReader` 承担；[只读冒烟脚本](../../scripts/smoke_observation.py) 同时检查内部原始入口与拆分后的公开接口，只打印摘要，不调用直接 `GetGameState`，不下达命令或启停游戏。
+公开 `EnginePort` 不提供原始 proto 读取或原始视图类型。调试读取由内部 `RA2YRCppObservationReader` 承担；[冒烟脚本](../../scripts/smoke_observation.py) 同时检查内部原始入口与拆分后的公开接口，只打印摘要，不调用直接 `GetGameState`，不下达命令或启停游戏。

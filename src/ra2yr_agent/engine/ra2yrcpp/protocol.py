@@ -22,8 +22,10 @@ class ProtocolBootstrapError(RuntimeError):
 class ProtocolModules:
     core: ModuleType
     commands_builtin: ModuleType
+    commands_game: ModuleType
     commands_yr: ModuleType
     list_buildable: ModuleType
+    production: ModuleType
     ra2yr: ModuleType
 
 
@@ -135,10 +137,14 @@ def load_protocol() -> ProtocolModules:
                     commands_builtin=importlib.import_module(
                         "ra2yrproto.commands_builtin_pb2"
                     ),
+                    commands_game=importlib.import_module(
+                        "ra2yrproto.commands_game_pb2"
+                    ),
                     commands_yr=importlib.import_module("ra2yrproto.commands_yr_pb2"),
                     list_buildable=importlib.import_module(
                         "ra2yrproto.list_buildable_pb2"
                     ),
+                    production=importlib.import_module("ra2yrproto.production_pb2"),
                     ra2yr=importlib.import_module("ra2yrproto.ra2yr_pb2"),
                 )
             except ImportError as exc:

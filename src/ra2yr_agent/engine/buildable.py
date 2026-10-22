@@ -22,6 +22,31 @@ LINES = tuple(LINE_NAMES.values())
 #: Display order: the sidebar order of the lines, not alphabetical.
 LINE_ORDER = {name: index for index, name in enumerate(LINES)}
 
+#: Fields a caller reads; the engine references stay inside the process.
+READABLE_FIELDS = ("type_id", "type_name", "kind", "line", "cost", "tech_level",
+                   "available")
+
+
+def readable_entry(entry: Any) -> dict[str, Any]:
+    """One buildable type, including the references later commands need."""
+    return {
+        "type_id": entry.id,
+        "type_name": entry.name,
+        "kind": KIND_BY_TYPE.get(int(entry.type), "unknown"),
+        "line": LINE_NAMES.get(int(entry.line), "unknown"),
+        "cost": int(entry.cost),
+        "tech_level": int(entry.tech_level),
+        "available": int(entry.can_build) > 0,
+        "pointer_self": int(entry.pointer_self),
+        "array_index": int(entry.array_index),
+        "abstract_type": int(entry.type),
+    }
+
+
+def readable_entries(response: Any) -> list[dict[str, Any]]:
+    """Every entry of one query, unsorted, with engine references."""
+    return [readable_entry(entry) for entry in response.entries]
+
 
 def project_buildable(
     response: Any, *, kind: str | None = None, line: str | None = None,
@@ -32,22 +57,12 @@ def project_buildable(
     would allow rather than a client-side prerequisite guess.
     """
     items = []
-    for entry in response.entries:
-        entry_kind = KIND_BY_TYPE.get(int(entry.type), "unknown")
-        if kind is not None and entry_kind != kind:
+    for item in readable_entries(response):
+        if kind is not None and item["kind"] != kind:
             continue
-        entry_line = LINE_NAMES.get(int(entry.line), "unknown")
-        if line is not None and entry_line != line:
+        if line is not None and item["line"] != line:
             continue
-        items.append({
-            "type_id": entry.id,
-            "type_name": entry.name,
-            "kind": entry_kind,
-            "line": entry_line,
-            "cost": int(entry.cost),
-            "tech_level": int(entry.tech_level),
-            "available": int(entry.can_build) > 0,
-        })
+        items.append({name: item[name] for name in READABLE_FIELDS})
     items.sort(key=lambda item: (LINE_ORDER.get(item["line"], len(LINES)),
                                  item["cost"], item["type_id"]))
     return {

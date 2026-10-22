@@ -106,7 +106,9 @@ python3 scripts/run_game.py stop       # 强制结束本目录启动的进程
 
 ## 实验性逐 House 接管命令
 
-构建产物包含一个默认不注册的实验命令 `ra2yrproto.commands.ExperimentalHouseControl`。只有进程环境中存在 `RA2YRCPP_EXPERIMENTAL_HOUSE_CONTROL=1` 时才注册，正常启动的游戏不暴露该命令；它不属于只读观测 Python API 与 MCP 工具。
+构建产物包含一个默认不注册的实验命令 `ra2yrproto.commands.ExperimentalHouseControl`。只有进程环境中存在 `RA2YRCPP_EXPERIMENTAL_HOUSE_CONTROL=1` 时才注册，正常启动的游戏不暴露该命令；它不属于常规 Python API 与 MCP 工具。
+
+生产命令 `ra2yrproto.commands.ProductionControl` 与可建造查询 `ra2yrproto.commands.ListBuildable` 一样总是注册，供 [EnginePort](interfaces/engineport.md) 的生产与放置命令使用；它只作用于本机玩家的产线。
 
 命令有四个动作：`INSPECT` 只读；`ACQUIRE` 记录原值并关闭目标 House 的原生 AI 决策标志；`RELEASE_UNIT` 让一个单位脱离所属队伍并标记为不可招募；`RESTORE` 恢复仍可恢复的原值。目标 House 必须非当前玩家、非人类控制、未战败且不是多玩家被动方；`ACQUIRE` 会拒绝在该 House 已持有租约时重复获取，以免覆盖原始快照。`RELEASE_UNIT` 与 `RESTORE` 必须提供匹配的租约和 House 唯一标识，身份不符时拒绝写入。
 

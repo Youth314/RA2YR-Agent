@@ -1,24 +1,35 @@
-"""Readable read-only game API with shared, frame-keyed observation refresh."""
+"""Readable game API: shared frame-keyed observations plus player commands."""
 
 from __future__ import annotations
 
 import os
+import time
 from collections.abc import Sequence
 from copy import deepcopy
 from typing import Any
 
+from ..engine.buildable import (KINDS, LINE_NAMES, LINES, project_buildable,
+                                readable_entries)
 from ..engine.object_pool import ObjectPool, validate_query
-from ..engine.buildable import KINDS, LINES, project_buildable
 from ..engine.observations import UNIT_TYPES
+from ..engine.production import (BUILDING_LINES, base_cell, candidate_cells,
+                                 find_type, project_production)
 from ..engine.state import GameStage, project_state
 from ..engine.ra2yrcpp.client import RA2YRCppClient
+from ..engine.ra2yrcpp.commands import RA2YRCppGameCommands
 from ..engine.ra2yrcpp.observations import RA2YRCppObservationReader
+
+#: How long a command may wait for the engine to show its effect.
+COMMAND_TIMEOUT = 6.0
+PRODUCTION_ACTIONS = ("suspend", "resume", "cancel_current", "remove_queued")
+MAX_COUNT = 64
 
 
 class EnginePort:
-    """Expose readable observations; raw protocol access stays in the adapter."""
+    """Expose readable observations and player commands; raw protocol stays below."""
 
-    def __init__(self, reader: RA2YRCppObservationReader | None = None) -> None:
+    def __init__(self, reader: RA2YRCppObservationReader | None = None,
+                 commands: RA2YRCppGameCommands | None = None) -> None:
         if reader is None:
             host = os.environ.get("RA2YR_HOST", "127.0.0.1")
             port = int(os.environ.get("RA2YR_PORT", "14521"))
@@ -27,12 +38,42 @@ class EnginePort:
                 client=RA2YRCppClient(host=host, port=port, timeout=timeout)
             )
         self._reader = reader
+        self._commands = commands
         self._pool = ObjectPool()
         self._pool_ready = False
         self._pool_signature: tuple | None = None
         self._cache_key: tuple | None = None
         self._game_info: dict[str, Any] = {}
         self._player_state: dict[str, Any] = {}
+        self._frame = 0
+        self._house_pointer = 0
+        self._house_index = -1
+        self._objects: dict[int, Any] = {}
+        self._catalog: dict[int, dict[str, Any]] = {}
+        self._factories: Any = ()
+
+    def _game_commands(self) -> RA2YRCppGameCommands:
+        if self._commands is None:
+            self._commands = RA2YRCppGameCommands(
+                client=self._reader.client, async_client=self._reader.async_client)
+        return self._commands
+
+    def _keep_state(self, state: Any, type_catalog: Any) -> None:
+        """Retain what later queries need; addresses stay inside this object."""
+        self._frame = int(state.current_frame)
+        self._objects = {obj.pointer_self: obj
+                         for obj in getattr(state, "objects", ()) if obj.pointer_self}
+        self._factories = getattr(state, "factories", ())
+        player = next((house for house in getattr(state, "houses", ())
+                       if house.current_player), None)
+        self._house_pointer = int(player.self) if player is not None else 0
+        self._house_index = int(player.array_index) if player is not None else -1
+        if type_catalog:
+            self._catalog = {
+                item.pointer_self: {"type_id": getattr(item, "id", ""),
+                                    "type_name": item.name}
+                for item in type_catalog if item.pointer_self
+            }
 
     def refresh_state(self, *, force: bool = False) -> dict[str, Any]:
         """Probe game state, fully refresh once per observed frame/roster key.
@@ -86,6 +127,7 @@ class EnginePort:
         self._player_state = player_state
         self._cache_key = key
         self._pool_ready = True
+        self._keep_state(state, type_catalog)
         return {"stage": game_info["stage"], "frame": self._pool.frame, "refreshed": True}
 
     def get_game_info(self) -> dict[str, Any]:
@@ -111,6 +153,159 @@ class EnginePort:
             raise ValueError("line must be one of: " + ", ".join(LINES))
         response = self._reader.list_buildable(include_unavailable=include_unavailable)
         return project_buildable(response, kind=kind, line=line)
+
+    def get_production_state(self) -> dict[str, Any]:
+        """Report the six production lines of the current player."""
+        self.refresh_state()
+        return {"frame": self._frame, "lines": self._production_rows()}
+
+    def _production_rows(self) -> list[dict[str, Any]]:
+        return project_production(self._factories, self._objects, self._catalog,
+                                  house_pointer=self._house_pointer)
+
+    def _require_in_game(self) -> None:
+        if self._house_pointer == 0:
+            raise ValueError("no local player; start a match first")
+
+    def _resolve_type(self, requested: str) -> dict[str, Any]:
+        """Look the type up in the engine's own buildable list."""
+        response = self._reader.list_buildable(include_unavailable=True)
+        item = find_type(readable_entries(response), requested)
+        if item is None:
+            raise ValueError(
+                f'unknown type "{requested}"; list_buildable reports what this player can build')
+        return item
+
+    def _line_row(self, line: str) -> dict[str, Any]:
+        return next(row for row in self._production_rows() if row["line"] == line)
+
+    def produce(self, *, type: str, count: int = 1) -> dict[str, Any]:
+        """Queue one type; units queue up behind the current item, buildings do not."""
+        if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= MAX_COUNT:
+            raise ValueError(f"count must be an integer from 1 to {MAX_COUNT}")
+        self.refresh_state()
+        self._require_in_game()
+        item = self._resolve_type(type)
+        if not item["available"]:
+            raise ValueError(
+                f'"{item["type_id"]}" is temporarily unavailable to the engine '
+                "(prerequisites, build limit, or funds)")
+        if item["kind"] == "building":
+            if count != 1:
+                raise ValueError("buildings are produced one at a time; count must be 1")
+            current = self._line_row(item["line"])["current"]
+            if current is not None:
+                raise ValueError(
+                    f'{item["line"]} line is busy with "{current["type_name"]}" '
+                    f'({current["progress"]}/{current["total"]}); '
+                    "place or cancel it first")
+        response = self._game_commands().production_control(
+            action="produce", pointer=item["pointer_self"],
+            array_index=item["array_index"], abstract_type=item["abstract_type"],
+            count=count, queue=item["kind"] != "building")
+        return {
+            "line": item["line"],
+            "type_id": item["type_id"],
+            "type_name": item["type_name"],
+            "requested": count,
+            "confirmed": int(response.accepted),
+            "cost_each": item["cost"],
+        }
+
+    def place_building(self, *, type: str, x: int | None = None,
+                       y: int | None = None) -> dict[str, Any]:
+        """Place a finished building on the first legal cell near the base."""
+        for value, name in ((x, "x"), (y, "y")):
+            if value is not None and (isinstance(value, bool) or not isinstance(value, int)):
+                raise ValueError(f"{name} must be an integer cell index")
+        if (x is None) != (y is None):
+            raise ValueError("x and y must be given together")
+        self.refresh_state()
+        self._require_in_game()
+        item = self._resolve_type(type)
+        if item["kind"] != "building":
+            raise ValueError(f'"{item["type_id"]}" is not a building and cannot be placed')
+        factory = self._ready_factory(item)
+        if factory is None:
+            raise ValueError(
+                f'no completed "{item["type_id"]}" is waiting to be placed')
+        building = self._objects.get(factory.object)
+        if building is None:
+            raise ValueError("the completed building is missing from the observation")
+        cells = [(x, y)] if x is not None else candidate_cells(
+            base_cell(self._objects, house_pointer=self._house_pointer))
+        commands = self._game_commands()
+        legal = commands.place_query(house_pointer=self._house_pointer,
+                                     type_pointer=item["pointer_self"], cells=cells)
+        if not legal:
+            target = f"cell ({x}, {y})" if x is not None else "the area around the base"
+            raise ValueError(f'no legal cell for "{item["type_id"]}" at {target}')
+        cell = legal[0]
+        commands.place_building(building=building, pointer=factory.object, cell=cell)
+        placed = self._wait_for_release(item, factory.object)
+        return {
+            "type_id": item["type_id"],
+            "type_name": item["type_name"],
+            "cell": {"x": cell[0], "y": cell[1]},
+            "position": {"x": cell[0] * 256 + 128, "y": cell[1] * 256 + 128},
+            "placed": placed,
+        }
+
+    def _ready_factory(self, item: dict[str, Any]) -> Any:
+        for factory in self._factories:
+            if factory.owner != self._house_pointer or not factory.completed:
+                continue
+            if LINE_NAMES.get(int(factory.line)) not in BUILDING_LINES:
+                continue
+            entry = self._objects.get(factory.object)
+            if entry is None:
+                continue
+            found = self._catalog.get(entry.pointer_technotypeclass) or {}
+            if item["type_id"] in (found.get("type_id"), found.get("type_name")):
+                return factory
+        return None
+
+    def _wait_for_release(self, item: dict[str, Any], pointer: int,
+                          timeout: float = COMMAND_TIMEOUT) -> bool:
+        """Wait until the factory stops holding the completed building."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            state = self._reader.read_value("game_state").data.game_state
+            factory = next(
+                (f for f in state.factories
+                 if f.owner == self._house_pointer
+                 and LINE_NAMES.get(int(f.line)) == item["line"]), None)
+            if factory is None or factory.object != pointer:
+                return True
+            time.sleep(0.2)
+        return False
+
+    def control_production(self, *, action: str, line: str,
+                           type: str | None = None, count: int = 1) -> dict[str, Any]:
+        """Pause, resume, cancel, or drop queued items on one production line."""
+        if action not in PRODUCTION_ACTIONS:
+            raise ValueError("action must be one of: " + ", ".join(PRODUCTION_ACTIONS))
+        if line not in LINES:
+            raise ValueError("line must be one of: " + ", ".join(LINES))
+        if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= MAX_COUNT:
+            raise ValueError(f"count must be an integer from 1 to {MAX_COUNT}")
+        arguments: dict[str, Any] = {"action": action, "line": line, "count": count}
+        if action == "remove_queued":
+            if type is None:
+                raise ValueError("remove_queued needs the type to drop")
+            item = self._resolve_type(type)
+            arguments.update(pointer=item["pointer_self"],
+                             array_index=item["array_index"],
+                             abstract_type=item["abstract_type"])
+        elif type is not None:
+            raise ValueError(f"{action} does not take a type")
+        self.refresh_state()
+        self._require_in_game()
+        response = self._game_commands().production_control(**arguments)
+        time.sleep(0.3)
+        self.refresh_state(force=True)
+        row = self._line_row(line)
+        return {**row, "changed": bool(response.changed)}
 
     def query_units(
         self, *, id: int | None = None, type_name: str | None = None,

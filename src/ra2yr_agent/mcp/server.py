@@ -98,6 +98,77 @@ TOOLS = [
         },
     },
     {
+        "name": "get_production_state",
+        "description": (
+            "Report the current player's six production lines in sidebar order. "
+            "A line keeps its factory for the whole match, so idle lines are listed too. "
+            "current is what the line is building, queue holds the items behind it, "
+            "progress counts up to total, and ready_to_place marks a finished building "
+            "that waits for place_building."
+        ),
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "produce",
+        "description": (
+            "Queue production of one type for the current player and return once the engine "
+            "accepted the order, not when the item finishes. Units queue behind whatever the "
+            "line already builds; buildings are produced one at a time and must be placed "
+            "before the line starts another. Use get_production_state to follow progress and "
+            "list_buildable to discover the accepted types."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["type"],
+            "properties": {
+                "type": {"type": "string", "minLength": 1},
+                "count": {"type": "integer", "minimum": 1, "maximum": 64, "default": 1},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "place_building",
+        "description": (
+            "Place a completed building on a legal cell. Without x and y the server searches "
+            "outward from the centre of the player's base and lets the engine pick the first "
+            "legal cell; with x and y it places at that cell index if the engine allows it. "
+            "Only buildings waiting in get_production_state can be placed."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["type"],
+            "properties": {
+                "type": {"type": "string", "minLength": 1},
+                "x": {"type": ["integer", "null"]},
+                "y": {"type": ["integer", "null"]},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "control_production",
+        "description": (
+            "Change one production line of the current player. suspend and resume pause and "
+            "unpause the line, cancel_current abandons the item being built, remove_queued "
+            "drops count items of the given type from the queue. Returns the updated line."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["action", "line"],
+            "properties": {
+                "action": {"enum": ["suspend", "resume", "cancel_current", "remove_queued"]},
+                "line": {
+                    "enum": ["structures", "defense", "infantry",
+                             "vehicles", "naval", "aircraft"]
+                },
+                "type": {"type": ["string", "null"]},
+                "count": {"type": "integer", "minimum": 1, "maximum": 64, "default": 1},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "start_game",
         "description": (
             "Start the prepared game instance, or report the one already running. "
@@ -190,9 +261,11 @@ class MCPServer:
                     "capabilities": {"tools": {"listChanged": False}},
                     "serverInfo": {"name": "ra2yr-observation", "version": "0.1.0"},
                     "instructions": (
-                        "Observations are read-only; game commands are not exposed. "
-                        "start_game, get_game_status and stop_game only manage the game "
-                        "process and change nothing inside a match."),
+                        "Observations are read-only. produce, place_building and "
+                        "control_production change the current player's own production and "
+                        "buildings inside the running match; they cannot act for other "
+                        "players. start_game, get_game_status and stop_game only manage the "
+                        "game process and change nothing inside a match."),
                 }
             elif method == "ping":
                 result = {}
