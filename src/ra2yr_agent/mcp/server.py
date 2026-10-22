@@ -66,6 +66,27 @@ TOOLS = [
     _query_tool("query_units", UNIT_FIELDS),
     _query_tool("query_buildings", BUILDING_FIELDS),
     {
+        "name": "list_buildable",
+        "description": (
+            "Ask the engine which types the current player can build right now. "
+            "Verdicts come from the game's own CanBuild check, not from prerequisites alone; "
+            "include_unavailable also reports unlocked-but-blocked types."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "include_unavailable": {"type": "boolean", "default": False},
+                "kind": {
+                    "oneOf": [
+                        {"enum": ["building", "unit", "infantry", "aircraft"]},
+                        {"type": "null"},
+                    ]
+                },
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "start_game",
         "description": (
             "Start the prepared game instance, or report the one already running. "

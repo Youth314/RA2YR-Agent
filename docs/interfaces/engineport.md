@@ -1,6 +1,6 @@
 # EnginePort 只读观测接口
 
-`ra2yr_agent.engine_port.EnginePort` 为可信 Python 代码提供可读字典；RA2YRCpp 命令、HTTP、protobuf 和地址关联留在内部实现。当前只提供状态刷新、对局信息、己方玩家状态、单位查询和建筑查询，不提供游戏控制操作。
+`ra2yr_agent.engine_port.EnginePort` 为可信 Python 代码提供可读字典；RA2YRCpp 命令、HTTP、protobuf 和地址关联留在内部实现。当前只提供状态刷新、对局信息、己方玩家状态、单位查询、建筑查询和可建造类型查询，不提供游戏控制操作。
 
 ## 运行前提
 
@@ -21,6 +21,7 @@ if own["stage"] == GameStage.IN_GAME:
     print(own["player"]["money"], own["player"]["power"])
     units = engine.query_units(owner="self", fields=["type_name_zh", "mission", "health"])
     buildings = engine.query_buildings(owner="self", fields=["type_name", "garrison"])
+    options = engine.list_buildable(kind="building")
     for unit in units["units"]:
         if unit["mission"] == Mission.MOVE:
             print(unit["id"], unit["type_name_zh"], "正在移动")
@@ -119,8 +120,18 @@ if own["stage"] == GameStage.IN_GAME:
 
 离开对局、帧号倒退或 House 地址/编号/当前玩家签名变化时清空池，使旧 ID 失效。不能可靠识别两次采样间发生的地址复用、快速同签名切局或读档，不声称引擎级生命周期唯一性。类型目录缺失时内部读取 `ReadValue.initial_game_state`，核对初始帧和 House 地址/编号集合再关联类型，不暴露初始对象情报；仍不构成原子快照保证。
 
+## 可建造类型
+
+`list_buildable(*, include_unavailable=False, kind=None)` 返回引擎允许本机玩家现在建造的类型。判定来自 `HouseClass::CanBuild`，不是客户端按前置条件推算，因此与游戏侧边栏一致。
+
+`items` 每项包含 `type_id`（INI 标识符）、`type_name`（英文显示名）、`kind`（`building`/`unit`/`infantry`/`aircraft`）、`cost`、`tech_level` 和 `available`。默认只返回可建造项；`include_unavailable=True` 会带上"已解锁但当前不可造"的类型（`available=false`）。`kind` 可按四类之一过滤，`buildable` 仍是引擎给出的总数，`returned` 是过滤后的条数。
+
+该查询走异步命令，需要保持打开的连接：RA2YRCpp 在一次性 HTTP 请求返回后就销毁该请求的结果队列，因此异步结果必须通过 WebSocket 按 command id 匹配。空轮询只表示命令尚未完成，不会重发；若超时仍无结果，错误信息会提示连接不可再用，调用方不应重试同一条命令。
+
+游戏窗口失焦时主循环暂停，异步命令不会执行，查询会超时。
+
 ## MCP 与内部诊断
 
-stdio MCP 注册与 Python 同名的五个工具：`refresh_state`、`get_game_info`、`get_player_state`、`query_units`、`query_buildings`。参数与 Python 契约一致，每个查询复用同一个 `EnginePort` 的刷新机制，没有额外强制刷新。结果同时提供文本 JSON 和相同内容的 `structuredContent`，枚举转换为 `{"value": 2, "name": "MOVE"}` 这样的值/名称组合。连接或准备失败返回工具错误，不伪装成空对局。
+stdio MCP 注册与 Python 同名的六个工具：`refresh_state`、`get_game_info`、`get_player_state`、`query_units`、`query_buildings`、`list_buildable`。参数与 Python 契约一致，每个查询复用同一个 `EnginePort` 的刷新机制，没有额外强制刷新。结果同时提供文本 JSON 和相同内容的 `structuredContent`，枚举转换为 `{"value": 2, "name": "MOVE"}` 这样的值/名称组合。连接或准备失败返回工具错误，不伪装成空对局。
 
 公开 `EnginePort` 不提供原始 proto 读取或原始视图类型。调试读取由内部 `RA2YRCppObservationReader` 承担；[只读冒烟脚本](../../scripts/smoke_observation.py) 同时检查内部原始入口与拆分后的公开接口，只打印摘要，不调用直接 `GetGameState`，不下达命令或启停游戏。

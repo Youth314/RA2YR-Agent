@@ -23,6 +23,7 @@ class ProtocolModules:
     core: ModuleType
     commands_builtin: ModuleType
     commands_yr: ModuleType
+    list_buildable: ModuleType
     ra2yr: ModuleType
 
 
@@ -135,6 +136,9 @@ def load_protocol() -> ProtocolModules:
                         "ra2yrproto.commands_builtin_pb2"
                     ),
                     commands_yr=importlib.import_module("ra2yrproto.commands_yr_pb2"),
+                    list_buildable=importlib.import_module(
+                        "ra2yrproto.list_buildable_pb2"
+                    ),
                     ra2yr=importlib.import_module("ra2yrproto.ra2yr_pb2"),
                 )
             except ImportError as exc:

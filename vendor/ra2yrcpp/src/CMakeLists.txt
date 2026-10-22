@@ -54,6 +54,7 @@ if(RA2YRCPP_BUILD_MAIN_DLL)
     dll_inject.cpp
     hooks_yr.cpp
     is_context.cpp
+    ra2/list_buildable.cpp
     ra2/abi.cpp
     ra2/common.cpp
     ra2/event_list.cpp

@@ -1,0 +1,28 @@
+syntax = "proto3";
+package ra2yrproto.commands;
+
+import "ra2yrproto/ra2yr.proto";
+
+// Read-only query: which techno types a house can build right now.
+//
+// The values come from HouseClass::CanBuild, so they match what the sidebar
+// would show rather than a client-side approximation.
+message ListBuildable {
+  message Entry {
+    ra2yrproto.ra2yr.AbstractType type = 1;
+    int32 array_index = 2;
+    uint32 pointer_self = 3;
+    string id = 4;
+    string name = 5;
+    int32 cost = 6;
+    int32 tech_level = 7;
+    // 1 = buildable, -1 = temporarily unbuildable, 0 = never buildable
+    int32 can_build = 8;
+  }
+  // 0 selects the local player house.
+  uint32 house_unique_id = 1;
+  bool include_unavailable = 2;
+  repeated Entry entries = 3;
+  uint32 result_house_unique_id = 4;
+  int32 buildable_count = 5;
+}

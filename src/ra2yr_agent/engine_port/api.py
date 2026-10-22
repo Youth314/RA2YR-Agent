@@ -8,6 +8,7 @@ from copy import deepcopy
 from typing import Any
 
 from ..engine.object_pool import ObjectPool, validate_query
+from ..engine.buildable import KINDS, project_buildable
 from ..engine.observations import UNIT_TYPES
 from ..engine.state import GameStage, project_state
 from ..engine.ra2yrcpp.client import RA2YRCppClient
@@ -96,6 +97,17 @@ class EnginePort:
         """Return the current player's own economy and identity, or player=None."""
         self.refresh_state()
         return deepcopy(self._player_state)
+
+    def list_buildable(
+        self, *, include_unavailable: bool = False, kind: str | None = None,
+    ) -> dict[str, Any]:
+        """Return the types the engine lets the local player build now."""
+        if not isinstance(include_unavailable, bool):
+            raise ValueError("include_unavailable must be a boolean")
+        if kind is not None and kind not in KINDS:
+            raise ValueError("kind must be one of: " + ", ".join(KINDS))
+        response = self._reader.list_buildable(include_unavailable=include_unavailable)
+        return project_buildable(response, kind=kind)
 
     def query_units(
         self, *, id: int | None = None, type_name: str | None = None,

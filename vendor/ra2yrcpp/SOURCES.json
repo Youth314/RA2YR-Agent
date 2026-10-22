@@ -37475,14 +37475,14 @@
       "reason": "Start client connections before sending commands and exit non-zero on failure"
     },
     "src/CMakeLists.txt": {
-      "sha256": "ce251763dd9e5989cc28b8207fc64abd25cbb9f79be8ab02454c2e508fa45eee",
+      "sha256": "994de661f802819912a01fd9d1d57c5039533d0ebf7a8664b2da48f634ace94f",
       "mode": "100644",
-      "reason": "Build the local opt-in experiment source"
+      "reason": "Build the read-only query source"
     },
     "src/is_context.cpp": {
-      "sha256": "73e299b12129f6b44866afce6aa2930f0e12b1df149eca1a2866c94662c1dcc6",
+      "sha256": "fccc50181a8f0563e1b37f19fe750a5002f11f6b5e56d21fd5b45e5fa9c77b93",
       "mode": "100644",
-      "reason": "Register the experiment command only when RA2YRCPP_EXPERIMENTAL_HOUSE_CONTROL=1"
+      "reason": "Register read-only query commands and the opt-in experiment command"
     },
     "src/protocol/ra2yrproto/ra2yrproto/experimental_house.proto": {
       "sha256": "3730b8e24c07a273104eab6d64eb734a7c8fd23ecbb426b41c00c7f6d8d9b53c",
@@ -37495,6 +37495,18 @@
     "src/ra2/experimental_house.hpp": {
       "sha256": "c62465f3ab96d14925c7111f74e2778c40e5cc2bfcbb82ad7ef2eb185b6d2673",
       "reason": "Local opt-in experiment command declarations"
+    },
+    "src/protocol/ra2yrproto/ra2yrproto/list_buildable.proto": {
+      "sha256": "3dc1af2ecba049d23c16993efe11f919c24ff1ed4e55ca1d93e17468575d0efc",
+      "reason": "Read-only query protocol for the types a house can build"
+    },
+    "src/ra2/list_buildable.cpp": {
+      "sha256": "673523511c0253a18fe490fba578edb3789c1ceda2ed2761287c0b99e6d72bf5",
+      "reason": "Read-only ListBuildable command backed by HouseClass::CanBuild"
+    },
+    "src/ra2/list_buildable.hpp": {
+      "sha256": "d8a48e385712aeea37d8db1766037a65b9b2e45b4b19d6ef51c138b41d787d01",
+      "reason": "Declarations for the read-only query commands"
     }
   }
 }

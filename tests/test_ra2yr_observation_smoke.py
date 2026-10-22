@@ -106,7 +106,8 @@ class ObservationSmokeTest(unittest.TestCase):
         self.assertEqual(responses[0]["result"]["capabilities"], {"tools": {"listChanged": False}})
         self.assertEqual([tool["name"] for tool in responses[1]["result"]["tools"]],
                          ["refresh_state", "get_game_info", "get_player_state", "query_units",
-                          "query_buildings", "start_game", "get_game_status", "stop_game"])
+                          "query_buildings", "list_buildable", "start_game",
+                          "get_game_status", "stop_game"])
         self.assertEqual(responses[2]["result"], {})
         self.assertTrue(responses[3]["result"]["isError"])
         self.assertIn("unsupported", responses[3]["result"]["content"][0]["text"])
@@ -181,8 +182,8 @@ class ObservationSmokeTest(unittest.TestCase):
         tools = server.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         self.assertEqual([tool["name"] for tool in tools["result"]["tools"]],
                          ["refresh_state", "get_game_info", "get_player_state",
-                          "query_units", "query_buildings", "start_game",
-                          "get_game_status", "stop_game"])
+                          "query_units", "query_buildings", "list_buildable",
+                          "start_game", "get_game_status", "stop_game"])
         query_tool = tools["result"]["tools"][3]
         self.assertEqual(set(query_tool["inputSchema"]["properties"]),
                          {"id", "type_name", "owner", "visible", "fields"})

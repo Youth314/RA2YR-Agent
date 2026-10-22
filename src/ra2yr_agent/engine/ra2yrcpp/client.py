@@ -15,6 +15,7 @@ READ_ONLY_COMMAND_TYPES = frozenset(
     {
         "ra2yrproto.commands.GetSystemState",
         "ra2yrproto.commands.GetGameState",
+        "ra2yrproto.commands.ListBuildable",
         "ra2yrproto.commands.ReadValue",
     }
 )
@@ -50,6 +51,8 @@ class RA2YRCppClient:
             or timeout <= 0
         ):
             raise ValueError("timeout must be a finite positive number")
+        self.host = host
+        self.port = port
         url_host = f"[{host}]" if ":" in host else host
         self._url = f"http://{url_host}:{port}/"
         self._timeout = float(timeout)
