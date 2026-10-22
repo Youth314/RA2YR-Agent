@@ -8,6 +8,7 @@ from typing import Any
 
 from ..engine.observations import query_visible_units
 from ..engine.proto_view import ReadOnlyProtoView
+from ..engine.state import GameStage, project_current_state
 from ..engine.ra2yrcpp.client import RA2YRCppClient
 from ..engine.ra2yrcpp.observations import RA2YRCppObservationReader
 
@@ -34,6 +35,28 @@ class EnginePort:
         """Return the current snapshot through side-effect-free ReadValue."""
         response = self._reader.read_value("game_state")
         return ReadOnlyProtoView(response.data.game_state)
+
+    def get_current_state(self, *, limit: int = 200) -> dict[str, Any]:
+        """Return readable player, unit and building state, without raw addresses.
+
+        Game state and map data are separate reads, not an atomic snapshot.
+        Each visible-object list has its own limit and explicit truncation flag.
+        """
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
+            raise ValueError("limit must be an integer from 1 to 1000")
+        state = self._reader.read_value("game_state").data.game_state
+        map_data = None
+        type_catalog = ()
+        if state.stage == GameStage.IN_GAME:
+            map_data = self._reader.read_value("map_data").data.map_data
+            if not state.object_types:
+                # Upstream includes the type catalog only in the first snapshot.
+                initial = self._reader.read_value("initial_game_state").data.initial_game_state
+                current_houses = {(house.self, house.array_index) for house in state.houses if house.self}
+                initial_houses = {(house.self, house.array_index) for house in initial.houses if house.self}
+                if initial.current_frame <= state.current_frame and current_houses == initial_houses:
+                    type_catalog = initial.object_types
+        return project_current_state(state, map_data, limit=limit, type_catalog=type_catalog)
 
     def get_game_state_endpoint(self) -> ReadOnlyProtoView:
         """Call upstream GetGameState directly.

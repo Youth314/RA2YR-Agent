@@ -1,4 +1,4 @@
-"""Small stdio MCP server exposing visibility-clipped unit queries."""
+"""Small stdio MCP server exposing read-only, visibility-clipped state."""
 
 from __future__ import annotations
 
@@ -7,8 +7,8 @@ import sys
 from collections.abc import Mapping
 from typing import Any, TextIO
 
-from ra2yr_agent.engine.observations import QueryValidationError
 from ra2yr_agent.engine.ra2yrcpp.client import RA2YRCppError
+from ra2yr_agent.engine.state import readable_value
 
 
 SUPPORTED_PROTOCOL_VERSIONS = frozenset(
@@ -82,6 +82,26 @@ QUERY_TOOL = {
 }
 
 
+STATE_TOOL = {
+    "name": "get_current_state",
+    "description": (
+        "Read current player money/power and explored on-map units/buildings. "
+        "Enums include integer values and names. Unavailable rank/garrison data "
+        "are null; reads are not atomic. No commands or runtime addresses."
+    ),
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "limit": {
+                "type": "integer", "minimum": 1, "maximum": 1000, "default": 200,
+                "description": "Separate cap for units and buildings; truncation is reported.",
+            },
+        },
+        "additionalProperties": False,
+    },
+}
+
+
 class MCPServer:
     def __init__(self, engine_port: Any | None = None) -> None:
         self._engine_port = engine_port
@@ -134,7 +154,7 @@ class MCPServer:
             elif method == "ping":
                 result = {}
             elif method == "tools/list":
-                result = {"tools": [QUERY_TOOL]}
+                result = {"tools": [QUERY_TOOL, STATE_TOOL]}
             elif method == "tools/call":
                 result = self._call_tool(params)
             else:
@@ -144,18 +164,22 @@ class MCPServer:
         return {"jsonrpc": "2.0", "id": request_id, "result": result}
 
     def _call_tool(self, params: Mapping[str, Any]) -> dict[str, Any]:
-        if params.get("name") != "query_units":
+        name = params.get("name")
+        if name not in ("query_units", "get_current_state"):
             return self._tool_error("unknown tool")
         arguments = params.get("arguments", {})
         if not isinstance(arguments, Mapping):
             return self._tool_error("arguments must be an object")
-        allowed = {"owner_id", "filters", "fields", "limit"}
+        allowed = {"limit"} if name == "get_current_state" else {"owner_id", "filters", "fields", "limit"}
         unknown = set(arguments) - allowed
         if unknown:
             return self._tool_error("unsupported argument(s): " + ", ".join(sorted(unknown)))
         try:
-            value = self._port().query_units(**dict(arguments))
-        except (QueryValidationError, RA2YRCppError) as exc:
+            if name == "get_current_state":
+                value = readable_value(self._port().get_current_state(**dict(arguments)))
+            else:
+                value = self._port().query_units(**dict(arguments))
+        except (ValueError, RA2YRCppError) as exc:
             return self._tool_error(str(exc))
         except Exception:
             return self._tool_error("observation query failed")
@@ -166,6 +190,7 @@ class MCPServer:
                     "text": json.dumps(value, ensure_ascii=False, separators=(",", ":")),
                 }
             ],
+            "structuredContent": value,
             "isError": False,
         }
 

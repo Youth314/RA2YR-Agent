@@ -1,0 +1,210 @@
+"""Readable current-state projection; transport addresses stay internal."""
+
+from __future__ import annotations
+
+from enum import IntEnum
+from typing import Any
+
+from .observations import QueryValidationError, UNIT_TYPES, _visible_cell
+
+
+class GameStage(IntEnum):
+    NONE = 0
+    LOADING = 1
+    IN_GAME = 2
+    EXIT_GAME = 3
+
+
+class Veterancy(IntEnum):
+    """Semantic ranks, not a conversion of the engine's raw experience value."""
+
+    RECRUIT = 0
+    VETERAN = 1
+    ELITE = 2
+
+
+class Mission(IntEnum):
+    NONE = -1
+    SLEEP = 0
+    ATTACK = 1
+    MOVE = 2
+    QUEUED_MOVE = 3
+    RETREAT = 4
+    GUARD = 5
+    STICKY = 6
+    ENTER = 7
+    CAPTURE = 8
+    EATEN = 9
+    HARVEST = 10
+    AREA_GUARD = 11
+    RETURN = 12
+    STOP = 13
+    AMBUSH = 14
+    HUNT = 15
+    UNLOAD = 16
+    SABOTAGE = 17
+    CONSTRUCTION = 18
+    SELLING = 19
+    REPAIR = 20
+    RESCUE = 21
+    MISSILE = 22
+    HARMLESS = 23
+    OPEN = 24
+    PATROL = 25
+    PARADROP_APPROACH = 26
+    PARADROP_OVERFLY = 27
+    WAIT = 28
+    ATTACK_MOVE = 29
+    SPYPLANE_APPROACH = 30
+    SPYPLANE_OVERFLY = 31
+
+
+def _enum_or_none(enum: type[IntEnum], value: int) -> IntEnum | None:
+    try:
+        return enum(value)
+    except ValueError:
+        return None
+
+
+def readable_value(value: Any) -> Any:
+    """Keep both integer values and semantic names in JSON-facing output."""
+    if isinstance(value, IntEnum):
+        return {"value": int(value), "name": value.name}
+    if isinstance(value, dict):
+        return {key: readable_value(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [readable_value(item) for item in value]
+    return value
+
+
+def project_current_state(
+    state: Any, map_data: Any | None, *, limit: int = 200, type_catalog: Any = ()
+) -> dict[str, Any]:
+    """Project explored on-map units/buildings, with a separate cap per list."""
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
+        raise QueryValidationError("limit must be an integer from 1 to 1000")
+    stage = _enum_or_none(GameStage, state.stage)
+    if stage is None:
+        raise QueryValidationError(f"unknown game stage: {state.stage}")
+    result: dict[str, Any] = {
+        "stage": stage,
+        "frame": state.current_frame,
+        "player": None,
+        "units": [],
+        "buildings": [],
+        "truncated": {"units": False, "buildings": False},
+        "unavailable_fields": ["veterancy", "garrison.current", "garrison.maximum"],
+        "observation": {
+            "visibility": "explored_cells",
+            "atomic": False,
+        },
+    }
+    if stage != GameStage.IN_GAME:
+        return result
+    players = [house for house in state.houses if house.current_player]
+    if len(players) != 1 or not players[0].self:
+        raise QueryValidationError("current player house is not uniquely identified")
+    if map_data is None or map_data.width <= 0 or map_data.height <= 0 or not map_data.cells:
+        raise QueryValidationError("map observation data are not ready")
+    player = players[0]
+    result["player"] = {
+        "house_id": player.array_index,
+        "name": player.name or None,
+        "country_id": player.faction or None,
+        "money": player.money,
+        "power": {"output": player.power_output, "drain": player.power_drain},
+        "defeated": player.defeated,
+    }
+    houses = {house.self: house.array_index for house in state.houses if house.self}
+    types = {item.pointer_self: item for item in type_catalog if item.pointer_self}
+    types.update({item.pointer_self: item for item in state.object_types if item.pointer_self})
+    for obj in state.objects:
+        if obj.object_type not in UNIT_TYPES and obj.object_type != 6:
+            continue
+        if not obj.on_map or obj.in_limbo or not obj.HasField("coordinates"):
+            continue
+        cell = _visible_cell(map_data, obj.coordinates.x, obj.coordinates.y)
+        if cell is None:
+            continue
+        key = "buildings" if obj.object_type == 6 else "units"
+        if len(result[key]) >= limit:
+            result["truncated"][key] = True
+            continue
+        type_info = types.get(obj.pointer_technotypeclass)
+        owner = houses.get(obj.pointer_house)
+        row = {
+            "type_name": type_name(type_info.name if type_info is not None else "", obj.object_type),
+            "owner_house_id": owner,
+            "is_owned": owner == player.array_index if owner is not None else None,
+            "health": {
+                "current": obj.health,
+                "maximum": type_info.strength if type_info is not None and type_info.strength > 0 else None,
+            },
+            "position": {
+                "x": obj.coordinates.x,
+                "y": obj.coordinates.y,
+                "z": obj.coordinates.z,
+                "cell_x": cell[0],
+                "cell_y": cell[1],
+            },
+        }
+        if key == "units":
+            row["mission"] = _enum_or_none(Mission, obj.current_mission)
+            row["veterancy"] = None
+        else:
+            row["garrison"] = {"current": None, "maximum": None}
+        result[key].append(row)
+    return result
+
+
+# Keys are vanilla Rules Name descriptions, not INI IDs or localization keys.
+_ENGLISH_NAMES = {
+    "GI": "GI (Allied Infantry)",
+    "Guardian GI": "Guardian GI (Allied Heavy Infantry)",
+    "IFV": "Infantry Fighting Vehicle",
+    "Allied Construction Vehicle": "Allied Mobile Construction Vehicle",
+    "Soviet Construction Vehicle": "Soviet Mobile Construction Vehicle",
+    "Yuri Construction Vehicle": "Yuri Mobile Construction Vehicle",
+    "Shock Trooper": "Tesla Trooper",
+    "Desolater": "Desolator",
+    "SEAL": "Navy SEAL",
+    "BlackHawk Transport": "Nighthawk Transport",
+    "Apocalypse": "Apocalypse Tank",
+    "Yuri Initiate": "Initiate",
+    "Yuri Brute": "Brute",
+    "Yuri Virus": "Virus",
+    "Yuri Boomer": "Boomer",
+    "Master Mind": "Mastermind",
+    "Soviet Siege Chopper": "Siege Chopper",
+    "Allied Prism Cannon": "Allied Prism Tower",
+    "Allied Pill Box": "Allied Pillbox",
+    "Allied Patriot Missile": "Allied Patriot Missile System",
+    "Allied Chrono Sphere": "Allied Chronosphere",
+    "Allied Weather Controller": "Allied Weather Control Device",
+    "Allied SpySat Uplink": "Allied Spy Satellite Uplink",
+    "Yuri Puppet Master": "Yuri Psychic Dominator",
+    "Yuri Bio Reactor": "Yuri Bio-Reactor",
+}
+_CIVILIANS = frozenset({
+    "Civilian", "Civilian Texan A", "Civilian Texan B", "Civilian Texan C",
+    "Civilian Baseball Player", "Civilian Beach Fat Male", "Civilian Beach Female",
+    "Civilian Beach Thin Male", "Civilian Snow Fat Male", "Civilian Snow Female",
+    "Civilian Snow Thin Male",
+})
+_CIVILIAN_BUILDINGS = frozenset({"Building", "ZZZ Building"})
+
+
+def type_name(raw_name: str, object_type: int) -> str | None:
+    """Normalize known English descriptions; unknown names remain unchanged.
+
+    Upstream exports AbstractTypeClass.Name, not ID or the localized UIName.
+    Display-name merging never determines ownership or action eligibility.
+    """
+    name = raw_name.strip()
+    if not name:
+        return None
+    if object_type == 15 and name in _CIVILIANS:
+        return "Civilian"
+    if object_type == 6 and name in _CIVILIAN_BUILDINGS:
+        return "Civilian Building"
+    return _ENGLISH_NAMES.get(name, name)

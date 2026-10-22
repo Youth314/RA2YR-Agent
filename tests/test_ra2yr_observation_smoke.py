@@ -97,7 +97,7 @@ class ObservationSmokeTest(unittest.TestCase):
         )
         self.assertEqual(initialized["result"]["capabilities"], {"tools": {"listChanged": False}})
         tools = server.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
-        self.assertEqual([tool["name"] for tool in tools["result"]["tools"]], ["query_units"])
+        self.assertEqual([tool["name"] for tool in tools["result"]["tools"]], ["query_units", "get_current_state"])
         called = server.handle(
             {
                 "jsonrpc": "2.0",

@@ -22,12 +22,17 @@ def main() -> int:
         value = engine.read_value(field)
         reads[field] = value.data.has_field(field)
     result = engine.query_units(limit=1)
+    readable = engine.get_current_state(limit=1)
     summary = {
         "system_state_received": bool(system),
         "stage": state.stage,
         "frame": state.current_frame,
         "read_value_fields_received": reads,
         "visible_unit_sample_count": result["returned"],
+        "readable_stage": readable["stage"].name,
+        "readable_unit_sample_count": len(readable["units"]),
+        "readable_building_sample_count": len(readable["buildings"]),
+        "readable_lists_truncated": readable["truncated"],
     }
     print(summary)
     return 0
