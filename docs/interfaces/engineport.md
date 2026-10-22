@@ -31,7 +31,8 @@ if state["stage"] == GameStage.IN_GAME:
 | `player.power.output`、`drain` | 当前玩家发电量与耗电量 |
 | `player.defeated` | 当前玩家是否失败 |
 | `units`、`buildings` | 已探索区域中在地图上且非 limbo 的单位与建筑；不包含运输中等离图对象 |
-| 对象的 `type_name` | 规范化英文名称；缺少类型资料时为 `None` |
+| 对象的 `type_name` | 英文名称；单位保留确认的 Rules `Name` 拼写，缺少类型资料时为 `None` |
+| 对象的 `type_name_zh` | 已确认的中文名称；未知名称、未提供翻译的建筑或缺少类型资料时为 `None` |
 | `owner_house_id`、`is_owned` | 内部通过对象与 House 地址关联取得所属方，再比较当前玩家；无法关联时均为 `None` |
 | `health.current`、`maximum` | 当前生命值与类型 `strength`；类型资料缺失或最大值非正时，最大值为 `None` |
 | `position.x/y/z` | 世界坐标，单位为 lepton；每格 256 leptons |
@@ -46,9 +47,9 @@ if state["stage"] == GameStage.IN_GAME:
 
 ### 类型名称与身份
 
-上游类型 `name` 来自 `AbstractTypeClass.Name`，不是 INI `ID`，也不是本地化的 `UIName`。封装保留其英文描述，对已知名称做精确别名转换，例如 `IFV` → `Infantry Fighting Vehicle`、`Allied Construction Vehicle` → `Allied Mobile Construction Vehicle`、`Desolater` → `Desolator`；`GI (Allied Infantry)` 中括注是解释，不是声称存在另一个官方全称。未列入别名的非空名称原样保留，不猜测 mod 名称。
+上游类型 `name` 来自 `AbstractTypeClass.Name`，不是 INI `ID`，也不是本地化的 `UIName`。单位的 `type_name` 保留已确认英文拼写，例如 `GI`、`IFV`、`Shock Trooper`、`Desolater`，不自行扩写缩略词或改用其他英文别名；`type_name_zh` 按英文名称精确匹配 73 项常规生产候选的中文表，例如 `GI` → `美国大兵`、`IFV` → `多功能步兵战车`、`Shock Trooper` → `磁爆步兵`。运行时翻译数据位于 [unit_names.py](../../src/ra2yr_agent/engine/unit_names.py)。未收录的非空英文名原样保留，中文为 `None`，不猜测 mod 名称，也不把 `E1`、`FV` 等 ID 当作已返回的类型标识。中文名称可能重复，例如两种不同英文名称均译为 `装甲运兵船`，不能通过中文反推唯一单位类型。建筑保留已实现的英文别名转换，普通建筑的中文名尚未接入。
 
-已确认的平民步兵描述归并为 `Civilian`；建筑描述 `Building`、`ZZZ Building` 归并为 `Civilian Building`。名称归并有对象类别限制，不按 `CIV`、`CA` 前缀猜测；科技建筑、可占领设施和特殊武装建筑不因环境名称归并而丢失区别。归并只是显示，不决定所属方、可操作性或驻军能力。当前不提供兵种分类或中英互译表。
+已确认的平民步兵描述归并为 `Civilian`；建筑描述 `Building`、`ZZZ Building` 归并为 `Civilian Building`。名称归并有对象类别限制，不按 `CIV`、`CA` 前缀猜测；科技建筑、可占领设施和特殊武装建筑不因环境名称归并而丢失区别。归并只是显示，不决定所属方、可操作性或驻军能力；这两种通用名称分别附带中文 `平民`、`民用建筑`。当前不提供兵种分类或中文到唯一类型的反向解析。
 
 类型资料通常只出现在首帧，当前状态中缺少时仅读取 `ReadValue.initial_game_state` 的类型目录，检查初始帧不晚于当前帧且 House 地址/编号集合一致后内部关联；不暴露初始对象情报，也不缓存跨局地址。此检查不能证明多次读取原子一致，切局瞬间仍可能出现未知字段。上游未导出可靠的原始类型 ID，不能从名称反推；返回行也没有稳定实例 ID，不能直接作为未来操作命令的对象句柄。
 

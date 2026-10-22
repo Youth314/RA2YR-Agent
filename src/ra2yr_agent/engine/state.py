@@ -6,6 +6,7 @@ from enum import IntEnum
 from typing import Any
 
 from .observations import QueryValidationError, UNIT_TYPES, _visible_cell
+from .unit_names import UNIT_NAMES_ZH
 
 
 class GameStage(IntEnum):
@@ -132,8 +133,10 @@ def project_current_state(
             continue
         type_info = types.get(obj.pointer_technotypeclass)
         owner = houses.get(obj.pointer_house)
+        name = type_name(type_info.name if type_info is not None else "", obj.object_type)
         row = {
-            "type_name": type_name(type_info.name if type_info is not None else "", obj.object_type),
+            "type_name": name,
+            "type_name_zh": type_name_zh(name, obj.object_type),
             "owner_house_id": owner,
             "is_owned": owner == player.array_index if owner is not None else None,
             "health": {
@@ -158,24 +161,7 @@ def project_current_state(
 
 
 # Keys are vanilla Rules Name descriptions, not INI IDs or localization keys.
-_ENGLISH_NAMES = {
-    "GI": "GI (Allied Infantry)",
-    "Guardian GI": "Guardian GI (Allied Heavy Infantry)",
-    "IFV": "Infantry Fighting Vehicle",
-    "Allied Construction Vehicle": "Allied Mobile Construction Vehicle",
-    "Soviet Construction Vehicle": "Soviet Mobile Construction Vehicle",
-    "Yuri Construction Vehicle": "Yuri Mobile Construction Vehicle",
-    "Shock Trooper": "Tesla Trooper",
-    "Desolater": "Desolator",
-    "SEAL": "Navy SEAL",
-    "BlackHawk Transport": "Nighthawk Transport",
-    "Apocalypse": "Apocalypse Tank",
-    "Yuri Initiate": "Initiate",
-    "Yuri Brute": "Brute",
-    "Yuri Virus": "Virus",
-    "Yuri Boomer": "Boomer",
-    "Master Mind": "Mastermind",
-    "Soviet Siege Chopper": "Siege Chopper",
+_BUILDING_ENGLISH_NAMES = {
     "Allied Prism Cannon": "Allied Prism Tower",
     "Allied Pill Box": "Allied Pillbox",
     "Allied Patriot Missile": "Allied Patriot Missile System",
@@ -207,4 +193,19 @@ def type_name(raw_name: str, object_type: int) -> str | None:
         return "Civilian"
     if object_type == 6 and name in _CIVILIAN_BUILDINGS:
         return "Civilian Building"
-    return _ENGLISH_NAMES.get(name, name)
+    if object_type == 6:
+        return _BUILDING_ENGLISH_NAMES.get(name, name)
+    return name
+
+
+def type_name_zh(name: str | None, object_type: int) -> str | None:
+    """Translate known unit labels; never infer identity from an INI-like code."""
+    if name is None:
+        return None
+    if object_type == 15 and name == "Civilian":
+        return "平民"
+    if object_type in UNIT_TYPES:
+        return UNIT_NAMES_ZH.get(name)
+    if object_type == 6 and name == "Civilian Building":
+        return "民用建筑"
+    return None

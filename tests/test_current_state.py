@@ -11,7 +11,8 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from ra2yr_agent.engine.observations import QueryValidationError
-from ra2yr_agent.engine.state import project_current_state, readable_value, type_name
+from ra2yr_agent.engine.state import readable_value, type_name, type_name_zh
+from ra2yr_agent.engine.unit_names import UNIT_NAMES_ZH
 from ra2yr_agent.engine_port import EnginePort, GameStage, Mission, Veterancy
 from ra2yr_agent.mcp.server import MCPServer
 
@@ -59,7 +60,8 @@ class CurrentStateTests(unittest.TestCase):
         self.assertEqual(result["player"]["money"], 5000)
         self.assertEqual(result["player"]["power"], {"output": 300, "drain": 100})
         row = result["units"][0]
-        self.assertEqual(row["type_name"], "GI (Allied Infantry)")
+        self.assertEqual(row["type_name"], "GI")
+        self.assertEqual(row["type_name_zh"], "美国大兵")
         self.assertIs(row["mission"], Mission.MOVE)
         self.assertEqual(row["health"], {"current": 75, "maximum": 125})
         self.assertEqual(row["position"], {"x": 257, "y": 257, "z": 12, "cell_x": 1, "cell_y": 1})
@@ -103,10 +105,10 @@ class CurrentStateTests(unittest.TestCase):
         row = engine.get_current_state()["units"][0]
         self.assertEqual(reader.calls, ["game_state", "map_data", "initial_game_state"])
         self.assertEqual(row["health"]["maximum"], 125)
-        self.assertEqual(row["type_name"], "GI (Allied Infantry)")
+        self.assertEqual(row["type_name"], "GI")
         reader.initial.object_types[0].name = "IFV"
         self.assertEqual(engine.get_current_state()["units"][0]["type_name"],
-                         "Infantry Fighting Vehicle")
+                         "IFV")
 
     def test_mismatched_initial_catalog_not_used(self):
         reader = Reader()
@@ -117,6 +119,7 @@ class CurrentStateTests(unittest.TestCase):
                 reader.initial.current_frame = 1 if change == "houses" else 99
                 row = EnginePort(reader).get_current_state()["units"][0]
                 self.assertIsNone(row["type_name"])
+                self.assertIsNone(row["type_name_zh"])
                 self.assertIsNone(row["health"]["maximum"])
 
     def test_unknown_values_are_not_zero_or_fabricated(self):
@@ -164,11 +167,38 @@ class CurrentStateTests(unittest.TestCase):
         self.assertEqual(type_name("Civilian Texan A", 15), "Civilian")
         self.assertEqual(type_name("Civilian Texan A", 6), "Civilian Texan A")
         self.assertEqual(type_name("ZZZ Building", 6), "Civilian Building")
-        self.assertEqual(type_name("Allied Construction Vehicle", 1), "Allied Mobile Construction Vehicle")
-        self.assertEqual(type_name("Desolater", 15), "Desolator")
+        self.assertEqual(type_name("Allied Construction Vehicle", 1), "Allied Construction Vehicle")
+        self.assertEqual(type_name("Desolater", 15), "Desolater")
         for name in ("Chaos Drone", "Chrono Ivan", "Tech Oil Derrick", "Mod Tank", "CIVAN"):
             self.assertEqual(type_name(name, 1), name)
         self.assertIsNone(type_name(" ", 15))
+
+    def test_confirmed_unit_names_preserve_english_and_add_chinese(self):
+        self.assertEqual(len(UNIT_NAMES_ZH), 73)
+        self.assertEqual(UNIT_NAMES_ZH["IFV"], "多功能步兵战车")
+        self.assertEqual(UNIT_NAMES_ZH["Shock Trooper"], "磁爆步兵")
+        self.assertEqual(UNIT_NAMES_ZH["Desolater"], "辐射工兵")
+        self.assertEqual(UNIT_NAMES_ZH["Attack Dog (Yuri version)"], "尤里军犬")
+        self.assertEqual(UNIT_NAMES_ZH["Armored Transport"], UNIT_NAMES_ZH["Hover Transport Yuri"])
+        reader = Reader()
+        for english, chinese in UNIT_NAMES_ZH.items():
+            with self.subTest(name=english):
+                reader.state.object_types[0].name = english
+                row = EnginePort(reader).get_current_state()["units"][0]
+                self.assertEqual(row["type_name"], english)
+                self.assertEqual(row["type_name_zh"], chinese)
+        for category in (1, 2, 15):
+            self.assertEqual(type_name_zh("IFV", category), "多功能步兵战车")
+        self.assertEqual(type_name_zh("Civilian", 15), "平民")
+        self.assertEqual(type_name_zh("Civilian Building", 6), "民用建筑")
+        for name, category in (("GI", 6), ("Civilian", 1), ("E1", 15),
+                               ("FV", 1), ("Mod Tank", 1), (None, 15)):
+            with self.subTest(name=name, category=category):
+                self.assertIsNone(type_name_zh(name, category))
+        reader.state.object_types[0].name = "Mod Tank"
+        row = EnginePort(reader).get_current_state()["units"][0]
+        self.assertEqual(row["type_name"], "Mod Tank")
+        self.assertIsNone(row["type_name_zh"])
 
     def test_mcp_readable_enums_and_errors(self):
         reader = Reader()
@@ -181,6 +211,8 @@ class CurrentStateTests(unittest.TestCase):
         content = result["structuredContent"]
         self.assertEqual(content["stage"], {"value": 2, "name": "IN_GAME"})
         self.assertEqual(content["units"][0]["mission"], {"value": 2, "name": "MOVE"})
+        self.assertEqual(content["units"][0]["type_name"], "GI")
+        self.assertEqual(content["units"][0]["type_name_zh"], "美国大兵")
         self.assertEqual(json.loads(result["content"][0]["text"]), content)
         for arguments in ({"limit": True}, {"limit": 0}, {"owner_id": 0}, []):
             with self.subTest(arguments=arguments):
