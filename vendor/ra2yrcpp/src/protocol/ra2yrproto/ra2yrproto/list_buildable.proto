@@ -8,6 +8,17 @@ import "ra2yrproto/ra2yr.proto";
 // The values come from HouseClass::CanBuild, so they match what the sidebar
 // would show rather than a client-side approximation.
 message ListBuildable {
+  // Independently progressing production lines. Different lines run in
+  // parallel; one line queues its items one at a time.
+  enum Line {
+    LINE_UNKNOWN = 0;
+    LINE_STRUCTURES = 1;
+    LINE_DEFENSE = 2;
+    LINE_INFANTRY = 3;
+    LINE_VEHICLES = 4;
+    LINE_NAVAL = 5;
+    LINE_AIRCRAFT = 6;
+  }
   message Entry {
     ra2yrproto.ra2yr.AbstractType type = 1;
     int32 array_index = 2;
@@ -18,6 +29,7 @@ message ListBuildable {
     int32 tech_level = 7;
     // 1 = buildable, -1 = temporarily unbuildable, 0 = never buildable
     int32 can_build = 8;
+    Line line = 9;
   }
   // 0 selects the local player house.
   uint32 house_unique_id = 1;

@@ -72,7 +72,9 @@ TOOLS = [
         "description": (
             "Ask the engine which types the current player can build right now. "
             "Verdicts come from the game's own CanBuild check, not from prerequisites alone; "
-            "include_unavailable also reports unlocked-but-blocked types."
+            "include_unavailable also reports unlocked-but-blocked types. "
+            "line is the production line: different lines build in parallel, the same line "
+            "queues one at a time."
         ),
         "inputSchema": {
             "type": "object",
@@ -81,6 +83,13 @@ TOOLS = [
                 "kind": {
                     "oneOf": [
                         {"enum": ["building", "unit", "infantry", "aircraft"]},
+                        {"type": "null"},
+                    ]
+                },
+                "line": {
+                    "oneOf": [
+                        {"enum": ["structures", "defense", "infantry",
+                                  "vehicles", "naval", "aircraft"]},
                         {"type": "null"},
                     ]
                 },

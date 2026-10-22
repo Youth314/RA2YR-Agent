@@ -14,10 +14,10 @@ from ra2yr_agent.engine_port import EnginePort
 
 
 def entry(type_value=7, array_index=0, pointer=1000, type_id="GAPOWR",
-          name="Allied Power Plant", cost=800, tech_level=1, can_build=1):
+          name="Allied Power Plant", cost=800, tech_level=1, can_build=1, line=1):
     return NS(type=type_value, array_index=array_index, pointer_self=pointer,
               id=type_id, name=name, cost=cost, tech_level=tech_level,
-              can_build=can_build)
+              can_build=can_build, line=line)
 
 
 def response(entries, *, buildable=None, house=1012345):
@@ -39,19 +39,22 @@ class BuildableProjectionTests(unittest.TestCase):
     def test_kinds_cover_the_four_tech_tree_arrays(self):
         self.assertEqual(sorted(KINDS), ["aircraft", "building", "infantry", "unit"])
 
-    def test_rows_are_readable_and_sorted_by_kind_then_cost(self):
+    def test_rows_are_readable_and_sorted_by_line_then_cost(self):
         answer = response([
-            entry(type_value=40, type_id="MTNK", name="Grizzly Battle Tank", cost=700),
-            entry(type_value=7, type_id="GAPOWR", name="Allied Power Plant", cost=800),
-            entry(type_value=7, type_id="GAPILE", name="Allied Barracks", cost=500),
+            entry(type_value=40, type_id="MTNK", name="Grizzly Battle Tank", cost=700, line=4),
+            entry(type_value=7, type_id="GAPOWR", name="Allied Power Plant", cost=800, line=1),
+            entry(type_value=7, type_id="GAPILE", name="Allied Barracks", cost=500, line=1),
+            entry(type_value=7, type_id="GAPILL", name="Allied Pillbox", cost=500, line=2),
         ])
         result = project_buildable(answer)
         self.assertEqual(result["house_unique_id"], 1012345)
-        self.assertEqual(result["returned"], 3)
+        self.assertEqual(result["returned"], 4)
         self.assertEqual([item["type_id"] for item in result["items"]],
-                         ["GAPILE", "GAPOWR", "MTNK"])
+                         ["GAPILE", "GAPOWR", "GAPILL", "MTNK"])
         self.assertEqual([item["kind"] for item in result["items"]],
-                         ["building", "building", "unit"])
+                         ["building", "building", "building", "unit"])
+        self.assertEqual([item["line"] for item in result["items"]],
+                         ["structures", "structures", "defense", "vehicles"])
         self.assertTrue(all(item["available"] for item in result["items"]))
 
     def test_temporarily_blocked_entries_report_unavailable(self):
@@ -68,6 +71,20 @@ class BuildableProjectionTests(unittest.TestCase):
         self.assertEqual(result["returned"], 1)
         # buildable_count stays the engine's total, not the filtered count
         self.assertEqual(result["buildable"], 2)
+
+    def test_line_filter_separates_defense_from_structures(self):
+        answer = response([
+            entry(type_id="GAPOWR", line=1),
+            entry(type_id="GAPILL", line=2),
+        ])
+        defense = project_buildable(answer, line="defense")
+        self.assertEqual([item["type_id"] for item in defense["items"]], ["GAPILL"])
+        # buildable_count is the engine total, unaffected by filtering
+        self.assertEqual(defense["buildable"], 2)
+
+    def test_unknown_line_value_is_not_dropped_silently(self):
+        result = project_buildable(response([entry(line=99)]))
+        self.assertEqual(result["items"][0]["line"], "unknown")
 
     def test_unknown_type_values_are_not_dropped_silently(self):
         result = project_buildable(response([entry(type_value=999)]))

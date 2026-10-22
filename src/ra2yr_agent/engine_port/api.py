@@ -8,7 +8,7 @@ from copy import deepcopy
 from typing import Any
 
 from ..engine.object_pool import ObjectPool, validate_query
-from ..engine.buildable import KINDS, project_buildable
+from ..engine.buildable import KINDS, LINES, project_buildable
 from ..engine.observations import UNIT_TYPES
 from ..engine.state import GameStage, project_state
 from ..engine.ra2yrcpp.client import RA2YRCppClient
@@ -100,14 +100,17 @@ class EnginePort:
 
     def list_buildable(
         self, *, include_unavailable: bool = False, kind: str | None = None,
+        line: str | None = None,
     ) -> dict[str, Any]:
         """Return the types the engine lets the local player build now."""
         if not isinstance(include_unavailable, bool):
             raise ValueError("include_unavailable must be a boolean")
         if kind is not None and kind not in KINDS:
             raise ValueError("kind must be one of: " + ", ".join(KINDS))
+        if line is not None and line not in LINES:
+            raise ValueError("line must be one of: " + ", ".join(LINES))
         response = self._reader.list_buildable(include_unavailable=include_unavailable)
-        return project_buildable(response, kind=kind)
+        return project_buildable(response, kind=kind, line=line)
 
     def query_units(
         self, *, id: int | None = None, type_name: str | None = None,

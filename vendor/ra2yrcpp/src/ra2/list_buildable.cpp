@@ -11,10 +11,27 @@
 
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 
 namespace {
 
 using ra2yrproto::commands::ListBuildable;
+
+/// Which independent production line serves this type. The engine runs one
+/// queue per line; buildings split by BuildCat, units by Naval.
+template <typename TypeClass>
+ListBuildable::Line production_line(TypeClass* item) {
+  if constexpr (std::is_same_v<TypeClass, BuildingTypeClass>) {
+    return item->BuildCat == BuildCat::Combat ? ListBuildable::LINE_DEFENSE
+                                              : ListBuildable::LINE_STRUCTURES;
+  } else if constexpr (std::is_same_v<TypeClass, InfantryTypeClass>) {
+    return ListBuildable::LINE_INFANTRY;
+  } else if constexpr (std::is_same_v<TypeClass, UnitTypeClass>) {
+    return item->Naval ? ListBuildable::LINE_NAVAL : ListBuildable::LINE_VEHICLES;
+  } else {
+    return ListBuildable::LINE_AIRCRAFT;
+  }
+}
 
 /// Appends the types this house may build. Permanently unavailable entries are
 /// dropped; temporarily unavailable ones are kept only when asked for.
@@ -48,6 +65,7 @@ void collect(ra2::abi::ABIGameMD* abi, HouseClass* house,
     entry->set_cost(item->Cost);
     entry->set_tech_level(item->TechLevel);
     entry->set_can_build(static_cast<int>(verdict));
+    entry->set_line(production_line(item));
     if (verdict == CanBuildResult::Buildable) {
       result->set_buildable_count(result->buildable_count() + 1);
     }

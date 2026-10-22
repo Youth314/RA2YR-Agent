@@ -122,9 +122,24 @@ if own["stage"] == GameStage.IN_GAME:
 
 ## 可建造类型
 
-`list_buildable(*, include_unavailable=False, kind=None)` 返回引擎允许本机玩家现在建造的类型。判定来自 `HouseClass::CanBuild`，不是客户端按前置条件推算，因此与游戏侧边栏一致。
+`list_buildable(*, include_unavailable=False, kind=None, line=None)` 返回引擎允许本机玩家现在建造的类型。判定来自 `HouseClass::CanBuild`，不是客户端按前置条件推算，因此与游戏侧边栏一致。
 
-`items` 每项包含 `type_id`（INI 标识符）、`type_name`（英文显示名）、`kind`（`building`/`unit`/`infantry`/`aircraft`）、`cost`、`tech_level` 和 `available`。默认只返回可建造项；`include_unavailable=True` 会带上"已解锁但当前不可造"的类型（`available=false`）。`kind` 可按四类之一过滤，`buildable` 仍是引擎给出的总数，`returned` 是过滤后的条数。
+`items` 每项包含 `type_id`（INI 标识符）、`type_name`（英文显示名）、`kind`（`building`/`unit`/`infantry`/`aircraft`）、`line`（生产产线）、`cost`、`tech_level` 和 `available`。默认只返回可建造项；`include_unavailable=True` 会带上"已解锁但当前不可造"的类型（`available=false`）。`kind` 与 `line` 各自可过滤，`buildable` 仍是引擎给出的总数，`returned` 是过滤后的条数。结果按产线的侧边栏顺序排列，同一条产线内按造价与标识符排序。
+
+产线取值与判定：
+
+| `line` | 判定 |
+| --- | --- |
+| `structures` | 建筑类型且 `BuildCat != Combat` |
+| `defense` | 建筑类型且 `BuildCat == Combat` |
+| `infantry` | 步兵类型 |
+| `vehicles` | 单位类型且 `Naval == false` |
+| `naval` | 单位类型且 `Naval == true` |
+| `aircraft` | 飞行器类型 |
+
+**不同产线并行推进，同一条产线内串行排队。** 建筑与防御虽然都由建造厂完成，但两条产线可以同时推进；战车工厂、空军指挥部、船坞之间同样并行。`kind` 不能用来判断并行性：`kind="building"` 把建筑与防御合并，`kind="unit"` 把载具与海军合并。侧边栏 `SidebarClass::Tabs[4]` 只是显示分组，同一栏位内可以有多条产线同时推进。
+
+该产线划分依据引擎类型字段（`BuildCat`、`Naval`）与游戏内栏位归属核对得出，不是由 `SidebarClass::GetObjectTabIdx` 直接返回。观察侧可在 `game_state.factories` 中看到各工厂的当前产物与进度。
 
 该查询走异步命令，需要保持打开的连接：RA2YRCpp 在一次性 HTTP 请求返回后就销毁该请求的结果队列，因此异步结果必须通过 WebSocket 按 command id 匹配。空轮询只表示命令尚未完成，不会重发；若超时仍无结果，错误信息会提示连接不可再用，调用方不应重试同一条命令。
 

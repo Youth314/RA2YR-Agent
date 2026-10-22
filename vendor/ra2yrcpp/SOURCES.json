@@ -37497,11 +37497,11 @@
       "reason": "Local opt-in experiment command declarations"
     },
     "src/protocol/ra2yrproto/ra2yrproto/list_buildable.proto": {
-      "sha256": "3dc1af2ecba049d23c16993efe11f919c24ff1ed4e55ca1d93e17468575d0efc",
+      "sha256": "b9a9dafbe6c9998fc360a4f1f34ebc070498fa586de4a9fbcc62c44dae47479b",
       "reason": "Read-only query protocol for the types a house can build"
     },
     "src/ra2/list_buildable.cpp": {
-      "sha256": "673523511c0253a18fe490fba578edb3789c1ceda2ed2761287c0b99e6d72bf5",
+      "sha256": "7b4a2f7ad6e0608847ea9cc16b2b7989967e32cd8466d021112ac13acd0df18c",
       "reason": "Read-only ListBuildable command backed by HouseClass::CanBuild"
     },
     "src/ra2/list_buildable.hpp": {
