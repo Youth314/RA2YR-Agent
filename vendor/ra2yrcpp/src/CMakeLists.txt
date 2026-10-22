@@ -57,6 +57,7 @@ if(RA2YRCPP_BUILD_MAIN_DLL)
     ra2/abi.cpp
     ra2/common.cpp
     ra2/event_list.cpp
+    ra2/experimental_house.cpp
     ra2/state_context.cpp
     ra2/state_parser.cpp
     ra2/yrpp_export.cpp

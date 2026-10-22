@@ -104,6 +104,16 @@ python3 scripts/run_game.py stop       # 结束本目录启动的进程
 
 对活动对局的实际结果：`GetSystemState` 返回 `state.directory`（即实验目录）和两条连接；`GetGameState` 在 `stage` 为 `STAGE_INGAME` 时返回 `currentFrame`、`objects`、`houses` 等，其中恰有一个 house 的 `currentPlayer` 为真。地图加载期间 `state` 为空，应以 `stage` 判断是否进入对局。
 
+## 实验性逐 House 接管命令
+
+构建产物包含一个默认不注册的实验命令 `ra2yrproto.commands.ExperimentalHouseControl`。只有进程环境中存在 `RA2YRCPP_EXPERIMENTAL_HOUSE_CONTROL=1` 时才注册，正常启动的游戏不暴露该命令；它不属于只读观测 Python API 与 MCP 工具。
+
+命令有四个动作：`INSPECT` 只读；`ACQUIRE` 记录原值并关闭目标 House 的原生 AI 决策标志；`RELEASE_UNIT` 让一个单位脱离所属队伍并标记为不可招募；`RESTORE` 恢复仍可恢复的原值。目标 House 必须非当前玩家、非人类控制、未战败且不是多玩家被动方；`ACQUIRE` 会拒绝在该 House 已持有租约时重复获取，以免覆盖原始快照。`RELEASE_UNIT` 与 `RESTORE` 必须提供匹配的租约和 House 唯一标识，身份不符时拒绝写入。
+
+`ACQUIRE` 只关闭 `Production`、`AutocreateAllowed`、`AITriggersActive`、`AutoBaseBuilding`、`IQLevel` 与 `IQLevel2`，不修改 `IsHumanPlayer`、`IsInPlayerControl` 或全局 `HouseClass::CurrentPlayer`。这些标志不等同于“停用全部原生 AI”：已存在的队伍、脚本游标、单位任务与自主行为仍可能运行。返回结果同时给出引擎全局玩家指针，用于确认接管没有切换当前玩家。
+
+`RELEASE_UNIT` 只在队伍成员数大于 1、单位属于目标 House 且成员链一致时执行。脱离操作本身不可逆，返回的 `requires_restart` 为真表示队伍关系无法恢复；`RESTORE` 只能恢复策略字段和可寻址单位的招募标志，完整回退需要重开一局。
+
 ## 故障排查
 
 - `GetGameState` 返回空 `state`：地图还没加载完，等待 `stage` 变为 `STAGE_INGAME` 后重试。

@@ -1,0 +1,54 @@
+syntax = "proto3";
+package ra2yrproto.commands;
+
+// Local opt-in experiment, not an Agent/MCP control API.
+message ExperimentalHouseControl {
+  enum Action {
+    INSPECT = 0;
+    ACQUIRE = 1;
+    RELEASE_UNIT = 2;
+    RESTORE = 3;
+  }
+  Action action = 1;
+  uint32 house_index = 2;
+  uint32 house_unique_id = 3;
+  uint64 lease_id = 4;
+  uint32 unit_unique_id = 5;
+  uint32 expected_team_unique_id = 6;
+
+  message Policy {
+    bool production = 1;
+    bool autocreate = 2;
+    bool ai_triggers = 3;
+    bool auto_base = 4;
+    int32 iq = 5;
+    int32 iq2 = 6;
+  }
+  message Unit {
+    uint32 unique_id = 1;
+    uint32 address = 2;
+    string type_name = 3;
+    uint32 team_unique_id = 4;
+    int32 team_count = 5;
+    bool recruitable = 6;
+    int32 mission = 7;
+    int32 x = 8;
+    int32 y = 9;
+  }
+  message Result {
+    uint32 frame = 1;
+    uint32 house_unique_id = 2;
+    uint32 global_player_address = 3;
+    uint32 global_player_unique_id = 4;
+    bool human = 5;
+    bool player_control = 6;
+    Policy policy = 7;
+    Policy original_policy = 8;
+    uint64 lease_id = 9;
+    repeated Unit units = 10;
+    bool requires_restart = 11;
+    bool restored = 12;
+    bool unit_recruitable_restored = 13;
+  }
+  Result result = 10;
+}

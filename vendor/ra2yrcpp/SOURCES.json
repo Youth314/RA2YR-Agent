@@ -37473,6 +37473,28 @@
     "src/ra2yrcppcli/main.cpp": {
       "sha256": "74a500fc08c6320288dcc315a7547cb83d561bf63ef17ea0e1642bf73efa5026",
       "reason": "Start client connections before sending commands and exit non-zero on failure"
+    },
+    "src/CMakeLists.txt": {
+      "sha256": "ce251763dd9e5989cc28b8207fc64abd25cbb9f79be8ab02454c2e508fa45eee",
+      "mode": "100644",
+      "reason": "Build the local opt-in experiment source"
+    },
+    "src/is_context.cpp": {
+      "sha256": "73e299b12129f6b44866afce6aa2930f0e12b1df149eca1a2866c94662c1dcc6",
+      "mode": "100644",
+      "reason": "Register the experiment command only when RA2YRCPP_EXPERIMENTAL_HOUSE_CONTROL=1"
+    },
+    "src/protocol/ra2yrproto/ra2yrproto/experimental_house.proto": {
+      "sha256": "3730b8e24c07a273104eab6d64eb734a7c8fd23ecbb426b41c00c7f6d8d9b53c",
+      "reason": "Local opt-in experiment protocol for one computer House"
+    },
+    "src/ra2/experimental_house.cpp": {
+      "sha256": "5f2ab70fdd66939a7f9bbdca5c1335c9a94725ece2c02939e90fcf762d21e4ff",
+      "reason": "Local opt-in experiment: inspect, lease, unit release and restore for one computer House"
+    },
+    "src/ra2/experimental_house.hpp": {
+      "sha256": "c62465f3ab96d14925c7111f74e2778c40e5cc2bfcbb82ad7ef2eb185b6d2673",
+      "reason": "Local opt-in experiment command declarations"
     }
   }
 }

@@ -4,12 +4,14 @@
 #include "commands_builtin.hpp"
 #include "commands_game.hpp"
 #include "commands_yr.hpp"
+#include "commands_yr.hpp"
 #include "constants.hpp"
 #include "dll_inject.hpp"
 #include "hook.hpp"
 #include "instrumentation_service.hpp"
 #include "logging.hpp"
 #include "process.hpp"
+#include "ra2/experimental_house.hpp"
 #include "types.h"
 #include "utility/time.hpp"
 #include "win32/windows_utils.hpp"
@@ -20,6 +22,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <map>
 #include <memory>
 #include <stdexcept>
@@ -114,6 +117,13 @@ ra2yrcpp::InstrumentationService* is_context::make_is(
   }
   for (auto& [name, fn] : ra2yrcpp::commands_game::get_commands()) {
     cmds[name] = fn;
+  }
+  // Local experiment: only registered when explicitly enabled in this process.
+  const char* experimental = std::getenv("RA2YRCPP_EXPERIMENTAL_HOUSE_CONTROL");
+  if (experimental != nullptr && std::string(experimental) == "1") {
+    for (auto& [name, fn] : commands_experimental::get_commands()) {
+      cmds[name] = fn;
+    }
   }
   auto* I = ra2yrcpp::InstrumentationService::create(
       O, std::map<std::string, ra2yrcpp::cmd_t::handler_t>(), on_shutdown,
