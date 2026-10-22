@@ -1,0 +1,15 @@
+# 可选接入；RA2YR_AGENT_ROOT 必须是本仓库的绝对路径。
+# RA2YR_PYTHON 可指定虚拟环境解释器；未设置时从 PATH 查找 python3。
+- insert:
+    - id: mcp-ra2yr
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: ra2yr
+        transport: stdio
+        command: !!js process.env.RA2YR_PYTHON || 'python3'
+        args: ['scripts/run_mcp.py']
+        cwd: !!js |
+          process.env.RA2YR_AGENT_ROOT || (() => {
+            throw new Error('Set RA2YR_AGENT_ROOT to the absolute RA2YR-Agent checkout directory')
+          })()
+        failOnStartupError: true

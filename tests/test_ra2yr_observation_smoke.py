@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -68,6 +71,45 @@ class FakeReader:
 
 
 class ObservationSmokeTest(unittest.TestCase):
+    def test_stdio_entrypoint_discovers_tools_without_game_from_another_cwd(self) -> None:
+        def exchange(messages):
+            # Discovery must not instantiate a game client, even with unusable settings.
+            env = dict(os.environ, PYTHONPATH="", RA2YR_HOST="invalid-game-host",
+                       RA2YR_PORT="not-a-port", PYTHONIOENCODING="utf-8")
+            with tempfile.TemporaryDirectory() as cwd:
+                process = subprocess.run(
+                    [sys.executable, str(ROOT / "scripts/run_mcp.py")],
+                    input="".join(json.dumps(message) + "\n" for message in messages),
+                    text=True, encoding="utf-8", capture_output=True, cwd=cwd, env=env,
+                    timeout=10, check=True,
+                )
+            self.assertEqual(process.stderr, "")
+            return [json.loads(line) for line in process.stdout.splitlines()]
+
+        # DSH's automatic negotiation probes in a disposable stdio process.
+        probe = exchange([{"jsonrpc": "2.0", "id": 1, "method": "server/discover"}])
+        self.assertEqual(probe[0]["error"]["code"], -32601)
+        responses = exchange([
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                "protocolVersion": "2025-11-25", "capabilities": {},
+                "clientInfo": {"name": "stdio-smoke", "version": "1"},
+            }},
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+            {"jsonrpc": "2.0", "id": 3, "method": "ping"},
+            {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {
+                "name": "query_units", "arguments": {"fields": ["pointer_self"]},
+            }},
+        ])
+        self.assertEqual([response["id"] for response in responses], [1, 2, 3, 4])
+        self.assertEqual(responses[0]["result"]["protocolVersion"], "2025-11-25")
+        self.assertEqual(responses[0]["result"]["capabilities"], {"tools": {"listChanged": False}})
+        self.assertEqual([tool["name"] for tool in responses[1]["result"]["tools"]],
+                         ["refresh_state", "get_game_info", "get_player_state", "query_units", "query_buildings"])
+        self.assertEqual(responses[2]["result"], {})
+        self.assertTrue(responses[3]["result"]["isError"])
+        self.assertIn("unsupported", responses[3]["result"]["content"][0]["text"])
+
     def test_transport_rejects_non_observation_commands(self) -> None:
         client = object.__new__(RA2YRCppClient)
         command = SimpleNamespace(
