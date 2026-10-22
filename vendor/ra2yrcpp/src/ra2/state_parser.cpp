@@ -165,6 +165,7 @@ TypeClassParser::TypeClassParser(Cookie c,
 void TypeClassParser::AbstractType() {
   auto* P = reinterpret_cast<AbstractTypeClass*>(c.src);
   T->set_name(P->Name);
+  T->set_id(P->ID);
 }
 
 void TypeClassParser::AircraftType() {
@@ -591,6 +592,35 @@ void ra2::parse_HouseClass(ra2yrproto::ra2yr::House* dst,
   dst->set_is_human_player(src->IsHumanPlayer);
 }
 
+/// The house keeps one primary factory per production line, so comparing the
+/// factory against those pointers names its line for the whole match.
+static ra2yrproto::ra2yr::Factory::Line line_of(const HouseClass* H,
+                                                const FactoryClass* F) {
+  using Line = ra2yrproto::ra2yr::Factory;
+  if (H == nullptr || F == nullptr) {
+    return Line::LINE_UNSPECIFIED;
+  }
+  if (F == H->Primary_ForBuildings) {
+    return Line::LINE_STRUCTURES;
+  }
+  if (F == H->Primary_ForDefenses) {
+    return Line::LINE_DEFENSE;
+  }
+  if (F == H->Primary_ForInfantry) {
+    return Line::LINE_INFANTRY;
+  }
+  if (F == H->Primary_ForVehicles) {
+    return Line::LINE_VEHICLES;
+  }
+  if (F == H->Primary_ForShips) {
+    return Line::LINE_NAVAL;
+  }
+  if (F == H->Primary_ForAircraft) {
+    return Line::LINE_AIRCRAFT;
+  }
+  return Line::LINE_UNSPECIFIED;
+}
+
 void ra2::parse_Factories(
     gpb::RepeatedPtrField<ra2yrproto::ra2yr::Factory>* dst) {
   auto* D = FactoryClass::Array.get();
@@ -606,6 +636,9 @@ void ra2::parse_Factories(
     O.set_progress_timer(I->Production.Value);
     O.set_on_hold(I->OnHold);
     O.set_completed(O.progress_timer() == cfg::PRODUCTION_STEPS);
+    O.set_is_suspended(I->IsSuspended);
+    O.set_is_manual(I->IsManual);
+    O.set_line(line_of(I->Owner, I));
     auto A = ra2::abi::DVCIterator(&I->QueuedObjects);
     O.clear_queued_objects();
     for (auto* p : A) {

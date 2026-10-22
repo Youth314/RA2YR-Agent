@@ -254,6 +254,19 @@ using FactoryClass_DemandProduction =
            bool __cdecl (*)(FactoryClass*, TechnoTypeClass const* pType,
                             HouseClass* pOwner, bool shouldQueue)>;
 
+using FactoryClass_Suspend =
+    Caller<0x4C9E60, bool __cdecl (*)(FactoryClass*, bool manual)>;
+
+using FactoryClass_Unsuspend =
+    Caller<0x4C9EA0, bool __cdecl (*)(FactoryClass*, bool manual)>;
+
+using FactoryClass_AbandonProduction =
+    Caller<0x4C9FF0, bool __cdecl (*)(FactoryClass*)>;
+
+using FactoryClass_RemoveOneFromQueue =
+    Caller<0x4CA620,
+           bool __cdecl (*)(FactoryClass*, TechnoTypeClass const* pItem)>;
+
 using ObjectTypeClass_GetOwners =
     Caller<28, DWORD __cdecl (*)(ObjectTypeClass*), VirtualCall>;
 

@@ -162,12 +162,28 @@ message BuildState {
 }
 
 message Factory {
+  // The six independent production lines. The engine keeps one primary factory
+  // per line, so a factory belongs to exactly one line for the whole match.
+  enum Line {
+    LINE_UNSPECIFIED = 0;
+    LINE_STRUCTURES = 1;
+    LINE_DEFENSE = 2;
+    LINE_INFANTRY = 3;
+    LINE_VEHICLES = 4;
+    LINE_NAVAL = 5;
+    LINE_AIRCRAFT = 6;
+  }
   int32 progress_timer = 1;
   uint32 owner = 2;
   uint32 object = 3;
   repeated uint32 queued_objects = 4;
   bool on_hold = 5;
   bool completed = 6;
+  Line line = 7;
+  // Production finished and the factory waits for the next item or a placement.
+  bool is_suspended = 8;
+  // The suspension was caused by the player instead of the production steps.
+  bool is_manual = 9;
 }
 
 message House {
@@ -236,6 +252,8 @@ message ObjectTypeClass {
   bool requires_stolen_third_tech = 23;
   uint32 pointer_cameo = 24;
   int32 strength = 25;
+  // INI identifier such as GAPOWR; name is the localised display name.
+  string id = 26;
 }
 
 message Object {

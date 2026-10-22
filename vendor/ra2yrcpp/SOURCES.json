@@ -37475,14 +37475,14 @@
       "reason": "Start client connections before sending commands and exit non-zero on failure"
     },
     "src/CMakeLists.txt": {
-      "sha256": "994de661f802819912a01fd9d1d57c5039533d0ebf7a8664b2da48f634ace94f",
+      "sha256": "aba0098afddd786dfe0194a5509c6f2ed0d45d7c16af0dbec31b8d9f3530f216",
       "mode": "100644",
-      "reason": "Build the read-only query source"
+      "reason": "Build the production control source"
     },
     "src/is_context.cpp": {
-      "sha256": "fccc50181a8f0563e1b37f19fe750a5002f11f6b5e56d21fd5b45e5fa9c77b93",
+      "sha256": "a6fa5fdc1d81bba0f08f0ba37c2e291c72557a1f08ec13e2514001db605a8caf",
       "mode": "100644",
-      "reason": "Register read-only query commands and the opt-in experiment command"
+      "reason": "Register the production control command"
     },
     "src/protocol/ra2yrproto/ra2yrproto/experimental_house.proto": {
       "sha256": "3730b8e24c07a273104eab6d64eb734a7c8fd23ecbb426b41c00c7f6d8d9b53c",
@@ -37509,14 +37509,34 @@
       "reason": "Declarations for the read-only query commands"
     },
     "src/protocol/ra2yrproto/ra2yrproto/ra2yr.proto": {
-      "sha256": "b9cfa4295543311d0396a36dbf1da266ec03db614fbc58220a359fe07bbf063f",
+      "sha256": "35f0579f95cbdb6d12f5bec61d41aea2b9fe7870793f892e117c3fbcdee93e0c",
       "mode": "100644",
-      "reason": "Export veterancy rank and building occupancy so observations can report them"
+      "reason": "Add factory line, suspension and type identifier fields"
     },
     "src/ra2/state_parser.cpp": {
-      "sha256": "a469d055caea8a85676c476deef647fd29924d0176f8b93033b0b090a95e79e7",
+      "sha256": "cdd1bfab2697b141d08f97d4701b91340dc3e4f986b51b765288f6d0a3458148",
       "mode": "100644",
-      "reason": "Fill veterancy and occupancy from TechnoClass and BuildingClass"
+      "reason": "Report factory line, suspension flags and type identifiers"
+    },
+    "src/protocol/ra2yrproto/ra2yrproto/production.proto": {
+      "sha256": "e3c8711dd07b957a7a2bdb0ef0b533e8f26ca1c6b405d3e9952a44666289579a",
+      "mode": "100644",
+      "reason": "Add the production control command"
+    },
+    "src/ra2/abi.hpp": {
+      "sha256": "d44a13a0f573cbf0678d4f2c9c079db7ccf2bf1fb344e3439742040818315558",
+      "mode": "100644",
+      "reason": "Declare factory suspend, unsuspend, abandon and queue removal callers"
+    },
+    "src/ra2/production.cpp": {
+      "sha256": "1f26b1fc6a4d1a532c43f5948e9abbe5c9ef197f0e4ead6987812268d8229982",
+      "mode": "100644",
+      "reason": "Drive the local player's production lines"
+    },
+    "src/ra2/production.hpp": {
+      "sha256": "134135f648a43bfbea40080aaf45fd56f1302a035d7b92913e363bdaf1474910",
+      "mode": "100644",
+      "reason": "Declare the production control commands"
     }
   }
 }

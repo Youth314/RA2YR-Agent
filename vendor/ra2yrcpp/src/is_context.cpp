@@ -11,6 +11,7 @@
 #include "instrumentation_service.hpp"
 #include "logging.hpp"
 #include "ra2/list_buildable.hpp"
+#include "ra2/production.hpp"
 #include "process.hpp"
 #include "ra2/experimental_house.hpp"
 #include "types.h"
@@ -120,6 +121,9 @@ ra2yrcpp::InstrumentationService* is_context::make_is(
     cmds[name] = fn;
   }
   for (auto& [name, fn] : commands_queries::get_commands()) {
+    cmds[name] = fn;
+  }
+  for (auto& [name, fn] : commands_production::get_commands()) {
     cmds[name] = fn;
   }
   // Local experiment: only registered when explicitly enabled in this process.
