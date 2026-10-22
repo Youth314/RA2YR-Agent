@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -19,12 +20,13 @@ from ra2yr_agent.mcp.server import MCPServer  # noqa: E402
 class FakeReader:
     def __init__(self) -> None:
         self.state = SimpleNamespace(
+            stage=2,
             current_frame=42,
             houses=[
                 SimpleNamespace(array_index=0, self=100, current_player=True),
                 SimpleNamespace(array_index=1, self=200, current_player=False),
             ],
-            object_types=[SimpleNamespace(pointer_self=700, name="GI")],
+            object_types=[SimpleNamespace(pointer_self=700, name="GI", strength=125)],
             objects=[
                 self._unit(200, 700, 769, 513, 90),
                 self._unit(100, 700, 257, 257, 100),
@@ -32,6 +34,15 @@ class FakeReader:
                 self._unit(200, 700, 769, 513, 70, object_type=6),
             ],
         )
+        for player in self.state.houses:
+            player.name = "Player"
+            player.faction = "Americans"
+            player.money = 5000
+            player.power_output = 300
+            player.power_drain = 100
+            player.defeated = False
+        for index, obj in enumerate(self.state.objects):
+            obj.pointer_self = 900 + index
         cells = [SimpleNamespace(shrouded=False) for _ in range(16)]
         cells[11].shrouded = True
         self.map_data = SimpleNamespace(width=4, height=4, cells=cells)
@@ -65,28 +76,44 @@ class ObservationSmokeTest(unittest.TestCase):
         with self.assertRaisesRegex(RA2YRCppError, "only GetSystemState"):
             client.execute(command)
 
-    def test_visibility_precedes_owner_and_simple_filters(self) -> None:
+    def test_visibility_precedes_owner_and_type_selection(self) -> None:
         engine = EnginePort(reader=FakeReader())
         result = engine.query_units(
-            owner_id=1,
-            filters=[{"field": "health", "op": "eq", "value": 90}],
-            fields=["owner_id", "health", "cell_x", "cell_y"],
-            limit=1,
+            owner=1, type_name="GI", fields=["owner_house_id", "health", "position"],
         )
         self.assertEqual(result["frame"], 42)
         self.assertEqual(result["current_player_house_id"], 0)
-        self.assertEqual(result["units"], [{"owner_id": 1, "health": 90, "cell_x": 2, "cell_y": 1}])
+        self.assertEqual(result["returned"], 1)
+        row = result["units"][0]
+        self.assertEqual(set(row), {"id", "visible", "observed_frame", "owner_house_id", "health", "position"})
+        self.assertEqual(row["owner_house_id"], 1)
+        self.assertEqual(row["health"]["current"], 90)
+        self.assertEqual(row["position"]["cell_x"], 2)
+        self.assertEqual(row["position"]["cell_y"], 1)
+        self.assertTrue(row["visible"])
+        self.assertEqual(row["observed_frame"], 42)
+        self.assertEqual(engine.query_units(owner="self")["returned"], 1)
+        self.assertEqual(engine.query_units(visible=False)["returned"], 0)
         with self.assertRaises(QueryValidationError):
-            engine.query_units(filters=[{"field": "pointer_house", "op": "eq", "value": 200}])
+            engine.query_units(fields=["pointer_house"])
         with self.assertRaises(QueryValidationError):
             engine.query_units(fields=["object_index"])
 
     def test_mcp_tools_list_and_query_dispatch(self) -> None:
         class FakePort:
-            def query_units(self, **kwargs):
-                return {"units": [], "limit": kwargs.get("limit", 50)}
+            def __init__(self):
+                self.calls = []
 
-        server = MCPServer(engine_port=FakePort())
+            def get_current_state(self, *, limit=200):
+                self.calls.append("refresh")
+                return {}
+
+            def query_units(self, **kwargs):
+                self.calls.append(kwargs)
+                return {"frame": 42, "current_player_house_id": 0, "units": [], "returned": 0}
+
+        port = FakePort()
+        server = MCPServer(engine_port=port)
         initialized = server.handle(
             {
                 "jsonrpc": "2.0",
@@ -98,16 +125,22 @@ class ObservationSmokeTest(unittest.TestCase):
         self.assertEqual(initialized["result"]["capabilities"], {"tools": {"listChanged": False}})
         tools = server.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         self.assertEqual([tool["name"] for tool in tools["result"]["tools"]], ["query_units", "get_current_state"])
+        query_tool = tools["result"]["tools"][0]
+        self.assertEqual(set(query_tool["inputSchema"]["properties"]),
+                         {"id", "type_name", "owner", "visible", "fields"})
+        self.assertFalse(query_tool["inputSchema"]["additionalProperties"])
         called = server.handle(
             {
                 "jsonrpc": "2.0",
                 "id": 3,
                 "method": "tools/call",
-                "params": {"name": "query_units", "arguments": {"limit": 5}},
+                "params": {"name": "query_units", "arguments": {"owner": "self", "fields": []}},
             }
         )
         self.assertFalse(called["result"]["isError"])
-        self.assertIn('"limit":5', called["result"]["content"][0]["text"])
+        self.assertEqual(json.loads(called["result"]["content"][0]["text"]),
+                         {"frame": 42, "current_player_house_id": 0, "units": [], "returned": 0})
+        self.assertEqual(port.calls, ["refresh", {"owner": "self", "fields": []}])
 
 
 if __name__ == "__main__":

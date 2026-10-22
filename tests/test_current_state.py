@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from itertools import count
 from pathlib import Path
 import sys
 from types import SimpleNamespace as NS
@@ -25,8 +26,11 @@ def house(pointer=100, index=0, current=True, **kwargs):
     return NS(**values)
 
 
+_POINTERS = count(900)
+
+
 def unit(**kwargs):
-    values = dict(pointer_self=900, pointer_house=100, pointer_technotypeclass=700,
+    values = dict(pointer_self=next(_POINTERS), pointer_house=100, pointer_technotypeclass=700,
                   object_type=15, on_map=True, in_limbo=False, health=75,
                   coordinates=NS(x=257, y=257, z=12), current_mission=2,
                   HasField=lambda field: field == "coordinates")

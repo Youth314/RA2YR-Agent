@@ -79,7 +79,8 @@ def readable_value(value: Any) -> Any:
 
 
 def project_current_state(
-    state: Any, map_data: Any | None, *, limit: int = 200, type_catalog: Any = ()
+    state: Any, map_data: Any | None, *, limit: int = 200, type_catalog: Any = (),
+    object_sink: list[tuple[int, str, dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
     """Project explored on-map units/buildings, with a separate cap per list."""
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
@@ -128,9 +129,6 @@ def project_current_state(
         if cell is None:
             continue
         key = "buildings" if obj.object_type == 6 else "units"
-        if len(result[key]) >= limit:
-            result["truncated"][key] = True
-            continue
         type_info = types.get(obj.pointer_technotypeclass)
         owner = houses.get(obj.pointer_house)
         name = type_name(type_info.name if type_info is not None else "", obj.object_type)
@@ -156,7 +154,12 @@ def project_current_state(
             row["veterancy"] = None
         else:
             row["garrison"] = {"current": None, "maximum": None}
-        result[key].append(row)
+        if object_sink is not None:
+            object_sink.append((obj.pointer_self, key, row))
+        if len(result[key]) >= limit:
+            result["truncated"][key] = True
+        else:
+            result[key].append(row)
     return result
 
 

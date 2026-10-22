@@ -7,6 +7,7 @@ import sys
 from collections.abc import Mapping
 from typing import Any, TextIO
 
+from ra2yr_agent.engine.object_pool import UNIT_FIELDS, validate_unit_query
 from ra2yr_agent.engine.ra2yrcpp.client import RA2YRCppError
 from ra2yr_agent.engine.state import readable_value
 
@@ -19,63 +20,21 @@ MAX_LINE_LENGTH = 1_048_576
 QUERY_TOOL = {
     "name": "query_units",
     "description": (
-        "Query units in explored map cells. Visibility clipping is applied "
-        "before owner and query filters; results never contain process pointers."
+        "Refresh observations and query pooled units by ID, English type name, owner "
+        "and visibility. visible=false returns last-seen records only, possibly stale "
+        "or destroyed; never hidden real-time data. id/visible/observed_frame are always returned."
     ),
     "inputSchema": {
         "type": "object",
         "properties": {
-            "owner_id": {"type": ["integer", "null"], "minimum": 0},
-            "filters": {
-                "type": "array",
-                "maxItems": 10,
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "field": {
-                            "type": "string",
-                            "enum": [
-                                "owner_id",
-                                "type_id",
-                                "type_name",
-                                "health",
-                                "cell_x",
-                                "cell_y",
-                                "mission",
-                                "on_map",
-                                "in_limbo",
-                            ],
-                        },
-                        "op": {"type": "string", "enum": ["eq", "in"]},
-                        "value": {},
-                    },
-                    "required": ["field", "op", "value"],
-                    "additionalProperties": False,
-                },
-            },
+            "id": {"type": ["integer", "null"], "minimum": 0},
+            "type_name": {"type": ["string", "null"], "minLength": 1},
+            "owner": {"oneOf": [{"enum": ["self"]}, {"type": "integer", "minimum": 0}, {"type": "null"}]},
+            "visible": {"type": ["boolean", "null"], "default": True},
             "fields": {
-                "type": "array",
-                "minItems": 1,
-                "uniqueItems": True,
-                "items": {
-                    "type": "string",
-                    "enum": [
-                        "owner_id",
-                        "type_id",
-                        "type_name",
-                        "health",
-                        "x",
-                        "y",
-                        "z",
-                        "cell_x",
-                        "cell_y",
-                        "mission",
-                        "on_map",
-                        "in_limbo",
-                    ],
-                },
+                "type": ["array", "null"], "uniqueItems": True,
+                "items": {"type": "string", "enum": sorted(UNIT_FIELDS)},
             },
-            "limit": {"type": "integer", "minimum": 1, "maximum": 200},
         },
         "additionalProperties": False,
     },
@@ -170,7 +129,7 @@ class MCPServer:
         arguments = params.get("arguments", {})
         if not isinstance(arguments, Mapping):
             return self._tool_error("arguments must be an object")
-        allowed = {"limit"} if name == "get_current_state" else {"owner_id", "filters", "fields", "limit"}
+        allowed = {"limit"} if name == "get_current_state" else {"id", "type_name", "owner", "visible", "fields"}
         unknown = set(arguments) - allowed
         if unknown:
             return self._tool_error("unsupported argument(s): " + ", ".join(sorted(unknown)))
@@ -178,7 +137,12 @@ class MCPServer:
             if name == "get_current_state":
                 value = readable_value(self._port().get_current_state(**dict(arguments)))
             else:
-                value = self._port().query_units(**dict(arguments))
+                validate_unit_query(arguments.get("id"), arguments.get("type_name"),
+                                    arguments.get("owner"), arguments.get("visible", True),
+                                    arguments.get("fields"))
+                port = self._port()
+                port.get_current_state(limit=1)
+                value = readable_value(port.query_units(**dict(arguments)))
         except (ValueError, RA2YRCppError) as exc:
             return self._tool_error(str(exc))
         except Exception:

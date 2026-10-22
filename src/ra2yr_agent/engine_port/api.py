@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from typing import Any
 
-from ..engine.observations import query_visible_units
+from ..engine.object_pool import ObjectPool, validate_unit_query
+from ..engine.observations import UNIT_TYPES
 from ..engine.proto_view import ReadOnlyProtoView
 from ..engine.state import GameStage, project_current_state
 from ..engine.ra2yrcpp.client import RA2YRCppClient
@@ -25,6 +26,9 @@ class EnginePort:
                 client=RA2YRCppClient(host=host, port=port, timeout=timeout)
             )
         self._reader = reader
+        self._pool = ObjectPool()
+        self._pool_ready = False
+        self._pool_signature: tuple | None = None
 
     def get_system_state(self) -> ReadOnlyProtoView:
         """Return the GetSystemState response, with runtime pointers hidden."""
@@ -44,6 +48,7 @@ class EnginePort:
         """
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
             raise ValueError("limit must be an integer from 1 to 1000")
+        self._pool_ready = False
         state = self._reader.read_value("game_state").data.game_state
         map_data = None
         type_catalog = ()
@@ -56,7 +61,31 @@ class EnginePort:
                 initial_houses = {(house.self, house.array_index) for house in initial.houses if house.self}
                 if initial.current_frame <= state.current_frame and current_houses == initial_houses:
                     type_catalog = initial.object_types
-        return project_current_state(state, map_data, limit=limit, type_catalog=type_catalog)
+        observed = []
+        result = project_current_state(
+            state, map_data, limit=limit, type_catalog=type_catalog, object_sink=observed,
+        )
+        if result["stage"] != GameStage.IN_GAME:
+            self._pool.reset()
+            self._pool.frame = state.current_frame
+            self._pool_signature = None
+        else:
+            signature = (
+                result["player"]["house_id"],
+                tuple(sorted((house.self, house.array_index) for house in state.houses if house.self)),
+            )
+            if (signature != self._pool_signature or
+                    (self._pool.frame is not None and state.current_frame < self._pool.frame)):
+                self._pool.reset()
+            live_addresses = {obj.pointer_self for obj in state.objects
+                              if obj.pointer_self and (obj.object_type in UNIT_TYPES or obj.object_type == 6)}
+            self._pool.update(live_addresses, observed, frame=state.current_frame,
+                              player_id=result["player"]["house_id"])
+            self._pool_signature = signature
+            for key in ("units", "buildings"):
+                result[key] = self._pool.rows(key)[:limit]
+        self._pool_ready = True
+        return result
 
     def get_game_state_endpoint(self) -> ReadOnlyProtoView:
         """Call upstream GetGameState directly.
@@ -72,21 +101,17 @@ class EnginePort:
         return ReadOnlyProtoView(self._reader.read_value(field))
 
     def query_units(
-        self,
-        *,
-        owner_id: int | None = None,
-        filters: Sequence[Mapping[str, Any]] = (),
+        self, *, id: int | None = None, type_name: str | None = None,
+        owner: int | str | None = None, visible: bool | None = True,
         fields: Sequence[str] | None = None,
-        limit: int = 50,
     ) -> dict[str, Any]:
-        """Query units in explored cells; clipping precedes all filters."""
-        state = self._reader.read_value("game_state").data.game_state
-        map_data = self._reader.read_value("map_data").data.map_data
-        return query_visible_units(
-            state,
-            map_data,
-            owner_id=owner_id,
-            filters=filters,
-            fields=fields,
-            limit=limit,
-        )
+        """Query the observation pool; refresh only if not initialized/ready.
+
+        Call get_current_state() to explicitly refresh before multiple local
+        queries. Invisible records contain last-seen data, not hidden updates.
+        """
+        validate_unit_query(id, type_name, owner, visible, fields)
+        if not self._pool_ready:
+            self.get_current_state()
+        return self._pool.query_units(id=id, type_name=type_name, owner=owner,
+                                      visible=visible, fields=fields)

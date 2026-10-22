@@ -21,8 +21,8 @@ def main() -> int:
     for field in READ_VALUE_FIELDS:
         value = engine.read_value(field)
         reads[field] = value.data.has_field(field)
-    result = engine.query_units(limit=1)
     readable = engine.get_current_state(limit=1)
+    result = engine.query_units(fields=[])
     summary = {
         "system_state_received": bool(system),
         "stage": state.stage,

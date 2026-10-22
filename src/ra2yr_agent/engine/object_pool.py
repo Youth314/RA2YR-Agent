@@ -1,0 +1,134 @@
+"""Fixed-capacity observation dictionaries with opaque, non-recycled IDs."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from copy import deepcopy
+import heapq
+from typing import Any
+
+from .observations import QueryValidationError
+
+
+UNIT_FIELDS = frozenset({
+    "id", "type_name", "type_name_zh", "owner_house_id", "is_owned", "health",
+    "position", "mission", "veterancy", "visible", "observed_frame",
+})
+IDENTITY_FIELDS = ("id", "visible", "observed_frame")
+
+
+def validate_unit_query(
+    id: int | None, type_name: str | None, owner: int | str | None,
+    visible: bool | None, fields: Sequence[str] | None,
+) -> tuple[str, ...] | None:
+    if id is not None and (isinstance(id, bool) or not isinstance(id, int) or id < 0):
+        raise QueryValidationError("id must be a nonnegative integer or null")
+    if type_name is not None and (not isinstance(type_name, str) or not type_name.strip()):
+        raise QueryValidationError("type_name must be a nonempty English name or null")
+    if owner is not None and owner != "self" and (
+        isinstance(owner, bool) or not isinstance(owner, int) or owner < 0
+    ):
+        raise QueryValidationError("owner must be 'self', a nonnegative House ID, or null")
+    if visible is not None and not isinstance(visible, bool):
+        raise QueryValidationError("visible must be true, false, or null")
+    if fields is None:
+        return None
+    if not isinstance(fields, Sequence) or isinstance(fields, (str, bytes)):
+        raise QueryValidationError("fields must be a sequence of top-level field names or null")
+    if any(not isinstance(field, str) or field not in UNIT_FIELDS for field in fields):
+        raise QueryValidationError("fields contains an unsupported unit field")
+    if len(set(fields)) != len(fields):
+        raise QueryValidationError("fields must not contain duplicates")
+    return tuple(dict.fromkeys((*IDENTITY_FIELDS, *fields)))
+
+
+class ObjectPool:
+    """Store only previously visible public data; liveness stays internal.
+
+    Retired slots retain last-seen data until reused. Their continued presence
+    in a historical query is not a claim that the underlying object is alive.
+    """
+
+    def __init__(self, capacity: int = 65536) -> None:
+        if isinstance(capacity, bool) or not isinstance(capacity, int) or capacity <= 0:
+            raise ValueError("capacity must be a positive integer")
+        self.capacity = capacity
+        self._next_id = 0
+        self.reset()
+
+    def reset(self) -> None:
+        self._slots: list[dict[str, Any] | None] = [None] * self.capacity
+        self._free = list(range(self.capacity))
+        self._by_address: dict[int, int] = {}
+        self._by_id: dict[int, int] = {}
+        self.frame: int | None = None
+        self.player_id: int | None = None
+
+    def update(
+        self, live_addresses: set[int], observed: list[tuple[int, str, dict[str, Any]]],
+        *, frame: int, player_id: int,
+    ) -> None:
+        addresses = [address for address, _, _ in observed]
+        if any(not address for address in addresses) or len(set(addresses)) != len(addresses):
+            raise QueryValidationError("observation contains missing or duplicate object addresses")
+        if not set(addresses) <= live_addresses:
+            raise QueryValidationError("visible objects must belong to the full object snapshot")
+        new_count = len(set(addresses) - self._by_address.keys())
+        retired = set(self._by_address) - live_addresses
+        if new_count > len(self._free) + len(retired):
+            raise QueryValidationError("object pool capacity exhausted")
+        # Copy before committing, so a bad payload cannot partially update the pool.
+        rows = [(address, kind, deepcopy(row)) for address, kind, row in observed]
+        for address in retired:
+            slot = self._by_address.pop(address)
+            self._slots[slot]["alive"] = False
+            heapq.heappush(self._free, slot)
+        for slot in self._by_id.values():
+            self._slots[slot]["data"]["visible"] = False
+        for address, kind, row in rows:
+            slot = self._by_address.get(address)
+            if slot is None:
+                slot = heapq.heappop(self._free)
+                old = self._slots[slot]
+                if old is not None:
+                    del self._by_id[old["data"]["id"]]
+                record_id = self._next_id
+                self._next_id += 1
+                self._by_address[address] = slot
+                self._by_id[record_id] = slot
+            else:
+                record_id = self._slots[slot]["data"]["id"]
+            row.update(id=record_id, visible=True, observed_frame=frame)
+            self._slots[slot] = {"address": address, "alive": True, "kind": kind, "data": row}
+        self.frame = frame
+        self.player_id = player_id
+
+    def rows(self, kind: str, *, visible: bool | None = True) -> list[dict[str, Any]]:
+        return [deepcopy(record["data"]) for slot in self._by_id.values()
+                if (record := self._slots[slot])["kind"] == kind
+                and (visible is None or record["data"]["visible"] == visible)]
+
+    def query_units(
+        self, *, id: int | None = None, type_name: str | None = None,
+        owner: int | str | None = None, visible: bool | None = True,
+        fields: Sequence[str] | None = None,
+    ) -> dict[str, Any]:
+        selected = validate_unit_query(id, type_name, owner, visible, fields)
+        if owner == "self":
+            owner = self.player_id
+        slots = self._by_id.values() if id is None else (() if id not in self._by_id else (self._by_id[id],))
+        units = []
+        for slot in slots:
+            record = self._slots[slot]
+            row = record["data"]
+            if record["kind"] != "units":
+                continue
+            if visible is not None and row["visible"] != visible:
+                continue
+            if owner is not None and row["owner_house_id"] != owner:
+                continue
+            if type_name is not None and row["type_name"] != type_name:
+                continue
+            units.append(deepcopy(row if selected is None else {field: row[field] for field in selected}))
+        return {"frame": self.frame, "current_player_house_id": self.player_id,
+                "units": units, "returned": len(units)}
