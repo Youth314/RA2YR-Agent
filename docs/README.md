@@ -8,6 +8,7 @@
 - [开发说明](development.md)：当前开发条件、工作入口与可用检查。
 - [游戏侧运行环境](game-runtime.md)：vendor 源码与许可边界、固定引擎构建、独立游戏副本和文件来源。
 - [EnginePort 只读观测接口](interfaces/engineport.md)：Python Action API、MCP 查询工具与可见性限制。
+- [游戏进程生命周期接口](interfaces/game-process.md)：启动、状态查询与关闭工具的语义和限制。
 - [DSH MCP 接入](dsh-mcp.md)：可选配置、现有 profile 接入、工具发现与只读验证。
 - [文档指引](AGENTS.md)：Agent 编写和维护文档的规则。
 

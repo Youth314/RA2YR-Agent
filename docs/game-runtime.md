@@ -83,16 +83,16 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 
 ## 启动与清理
 
-[运行入口](../scripts/run_game.py)管理实验目录中的游戏进程。启动经 PowerShell 与绝对路径完成，`cmd /c start` 从 WSL 启动会静默失败；进程归属按可执行文件路径核对，其他目录中的同名程序不会被误杀。
+进程管理位于 [runtime 包](../src/ra2yr_agent/runtime/manager.py)，同时提供给 MCP 的[游戏进程生命周期接口](interfaces/game-process.md)和下面的命令行。启动经 PowerShell 与绝对路径完成，`cmd /c start` 从 WSL 启动会静默失败；进程归属按可执行文件路径核对，其他目录中的同名程序不会被误杀。
 
 ```bash
 python3 scripts/run_game.py start      # 启动并等待探针端口
 python3 scripts/run_game.py status     # 报告进程与端口
 python3 scripts/run_game.py focus      # 把游戏窗口置前
-python3 scripts/run_game.py stop       # 结束本目录启动的进程
+python3 scripts/run_game.py stop       # 强制结束本目录启动的进程
 ```
 
-服务在启动后约三秒开始监听，`start` 默认最多等待 60 秒，`--no-wait` 只启动不等待。`stop` 逐个结束归属进程，未退出时报告剩余 PID，`taskkill` 的中文输出按容错解码读取。
+服务在启动后约三秒开始监听，`start` 默认最多等待 60 秒。命令行 `stop` 直接强制终止归属进程；MCP 的 `stop_game` 默认先请求窗口正常关闭，失败时才在 `force=true` 时终止，两者差异见[游戏进程生命周期接口](interfaces/game-process.md)。`taskkill` 的中文输出按容错解码读取。
 
 **游戏窗口失去前台时主循环暂停**，帧号不再推进而状态仍可读取。需要观察帧推进或让游戏继续运行时，先用 `focus` 置前；实测最小化状态下帧号几乎不动，置前后 6 秒推进约 260 帧。
 
@@ -127,8 +127,9 @@ python3 scripts/run_game.py stop       # 结束本目录启动的进程
 - [来源清单](../vendor/ra2yrcpp/SOURCES.json)与[来源校验入口](../scripts/vendor_sources.py)：第三方来源、许可、原始文件记录和本地差异校验。
 - [构建入口](../scripts/build_engine.py)：固定源码检查、构建和产物检查。
 - [准备入口](../scripts/prepare_game.py)：外部输入检查、游戏目录制备与就地更新。
-- [运行入口](../scripts/run_game.py)：实验目录的启动、状态查询、窗口置前与进程清理。
+- [进程运行时](../src/ra2yr_agent/runtime/manager.py)：实验目录的启动、状态查询、窗口置前与进程清理，并提供 MCP 生命周期工具。
+- [运行入口](../scripts/run_game.py)：上述能力的命令行封装。
 - [配置示例](../config/game-runtime.example.json)：运行环境的字段定义。
-- [构建测试](../tests/test_build_engine.py)、[准备测试](../tests/test_prepare_game.py)和[运行测试](../tests/test_run_game.py)：离线路径保护、文件处理、基础产物校验与进程归属解析。
+- [构建测试](../tests/test_build_engine.py)、[准备测试](../tests/test_prepare_game.py)和[进程测试](../tests/test_game_process.py)：离线路径保护、文件处理、基础产物校验、进程归属解析与生命周期语义。
 
 离线检查入口见[开发说明](development.md#检查)。它们不启动游戏；程序能编译或 CLI 能显示帮助，不能代替对局状态验收。

@@ -1,0 +1,101 @@
+"""Game instance identity and prepared-directory validation."""
+
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass
+from enum import IntEnum
+from pathlib import Path
+
+from ra2yr_agent.runtime.process import EXE
+
+CONFIG_ENV = "RA2YR_GAME_CONFIG"
+MANIFEST_NAME = "game-runtime-manifest.json"
+
+
+class GameProcessState(IntEnum):
+    """Whether a prepared launcher process currently exists."""
+
+    STOPPED = 0
+    RUNNING = 1
+
+    def __str__(self) -> str:
+        return self.name.lower()
+
+
+class GameProcessError(RuntimeError):
+    """A game instance could not be located, started or stopped safely."""
+
+
+@dataclass(frozen=True)
+class GameInstance:
+    """One prepared game process, identified independently of its PID."""
+
+    game_id: str
+    pid: int
+    created_at: str
+    executable: str
+    directory: str
+    port: int
+    engine_ready: bool
+    state: GameProcessState
+
+    def to_dict(self) -> dict:
+        return {
+            "game_id": self.game_id,
+            "pid": self.pid,
+            "state": str(self.state),
+            "engine_ready": self.engine_ready,
+            "port": self.port,
+            "directory": self.directory,
+        }
+
+
+def default_config_path() -> Path:
+    override = os.environ.get(CONFIG_ENV)
+    if override:
+        return Path(override).expanduser().resolve()
+    return Path(__file__).resolve().parents[3] / "config/game-runtime.local.json"
+
+
+def load_config(path) -> dict:
+    path = Path(path)
+    try:
+        data = json.loads(path.read_text())
+    except OSError as error:
+        raise GameProcessError(f"cannot read game config {path}: {error}") from error
+    except (UnicodeError, json.JSONDecodeError) as error:
+        raise GameProcessError(f"invalid game config {path}: {error}") from error
+    if not isinstance(data, dict):
+        raise GameProcessError(f"game config must be a JSON object: {path}")
+    target = data.get("target_dir")
+    if not isinstance(target, str) or not target:
+        raise GameProcessError(f"game config has no target_dir: {path}")
+    if not Path(target).is_absolute():
+        raise GameProcessError(f"target_dir must be an absolute path: {target}")
+    return data
+
+
+def target_directory(config) -> tuple[Path, Path]:
+    """The prepared directory and launcher, after checking the preparation marker.
+
+    File hashes are verified by ``prepare_game.py --update``; this only refuses a
+    directory that the preparation step clearly did not produce.
+    """
+    target = Path(config["target_dir"])
+    if not target.is_dir():
+        raise GameProcessError(f"Prepared game directory is missing: {target}")
+    manifest = target / MANIFEST_NAME
+    if not manifest.is_file():
+        raise GameProcessError(f"Not a prepared game directory: {manifest} is missing")
+    try:
+        record = json.loads(manifest.read_text())
+    except (OSError, UnicodeError, json.JSONDecodeError) as error:
+        raise GameProcessError(f"Unreadable preparation record {manifest}: {error}") from error
+    if not isinstance(record, dict) or not isinstance(record.get("files"), list):
+        raise GameProcessError(f"Invalid preparation record: {manifest}")
+    executable = target / EXE
+    if not executable.is_file():
+        raise GameProcessError(f"Missing game launcher: {executable}")
+    return target, executable

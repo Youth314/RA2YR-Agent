@@ -1,0 +1,53 @@
+# 游戏进程生命周期接口
+
+三个 MCP 工具管理**游戏进程**，不控制对局内容：它们不经过 RA2YRCpp 协议、不发送游戏指令，也不改变任何单位、建筑或经济状态。对局信息仍由 [EnginePort 只读观测接口](engineport.md)提供。
+
+## `start_game`
+
+启动已准备的游戏副本，或在已有实例运行时返回该实例，不会重复启动第二个进程。返回对象包含 `game_id`、`pid`、`state`、`engine_ready`、`port` 与 `directory`。
+
+启动游戏不等于开始对局：`engine_ready` 只表示观测端口已监听。
+
+## `get_game_status`
+
+可选参数 `game_id`。返回当前实例及其 `state`：
+
+| 字段 | 含义 |
+|---|---|
+| `state` | `running` 表示存在由本配置目录启动的进程；`stopped` 表示不存在 |
+| `engine_ready` | 观测端口接受连接；与是否进入对局无关 |
+| `pid` | 当前系统进程号，仅用于诊断 |
+
+没有进程时返回 `{"state": "stopped", "game": null}` 并附带 `directory`、`port`。传入未知 `game_id` 会报错，而不是静默返回空。
+
+## `stop_game`
+
+必填 `game_id`，可选 `force`。默认请求窗口正常关闭并等待退出：若进程在宽限期内退出，返回 `stopped=true`；否则返回 `stopped=false`、`state=running` 并提示使用 `force=true`，**不会自动强制结束**。`force=true` 直接终止进程。
+
+关闭游戏会丢弃未保存的对局进度。进程退出阶段的实现细节与异常排查见[游戏侧运行环境](../game-runtime.md)。
+
+## `game_id`
+
+对外的进程句柄，形如 `game-<32 位十六进制>`。内部同时绑定 PID、进程创建时间和启动器绝对路径，因此 PID 被系统复用后不会被当成同一个游戏：身份不一致时拒绝停止，并重新分配新的 `game_id`。
+
+`game_id` 只保存在当前 MCP 进程内。服务重启后无法恢复旧句柄，需重新调用 `get_game_status`／`start_game` 获取新值。
+
+## 配置与前提
+
+配置来自 `RA2YR_GAME_CONFIG` 指向的 JSON 文件，未设置时使用仓库内 `config/game-runtime.local.json`；字段定义见[准备游戏目录](../game-runtime.md#准备游戏目录)。目标目录必须存在、含 `game-runtime-manifest.json` 与启动器，否则拒绝操作。
+
+这里只做结构检查，不重新校验文件哈希；完整性校验由 `prepare_game.py --update` 负责。
+
+## 限制
+
+- 只管理一个实例：发现同一启动器路径下存在多个进程时会报错，而不是任选其一。
+- 进程操作依赖 Windows 侧的 PowerShell 与 `taskkill`，只能在能够访问该 Windows 环境时使用。
+- 若游戏在退出阶段异常终止，工具仍会据进程是否消失报告结果；该异常本身不属于本接口的行为保证。
+
+## 实现位置
+
+- [进程原语](../../src/ra2yr_agent/runtime/process.py)：进程枚举、端口探测、启动、关窗与终止。
+- [实例与配置](../../src/ra2yr_agent/runtime/instance.py)：`game_id` 身份、`game_id` 状态枚举与准备目录校验。
+- [管理器](../../src/ra2yr_agent/runtime/manager.py)：`start`／`status`／`stop`／`focus` 与身份校验。
+- [MCP 服务](../../src/ra2yr_agent/mcp/server.py)：工具声明与分发。
+- [离线检查](../../tests/test_game_process.py)：解析、准备目录、身份复用、停止语义与工具分发。

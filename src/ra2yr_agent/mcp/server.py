@@ -1,4 +1,4 @@
-"""Small stdio MCP server exposing split, read-only game observations."""
+"""Small stdio MCP server exposing game observations and process lifecycle."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from typing import Any, TextIO
 from ra2yr_agent.engine.object_pool import BUILDING_FIELDS, UNIT_FIELDS, validate_query
 from ra2yr_agent.engine.ra2yrcpp.client import RA2YRCppError
 from ra2yr_agent.engine.state import readable_value
+from ra2yr_agent.runtime import GameProcessError
 
 
 SUPPORTED_PROTOCOL_VERSIONS = frozenset(
@@ -64,12 +65,58 @@ TOOLS = [
     },
     _query_tool("query_units", UNIT_FIELDS),
     _query_tool("query_buildings", BUILDING_FIELDS),
+    {
+        "name": "start_game",
+        "description": (
+            "Start the prepared game instance, or report the one already running. "
+            "Starting the game does not start a match and has no effect on the current session."
+        ),
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "get_game_status",
+        "description": (
+            "Report the game process id, state and whether the observation service is ready. "
+            "engine_ready means the port is listening, not that a match is in progress."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"game_id": {"type": ["string", "null"], "minLength": 1}},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "stop_game",
+        "description": (
+            "Close the game process. By default the window is asked to close and the call "
+            "reports whether it exited; force=true terminates the process instead."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "game_id": {"type": "string", "minLength": 1},
+                "force": {"type": "boolean", "default": False},
+            },
+            "required": ["game_id"],
+            "additionalProperties": False,
+        },
+    },
 ]
+
+LIFECYCLE_TOOLS = frozenset({"start_game", "get_game_status", "stop_game"})
 
 
 class MCPServer:
-    def __init__(self, engine_port: Any | None = None) -> None:
+    def __init__(self, engine_port: Any | None = None, game_manager: Any | None = None) -> None:
         self._engine_port = engine_port
+        self._game_manager = game_manager
+
+    def _games(self) -> Any:
+        if self._game_manager is None:
+            from ra2yr_agent.runtime import GameProcessManager
+
+            self._game_manager = GameProcessManager()
+        return self._game_manager
 
     def _port(self) -> Any:
         if self._engine_port is None:
@@ -110,7 +157,10 @@ class MCPServer:
                     "protocolVersion": version,
                     "capabilities": {"tools": {"listChanged": False}},
                     "serverInfo": {"name": "ra2yr-observation", "version": "0.1.0"},
-                    "instructions": "Read-only observations; game commands are not exposed.",
+                    "instructions": (
+                        "Observations are read-only; game commands are not exposed. "
+                        "start_game, get_game_status and stop_game only manage the game "
+                        "process and change nothing inside a match."),
                 }
             elif method == "ping":
                 result = {}
@@ -135,24 +185,50 @@ class MCPServer:
         unknown = set(arguments) - tool["inputSchema"]["properties"].keys()
         if unknown:
             return self._tool_error("unsupported argument(s): " + ", ".join(sorted(unknown)))
-        try:
-            if name in ("query_units", "query_buildings"):
-                validate_query(arguments.get("id"), arguments.get("type_name"),
-                               arguments.get("owner"), arguments.get("visible", True),
-                               arguments.get("fields"),
-                               kind="buildings" if name == "query_buildings" else "units")
-            elif name == "refresh_state" and not isinstance(arguments.get("force", False), bool):
-                raise ValueError("force must be a boolean")
-            value = readable_value(getattr(self._port(), name)(**dict(arguments)))
-        except (ValueError, RA2YRCppError) as exc:
-            return self._tool_error(str(exc))
-        except Exception:
-            return self._tool_error("observation query failed")
+        if name in LIFECYCLE_TOOLS:
+            try:
+                value = self._lifecycle(name, arguments)
+            except (ValueError, GameProcessError) as exc:
+                return self._tool_error(str(exc))
+            except Exception:
+                return self._tool_error("game process operation failed")
+        else:
+            try:
+                if name in ("query_units", "query_buildings"):
+                    validate_query(arguments.get("id"), arguments.get("type_name"),
+                                   arguments.get("owner"), arguments.get("visible", True),
+                                   arguments.get("fields"),
+                                   kind="buildings" if name == "query_buildings" else "units")
+                elif name == "refresh_state" and not isinstance(
+                        arguments.get("force", False), bool):
+                    raise ValueError("force must be a boolean")
+                value = readable_value(getattr(self._port(), name)(**dict(arguments)))
+            except (ValueError, RA2YRCppError) as exc:
+                return self._tool_error(str(exc))
+            except Exception:
+                return self._tool_error("observation query failed")
         return {
             "content": [{"type": "text", "text": json.dumps(value, ensure_ascii=False, separators=(",", ":"))}],
             "structuredContent": value,
             "isError": False,
         }
+
+    def _lifecycle(self, name: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        manager = self._games()
+        if name == "start_game":
+            return manager.start()
+        if name == "get_game_status":
+            game_id = arguments.get("game_id")
+            if game_id is not None and (not isinstance(game_id, str) or not game_id):
+                raise ValueError("game_id must be a nonempty string")
+            return manager.status(game_id)
+        game_id = arguments.get("game_id")
+        if not isinstance(game_id, str) or not game_id:
+            raise ValueError("game_id is required")
+        force = arguments.get("force", False)
+        if not isinstance(force, bool):
+            raise ValueError("force must be a boolean")
+        return manager.stop(game_id, force=force)
 
     def run(self, input_stream: TextIO | None = None, output_stream: TextIO | None = None) -> None:
         source = input_stream or sys.stdin

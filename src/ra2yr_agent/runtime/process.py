@@ -1,0 +1,144 @@
+"""Windows process plumbing for the prepared game directory.
+
+Only processes whose executable path matches the configured launcher exactly are
+attributed to this project; namesakes elsewhere are never touched.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import subprocess
+import time
+from pathlib import Path
+
+POWERSHELL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+TASKKILL = "/mnt/c/Windows/System32/taskkill.exe"
+EXE = "gamemd-spawn-ra2yrcpp.exe"
+ARGUMENT = "-SPAWN"
+#: The service starts listening about three seconds after launch in practice.
+STARTUP_GRACE = 60.0
+POLL_INTERVAL = 2.0
+STOP_GRACE = 30.0
+
+
+def powershell(command, timeout=60):
+    encoded = base64.b64encode(command.encode("utf-16le")).decode()
+    # Windows tools answer in the console encoding; decoding must not fail the run.
+    return subprocess.run(
+        [POWERSHELL, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        timeout=timeout, check=True)
+
+
+def windows_path(path):
+    return subprocess.check_output(["wslpath", "-w", str(path)], text=True).strip()
+
+
+def normalize(path):
+    return str(path).replace("/", "\\").rstrip("\\").lower()
+
+
+def parse_processes(text, executable):
+    """``(pid, creation time)`` pairs whose executable path is exactly ``executable``.
+
+    Lines are ``pid|path`` or ``pid|path|creation time``; a missing third field
+    yields an empty creation time.
+    """
+    wanted = normalize(executable)
+    found = []
+    for line in (text or "").splitlines():
+        pid, separator, rest = line.strip().partition("|")
+        if not separator or not pid.strip().isdigit():
+            continue
+        path, third, created = rest.rpartition("|")
+        if not third:
+            path, created = rest, ""
+        if normalize(path.strip()) != wanted:
+            continue
+        found.append((int(pid), created.strip()))
+    return sorted(found)
+
+
+def parse_instances(text, executable):
+    """PIDs of processes whose executable is exactly this file, not a namesake elsewhere."""
+    return [pid for pid, _ in parse_processes(text, executable)]
+
+
+def instance_processes(executable):
+    """``(pid, creation time)`` for every process started from this exact executable."""
+    wanted = windows_path(executable)
+    command = (
+        f"Get-CimInstance Win32_Process -Filter \"Name='{EXE}'\" | ForEach-Object {{ "
+        "$c = $_.CreationDate; if ($c) { $cs = $c.ToString('o') } else { $cs = '' }; "
+        "\"$($_.ProcessId)|$($_.ExecutablePath)|$cs\" }")
+    return parse_processes(powershell(command).stdout, wanted)
+
+
+def instance_pids(executable):
+    return [pid for pid, _ in instance_processes(executable)]
+
+
+def probe_port(port, host="127.0.0.1"):
+    """Ask Windows whether the service port accepts a connection."""
+    command = (f"$c = New-Object Net.Sockets.TcpClient; try {{ $c.Connect('{host}', {port}); 'open' }} "
+               "catch { 'closed' } finally { $c.Dispose() }")
+    return "open" in powershell(command).stdout
+
+
+def service_port(target):
+    path = target / "ra2yrcpp.json"
+    port = json.loads(path.read_text()).get("port")
+    if not isinstance(port, int) or isinstance(port, bool):
+        raise ValueError(f"Missing service port in {path}")
+    return port
+
+
+def wait_for_service(port, *, grace=STARTUP_GRACE, interval=POLL_INTERVAL,
+                     probe=probe_port, sleep=time.sleep, now=time.monotonic, report=print):
+    deadline = now() + grace
+    while True:
+        if probe(port):
+            return True
+        if now() >= deadline:
+            return False
+        report(f"waiting for the service on port {port} ...")
+        sleep(interval)
+
+
+def wait_until_gone(executable, *, grace=STOP_GRACE, interval=1.0,
+                    pids=instance_pids, sleep=time.sleep, now=time.monotonic):
+    deadline = now() + grace
+    while pids(executable) and now() < deadline:
+        sleep(interval)
+    return not pids(executable)
+
+
+def launch(executable, target):
+    powershell(
+        f"Start-Process -FilePath '{windows_path(executable)}' "
+        f"-ArgumentList '{ARGUMENT}' "
+        f"-WorkingDirectory '{windows_path(target)}'")
+
+
+def focus_window(pid):
+    """Bring the game window to the front; its main loop only advances while focused."""
+    script = ('Add-Type -Namespace Ra2yr -Name Window -MemberDefinition '
+              '\'[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); '
+              '[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);\'; '
+              f'$p = Get-Process -Id {pid}; '
+              '[void][Ra2yr.Window]::ShowWindow($p.MainWindowHandle, 9); '
+              '[void][Ra2yr.Window]::SetForegroundWindow($p.MainWindowHandle)')
+    powershell(script)
+
+
+def request_close(pid):
+    """Ask the window to close, letting the game run its own shutdown path."""
+    powershell(f"$p = Get-Process -Id {pid} -ErrorAction Stop; "
+               "$null = $p.CloseMainWindow()")
+
+
+def terminate(pid):
+    # taskkill reports in the Windows console encoding, not UTF-8.
+    subprocess.run([TASKKILL, "/PID", str(pid), "/F"], capture_output=True, text=True,
+                   encoding="utf-8", errors="replace", timeout=60)
