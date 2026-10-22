@@ -1,118 +1,126 @@
 # EnginePort 只读观测接口
 
-`ra2yr_agent.engine_port.EnginePort` 是可信 Python 代码可引用的入口；RA2YRCpp 命令、HTTP 与 protobuf 细节留在 `engine` 实现层。服务只向本机 `127.0.0.1` 默认端口 `14521` 发送二进制 protobuf HTTP 请求，不提供游戏控制操作。
+`ra2yr_agent.engine_port.EnginePort` 为可信 Python 代码提供可读字典；RA2YRCpp 命令、HTTP、protobuf 和地址关联留在内部实现。当前只提供状态刷新、对局信息、己方玩家状态、单位查询和建筑查询，不提供游戏控制操作。
 
 ## 运行前提
 
-先按[游戏侧运行环境](../game-runtime.md)构建并准备游戏副本，再从仓库根目录运行 `python3 scripts/run_mcp.py` 启动 stdio MCP 服务。也可以直接设置 `PYTHONPATH=src` 并运行 `python3 -m ra2yr_agent.mcp.server`。`RA2YR_HOST`、`RA2YR_PORT` 和 `RA2YR_TIMEOUT` 可覆盖连接参数；主机必须是 loopback 地址。默认 protobuf 模块来自 `build/game-runtime/engine/src/protocol`，自定义构建目录用 `RA2YR_PROTOCOL_PATH` 指定。
+先按[游戏侧运行环境](../game-runtime.md)构建并准备游戏副本，再从仓库根目录运行 `python3 scripts/run_mcp.py` 启动 stdio MCP 服务；也可设置 `PYTHONPATH=src` 并运行 `python3 -m ra2yr_agent.mcp.server`。服务默认向本机 `127.0.0.1:14521` 发送二进制 protobuf HTTP 请求。`RA2YR_HOST`、`RA2YR_PORT`、`RA2YR_TIMEOUT` 可覆盖连接参数；主机必须是 loopback 地址。默认生成绑定来自 `build/game-runtime/engine/src/protocol`，`RA2YR_PROTOCOL_PATH` 可指定包含绑定的其他目录。
 
-## 可读当前状态
-
-`get_current_state(limit=200)` 主动读取状态、更新共享对象池并返回普通字典。`limit` 为 1–1000 的整数，只分别限制响应中的单位列表和建筑列表，不限制对象池本次更新的范围；结果用 `truncated.units`、`truncated.buildings` 明确标注是否还有符合条件的对象未返回，不把截断列表当作总兵力统计。
+## Python 使用方式
 
 ```python
 from ra2yr_agent.engine_port import EnginePort, GameStage, Mission
 
-state = EnginePort().get_current_state()
-if state["stage"] == GameStage.IN_GAME:
-    money = state["player"]["money"]
-    for unit in state["units"]:
-        if unit["is_owned"] and unit["mission"] == Mission.MOVE:
-            print(unit["type_name"], unit["health"], unit["position"])
-```
-
-### 返回内容
-
-| 字段 | 含义与来源 |
-| --- | --- |
-| `stage`、`frame` | `GameStage` 整型枚举与当前游戏快照帧号 |
-| `player.house_id`、`name`、`country_id` | 当前玩家的 House 编号、名字、国家规则标识；空名字或国家为 `None` |
-| `player.money` | 当前玩家 `House.money`，上游读取 `HouseClass.Balance`；不混入其他玩家资金 |
-| `player.power.output`、`drain` | 当前玩家发电量与耗电量 |
-| `player.defeated` | 当前玩家是否失败 |
-| `units`、`buildings` | 已探索区域中在地图上且非 limbo 的单位与建筑；不包含运输中等离图对象 |
-| 对象的 `id` | 包装层分配的不透明非负整数；单位、建筑共用 ID 空间，不是地址或类型 ID |
-| 对象的 `visible`、`observed_frame` | 本次观测是否可见，以及最后一次可见观测的帧号；当前状态响应只含 `visible=True` |
-| 对象的 `type_name` | 英文名称；单位保留确认的 Rules `Name` 拼写，缺少类型资料时为 `None` |
-| 对象的 `type_name_zh` | 已确认的中文名称；未知名称、未提供翻译的建筑或缺少类型资料时为 `None` |
-| `owner_house_id`、`is_owned` | 内部通过对象与 House 地址关联取得所属方，再比较当前玩家；无法关联时均为 `None` |
-| `health.current`、`maximum` | 当前生命值与类型 `strength`；类型资料缺失或最大值非正时，最大值为 `None` |
-| `position.x/y/z` | 世界坐标，单位为 lepton；每格 256 leptons |
-| `position.cell_x/cell_y` | 对应格坐标，世界坐标除以 256 并向零截断 |
-| 单位的 `mission` | `Mission` 整型枚举，未知任务值为 `None`，不是命令成功状态 |
-| 单位的 `veterancy` | 预留的 `Veterancy` 整型枚举字段；当前 proto 无经验/等级，固定为 `None` |
-| 建筑的 `garrison.current`、`maximum` | 当前驻军与容量；当前 proto 均未提供，固定为 `None`，不能据此判断是否可驻军 |
-| `unavailable_fields` | 当前上游未提供的等级与驻军字段列表，避免将未实现误认为零 |
-| `observation` | 标注 `visibility="explored_cells"`、`atomic=False` |
-
-`GameStage`、`Mission`、`Veterancy` 从 `ra2yr_agent.engine_port` 导入，均为 `IntEnum`；`Veterancy.RECRUIT=0`、`VETERAN=1`、`ELITE=2` 是包装层语义值，不是对原始经验浮点数的强制转换。尚未接通的字段不伪造枚举值。
-
-### 类型名称与身份
-
-上游类型 `name` 来自 `AbstractTypeClass.Name`，不是 INI `ID`，也不是本地化的 `UIName`。单位的 `type_name` 保留已确认英文拼写，例如 `GI`、`IFV`、`Shock Trooper`、`Desolater`，不自行扩写缩略词或改用其他英文别名；`type_name_zh` 按英文名称精确匹配 73 项常规生产候选的中文表，例如 `GI` → `美国大兵`、`IFV` → `多功能步兵战车`、`Shock Trooper` → `磁爆步兵`。运行时翻译数据位于 [unit_names.py](../../src/ra2yr_agent/engine/unit_names.py)。未收录的非空英文名原样保留，中文为 `None`，不猜测 mod 名称，也不把 `E1`、`FV` 等 ID 当作已返回的类型标识。中文名称可能重复，例如两种不同英文名称均译为 `装甲运兵船`，不能通过中文反推唯一单位类型。建筑保留已实现的英文别名转换，普通建筑的中文名尚未接入。
-
-已确认的平民步兵描述归并为 `Civilian`；建筑描述 `Building`、`ZZZ Building` 归并为 `Civilian Building`。名称归并有对象类别限制，不按 `CIV`、`CA` 前缀猜测；科技建筑、可占领设施和特殊武装建筑不因环境名称归并而丢失区别。归并只是显示，不决定所属方、可操作性或驻军能力；这两种通用名称分别附带中文 `平民`、`民用建筑`。当前不提供兵种分类或中文到唯一类型的反向解析。
-
-类型资料通常只出现在首帧，当前状态中缺少时仅读取 `ReadValue.initial_game_state` 的类型目录，检查初始帧不晚于当前帧且 House 地址/编号集合一致后内部关联；不暴露初始对象情报，也不缓存跨局地址。此检查不能证明多次读取原子一致，切局瞬间仍可能出现未知字段。上游未导出可靠的原始类型 ID，不能从名称反推。返回行的 `id` 是包装层观测身份，限制与生命周期见下文；当前没有操作命令，也不能把 ID 当作地址直接提交给底层。
-
-### 读取边界
-
-未进入游戏时只返回阶段、帧号、空列表及 `player=None`，不读取地图或返回陈旧对象。游戏中地图未准备好、当前玩家不唯一时明确报错，不退回无裁剪状态。未知阶段明确报错。常规入口只使用 `ReadValue`，不调用可能解除暂停的直接 `GetGameState`。
-
-游戏状态、地图、必要时初始类型目录分别读取，`frame` 只代表游戏状态读取，不是地图的共同帧号。不保证原子快照，也没有严格的同游戏帧网络合并。可见性采用下述已探索区域规则，不代表逐玩家视线、隐形/伪装检测；`is_owned` 也不构成操作授权。
-
-## 对象池单位查询
-
-```python
 engine = EnginePort()
-engine.get_current_state(limit=1)  # 主动刷新整个池；这里只限制状态响应大小
+info = engine.get_game_info()  # 查询自动先检查并刷新当前帧
+for player in info["players"]:
+    print(player["name"], player["country_id"], player["alive"])
 
-own_units = engine.query_units(owner="self")
-infantry = engine.query_units(type_name="GI", fields=["type_name_zh", "health"])
-remembered = engine.query_units(visible=False, fields=["position"])
-
-if own_units["units"]:
-    unit_id = own_units["units"][0]["id"]
-    one_unit = engine.query_units(id=unit_id)
+own = engine.get_player_state()
+if own["stage"] == GameStage.IN_GAME:
+    print(own["player"]["money"], own["player"]["power"])
+    units = engine.query_units(owner="self", fields=["type_name_zh", "mission", "health"])
+    buildings = engine.query_buildings(owner="self", fields=["type_name", "garrison"])
+    for unit in units["units"]:
+        if unit["mission"] == Mission.MOVE:
+            print(unit["id"], unit["type_name_zh"], "正在移动")
 ```
 
-这些 Python 查询复用同一次刷新，不再访问游戏。未初始化或上次刷新失败时，首次有效查询会主动刷新；之后需要新信息时再次调用 `get_current_state()`。原始兼容读取不更新对象池。接口按顺序调用使用，不提供跨线程同步或自动刷新。
+接口顺序调用，不提供跨线程同步。各次查询可能跨游戏帧，需检查返回的 `frame`，不能把连续调用当作原子事务。返回字典及嵌套内容均为副本，调用方修改不会改变缓存或池。
 
-签名为 `query_units(*, id=None, type_name=None, owner=None, visible=True, fields=None)`，只接受以下五个参数，全部筛选条件取交集：
+## 刷新与同帧复用
+
+`refresh_state(*, force=False)` 返回 `{"stage": GameStage.IN_GAME, "frame": 1234, "refreshed": True}` 这样的摘要，不包含玩家资金或对象列表。`refreshed=True` 表示本次完成了整轮缓存/对象池刷新；`False` 表示复用此前成功刷新过的同帧观测。
+
+每个有效查询都先调用该方法。当前协议没有帧号专用入口，每次仍须读取 `ReadValue.game_state`，才能比较阶段、帧号和 House 地址/编号/当前玩家签名。键未变化且上次完整刷新成功时，不再读取地图或初始类型目录，也不重新转换字段或更新对象池；不能将此机制理解成同帧零通信，游戏状态本身仍会传输。
+
+新帧或签名变化时完整读取所需地图和类型目录，并刷新全体当前可见对象，不按响应数量裁剪。`refresh_state(force=True)` 可在同帧强制重读，适用于需要重试同帧补齐的数据。默认命中缓存时，同帧内改变的资金、可见性或对象字段不会再次更新；首次刷新时地图/身份未准备好会报错，后续同帧调用重试，而不是把失败当作已完成刷新。任何读取或转换失败都会使缓存失去可用状态，不静默返回陈旧结果。
+
+未进入对局时，刷新清空对象池，信息查询保留阶段与帧号，玩家名单为空，己方状态 `player=None`。未知阶段明确报错。只使用 `ReadValue`，不调用可能解除 single-step 暂停的直接 `GetGameState`。
+
+游戏状态、地图和必要时初始类型目录是分别读取的，不保证共同帧号；返回 `frame` 代表游戏状态采样帧。观测仍受上游解析间隔影响。
+
+## 对局与全局玩家信息
+
+`get_game_info()` 返回 `{"stage": ..., "frame": ..., "players": [...], "unavailable_fields": [...]}`，不夹带单位、建筑或己方经济数据。
+
+| 玩家字段 | 含义 |
+| --- | --- |
+| `house_id` | House 的 `array_index`，用于所属方筛选 |
+| `name` | 玩家名字，空值为 `None` |
+| `country_id` | 国家规则标识，例如 `Americans`；空值为 `None`，不是所属方编号 |
+| `alive`、`defeated` | `alive` 是 `not House.defeated`，表示尚未判负，不代表仍有单位存活 |
+| `current_player` | 是否为本端控制的当前玩家 |
+| `start_position` | 出生位置编号，当前协议未提供，为 `None` |
+| `start_cell` | 出生格坐标，当前协议未提供，为 `None` |
+| `color`、`team` | 颜色和队伍，当前协议未提供，均为 `None` |
+
+`unavailable_fields` 明确列出以上未接通的出生位置、颜色和队伍字段。不通过建筑或单位当前位置猜测出生点。当前名单覆盖协议返回的全部 House，可能包含 Neutral/Special 等中立或特殊 House，不能据此直接统计实际参赛人数；尚未接入可靠的参赛席位分类。地图信息和开局规则尚不在当前返回范围。
+
+名单不包含其他玩家的资金、电力、生产队列等私有情报。
+
+## 己方玩家状态
+
+`get_player_state()` 返回 `{"stage": ..., "frame": ..., "player": {...}}`，只面向当前玩家，不接受其他玩家 ID。
+
+| `player` 字段 | 含义 |
+| --- | --- |
+| `house_id`、`name`、`country_id` | 当前玩家的 House 编号、名字、国家规则标识 |
+| `money` | 当前玩家 `House.money`，上游读取 `HouseClass.Balance` |
+| `power.output`、`power.drain` | 发电量与耗电量 |
+| `defeated` | 是否已经判负 |
+
+未进入游戏时 `player=None`，不是通信失败；通信或数据准备失败明确报错。生产队列尚未接入。
+
+## 单位与建筑查询
+
+`query_units(*, id=None, type_name=None, owner=None, visible=True, fields=None)` 和 `query_buildings(...)` 参数相同，各自只查询对应对象，且全部条件取交集：
 
 | 参数 | 含义 |
 | --- | --- |
-| `id` | 精确匹配一个对象 ID；不指定则不过滤，过期或不匹配返回空列表 |
+| `id` | 精确匹配包装层分配的非负整数 ID；过期或不匹配返回空列表 |
 | `type_name` | 精确匹配英文名称，如 `GI`、`IFV`；不接受类别整数或 INI ID |
-| `owner` | `"self"` 为当前玩家，非负整数为指定 House 编号，`None` 不过滤；不能把“非己方”自动解释为敌方 |
-| `visible` | `True` 仅本次可见，`False` 仅池中历史不可见记录，`None` 包括两者 |
-| `fields` | 选择顶层字段；`None` 返回所有单位字段，空序列返回身份字段；不支持嵌套路径或任意表达式 |
+| `owner` | `"self"` 为己方，非负整数为指定 House 编号，`None` 不过滤；非己方不等于敌方 |
+| `visible` | `True` 仅本次观测可见，`False` 仅历史不可见记录，`None` 两者都包括 |
+| `fields` | 选择顶层字段；`None` 返回全部，空序列只返回身份字段，不支持嵌套路径或表达式 |
 
-结果仍是字典：`{"frame": ..., "current_player_house_id": ..., "units": [...], "returned": ...}`。单位字段与当前状态中的单位一致，不含建筑。投影始终保留 `id`、`visible`、`observed_frame`，避免把历史记录误作实时状态；选择 `health`、`position` 时返回整个对应字典。可选字段见上表，单位另含 `mission`、`veterancy`，不提供 `garrison`。查询没有 `limit`、`filters` 或 `owner_id` 参数，也不静默截断结果；最多返回固定池容量内的记录。
+结果为 `{"frame": ..., "current_player_house_id": ..., "units": [...], "returned": ...}`；建筑查询把 `units` 换成 `buildings`。始终保留 `id`、`visible`、`observed_frame`，避免把历史记录当作实时状态。选择 `health`、`position`、`garrison` 时返回对应整个字典。没有 `limit`、`filters` 或 `owner_id` 参数，不静默截断；容量耗尽明确报错。
 
-### 历史记录与 ID 生命周期
+### 对象字段
 
-每个 `EnginePort` 拥有一个固定 65,536 槽位的字典对象池，单位和建筑共用。首次可见才分配 ID，未见过的隐藏对象不会进入公开登记。存储槽位用最小堆复用，公开 ID 则独立单调递增，不因槽位复用或池重置而重新分配旧值。返回字典及嵌套数据均为副本，调用者修改结果不会改变池。ID 仅在该 `EnginePort` 实例中有效，不保证不同实例或进程重启后的全局唯一。
+| 字段 | 含义 |
+| --- | --- |
+| `id` | 不透明的观测身份，单位、建筑共用编号，不是内存地址或兵种 ID |
+| `visible`、`observed_frame` | 本次刷新是否可见，以及最后可见观测帧 |
+| `type_name`、`type_name_zh` | 英文名与已确认中文名；缺少名称/翻译时对应字段为 `None` |
+| `owner_house_id`、`is_owned` | 所属 House 编号与是否己方；不能关联时为 `None` |
+| `health.current`、`health.maximum` | 当前生命值、类型 `strength`；最大值缺失或非正时为 `None` |
+| `position.x/y/z` | 世界坐标，单位 lepton，每格 256 leptons |
+| `position.cell_x/cell_y` | 世界坐标除以 256 并向零截断得到的格坐标 |
+| 单位的 `mission` | `Mission` 整型枚举，未知值为 `None`，不是命令执行结果 |
+| 单位的 `veterancy` | 等级预留字段；当前 proto 无经验/等级，固定为 `None` |
+| 建筑的 `garrison.current`、`garrison.maximum` | 当前驻军数和容量；当前 proto 均未提供，固定为 `None`，不能据此判断是否可驻军 |
 
-完整原始对象列表用于内部存活跟踪，不以离图、运输中或不再可见推断销毁。历史对象失去可见性后，名称、所属方、血量、位置和任务全部冻结在最后可见帧；隐藏对象的捕获、移动、受损等实时变化不会更新公开字典。历史筛选同样使用最后可见的所属方和类型，而不是隐藏的当前值。
+建筑不包含 `mission`、`veterancy`，单位不包含 `garrison`；投影这些不适用字段会报错。`GameStage`、`Mission`、`Veterancy` 从 `ra2yr_agent.engine_port` 导入，均为 `IntEnum`；`Veterancy.RECRUIT=0`、`VETERAN=1`、`ELITE=2` 是包装层语义值，不是对原始经验值的强制转换。
 
-原始对象消失后，内部槽位标记为可回收，历史字典可保留到槽位被复用；`visible=False` 不是仍存活的承诺，既可能是失去视野，也可能是离图或已经消失。历史记录消失也不单独构成销毁通知。所有槽位均被存活登记占用时，新对象登记明确报容量耗尽，不部分提交刷新，也不静默淘汰仍存活记录。
+### 名称与可见性
 
-离开对局、观测到帧号倒退、当前玩家或 House 地址/编号集合变化时清空池，旧 ID 失效。此机制不能识别两次观测间所有快速切局/读档，也不能可靠识别地址在两次观测间被销毁后复用的情况；地址持续匹配时保留 ID，不声称拥有游戏引擎级的生命周期唯一性。刷新读取失败时不再把旧池作为当前可用状态，后续查询会重试刷新而不是静默使用旧值。
+上游 `ObjectTypeClass.name` 来自 `AbstractTypeClass.Name`，不是 INI `ID` 或本地化 `UIName`。单位保留已确认英文拼写，例如 `GI`、`IFV`、`Shock Trooper`、`Desolater`，不自行扩写或改用别名；[unit_names.py](../../src/ra2yr_agent/engine/unit_names.py) 维护 73 项英文名到中文名的映射。未收录英文原样保留、中文为 `None`；中文可能重复，不能据此反推唯一类型。建筑仅有部分英文规范化，普通建筑中文表未接入。当前无兵种语义分类。
 
-## 原始兼容 Python API
+确认的平民步兵描述归并为 `Civilian`／`平民`，建筑 `Building`、`ZZZ Building` 归并为 `Civilian Building`／`民用建筑`。归并有对象类别限制，不按 `CA`、`CIV` 前缀猜测，不决定所属方、驻军能力或可操作性。
 
-- `get_system_state()` 调用 `GetSystemState` 并保留返回字段；RA2YRCpp 当前可能不填写声明的连接 host/port 与队列 size，连接列表也可能因服务端异步填充而不完整。
-- `get_game_state()` 用 `ReadValue.game_state` 读取当前快照，避免 `GetGameState` 在 single-step 配置下解除暂停的副作用。
-- `get_game_state_endpoint()` 调用上游 `GetGameState` 原命令；仅在明确接受该 single-step 副作用时使用。
-- `read_value(field)` 支持 `game_state`、`map_data`、`initial_game_state`、`event_buffer`、`map_data_soa`、`load_state` 六个上游分支；每个请求只选择一个分支。
+可见性采用 `MapData.cells[].shrouded` 表示的已探索格，不是逐玩家即时视线或隐形检测；尚未验证 Rift Generator 行为。只有在地图上、非 limbo、有位置且处于已探索格的对象才更新公开字段。历史不可见对象的名称、所属方、血量、位置、任务冻结在最后可见帧，筛选也使用这些旧值；未见过的隐藏对象不会登记。当前不提供任何游戏操作，`is_owned` 不构成操作授权。
 
-公开 protobuf 视图保持上游字段名与非指针值，但隐藏字段名为 `pointer_*` 的运行时地址，以及 `House.self`、`Factory.owner/object/queued_objects` 等被上游声明为非指针名的地址字段。可读查询只使用 `House.array_index` 作为 `owner_house_id`；`House.faction` 不是所属方标识。
+### 对象池与身份生命周期
 
-## MCP 工具与限制
+每个 `EnginePort` 有固定 65,536 槽位的字典池。内部按地址关联，空闲槽位以最小堆复用，公开 ID 独立递增，不因槽位复用或重置而复用旧值。ID 仅在这个实例中有效，不保证跨实例或进程重启全局唯一。
 
-stdio MCP 服务注册 `get_current_state` 和 `query_units` 工具。前者仅接受可选 `limit`，调用同名 Python 入口；后者接受上述五个查询参数，每次有效工具调用先主动刷新整个池，再在本地筛选，不会永久复用旧观测。Python 代码可以一次刷新后多次本地查询，MCP 的独立调用则不承诺同帧只通信一次。两者将枚举序列化为 `{"value": 2, "name": "MOVE"}` 这样的值/名称组合，并提供文本 JSON 及同内容的 `structuredContent`。原始状态读取留给可信 Python 使用，不通过 MCP 返回 protobuf 转储或运行时地址。兼容原始视图只隐藏地址，不等同于已做视野过滤的可读状态。连接或数据准备失败返回工具错误，不伪装成空对局。启动方式见运行前提。
+完整原始对象列表用于内部存活跟踪，不以离图、运输中或失去可见性推断销毁。原始对象消失后槽位可回收，但历史字典可保留到被复用；`visible=False` 不承诺仍存活，历史记录消失也不是销毁通知。容量满时不静默淘汰仍存活登记，不部分提交池更新。
 
-[scripts/smoke_observation.py](../../scripts/smoke_observation.py) 可在 RA2YRCpp 服务运行时读取 `GetSystemState`、六个 `ReadValue` 分支及可读状态并输出摘要；它不会调用可能解除 single-step 暂停的直接 `GetGameState`，也不会打印完整状态。
+离开对局、帧号倒退或 House 地址/编号/当前玩家签名变化时清空池，使旧 ID 失效。不能可靠识别两次采样间发生的地址复用、快速同签名切局或读档，不声称引擎级生命周期唯一性。类型目录缺失时内部读取 `ReadValue.initial_game_state`，核对初始帧和 House 地址/编号集合再关联类型，不暴露初始对象情报；仍不构成原子快照保证。
 
-可见性规则以 RA2YRCpp `MapData.cells[].shrouded` 为准；尚未验证 Rift Generator 引起的战雾行为。主动刷新后未进入对局时返回空池；缺少地图数据或无法解析当前玩家所属方时明确报错，不返回未裁剪对象。只读接口不发出游戏命令；其观测结果仍受 RA2YRCpp 快照更新节奏影响。
+## MCP 与内部诊断
+
+stdio MCP 注册与 Python 同名的五个工具：`refresh_state`、`get_game_info`、`get_player_state`、`query_units`、`query_buildings`。参数与 Python 契约一致，每个查询复用同一个 `EnginePort` 的刷新机制，没有额外强制刷新。结果同时提供文本 JSON 和相同内容的 `structuredContent`，枚举转换为 `{"value": 2, "name": "MOVE"}` 这样的值/名称组合。连接或准备失败返回工具错误，不伪装成空对局。
+
+公开 `EnginePort` 不提供原始 proto 读取或原始视图类型。调试读取由内部 `RA2YRCppObservationReader` 承担；[只读冒烟脚本](../../scripts/smoke_observation.py) 同时检查内部原始入口与拆分后的公开接口，只打印摘要，不调用直接 `GetGameState`，不下达命令或启停游戏。

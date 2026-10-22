@@ -14,12 +14,13 @@ UNIT_FIELDS = frozenset({
     "id", "type_name", "type_name_zh", "owner_house_id", "is_owned", "health",
     "position", "mission", "veterancy", "visible", "observed_frame",
 })
+BUILDING_FIELDS = (UNIT_FIELDS - {"mission", "veterancy"}) | {"garrison"}
 IDENTITY_FIELDS = ("id", "visible", "observed_frame")
 
 
-def validate_unit_query(
+def validate_query(
     id: int | None, type_name: str | None, owner: int | str | None,
-    visible: bool | None, fields: Sequence[str] | None,
+    visible: bool | None, fields: Sequence[str] | None, *, kind: str = "units",
 ) -> tuple[str, ...] | None:
     if id is not None and (isinstance(id, bool) or not isinstance(id, int) or id < 0):
         raise QueryValidationError("id must be a nonnegative integer or null")
@@ -35,8 +36,9 @@ def validate_unit_query(
         return None
     if not isinstance(fields, Sequence) or isinstance(fields, (str, bytes)):
         raise QueryValidationError("fields must be a sequence of top-level field names or null")
-    if any(not isinstance(field, str) or field not in UNIT_FIELDS for field in fields):
-        raise QueryValidationError("fields contains an unsupported unit field")
+    allowed = BUILDING_FIELDS if kind == "buildings" else UNIT_FIELDS
+    if any(not isinstance(field, str) or field not in allowed for field in fields):
+        raise QueryValidationError(f"fields contains an unsupported {kind} field")
     if len(set(fields)) != len(fields):
         raise QueryValidationError("fields must not contain duplicates")
     return tuple(dict.fromkeys((*IDENTITY_FIELDS, *fields)))
@@ -113,15 +115,27 @@ class ObjectPool:
         owner: int | str | None = None, visible: bool | None = True,
         fields: Sequence[str] | None = None,
     ) -> dict[str, Any]:
-        selected = validate_unit_query(id, type_name, owner, visible, fields)
+        return self._query("units", id, type_name, owner, visible, fields)
+
+    def query_buildings(
+        self, *, id: int | None = None, type_name: str | None = None,
+        owner: int | str | None = None, visible: bool | None = True,
+        fields: Sequence[str] | None = None,
+    ) -> dict[str, Any]:
+        return self._query("buildings", id, type_name, owner, visible, fields)
+
+    def _query(self, kind: str, id: int | None, type_name: str | None,
+               owner: int | str | None, visible: bool | None,
+               fields: Sequence[str] | None) -> dict[str, Any]:
+        selected = validate_query(id, type_name, owner, visible, fields, kind=kind)
         if owner == "self":
             owner = self.player_id
         slots = self._by_id.values() if id is None else (() if id not in self._by_id else (self._by_id[id],))
-        units = []
+        matches = []
         for slot in slots:
             record = self._slots[slot]
             row = record["data"]
-            if record["kind"] != "units":
+            if record["kind"] != kind:
                 continue
             if visible is not None and row["visible"] != visible:
                 continue
@@ -129,6 +143,6 @@ class ObjectPool:
                 continue
             if type_name is not None and row["type_name"] != type_name:
                 continue
-            units.append(deepcopy(row if selected is None else {field: row[field] for field in selected}))
+            matches.append(deepcopy(row if selected is None else {field: row[field] for field in selected}))
         return {"frame": self.frame, "current_player_house_id": self.player_id,
-                "units": units, "returned": len(units)}
+                kind: matches, "returned": len(matches)}

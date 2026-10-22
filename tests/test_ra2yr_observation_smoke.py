@@ -104,9 +104,21 @@ class ObservationSmokeTest(unittest.TestCase):
             def __init__(self):
                 self.calls = []
 
-            def get_current_state(self, *, limit=200):
-                self.calls.append("refresh")
+            def refresh_state(self, *, force=False):
+                self.calls.append(("refresh_state", force))
                 return {}
+
+            def get_game_info(self):
+                self.calls.append("get_game_info")
+                return {"players": []}
+
+            def get_player_state(self):
+                self.calls.append("get_player_state")
+                return {"player": None}
+
+            def query_buildings(self, **kwargs):
+                self.calls.append(("query_buildings", kwargs))
+                return {"frame": 42, "current_player_house_id": 0, "buildings": [], "returned": 0}
 
             def query_units(self, **kwargs):
                 self.calls.append(kwargs)
@@ -124,8 +136,8 @@ class ObservationSmokeTest(unittest.TestCase):
         )
         self.assertEqual(initialized["result"]["capabilities"], {"tools": {"listChanged": False}})
         tools = server.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
-        self.assertEqual([tool["name"] for tool in tools["result"]["tools"]], ["query_units", "get_current_state"])
-        query_tool = tools["result"]["tools"][0]
+        self.assertEqual([tool["name"] for tool in tools["result"]["tools"]], ["refresh_state", "get_game_info", "get_player_state", "query_units", "query_buildings"])
+        query_tool = tools["result"]["tools"][3]
         self.assertEqual(set(query_tool["inputSchema"]["properties"]),
                          {"id", "type_name", "owner", "visible", "fields"})
         self.assertFalse(query_tool["inputSchema"]["additionalProperties"])
@@ -140,7 +152,21 @@ class ObservationSmokeTest(unittest.TestCase):
         self.assertFalse(called["result"]["isError"])
         self.assertEqual(json.loads(called["result"]["content"][0]["text"]),
                          {"frame": 42, "current_player_house_id": 0, "units": [], "returned": 0})
-        self.assertEqual(port.calls, ["refresh", {"owner": "self", "fields": []}])
+        self.assertEqual(port.calls, [{"owner": "self", "fields": []}])
+
+        for name, arguments, expected in (
+            ("refresh_state", {"force": True}, ("refresh_state", True)),
+            ("get_game_info", {}, "get_game_info"),
+            ("get_player_state", {}, "get_player_state"),
+            ("query_buildings", {"owner": 1}, ("query_buildings", {"owner": 1})),
+        ):
+            before = len(port.calls)
+            response = server.handle({
+                "jsonrpc": "2.0", "id": 4, "method": "tools/call",
+                "params": {"name": name, "arguments": arguments},
+            })
+            self.assertFalse(response["result"]["isError"])
+            self.assertEqual(port.calls[before:], [expected])
 
 
 if __name__ == "__main__":

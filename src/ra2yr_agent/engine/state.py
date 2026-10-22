@@ -78,38 +78,37 @@ def readable_value(value: Any) -> Any:
     return value
 
 
-def project_current_state(
-    state: Any, map_data: Any | None, *, limit: int = 200, type_catalog: Any = (),
-    object_sink: list[tuple[int, str, dict[str, Any]]] | None = None,
-) -> dict[str, Any]:
-    """Project explored on-map units/buildings, with a separate cap per list."""
-    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
-        raise QueryValidationError("limit must be an integer from 1 to 1000")
+def project_state(
+    state: Any, map_data: Any | None, *, type_catalog: Any = (),
+) -> tuple[dict[str, Any], dict[str, Any], list[tuple[int, str, dict[str, Any]]]]:
+    """Project global/player metadata and visible object rows for one refresh."""
     stage = _enum_or_none(GameStage, state.stage)
     if stage is None:
         raise QueryValidationError(f"unknown game stage: {state.stage}")
-    result: dict[str, Any] = {
-        "stage": stage,
-        "frame": state.current_frame,
-        "player": None,
-        "units": [],
-        "buildings": [],
-        "truncated": {"units": False, "buildings": False},
-        "unavailable_fields": ["veterancy", "garrison.current", "garrison.maximum"],
-        "observation": {
-            "visibility": "explored_cells",
-            "atomic": False,
-        },
+    game_info: dict[str, Any] = {
+        "stage": stage, "frame": state.current_frame, "players": [],
+        "unavailable_fields": ["players.start_position", "players.start_cell", "players.color", "players.team"],
     }
+    player_state: dict[str, Any] = {"stage": stage, "frame": state.current_frame, "player": None}
+    observed: list[tuple[int, str, dict[str, Any]]] = []
     if stage != GameStage.IN_GAME:
-        return result
+        return game_info, player_state, observed
+    game_info["players"] = [{
+        "house_id": house.array_index,
+        "name": house.name or None,
+        "country_id": house.faction or None,
+        "alive": not house.defeated,
+        "defeated": house.defeated,
+        "current_player": house.current_player,
+        "start_position": None, "start_cell": None, "color": None, "team": None,
+    } for house in state.houses]
     players = [house for house in state.houses if house.current_player]
     if len(players) != 1 or not players[0].self:
         raise QueryValidationError("current player house is not uniquely identified")
     if map_data is None or map_data.width <= 0 or map_data.height <= 0 or not map_data.cells:
         raise QueryValidationError("map observation data are not ready")
     player = players[0]
-    result["player"] = {
+    player_state["player"] = {
         "house_id": player.array_index,
         "name": player.name or None,
         "country_id": player.faction or None,
@@ -154,13 +153,8 @@ def project_current_state(
             row["veterancy"] = None
         else:
             row["garrison"] = {"current": None, "maximum": None}
-        if object_sink is not None:
-            object_sink.append((obj.pointer_self, key, row))
-        if len(result[key]) >= limit:
-            result["truncated"][key] = True
-        else:
-            result[key].append(row)
-    return result
+        observed.append((obj.pointer_self, key, row))
+    return game_info, player_state, observed
 
 
 # Keys are vanilla Rules Name descriptions, not INI IDs or localization keys.

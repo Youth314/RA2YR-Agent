@@ -58,12 +58,13 @@ class CurrentStateTests(unittest.TestCase):
     def test_readable_units_buildings_and_own_economy(self):
         reader = Reader()
         reader.state.objects += [unit(object_type=6, pointer_house=200)]
-        result = EnginePort(reader).get_current_state()
+        engine = EnginePort(reader)
+        result = engine.get_player_state()
         self.assertEqual(reader.calls, ["game_state", "map_data"])
         self.assertIs(result["stage"], GameStage.IN_GAME)
         self.assertEqual(result["player"]["money"], 5000)
         self.assertEqual(result["player"]["power"], {"output": 300, "drain": 100})
-        row = result["units"][0]
+        row = engine.query_units()["units"][0]
         self.assertEqual(row["type_name"], "GI")
         self.assertEqual(row["type_name_zh"], "美国大兵")
         self.assertIs(row["mission"], Mission.MOVE)
@@ -71,7 +72,7 @@ class CurrentStateTests(unittest.TestCase):
         self.assertEqual(row["position"], {"x": 257, "y": 257, "z": 12, "cell_x": 1, "cell_y": 1})
         self.assertTrue(row["is_owned"])
         self.assertIsNone(row["veterancy"])
-        building = result["buildings"][0]
+        building = engine.query_buildings()["buildings"][0]
         self.assertEqual(building["owner_house_id"], 1)
         self.assertFalse(building["is_owned"])
         self.assertEqual(building["garrison"], {"current": None, "maximum": None})
@@ -82,7 +83,7 @@ class CurrentStateTests(unittest.TestCase):
         self.assertNotIn("faction", text)
         self.assertEqual(Veterancy.ELITE.value, 2)
 
-    def test_visibility_applies_before_each_independent_limit(self):
+    def test_visibility_applies_without_independent_response_caps(self):
         reader = Reader()
         reader.map.cells[6].shrouded = True
         reader.state.objects = [
@@ -90,28 +91,24 @@ class CurrentStateTests(unittest.TestCase):
             unit(object_type=6, coordinates=NS(x=513, y=257, z=0)),
             unit(in_limbo=True), unit(on_map=False),
             unit(HasField=lambda _: False),
-            unit(coordinates=NS(x=2000, y=2000, z=0)),
-            unit(object_type=36),
+            unit(coordinates=NS(x=2000, y=2000, z=0)), unit(object_type=36),
             unit(), unit(), unit(object_type=6), unit(object_type=6),
         ]
-        result = EnginePort(reader).get_current_state(limit=1)
-        self.assertEqual(len(result["units"]), 1)
-        self.assertEqual(len(result["buildings"]), 1)
-        self.assertEqual(result["truncated"], {"units": True, "buildings": True})
-        reader.state.objects = [unit(), unit(object_type=6)]
-        self.assertEqual(EnginePort(reader).get_current_state(limit=1)["truncated"],
-                         {"units": False, "buildings": False})
+        engine = EnginePort(reader)
+        self.assertEqual(engine.query_units()["returned"], 2)
+        self.assertEqual(engine.query_buildings()["returned"], 2)
 
     def test_first_snapshot_type_catalog_fallback_without_caching(self):
         reader = Reader()
         reader.state.object_types = []
         engine = EnginePort(reader)
-        row = engine.get_current_state()["units"][0]
+        row = engine.query_units()["units"][0]
         self.assertEqual(reader.calls, ["game_state", "map_data", "initial_game_state"])
         self.assertEqual(row["health"]["maximum"], 125)
         self.assertEqual(row["type_name"], "GI")
         reader.initial.object_types[0].name = "IFV"
-        self.assertEqual(engine.get_current_state()["units"][0]["type_name"],
+        reader.state.current_frame += 1
+        self.assertEqual(engine.query_units()["units"][0]["type_name"],
                          "IFV")
 
     def test_mismatched_initial_catalog_not_used(self):
@@ -121,7 +118,7 @@ class CurrentStateTests(unittest.TestCase):
             with self.subTest(change=change):
                 reader.initial.houses = [house(300, 0)] if change == "houses" else reader.state.houses
                 reader.initial.current_frame = 1 if change == "houses" else 99
-                row = EnginePort(reader).get_current_state()["units"][0]
+                row = EnginePort(reader).query_units()["units"][0]
                 self.assertIsNone(row["type_name"])
                 self.assertIsNone(row["type_name_zh"])
                 self.assertIsNone(row["health"]["maximum"])
@@ -130,42 +127,37 @@ class CurrentStateTests(unittest.TestCase):
         reader = Reader()
         reader.state.objects = [unit(current_mission=999, pointer_house=777)]
         reader.state.object_types[0].strength = 0
-        result = EnginePort(reader).get_current_state()
+        result = EnginePort(reader).query_units()
         row = result["units"][0]
         self.assertIsNone(row["mission"])
         self.assertIsNone(row["owner_house_id"])
         self.assertIsNone(row["is_owned"])
         self.assertIsNone(row["health"]["maximum"])
-        self.assertFalse(result["observation"]["atomic"])
 
     def test_non_game_stages_do_not_read_map_or_expose_stale_state(self):
         for stage in (GameStage.NONE, GameStage.LOADING, GameStage.EXIT_GAME):
             with self.subTest(stage=stage):
                 reader = Reader()
                 reader.state.stage = stage
-                result = EnginePort(reader).get_current_state()
-                self.assertEqual(reader.calls, ["game_state"])
-                self.assertIsNone(result["player"])
-                self.assertEqual(result["units"], [])
-                self.assertEqual(result["buildings"], [])
+                engine = EnginePort(reader)
+                self.assertIsNone(engine.get_player_state()["player"])
+                self.assertEqual(engine.query_units(visible=None)["units"], [])
+                self.assertEqual(engine.query_buildings(visible=None)["buildings"], [])
+                self.assertEqual(reader.calls, ["game_state"] * 3)
 
-    def test_invalid_and_not_ready_fail_explicitly(self):
+    def test_not_ready_fails_explicitly(self):
         reader = Reader()
-        for limit in (0, -1, 1001, True, 1.5, "10"):
-            with self.subTest(limit=limit), self.assertRaises(ValueError):
-                EnginePort(reader).get_current_state(limit=limit)
-        self.assertEqual(reader.calls, [])
         for players in ([], [house(), house(200, 1, True)]):
             reader.state.houses = players
             with self.assertRaisesRegex(QueryValidationError, "current player"):
-                EnginePort(reader).get_current_state()
+                EnginePort(reader).refresh_state()
         reader.state.houses = [house()]
         reader.map.cells = []
         with self.assertRaisesRegex(QueryValidationError, "map observation"):
-            EnginePort(reader).get_current_state()
+            EnginePort(reader).refresh_state()
         reader.state.stage = 99
         with self.assertRaisesRegex(QueryValidationError, "unknown game stage"):
-            EnginePort(reader).get_current_state()
+            EnginePort(reader).refresh_state()
 
     def test_names_are_descriptions_not_id_prefix_heuristics(self):
         self.assertEqual(type_name("Civilian Texan A", 15), "Civilian")
@@ -188,7 +180,7 @@ class CurrentStateTests(unittest.TestCase):
         for english, chinese in UNIT_NAMES_ZH.items():
             with self.subTest(name=english):
                 reader.state.object_types[0].name = english
-                row = EnginePort(reader).get_current_state()["units"][0]
+                row = EnginePort(reader).query_units()["units"][0]
                 self.assertEqual(row["type_name"], english)
                 self.assertEqual(row["type_name_zh"], chinese)
         for category in (1, 2, 15):
@@ -200,29 +192,35 @@ class CurrentStateTests(unittest.TestCase):
             with self.subTest(name=name, category=category):
                 self.assertIsNone(type_name_zh(name, category))
         reader.state.object_types[0].name = "Mod Tank"
-        row = EnginePort(reader).get_current_state()["units"][0]
+        row = EnginePort(reader).query_units()["units"][0]
         self.assertEqual(row["type_name"], "Mod Tank")
         self.assertIsNone(row["type_name_zh"])
 
     def test_mcp_readable_enums_and_errors(self):
         reader = Reader()
         server = MCPServer(EnginePort(reader))
-        def call(arguments):
+
+        def call(name, arguments):
             return server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                                  "params": {"name": "get_current_state", "arguments": arguments}})["result"]
-        result = call({"limit": 1})
+                                  "params": {"name": name, "arguments": arguments}})["result"]
+
+        result = call("get_player_state", {})
         self.assertFalse(result["isError"])
+        self.assertEqual(result["structuredContent"]["stage"], {"value": 2, "name": "IN_GAME"})
+        result = call("query_units", {})
         content = result["structuredContent"]
-        self.assertEqual(content["stage"], {"value": 2, "name": "IN_GAME"})
         self.assertEqual(content["units"][0]["mission"], {"value": 2, "name": "MOVE"})
         self.assertEqual(content["units"][0]["type_name"], "GI")
         self.assertEqual(content["units"][0]["type_name_zh"], "美国大兵")
         self.assertEqual(json.loads(result["content"][0]["text"]), content)
-        for arguments in ({"limit": True}, {"limit": 0}, {"owner_id": 0}, []):
-            with self.subTest(arguments=arguments):
-                self.assertTrue(call(arguments)["isError"])
+        for name, arguments in (("refresh_state", {"force": 1}),
+                                ("get_game_info", {"limit": 1}),
+                                ("get_player_state", {"owner_id": 0}),
+                                ("query_units", []), ("get_current_state", {})):
+            with self.subTest(name=name, arguments=arguments):
+                self.assertTrue(call(name, arguments)["isError"])
         reader.state.houses = []
-        self.assertTrue(call({})["isError"])
+        self.assertTrue(call("get_player_state", {})["isError"])
 
 
 if __name__ == "__main__":

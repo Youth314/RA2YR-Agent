@@ -12,6 +12,5 @@ def observe_visible_units(
     *,
     owner: int | str | None = None,
 ) -> dict[str, Any]:
-    """Refresh once, then query the observation pool with readable fields."""
-    engine.get_current_state(limit=1)
+    """Check the current frame and query visible readable unit dictionaries."""
     return engine.query_units(owner=owner, visible=True)

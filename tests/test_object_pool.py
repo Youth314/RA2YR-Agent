@@ -37,39 +37,31 @@ class ObjectPoolTests(unittest.TestCase):
         self.assertEqual(row["observed_frame"], 42)
         self.assertNotIn("pointer", json.dumps(result, default=str))
 
-    def test_response_limit_does_not_limit_pool_and_buildings_are_excluded(self):
-        objects = [unit(pointer_self=900 + i) for i in range(3)]
-        objects += [unit(pointer_self=1000 + i, object_type=6) for i in range(2)]
+    def test_pool_and_queries_are_unbounded_by_former_response_cap(self):
+        objects = [unit(pointer_self=900 + i) for i in range(1001)]
+        objects += [unit(pointer_self=3000 + i, object_type=6) for i in range(1001)]
         reader, engine = self.make_engine(objects)
-        state = engine.get_current_state(limit=1)
-        self.assertEqual(len(state["units"]), 1)
-        self.assertEqual(len(state["buildings"]), 1)
-        self.assertEqual(state["truncated"], {"units": True, "buildings": True})
         result = engine.query_units()
-        self.assertEqual(result["returned"], 3)
+        buildings = engine.query_buildings()
+        self.assertEqual(result["returned"], 1001)
+        self.assertEqual(buildings["returned"], 1001)
         unit_ids = {row["id"] for row in result["units"]}
-        self.assertEqual(len(unit_ids), 3)
-        building = state["buildings"][0]
-        self.assertNotIn(building["id"], unit_ids)
-        self.assertTrue(building["visible"])
-        self.assertEqual(building["observed_frame"], 42)
-        self.assertEqual(engine.query_units(id=building["id"])["units"], [])
-        self.assertEqual(reader.calls, ["game_state", "map_data"])
+        building_ids = {row["id"] for row in buildings["buildings"]}
+        self.assertEqual(len(unit_ids | building_ids), 2002)
+        self.assertEqual(engine.query_units(id=next(iter(building_ids)))["units"], [])
+        self.assertEqual(engine.query_buildings(id=next(iter(unit_ids)))["buildings"], [])
+        self.assertEqual(reader.calls.count("map_data"), 1)
 
-    def test_queries_are_local_until_explicit_refresh(self):
+    def test_queries_refresh_new_frames_automatically(self):
         reader, engine = self.make_engine()
         first = engine.query_units()["units"][0]
         reader.state.current_frame = 43
         reader.state.objects[0].health = 10
-        cached = engine.query_units(id=first["id"])
-        self.assertEqual(cached["frame"], 42)
-        self.assertEqual(cached["units"][0]["health"]["current"], 75)
-        self.assertEqual(reader.calls, ["game_state", "map_data"])
-        refreshed = engine.get_current_state()["units"][0]
-        self.assertEqual(refreshed["id"], first["id"])
-        self.assertEqual(refreshed["health"]["current"], 10)
-        self.assertEqual(refreshed["observed_frame"], 43)
-        self.assertEqual(engine.query_units()["frame"], 43)
+        result = engine.query_units(id=first["id"])
+        self.assertEqual(result["frame"], 43)
+        self.assertEqual(result["units"][0]["health"]["current"], 10)
+        self.assertEqual(result["units"][0]["id"], first["id"])
+        self.assertEqual(result["units"][0]["observed_frame"], 43)
         self.assertEqual(reader.calls, ["game_state", "map_data"] * 2)
 
     def test_never_seen_hidden_objects_are_not_revealed(self):
@@ -82,7 +74,7 @@ class ObjectPoolTests(unittest.TestCase):
         self.assertEqual(engine.query_units(visible=False)["units"], [])
         reader.map.cells[6].shrouded = False
         reader.state.current_frame = 43
-        engine.get_current_state()
+        engine.query_units()
         self.assertEqual(engine.query_units()["returned"], 2)
 
     def test_hidden_attributes_are_frozen_and_reappearance_retains_identity(self):
@@ -95,7 +87,7 @@ class ObjectPoolTests(unittest.TestCase):
         obj.pointer_house = 200
         obj.current_mission = 999
         obj.coordinates.z = 99
-        self.assertEqual(engine.get_current_state()["units"], [])
+        self.assertEqual(engine.query_units()["units"], [])
         self.assertEqual(engine.query_units()["units"], [])
         hidden = engine.query_units(visible=False)["units"][0]
         self.assertEqual(hidden, {**original, "visible": False})
@@ -103,7 +95,7 @@ class ObjectPoolTests(unittest.TestCase):
         self.assertEqual(engine.query_units(owner=1, visible=None)["returned"], 0)
         reader.map.cells[5].shrouded = False
         reader.state.current_frame = 44
-        row = engine.get_current_state()["units"][0]
+        row = engine.query_units()["units"][0]
         self.assertEqual(row["id"], original["id"])
         self.assertEqual(row["health"]["current"], 1)
         self.assertEqual(row["observed_frame"], 44)
@@ -114,18 +106,19 @@ class ObjectPoolTests(unittest.TestCase):
         original = engine.query_units()["units"][0]
         reader.state.objects = []
         reader.state.current_frame = 43
-        engine.get_current_state()
+        engine.query_units()
         self.assertEqual(engine.query_units()["units"], [])
         hidden = engine.query_units(visible=False)["units"][0]
         self.assertEqual(hidden, {**original, "visible": False})
         self.assertNotIn("alive", hidden)
         self.assertNotIn("dead", hidden)
         reader.state.objects = [unit(pointer_self=901)]
-        new_id = engine.get_current_state()["units"][0]["id"]
+        reader.state.current_frame += 1
+        new_id = engine.query_units()["units"][0]["id"]
         self.assertNotEqual(new_id, original["id"])
 
     def test_selection_and_projection_use_public_top_level_fields(self):
-        reader, engine = self.make_engine([unit(), unit(pointer_self=901, pointer_house=200)])
+        reader, engine = self.make_engine([unit(pointer_self=900), unit(pointer_self=901, pointer_house=200)])
         engine.query_units()
         self.assertEqual(engine.query_units(owner=None)["returned"], 2)
         self.assertEqual(engine.query_units(owner="self")["returned"], 1)
@@ -141,10 +134,11 @@ class ObjectPoolTests(unittest.TestCase):
         self.assertEqual(set(selected["units"][0]),
                          {"id", "visible", "observed_frame", "health", "type_name_zh"})
         self.assertEqual(selected["units"][0]["type_name_zh"], "美国大兵")
-        self.assertEqual(reader.calls, ["game_state", "map_data"])
+        self.assertEqual(reader.calls.count("map_data"), 1)
+        self.assertGreater(reader.calls.count("game_state"), 1)
 
     def test_invalid_queries_fail_explicitly(self):
-        _, engine = self.make_engine()
+        reader, engine = self.make_engine()
         invalid = [
             {"owner": True}, {"owner": -1}, {"owner": 1.5}, {"owner": "enemy"},
             {"visible": 0}, {"visible": 1}, {"visible": "true"},
@@ -156,13 +150,14 @@ class ObjectPoolTests(unittest.TestCase):
         for kwargs in invalid:
             with self.subTest(kwargs=kwargs), self.assertRaises(QueryValidationError):
                 engine.query_units(**kwargs)
+        self.assertEqual(reader.calls, [])
         for kwargs in ({"limit": 1}, {"owner_id": 0}, {"filters": []}):
             with self.subTest(kwargs=kwargs), self.assertRaises(TypeError):
                 engine.query_units(**kwargs)
 
     def test_returned_nested_objects_are_deep_copies(self):
         _, engine = self.make_engine()
-        state = engine.get_current_state()
+        state = engine.query_units()
         original = engine.query_units()["units"][0]
         state["units"][0]["health"]["current"] = -10
         state["units"][0]["position"]["x"] = -10
@@ -180,7 +175,7 @@ class ObjectPoolTests(unittest.TestCase):
                 old_id = engine.query_units()["units"][0]["id"]
                 if reset == "stage":
                     reader.state.stage = 1
-                    engine.get_current_state()
+                    engine.query_units()
                     self.assertEqual(engine.query_units(visible=None)["units"], [])
                     reader.state.stage = 2
                 elif reset == "rewind":
@@ -188,7 +183,7 @@ class ObjectPoolTests(unittest.TestCase):
                 else:
                     reader.state.houses = [house(300), house(200, 1, False)]
                     reader.state.objects[0].pointer_house = 300
-                new_id = engine.get_current_state()["units"][0]["id"]
+                new_id = engine.query_units()["units"][0]["id"]
                 self.assertNotEqual(new_id, old_id)
                 self.assertEqual(engine.query_units(id=old_id, visible=None)["units"], [])
 
@@ -208,20 +203,20 @@ class ObjectPoolTests(unittest.TestCase):
         reader.read_value = read_value
         reader.state.current_frame = 43
         with self.assertRaisesRegex(RuntimeError, "snapshot unavailable"):
-            engine.get_current_state()
+            engine.query_units()
         self.assertEqual(engine.query_units()["frame"], 43)
         self.assertEqual(reader.calls.count("game_state"), 3)
         self.assertEqual(reader.calls.count("map_data"), 2)
 
     def test_engine_pool_exhaustion_retry_preserves_existing_identity(self):
-        reader, engine = self.make_engine([unit(), unit(pointer_self=901)])
+        reader, engine = self.make_engine([unit(pointer_self=900), unit(pointer_self=901)])
         engine._pool = ObjectPool(capacity=2)
         original = engine.query_units()
         reader.state.current_frame = 43
         reader.state.objects[0].health = 1
         reader.state.objects.append(unit(pointer_self=902))
         with self.assertRaisesRegex(QueryValidationError, "capacity"):
-            engine.get_current_state()
+            engine.query_units()
         self.assertEqual(engine._pool.query_units(), original)
         reader.state.objects.pop()
         retried = engine.query_units()
@@ -236,7 +231,7 @@ class ObjectPoolTests(unittest.TestCase):
         reader.state.current_frame = 43
         address = reader.state.objects[0].pointer_self
         reader.state.objects = [unit(pointer_self=address, pointer_house=200, health=100)]
-        row = engine.get_current_state()["units"][0]
+        row = engine.query_units()["units"][0]
         self.assertEqual(row["id"], original_id)
         self.assertEqual(row["owner_house_id"], 1)
         self.assertEqual(row["health"]["current"], 100)

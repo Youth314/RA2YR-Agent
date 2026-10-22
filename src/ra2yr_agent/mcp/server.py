@@ -1,4 +1,4 @@
-"""Small stdio MCP server exposing read-only, visibility-clipped state."""
+"""Small stdio MCP server exposing split, read-only game observations."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import sys
 from collections.abc import Mapping
 from typing import Any, TextIO
 
-from ra2yr_agent.engine.object_pool import UNIT_FIELDS, validate_unit_query
+from ra2yr_agent.engine.object_pool import BUILDING_FIELDS, UNIT_FIELDS, validate_query
 from ra2yr_agent.engine.ra2yrcpp.client import RA2YRCppError
 from ra2yr_agent.engine.state import readable_value
 
@@ -17,48 +17,54 @@ SUPPORTED_PROTOCOL_VERSIONS = frozenset(
 )
 MAX_LINE_LENGTH = 1_048_576
 
-QUERY_TOOL = {
-    "name": "query_units",
-    "description": (
-        "Refresh observations and query pooled units by ID, English type name, owner "
-        "and visibility. visible=false returns last-seen records only, possibly stale "
-        "or destroyed; never hidden real-time data. id/visible/observed_frame are always returned."
-    ),
-    "inputSchema": {
-        "type": "object",
-        "properties": {
-            "id": {"type": ["integer", "null"], "minimum": 0},
-            "type_name": {"type": ["string", "null"], "minLength": 1},
-            "owner": {"oneOf": [{"enum": ["self"]}, {"type": "integer", "minimum": 0}, {"type": "null"}]},
-            "visible": {"type": ["boolean", "null"], "default": True},
-            "fields": {
-                "type": ["array", "null"], "uniqueItems": True,
-                "items": {"type": "string", "enum": sorted(UNIT_FIELDS)},
+
+def _query_tool(name: str, fields: frozenset[str]) -> dict[str, Any]:
+    return {
+        "name": name,
+        "description": (
+            "Check current frame and query pooled observations by ID, English type name, "
+            "owner and visibility. Invisible records are last-seen, possibly destroyed; "
+            "never hidden real-time data. id/visible/observed_frame are always returned."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": ["integer", "null"], "minimum": 0},
+                "type_name": {"type": ["string", "null"], "minLength": 1},
+                "owner": {"oneOf": [{"enum": ["self"]}, {"type": "integer", "minimum": 0}, {"type": "null"}]},
+                "visible": {"type": ["boolean", "null"], "default": True},
+                "fields": {
+                    "type": ["array", "null"], "uniqueItems": True,
+                    "items": {"type": "string", "enum": sorted(fields)},
+                },
             },
+            "additionalProperties": False,
         },
-        "additionalProperties": False,
-    },
-}
+    }
 
 
-STATE_TOOL = {
-    "name": "get_current_state",
-    "description": (
-        "Read current player money/power and explored on-map units/buildings. "
-        "Enums include integer values and names. Unavailable rank/garrison data "
-        "are null; reads are not atomic. No commands or runtime addresses."
-    ),
-    "inputSchema": {
-        "type": "object",
-        "properties": {
-            "limit": {
-                "type": "integer", "minimum": 1, "maximum": 1000, "default": 200,
-                "description": "Separate cap for units and buildings; truncation is reported.",
-            },
+TOOLS = [
+    {
+        "name": "refresh_state",
+        "description": "Probe game frame; refresh shared observations once per frame/roster, or force a refresh.",
+        "inputSchema": {
+            "type": "object", "properties": {"force": {"type": "boolean", "default": False}},
+            "additionalProperties": False,
         },
-        "additionalProperties": False,
     },
-}
+    {
+        "name": "get_game_info",
+        "description": "Read game stage/frame and public player roster, countries and defeat status. Unknown start positions are null.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "get_player_state",
+        "description": "Read only the current player's identity, money and power, or player=null outside a game.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    _query_tool("query_units", UNIT_FIELDS),
+    _query_tool("query_buildings", BUILDING_FIELDS),
+]
 
 
 class MCPServer:
@@ -78,10 +84,7 @@ class MCPServer:
 
     @staticmethod
     def _tool_error(message: str) -> dict[str, Any]:
-        return {
-            "content": [{"type": "text", "text": message}],
-            "isError": True,
-        }
+        return {"content": [{"type": "text", "text": message}], "isError": True}
 
     def handle(self, message: Any) -> dict[str, Any] | None:
         if not isinstance(message, Mapping) or message.get("jsonrpc") != "2.0":
@@ -95,7 +98,6 @@ class MCPServer:
             return None
         if notification:
             return None
-
         params = message.get("params", {})
         if not isinstance(params, Mapping):
             return self._error(request_id, -32602, "params must be an object")
@@ -113,7 +115,7 @@ class MCPServer:
             elif method == "ping":
                 result = {}
             elif method == "tools/list":
-                result = {"tools": [QUERY_TOOL, STATE_TOOL]}
+                result = {"tools": TOOLS}
             elif method == "tools/call":
                 result = self._call_tool(params)
             else:
@@ -124,36 +126,30 @@ class MCPServer:
 
     def _call_tool(self, params: Mapping[str, Any]) -> dict[str, Any]:
         name = params.get("name")
-        if name not in ("query_units", "get_current_state"):
+        tool = next((item for item in TOOLS if item["name"] == name), None)
+        if tool is None:
             return self._tool_error("unknown tool")
         arguments = params.get("arguments", {})
         if not isinstance(arguments, Mapping):
             return self._tool_error("arguments must be an object")
-        allowed = {"limit"} if name == "get_current_state" else {"id", "type_name", "owner", "visible", "fields"}
-        unknown = set(arguments) - allowed
+        unknown = set(arguments) - tool["inputSchema"]["properties"].keys()
         if unknown:
             return self._tool_error("unsupported argument(s): " + ", ".join(sorted(unknown)))
         try:
-            if name == "get_current_state":
-                value = readable_value(self._port().get_current_state(**dict(arguments)))
-            else:
-                validate_unit_query(arguments.get("id"), arguments.get("type_name"),
-                                    arguments.get("owner"), arguments.get("visible", True),
-                                    arguments.get("fields"))
-                port = self._port()
-                port.get_current_state(limit=1)
-                value = readable_value(port.query_units(**dict(arguments)))
+            if name in ("query_units", "query_buildings"):
+                validate_query(arguments.get("id"), arguments.get("type_name"),
+                               arguments.get("owner"), arguments.get("visible", True),
+                               arguments.get("fields"),
+                               kind="buildings" if name == "query_buildings" else "units")
+            elif name == "refresh_state" and not isinstance(arguments.get("force", False), bool):
+                raise ValueError("force must be a boolean")
+            value = readable_value(getattr(self._port(), name)(**dict(arguments)))
         except (ValueError, RA2YRCppError) as exc:
             return self._tool_error(str(exc))
         except Exception:
             return self._tool_error("observation query failed")
         return {
-            "content": [
-                {
-                    "type": "text",
-                    "text": json.dumps(value, ensure_ascii=False, separators=(",", ":")),
-                }
-            ],
+            "content": [{"type": "text", "text": json.dumps(value, ensure_ascii=False, separators=(",", ":"))}],
             "structuredContent": value,
             "isError": False,
         }

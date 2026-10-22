@@ -1,0 +1,262 @@
+"""Split observation API contracts, using deterministic raw snapshots."""
+
+from __future__ import annotations
+
+import inspect
+import json
+import unittest
+from unittest.mock import patch
+
+from test_current_state import Reader, unit
+from ra2yr_agent.engine.observations import QueryValidationError
+from ra2yr_agent.engine_port import EnginePort, GameStage
+from ra2yr_agent.engine_port import api
+
+
+class SplitStateTests(unittest.TestCase):
+    def test_public_surface_and_signatures(self):
+        public = {name for name, value in inspect.getmembers(EnginePort)
+                  if not name.startswith("_") and callable(value)}
+        self.assertEqual(public, {"refresh_state", "get_game_info", "get_player_state",
+                                  "query_units", "query_buildings"})
+        signature = inspect.signature(EnginePort.refresh_state)
+        self.assertEqual(list(signature.parameters), ["self", "force"])
+        self.assertEqual(signature.parameters["force"].kind, inspect.Parameter.KEYWORD_ONLY)
+        self.assertIs(signature.parameters["force"].default, False)
+        for name in ("get_game_info", "get_player_state"):
+            self.assertEqual(list(inspect.signature(getattr(EnginePort, name)).parameters), ["self"])
+        for name in ("query_units", "query_buildings"):
+            parameters = inspect.signature(getattr(EnginePort, name)).parameters
+            self.assertEqual(list(parameters), ["self", "id", "type_name", "owner", "visible", "fields"])
+            self.assertTrue(all(p.kind is inspect.Parameter.KEYWORD_ONLY
+                                for key, p in parameters.items() if key != "self"))
+
+    def test_same_frame_reads_raw_snapshot_but_skips_projection_and_pool_update(self):
+        reader = Reader()
+        engine = EnginePort(reader)
+        with patch.object(api, "project_state", wraps=api.project_state) as project, \
+                patch.object(engine._pool, "update", wraps=engine._pool.update) as update:
+            self.assertEqual(engine.refresh_state(),
+                             {"stage": GameStage.IN_GAME, "frame": 42, "refreshed": True})
+            original = engine.query_units()["units"][0]
+            reader.state.objects[0].health = 1
+            reader.state.houses[0].money = 7
+            self.assertFalse(engine.refresh_state()["refreshed"])
+            self.assertEqual(engine.query_units()["units"][0], original)
+            self.assertEqual(engine.get_player_state()["player"]["money"], 5000)
+            self.assertEqual(engine.get_game_info()["frame"], 42)
+            self.assertEqual(engine.query_buildings()["returned"], 0)
+            self.assertEqual(reader.calls.count("game_state"), 7)
+            self.assertEqual(reader.calls.count("map_data"), 1)
+            self.assertEqual(project.call_count, 1)
+            self.assertEqual(update.call_count, 1)
+            self.assertTrue(engine.refresh_state(force=True)["refreshed"])
+            self.assertEqual(engine.query_units()["units"][0]["health"]["current"], 1)
+            self.assertEqual(engine.get_player_state()["player"]["money"], 7)
+            self.assertEqual(project.call_count, 2)
+            self.assertEqual(update.call_count, 2)
+            reader.state.current_frame += 1
+            self.assertEqual(engine.get_game_info()["frame"], 43)
+            self.assertEqual(project.call_count, 3)
+            self.assertEqual(update.call_count, 3)
+
+    def test_catalog_fallback_is_not_repeated_for_same_frame(self):
+        reader = Reader()
+        reader.state.object_types = []
+        engine = EnginePort(reader)
+        engine.get_game_info()
+        engine.get_player_state()
+        engine.query_units()
+        engine.query_buildings()
+        self.assertEqual(reader.calls.count("game_state"), 4)
+        self.assertEqual(reader.calls.count("map_data"), 1)
+        self.assertEqual(reader.calls.count("initial_game_state"), 1)
+        engine.refresh_state(force=True)
+        self.assertEqual(reader.calls.count("initial_game_state"), 2)
+
+    def test_failed_forced_refresh_retries_same_frame(self):
+        reader = Reader()
+        engine = EnginePort(reader)
+        old = engine.query_units()["units"][0]
+        reader.state.objects[0].health = 3
+        read = reader.read_value
+
+        def fail_map(field):
+            if field == "map_data":
+                raise RuntimeError("map unavailable")
+            return read(field)
+
+        with patch.object(reader, "read_value", side_effect=fail_map):
+            with self.assertRaisesRegex(RuntimeError, "map unavailable"):
+                engine.refresh_state(force=True)
+        result = engine.query_units()["units"][0]
+        self.assertEqual(result["id"], old["id"])
+        self.assertEqual(result["health"]["current"], 3)
+        self.assertEqual(reader.calls.count("game_state"), 3)
+        self.assertEqual(reader.calls.count("map_data"), 2)
+
+    def test_failed_boundary_refresh_does_not_restore_previous_match_ids(self):
+        for boundary in ("rewind", "house_pointer", "house_id", "current_player"):
+            with self.subTest(boundary=boundary):
+                reader = Reader()
+                reader.state.objects.append(unit(object_type=6))
+                engine = EnginePort(reader)
+                old_unit_id = engine.query_units()["units"][0]["id"]
+                old_building_id = engine.query_buildings()["buildings"][0]["id"]
+                if boundary == "rewind":
+                    reader.state.current_frame = 1
+                elif boundary == "house_pointer":
+                    reader.state.houses[0].self = 300
+                elif boundary == "house_id":
+                    reader.state.houses[0].array_index = 2
+                else:
+                    reader.state.houses[0].current_player = False
+                    reader.state.houses[1].current_player = True
+                read = reader.read_value
+
+                def fail_map(field):
+                    if field == "map_data":
+                        raise RuntimeError("boundary map unavailable")
+                    return read(field)
+
+                with patch.object(reader, "read_value", side_effect=fail_map):
+                    with self.assertRaisesRegex(RuntimeError, "boundary map unavailable"):
+                        engine.refresh_state()
+                # Restore the roster; a rewind catches up past the last good frame.
+                reader.state.current_frame = 43 if boundary == "rewind" else 42
+                reader.state.houses[0].self = 100
+                reader.state.houses[0].array_index = 0
+                reader.state.houses[0].current_player = True
+                reader.state.houses[1].current_player = False
+                result = engine.query_units()
+                self.assertEqual(result["frame"], reader.state.current_frame)
+                self.assertNotIn(result["units"][0]["id"], {old_unit_id, old_building_id})
+                building = engine.query_buildings()["buildings"][0]
+                self.assertNotIn(building["id"], {old_unit_id, old_building_id})
+                self.assertEqual(engine.query_units(id=old_unit_id, visible=None)["returned"], 0)
+                self.assertEqual(engine.query_buildings(id=old_building_id, visible=None)["returned"], 0)
+
+    def test_raw_probe_failure_invalidates_same_frame_cache(self):
+        reader = Reader()
+        engine = EnginePort(reader)
+        engine.refresh_state()
+        reader.state.objects[0].health = 4
+        with patch.object(reader, "read_value", side_effect=RuntimeError("probe unavailable")):
+            with self.assertRaisesRegex(RuntimeError, "probe unavailable"):
+                engine.get_game_info()
+        self.assertEqual(engine.query_units()["units"][0]["health"]["current"], 4)
+        self.assertEqual(reader.calls.count("map_data"), 2)
+
+    def test_observed_exit_clears_both_kinds_and_player_metadata(self):
+        reader = Reader()
+        reader.state.objects.append(unit(object_type=6))
+        engine = EnginePort(reader)
+        unit_id = engine.query_units()["units"][0]["id"]
+        building_id = engine.query_buildings()["buildings"][0]["id"]
+        reader.state.stage = GameStage.EXIT_GAME
+        self.assertIsNone(engine.get_player_state()["player"])
+        self.assertEqual(engine.query_units(visible=None)["returned"], 0)
+        self.assertEqual(engine.query_buildings(visible=None)["returned"], 0)
+        self.assertIs(engine.get_game_info()["stage"], GameStage.EXIT_GAME)
+        self.assertEqual(reader.calls.count("map_data"), 1)
+        reader.state.stage = GameStage.IN_GAME
+        self.assertNotIn(engine.query_units()["units"][0]["id"], {unit_id, building_id})
+        self.assertNotIn(engine.query_buildings()["buildings"][0]["id"], {unit_id, building_id})
+
+    def test_metadata_privacy_and_deepcopy(self):
+        reader = Reader()
+        reader.state.houses[1].defeated = True
+        # Raw values must never become inferred public starting positions.
+        for player in reader.state.houses:
+            player.start_position = {"x": 99}
+            player.start_cell = 99
+            player.color = "red"
+            player.team = 2
+        engine = EnginePort(reader)
+        info = engine.get_game_info()
+        self.assertEqual(set(info), {"stage", "frame", "players", "unavailable_fields"})
+        self.assertIs(info["stage"], GameStage.IN_GAME)
+        keys = {"house_id", "name", "country_id", "alive", "defeated", "current_player",
+                "start_position", "start_cell", "color", "team"}
+        self.assertEqual(len(info["players"]), 2)
+        for index, player in enumerate(info["players"]):
+            self.assertEqual(set(player), keys)
+            self.assertEqual(player["house_id"], index)
+            self.assertEqual(player["alive"], not player["defeated"])
+            self.assertEqual(player["current_player"], index == 0)
+            for field in ("start_position", "start_cell", "color", "team"):
+                self.assertIsNone(player[field])
+        self.assertFalse(info["players"][1]["alive"])
+        self.assertNotIn("987654", json.dumps(info, default=str))
+        player = engine.get_player_state()
+        self.assertEqual(set(player), {"stage", "frame", "player"})
+        self.assertEqual(player["player"]["money"], 5000)
+        player["player"]["power"]["output"] = -1
+        info["players"][0]["name"] = "mutated"
+        info["unavailable_fields"].clear()
+        self.assertEqual(engine.get_player_state()["player"]["power"]["output"], 300)
+        self.assertEqual(engine.get_game_info()["players"][0]["name"], "Player")
+        self.assertTrue(engine.get_game_info()["unavailable_fields"])
+
+    def test_building_envelope_projection_and_history(self):
+        reader = Reader()
+        reader.state.objects = [unit(object_type=6)]
+        engine = EnginePort(reader)
+        result = engine.query_buildings()
+        self.assertEqual(set(result), {"frame", "current_player_house_id", "buildings", "returned"})
+        self.assertEqual(result["returned"], 1)
+        original = result["buildings"][0]
+        self.assertEqual(set(original), {"id", "visible", "observed_frame", "type_name", "type_name_zh",
+                                         "owner_house_id", "is_owned", "health", "position", "garrison"})
+        self.assertEqual(engine.query_buildings(owner="self")["returned"], 1)
+        self.assertEqual(engine.query_buildings(owner=1)["returned"], 0)
+        self.assertEqual(engine.query_buildings(type_name="GI")["returned"], 1)
+        selected = engine.query_buildings(id=original["id"], fields=["garrison"])["buildings"][0]
+        self.assertEqual(set(selected), {"id", "visible", "observed_frame", "garrison"})
+        selected["garrison"]["current"] = 100
+        result["buildings"][0]["health"]["current"] = -1
+        self.assertEqual(engine.query_buildings()["buildings"][0]["health"]["current"], 75)
+        reader.map.cells[5].shrouded = True
+        reader.state.objects[0].health = 1
+        reader.state.current_frame += 1
+        self.assertEqual(engine.query_buildings()["returned"], 0)
+        hidden = engine.query_buildings(visible=False)["buildings"][0]
+        self.assertEqual(hidden["health"]["current"], 75)
+        self.assertEqual(hidden["garrison"], {"current": None, "maximum": None})
+        self.assertEqual(hidden["observed_frame"], 42)
+
+    def test_invalid_arguments_do_not_read_raw_state(self):
+        reader = Reader()
+        engine = EnginePort(reader)
+        for value in (None, 0, 1, "true", []):
+            with self.subTest(force=value), self.assertRaises(ValueError):
+                engine.refresh_state(force=value)
+        for name in ("query_units", "query_buildings"):
+            query = getattr(engine, name)
+            for kwargs in ({"owner": True}, {"visible": 1}, {"fields": ["health", "health"]},
+                           {"id": -1}, {"type_name": " "}, {"fields": ["pointer_self"]}):
+                with self.subTest(name=name, kwargs=kwargs), self.assertRaises(QueryValidationError):
+                    query(**kwargs)
+        for field in ("mission", "veterancy", "alive", "garrison.current"):
+            with self.subTest(field=field), self.assertRaises(QueryValidationError):
+                engine.query_buildings(fields=[field])
+        for name in ("get_game_info", "get_player_state", "query_units", "query_buildings"):
+            with self.subTest(name=name), self.assertRaises(TypeError):
+                getattr(engine, name)(limit=1)
+        self.assertEqual(reader.calls, [])
+
+    def test_current_player_signature_change_resets_even_at_same_frame(self):
+        reader = Reader()
+        engine = EnginePort(reader)
+        old_id = engine.query_units()["units"][0]["id"]
+        reader.state.houses[0].current_player = False
+        reader.state.houses[1].current_player = True
+        self.assertEqual(engine.get_player_state()["player"]["money"], 987654)
+        result = engine.query_units()
+        self.assertEqual(result["current_player_house_id"], 1)
+        self.assertNotEqual(result["units"][0]["id"], old_id)
+        self.assertEqual(engine.query_units(id=old_id, visible=None)["returned"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

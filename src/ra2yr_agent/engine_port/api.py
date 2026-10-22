@@ -1,21 +1,21 @@
-"""Stable read-only observation API for trusted Action code."""
+"""Readable read-only game API with shared, frame-keyed observation refresh."""
 
 from __future__ import annotations
 
 import os
 from collections.abc import Sequence
+from copy import deepcopy
 from typing import Any
 
-from ..engine.object_pool import ObjectPool, validate_unit_query
+from ..engine.object_pool import ObjectPool, validate_query
 from ..engine.observations import UNIT_TYPES
-from ..engine.proto_view import ReadOnlyProtoView
-from ..engine.state import GameStage, project_current_state
+from ..engine.state import GameStage, project_state
 from ..engine.ra2yrcpp.client import RA2YRCppClient
 from ..engine.ra2yrcpp.observations import RA2YRCppObservationReader
 
 
 class EnginePort:
-    """Expose read-only RA2YRCpp state and safe unit queries to Actions."""
+    """Expose readable observations; raw protocol access stays in the adapter."""
 
     def __init__(self, reader: RA2YRCppObservationReader | None = None) -> None:
         if reader is None:
@@ -29,27 +29,36 @@ class EnginePort:
         self._pool = ObjectPool()
         self._pool_ready = False
         self._pool_signature: tuple | None = None
+        self._cache_key: tuple | None = None
+        self._game_info: dict[str, Any] = {}
+        self._player_state: dict[str, Any] = {}
 
-    def get_system_state(self) -> ReadOnlyProtoView:
-        """Return the GetSystemState response, with runtime pointers hidden."""
-        response = self._reader.get_system_state()
-        return ReadOnlyProtoView(response.state)
+    def refresh_state(self, *, force: bool = False) -> dict[str, Any]:
+        """Probe game state, fully refresh once per observed frame/roster key.
 
-    def get_game_state(self) -> ReadOnlyProtoView:
-        """Return the current snapshot through side-effect-free ReadValue."""
-        response = self._reader.read_value("game_state")
-        return ReadOnlyProtoView(response.data.game_state)
-
-    def get_current_state(self, *, limit: int = 200) -> dict[str, Any]:
-        """Return readable player, unit and building state, without raw addresses.
-
-        Game state and map data are separate reads, not an atomic snapshot.
-        Each visible-object list has its own limit and explicit truncation flag.
+        The protocol has no frame-only read. Even a cache hit transfers game
+        state, but skips map/catalog reads, projection and pool updates. A
+        failed probe or full refresh invalidates readiness for the next call.
         """
-        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
-            raise ValueError("limit must be an integer from 1 to 1000")
+        if not isinstance(force, bool):
+            raise ValueError("force must be a boolean")
+        was_ready = self._pool_ready
         self._pool_ready = False
         state = self._reader.read_value("game_state").data.game_state
+        signature = tuple(sorted((house.self, house.array_index, house.current_player)
+                                 for house in state.houses if house.self))
+        key = (int(state.stage), state.current_frame, signature)
+        if was_ready and not force and key == self._cache_key:
+            self._pool_ready = True
+            return {"stage": self._game_info["stage"], "frame": self._pool.frame, "refreshed": False}
+
+        # Remember a detected match boundary even if later reads/projection fail.
+        if (state.stage in (GameStage.NONE, GameStage.LOADING, GameStage.EXIT_GAME) or
+                (self._pool_signature is not None and signature != self._pool_signature) or
+                (self._pool.frame is not None and state.current_frame < self._pool.frame)):
+            self._pool.reset()
+            self._pool_signature = None
+            self._cache_key = None
         map_data = None
         type_catalog = ()
         if state.stage == GameStage.IN_GAME:
@@ -61,57 +70,51 @@ class EnginePort:
                 initial_houses = {(house.self, house.array_index) for house in initial.houses if house.self}
                 if initial.current_frame <= state.current_frame and current_houses == initial_houses:
                     type_catalog = initial.object_types
-        observed = []
-        result = project_current_state(
-            state, map_data, limit=limit, type_catalog=type_catalog, object_sink=observed,
-        )
-        if result["stage"] != GameStage.IN_GAME:
+        game_info, player_state, observed = project_state(state, map_data, type_catalog=type_catalog)
+        if game_info["stage"] != GameStage.IN_GAME:
             self._pool.reset()
             self._pool.frame = state.current_frame
             self._pool_signature = None
         else:
-            signature = (
-                result["player"]["house_id"],
-                tuple(sorted((house.self, house.array_index) for house in state.houses if house.self)),
-            )
-            if (signature != self._pool_signature or
-                    (self._pool.frame is not None and state.current_frame < self._pool.frame)):
-                self._pool.reset()
             live_addresses = {obj.pointer_self for obj in state.objects
                               if obj.pointer_self and (obj.object_type in UNIT_TYPES or obj.object_type == 6)}
             self._pool.update(live_addresses, observed, frame=state.current_frame,
-                              player_id=result["player"]["house_id"])
+                              player_id=player_state["player"]["house_id"])
             self._pool_signature = signature
-            for key in ("units", "buildings"):
-                result[key] = self._pool.rows(key)[:limit]
+        self._game_info = game_info
+        self._player_state = player_state
+        self._cache_key = key
         self._pool_ready = True
-        return result
+        return {"stage": game_info["stage"], "frame": self._pool.frame, "refreshed": True}
 
-    def get_game_state_endpoint(self) -> ReadOnlyProtoView:
-        """Call upstream GetGameState directly.
+    def get_game_info(self) -> dict[str, Any]:
+        """Return phase/frame and public House roster, without private economy."""
+        self.refresh_state()
+        return deepcopy(self._game_info)
 
-        RA2YRCpp's handler can unpause the game when single-step mode is enabled;
-        use get_game_state() for routine read-only observations.
-        """
-        response = self._reader.get_game_state_endpoint()
-        return ReadOnlyProtoView(response.state)
-
-    def read_value(self, field: str) -> ReadOnlyProtoView:
-        """Read one upstream StorageValue branch without renaming fields."""
-        return ReadOnlyProtoView(self._reader.read_value(field))
+    def get_player_state(self) -> dict[str, Any]:
+        """Return the current player's own economy and identity, or player=None."""
+        self.refresh_state()
+        return deepcopy(self._player_state)
 
     def query_units(
         self, *, id: int | None = None, type_name: str | None = None,
         owner: int | str | None = None, visible: bool | None = True,
         fields: Sequence[str] | None = None,
     ) -> dict[str, Any]:
-        """Query the observation pool; refresh only if not initialized/ready.
-
-        Call get_current_state() to explicitly refresh before multiple local
-        queries. Invisible records contain last-seen data, not hidden updates.
-        """
-        validate_unit_query(id, type_name, owner, visible, fields)
-        if not self._pool_ready:
-            self.get_current_state()
+        """Refresh if needed, then query unit dictionaries in the shared pool."""
+        validate_query(id, type_name, owner, visible, fields)
+        self.refresh_state()
         return self._pool.query_units(id=id, type_name=type_name, owner=owner,
                                       visible=visible, fields=fields)
+
+    def query_buildings(
+        self, *, id: int | None = None, type_name: str | None = None,
+        owner: int | str | None = None, visible: bool | None = True,
+        fields: Sequence[str] | None = None,
+    ) -> dict[str, Any]:
+        """Refresh if needed, then query building dictionaries including garrison."""
+        validate_query(id, type_name, owner, visible, fields, kind="buildings")
+        self.refresh_state()
+        return self._pool.query_buildings(id=id, type_name=type_name, owner=owner,
+                                          visible=visible, fields=fields)

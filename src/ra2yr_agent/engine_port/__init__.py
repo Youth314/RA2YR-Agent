@@ -1,7 +1,6 @@
-"""The supported interface for pre-authored Actions."""
+"""Readable game observations for trusted Python callers."""
 
 from .api import EnginePort
-from ..engine.proto_view import ReadOnlyProtoView
 from ..engine.state import GameStage, Mission, Veterancy
 
-__all__ = ["EnginePort", "ReadOnlyProtoView", "GameStage", "Mission", "Veterancy"]
+__all__ = ["EnginePort", "GameStage", "Mission", "Veterancy"]
