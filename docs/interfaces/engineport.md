@@ -159,7 +159,7 @@ if own["stage"] == GameStage.IN_GAME:
 
 `place_building(*, type, x=None, y=None)` 放置已完工的建筑，返回 `type_id`、`type_name`、`cell`、`position`、`placed`。省略坐标时以本机玩家建筑的中心为锚点向外搜索，由引擎的 `PlaceQuery` 判定合法格并取最近的一个；给出 `x`、`y` 时按地图格索引放置，该格不合法则报错。`placed` 表示引擎是否已把完工对象从工厂释放，超时未释放返回 `false`。
 
-`control_production(*, action, line, type=None, count=1)` 控制单条产线：`suspend` 与 `resume` 暂停和继续当前物品，`cancel_current` 放弃正在建造的物品，`remove_queued` 从队列移除 `count` 个指定类型。返回该产线的最新状态并附带 `changed`。`cancel_current` 要求该产线确实在产，取消后队列中的下一件继续生产；被取消的物品不再计费，退款由引擎处理。
+`control_production(*, action, line, type=None, count=1)` 控制单条产线：`suspend` 与 `resume` 暂停和继续当前物品，`cancel_current` 放弃正在建造的物品，`remove_queued` 从队列移除 `count` 个指定类型。返回该产线的最新状态并附带 `changed`。`cancel_current` 要求该产线确实在产，取消后队列中的下一件继续生产；被取消的物品不再计费，退款由引擎处理。`remove_queued` 只作用于队列，已在生产的那一件要用 `cancel_current`；队列里没有该类型时 `changed` 为 `false`。
 
 这些命令直接驱动玩家的工厂，不经过其他 House 的产线；`is_mine` 与可见性不构成操作授权。
 
