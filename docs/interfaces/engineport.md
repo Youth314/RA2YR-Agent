@@ -194,13 +194,15 @@ engine.order_units(unit_ids=[2, 3], action="stop")
 - 不观察对局、不比对帧、不推断"什么发生了"，也不定义事件名字的含义；名字与 `data` 都是 Action 的约定。
 - 不保留历史，也不重放。订阅者当时不在，就收不到；没有订阅者时调用本身仍然成功。
 - 不刷新状态。信封里的 `frame` 是上次观测到的帧号，不是新探测，`0` 表示本实例还没观测过对局。
-- `event` 必须是非空字符串且不超过 64 字符；`data` 必须是对象或 `null`，且可 JSON 序列化。信封按值复制，调用方修改入参或接收方修改副本都不影响其他订阅者。
+- `event` 必须是非空字符串且不超过 64 字符；`data` 必须是对象或 `null`，且可 JSON 序列化；`interrupt` 必须是布尔值。信封按值复制，调用方修改入参或接收方修改副本都不影响其他订阅者。
+- `interrupt` 只是调用方的投递偏好：`true` 表示希望立即送达，`false` 表示可以在合适时机合并送达。服务端只把它写进信封，不做任何调度；怎么响应由宿主决定。
 
 ```python
 # Action 内
 engine.subscribe_events(sink)          # sink(envelope) ，可注册多个
 engine.emit_event(event="building_ready", data={"line": "structures"})
-# → {"event": "building_ready", "frame": 1234, "data": {"line": "structures"}}
+# → {"event": "building_ready", "frame": 1234,
+#    "data": {"line": "structures"}, "interrupt": false}
 ```
 
 MCP 服务持有它自己的 `EnginePort` 并订阅一次，因此同一信封会原样写进 `notifications/message`：`level` 为 `info`，`logger` 为 `ra2yr.events`，`data` 即上面的信封。Action 必须使用服务持有的那个实例才能送达客户端；在独立进程里自行 `EnginePort()` 发事件不会有订阅者。服务在 `initialize` 中声明 `logging` 能力，并接受 `logging/setLevel`（接受但不按级别过滤，事件总是发出）。

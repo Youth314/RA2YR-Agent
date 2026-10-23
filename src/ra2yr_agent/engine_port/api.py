@@ -405,12 +405,14 @@ class EnginePort:
             raise ValueError("event sink must be callable")
         self._event_sinks.append(sink)
 
-    def emit_event(self, *, event: str, data: dict[str, Any] | None = None) -> dict[str, Any]:
+    def emit_event(self, *, event: str, data: dict[str, Any] | None = None,
+                   interrupt: bool = False) -> dict[str, Any]:
         """Hand one caller-supplied event to the subscribers.
 
         This is a transport primitive: it neither watches the match nor decides
         when something happened, and it keeps no history for a subscriber that
         misses the call. The frame is the last observed one, not a fresh probe.
+        `interrupt` only carries the caller's preference; delivery is the host's.
         """
         if not isinstance(event, str) or not event.strip():
             raise ValueError("event must be a nonempty string")
@@ -419,8 +421,11 @@ class EnginePort:
             raise ValueError(f"event must be at most {MAX_EVENT_NAME} characters")
         if data is not None and not isinstance(data, dict):
             raise ValueError("data must be an object or null")
+        if not isinstance(interrupt, bool):
+            raise ValueError("interrupt must be a boolean")
         envelope = {"event": name, "frame": int(self._frame),
-                    "data": deepcopy(data) if data is not None else None}
+                    "data": deepcopy(data) if data is not None else None,
+                    "interrupt": interrupt}
         try:
             json.dumps(envelope, ensure_ascii=False)
         except (TypeError, ValueError) as exc:

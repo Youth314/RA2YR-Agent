@@ -30,6 +30,7 @@ class EmitEventTests(unittest.TestCase):
         envelope = port.emit_event(event="building_ready", data={"type_id": "GAPOWR"})
         self.assertEqual(envelope["event"], "building_ready")
         self.assertEqual(envelope["data"], {"type_id": "GAPOWR"})
+        self.assertIs(envelope["interrupt"], False)
         self.assertEqual(first, [envelope])
         self.assertEqual(second, [envelope])
 
@@ -46,6 +47,14 @@ class EmitEventTests(unittest.TestCase):
         reads = reader.calls.count("game_state")
         port.emit_event(event="x")
         self.assertEqual(reader.calls.count("game_state"), reads)
+
+    def test_interrupt_is_carried_through_as_the_callers_preference(self):
+        port = EnginePort(Reader())
+        received = []
+        port.subscribe_events(received.append)
+        self.assertIs(port.emit_event(event="x")["interrupt"], False)
+        self.assertIs(port.emit_event(event="x", interrupt=True)["interrupt"], True)
+        self.assertEqual([item["interrupt"] for item in received], [False, True])
 
     def test_the_name_and_payload_are_the_caller_convention(self):
         port = EnginePort(Reader())
@@ -69,7 +78,9 @@ class EmitEventTests(unittest.TestCase):
         port.subscribe_events(received.append)
         for arguments in ({"event": ""}, {"event": "   "}, {"event": 3},
                           {"event": "x" * 65}, {"event": "x", "data": [1]},
-                          {"event": "x", "data": {"bad": object()}}):
+                          {"event": "x", "data": {"bad": object()}},
+                          {"event": "x", "interrupt": "yes"},
+                          {"event": "x", "interrupt": 1}):
             with self.subTest(arguments=arguments), self.assertRaises(ValueError):
                 port.emit_event(**arguments)
         self.assertEqual(received, [])
@@ -100,6 +111,7 @@ class McpNotificationTests(unittest.TestCase):
         self.assertNotIn("id", notification)
         self.assertEqual(notification["params"]["logger"], "ra2yr.events")
         self.assertEqual(notification["params"]["data"]["data"], {"line": "structures"})
+        self.assertIs(notification["params"]["data"]["interrupt"], False)
 
     def test_emit_event_is_not_registered_as_a_model_tool(self):
         from ra2yr_agent.mcp.server import TOOLS
@@ -110,7 +122,8 @@ class McpNotificationTests(unittest.TestCase):
         server, stream = self.server()
         port = server._port()
         for arguments in ({"event": ""}, {"event": "x" * 65},
-                          {"event": "x", "data": [1]}):
+                          {"event": "x", "data": [1]},
+                          {"event": "x", "interrupt": "true"}):
             with self.subTest(arguments=arguments), self.assertRaises(ValueError):
                 port.emit_event(**arguments)
         self.assertEqual(stream.getvalue(), "")
