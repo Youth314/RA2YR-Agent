@@ -107,11 +107,16 @@ export function createBridge(ctx, config) {
         if (envelope === undefined)
             return;
         const agent = target();
-        const urgent = envelope.interrupt === true
-            || agent?.status === 'idle'
-            || queue.length + 1 >= config.maxPending;
         const entry = { event: envelope.event, count: 1, samples: [envelope] };
-        if (urgent && agent !== undefined) {
+        // An idle agent starts a fresh turn: nothing to interrupt.
+        if (agent !== undefined && agent.status === 'idle') {
+            void flushNow(agent, false, entry);
+            return;
+        }
+        // An active turn is only cut short when asked, or when the queue would
+        // otherwise keep growing behind a long tool call.
+        if (agent !== undefined && (envelope.interrupt === true
+            || queue.length + 1 >= config.maxPending)) {
             void flushNow(agent, true, entry);
             return;
         }

@@ -12,6 +12,8 @@ import type { Context } from '@deepseek-ai/cordis';
 import type { Config } from './config.ts';
 /** Live connection owned by one plugin instance. */
 export interface Connection {
+    /** Server-provided instructions, wrapped for the system prompt; empty when absent. */
+    instructions(): string;
     /** Unregister every tool this connection registered and close the transport. */
     dispose(): Promise<void>;
 }

@@ -85,8 +85,13 @@ export async function connect(ctx, config, onEvent) {
     });
     await client.connect(createTransport(config));
     const disposers = await registerTools(client, ctx, config);
+    const serverText = client.getInstructions()?.trimEnd() ?? '';
+    const instructions = serverText === ''
+        ? ''
+        : `### MCP server: ${config.serverName}\n\n${serverText}`;
     let closed = false;
     return {
+        instructions: () => instructions,
         async dispose() {
             if (closed)
                 return;

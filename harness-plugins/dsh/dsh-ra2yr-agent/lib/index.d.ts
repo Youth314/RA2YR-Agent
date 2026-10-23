@@ -19,12 +19,12 @@ export { ConfigSchema as Config };
 export { readEnvelope } from './bridge.ts';
 export type { EventEnvelope, QueueEntry } from './bridge.ts';
 /**
- * Connect the MCP server, publish its tools and start delivering its events.
+ * Connect the MCP server, publish its tools, its instructions and its events.
  *
  * Activation is blocked on the first connection and tool sync so consumers see
- * the tools immediately. Disposal closes the transport and unregisters the
- * tools this instance owns.
- * @param ctx - plugin context carrying tools, agents and sessions.
+ * the tools immediately. Disposal closes the transport, unregisters the tools
+ * and drops the prompt section this instance owns.
+ * @param ctx - plugin context carrying tools, agents, sessions and the prompt.
  * @param config - resolved server and delivery config.
  */
 export declare function apply(ctx: Context, config: Config): Promise<void>;

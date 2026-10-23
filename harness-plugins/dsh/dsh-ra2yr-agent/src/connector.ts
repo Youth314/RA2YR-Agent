@@ -78,6 +78,8 @@ async function registerTools(
 
 /** Live connection owned by one plugin instance. */
 export interface Connection {
+  /** Server-provided instructions, wrapped for the system prompt; empty when absent. */
+  instructions(): string
   /** Unregister every tool this connection registered and close the transport. */
   dispose(): Promise<void>
 }
@@ -110,9 +112,14 @@ export async function connect(
 
   await client.connect(createTransport(config))
   const disposers = await registerTools(client, ctx, config)
+  const serverText = client.getInstructions()?.trimEnd() ?? ''
+  const instructions = serverText === ''
+    ? ''
+    : `### MCP server: ${config.serverName}\n\n${serverText}`
 
   let closed = false
   return {
+    instructions: () => instructions,
     async dispose(): Promise<void> {
       if (closed) return
       closed = true
