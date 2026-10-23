@@ -86,9 +86,10 @@ def project_production(factories: Any, objects: Mapping[int, Any],
             }
         row["queue"] = _queue_rows(factory.queued_objects, catalog)
         row["on_hold"] = bool(factory.on_hold)
-        # A manual suspension is the player's pause; the engine also suspends
-        # on its own between queued items.
-        row["paused"] = bool(factory.is_suspended and factory.is_manual)
+        # The engine also suspends a finished item and an idle line, so only an
+        # unfinished item in a suspended factory is a player pause.
+        row["paused"] = bool(factory.is_suspended and entry is not None
+                             and not factory.completed)
         row["ready_to_place"] = bool(
             name in BUILDING_LINES and factory.object and factory.completed)
     return [rows[name] for name in LINES]

@@ -289,6 +289,8 @@ class EnginePort:
             raise ValueError("line must be one of: " + ", ".join(LINES))
         if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= MAX_COUNT:
             raise ValueError(f"count must be an integer from 1 to {MAX_COUNT}")
+        self.refresh_state()
+        self._require_in_game()
         arguments: dict[str, Any] = {"action": action, "line": line, "count": count}
         if action == "remove_queued":
             if type is None:
@@ -297,10 +299,18 @@ class EnginePort:
             arguments.update(pointer=item["pointer_self"],
                              array_index=item["array_index"],
                              abstract_type=item["abstract_type"])
+        elif action == "cancel_current":
+            if type is not None:
+                raise ValueError("cancel_current does not take a type")
+            current = self._line_row(line)["current"]
+            if current is None:
+                raise ValueError(f"the {line} line is not building anything")
+            item = self._resolve_type(current["type_id"] or current["type_name"])
+            arguments.update(pointer=item["pointer_self"],
+                             array_index=item["array_index"],
+                             abstract_type=item["abstract_type"])
         elif type is not None:
             raise ValueError(f"{action} does not take a type")
-        self.refresh_state()
-        self._require_in_game()
         response = self._game_commands().production_control(**arguments)
         time.sleep(0.3)
         self.refresh_state(force=True)

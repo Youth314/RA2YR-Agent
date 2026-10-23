@@ -149,15 +149,17 @@ if own["stage"] == GameStage.IN_GAME:
 
 三条命令只操作本机玩家自己的产线和建筑。它们经内部 `RA2YRCppGameCommands` 下发，原始 proto 与引擎地址不出现在公开接口中；类型用 `list_buildable` 返回的 `type_id` 或 `type_name` 指定（不区分大小写）。命令自身的错误以 `ValueError` 抛出，引擎拒绝以 `RA2YRCppError` 抛出。
 
-`get_production_state()` 返回 `{"frame": ..., "lines": [...]}`，固定六条产线按侧边栏顺序排列，每条包含 `line`、`has_factory`、`current`、`queue`、`ready_to_place`、`on_hold`、`paused`。`current` 是 `{"type_id", "type_name", "progress", "total"}` 或 `null`；`queue` 保留引擎顺序，连续相同类型合并为 `count`；`ready_to_place` 表示建筑已完工、等待放置；`paused` 表示玩家手动暂停，引擎因资金不足自动暂停记在 `on_hold`。
+`get_production_state()` 返回 `{"frame": ..., "lines": [...]}`，固定六条产线按侧边栏顺序排列，每条包含 `line`、`has_factory`、`current`、`queue`、`ready_to_place`、`on_hold`、`paused`。`current` 是 `{"type_id", "type_name", "progress", "total"}` 或 `null`；`queue` 保留引擎顺序，连续相同类型合并为 `count`；`ready_to_place` 表示建筑已完工、等待放置；`on_hold` 表示引擎因资金不足自动暂停；`paused` 表示玩家通过 `control_production` 暂停了在产物品。
 
-产线归属不是从在产物品反推的：状态解析在 C++ 侧用 `HouseClass::Primary_For*` 六个指针标注每条工厂，因此空闲产线也归属正确。产线工厂对象在首次使用时创建，从未生产过的产线 `has_factory` 为 `false`，`current` 为 `null`。
+引擎在物品完工待放置、以及产线空闲时也会挂起工厂，因此 `paused` 只在"有在产物品、尚未完工、工厂处于挂起"时为真；完工待放置由 `ready_to_place` 表示。
+
+产线归属不是从在产物品反推的：状态解析在 C++ 侧用 `HouseClass::Primary_For*` 六个指针标注每条工厂。工厂对象按需创建，产线空闲后由引擎移除，因此 `has_factory` 表示该产线此刻是否有活动工厂；没有活动工厂时 `current` 为 `null`。
 
 `produce(*, type, count=1)` 提交生产请求，返回 `line`、`type_id`、`type_name`、`requested`、`confirmed`、`cost_each`。`confirmed` 是引擎实际接受的条数，资金不足时可能小于 `requested`。单位在一条产线内排队：`count` 个请求依次进入引擎队列，一个产线同时只推进一个物品。建筑一次只能造一个，`count` 必须为 1；产线已有在产物时再次下单会被拒绝，而不是替换正在建造的建筑。`count` 上限 64。
 
 `place_building(*, type, x=None, y=None)` 放置已完工的建筑，返回 `type_id`、`type_name`、`cell`、`position`、`placed`。省略坐标时以本机玩家建筑的中心为锚点向外搜索，由引擎的 `PlaceQuery` 判定合法格并取最近的一个；给出 `x`、`y` 时按地图格索引放置，该格不合法则报错。`placed` 表示引擎是否已把完工对象从工厂释放，超时未释放返回 `false`。
 
-`control_production(*, action, line, type=None, count=1)` 控制单条产线：`suspend`、`resume`、`cancel_current` 分别暂停、继续和放弃当前物品，`remove_queued` 从队列移除 `count` 个指定类型。返回该产线的最新状态并附带 `changed`。取消是否退款由引擎的工厂余额决定。
+`control_production(*, action, line, type=None, count=1)` 控制单条产线：`suspend` 与 `resume` 暂停和继续当前物品，`cancel_current` 放弃正在建造的物品，`remove_queued` 从队列移除 `count` 个指定类型。返回该产线的最新状态并附带 `changed`。`cancel_current` 要求该产线确实在产，取消后队列中的下一件继续生产；被取消的物品不再计费，退款由引擎处理。
 
 这些命令直接驱动玩家的工厂，不经过其他 House 的产线；`is_mine` 与可见性不构成操作授权。
 

@@ -104,6 +104,7 @@ int produce(ra2::abi::ABIGameMD* abi, ra2::StateContext* ctx,
     auto* P = E.mutable_production();
     P->set_heap_id(A.object_type().array_index());
     P->set_rtti_id(static_cast<i32>(A.object_type().type()));
+    P->set_is_naval(item->Naval ? 1 : 0);
     // Deliberately not de-duplicated: the queue is a list and the player may
     // ask for the same item repeatedly. The increasing frame keeps the order.
     (void)ctx->add_event(E, static_cast<u32>(i + 1), false, false);
@@ -119,11 +120,24 @@ bool control(ra2::abi::ABIGameMD* abi, ra2::StateContext* ctx,
       return ra2::abi::FactoryClass_Suspend::call(abi, require_factory(H, A.line()),
                                                   true);
     case ProductionControl::ACTION_RESUME:
+      // A manual unsuspend toggles the factory back into the suspended state,
+      // so resuming has to use the non-manual path.
       return ra2::abi::FactoryClass_Unsuspend::call(
-          abi, require_factory(H, A.line()), true);
-    case ProductionControl::ACTION_CANCEL_CURRENT:
-      return ra2::abi::FactoryClass_AbandonProduction::call(
-          abi, require_factory(H, A.line()));
+          abi, require_factory(H, A.line()), false);
+    case ProductionControl::ACTION_CANCEL_CURRENT: {
+      // Abandoning through the engine's own event keeps the factory usable and
+      // restarts a queued item; the direct call leaves it suspended for good.
+      require_factory(H, A.line());
+      auto* item = require_type(ctx, A.object_type());
+      ra2yrproto::ra2yr::Event E;
+      E.set_event_type(ra2yrproto::ra2yr::NETWORK_EVENT_Abandon);
+      auto* P = E.mutable_production();
+      P->set_heap_id(A.object_type().array_index());
+      P->set_rtti_id(static_cast<i32>(A.object_type().type()));
+      P->set_is_naval(item->Naval ? 1 : 0);
+      (void)ctx->add_event(E, 1, false, false);
+      return true;
+    }
     case ProductionControl::ACTION_REMOVE_QUEUED: {
       auto* F = require_factory(H, A.line());
       auto* item = require_type(ctx, A.object_type());

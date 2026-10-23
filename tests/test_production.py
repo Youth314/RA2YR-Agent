@@ -85,13 +85,20 @@ class ProjectionTests(unittest.TestCase):
             house_pointer=HOUSE)[2]
         self.assertFalse(unit["ready_to_place"])
 
-    def test_a_manual_suspension_is_the_player_pause(self):
-        automatic = project_production(
-            [factory(3, suspended=True, manual=False)], {}, {}, house_pointer=HOUSE)[2]
-        manual = project_production(
-            [factory(3, suspended=True, manual=True)], {}, {}, house_pointer=HOUSE)[2]
-        self.assertFalse(automatic["paused"])
-        self.assertTrue(manual["paused"])
+    def test_only_a_suspended_unfinished_item_counts_as_paused(self):
+        objects = {500: obj(500, 900)}
+        types = catalog((900, "E1", "GI"))
+        running = project_production(
+            [factory(3, object_pointer=500, timer=29, suspended=True, manual=True)],
+            objects, types, house_pointer=HOUSE)[2]
+        finished = project_production(
+            [factory(3, object_pointer=500, timer=PRODUCTION_STEPS, suspended=True)],
+            objects, types, house_pointer=HOUSE)[2]
+        idle = project_production(
+            [factory(3, suspended=True)], {}, {}, house_pointer=HOUSE)[2]
+        self.assertTrue(running["paused"])
+        self.assertFalse(finished["paused"])
+        self.assertFalse(idle["paused"])
 
     def test_on_hold_is_reported_separately(self):
         row = project_production([factory(3, on_hold=True)], {}, {},
@@ -249,6 +256,21 @@ class PortCommandTests(unittest.TestCase):
         port, _ = self.make_port()
         with self.assertRaisesRegex(ValueError, "not a building"):
             port.place_building(type="GI")
+
+    def test_cancel_current_needs_an_item_in_production(self):
+        port, commands = self.make_port()
+        with self.assertRaisesRegex(ValueError, "not building anything"):
+            port.control_production(action="cancel_current", line="infantry")
+        self.assertEqual(commands.calls, [])
+
+    def test_cancel_current_addresses_the_item_being_built(self):
+        objects = {500: obj(500, 901, object_type=1)}
+        types = catalog((901, "GII", "GI"))
+        port, commands = self.make_port([factory(3, object_pointer=500, timer=12)],
+                                        objects, types)
+        port.control_production(action="cancel_current", line="infantry")
+        self.assertEqual(commands.calls[0]["action"], "cancel_current")
+        self.assertEqual(commands.calls[0]["pointer"], 901)
 
     def test_placement_needs_both_coordinates(self):
         port, _ = self.make_port()

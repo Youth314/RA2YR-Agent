@@ -37524,12 +37524,12 @@
       "reason": "Add the production control command"
     },
     "src/ra2/abi.hpp": {
-      "sha256": "d44a13a0f573cbf0678d4f2c9c079db7ccf2bf1fb344e3439742040818315558",
+      "sha256": "659e48737981c09959f5c9f6e3cf5c1572ea1561aceb595f5655a97029e95bc4",
       "mode": "100644",
       "reason": "Declare factory suspend, unsuspend, abandon and queue removal callers"
     },
     "src/ra2/production.cpp": {
-      "sha256": "1f26b1fc6a4d1a532c43f5948e9abbe5c9ef197f0e4ead6987812268d8229982",
+      "sha256": "931463499344f3443c98cd0894bc910722a750fe7f63c2b660a78d4f06d7cd4f",
       "mode": "100644",
       "reason": "Drive the local player's production lines"
     },
