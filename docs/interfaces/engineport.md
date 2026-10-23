@@ -1,6 +1,6 @@
 # EnginePort 游戏接口
 
-`ra2yr_agent.engine_port.EnginePort` 为可信 Python 代码提供可读字典；RA2YRCpp 命令、HTTP、protobuf 和地址关联留在内部实现。它提供状态刷新、对局信息、己方玩家状态、单位查询、建筑查询、可建造类型查询，以及只操作本机玩家自身对象的生产、放置与单位命令，还有一个不含游戏策略的事件发射器。Action 通过这些公开方法与游戏交互，不直接使用内部协议客户端。
+`ra2yr_agent.engine_port.EnginePort` 为可信 Python 代码提供可读字典；RA2YRCpp 命令、HTTP、protobuf 和地址关联留在内部实现。它提供状态刷新、对局信息、己方玩家状态、单位查询、建筑查询、可建造类型查询，以及只操作本机玩家自身对象的生产、放置与单位命令，还有一个供 Action 使用、不注册为模型工具的事件发射器。Action 通过这些公开方法与游戏交互，不直接使用内部协议客户端。
 
 ## 运行前提
 
@@ -189,22 +189,23 @@ engine.order_units(unit_ids=[2, 3], action="stop")
 
 ## 事件发送
 
-`emit_event(*, event, data=None)` 是**纯发射器**：把调用方给出的一个事件交给订阅者，不做任何判断。
+`emit_event(*, event, data=None)` 是**给 Action 用的纯发射器**：把 Action 给出的一个事件交给订阅者，不做任何判断。它不注册为 MCP 工具——模型已经在执行中，自己发事件唤醒自己没有意义；谁该在什么时刻发，是 Action 的设计问题。
 
-- 不观察对局、不比对帧、不推断"什么发生了"，也不定义事件名字的含义；名字与 `data` 都是调用方的约定。
+- 不观察对局、不比对帧、不推断"什么发生了"，也不定义事件名字的含义；名字与 `data` 都是 Action 的约定。
 - 不保留历史，也不重放。订阅者当时不在，就收不到；没有订阅者时调用本身仍然成功。
 - 不刷新状态。信封里的 `frame` 是上次观测到的帧号，不是新探测，`0` 表示本实例还没观测过对局。
 - `event` 必须是非空字符串且不超过 64 字符；`data` 必须是对象或 `null`，且可 JSON 序列化。信封按值复制，调用方修改入参或接收方修改副本都不影响其他订阅者。
 
 ```python
+# Action 内
 engine.subscribe_events(sink)          # sink(envelope) ，可注册多个
 engine.emit_event(event="building_ready", data={"line": "structures"})
 # → {"event": "building_ready", "frame": 1234, "data": {"line": "structures"}}
 ```
 
-MCP 侧把同一信封原样写进 `notifications/message`：`level` 为 `info`，`logger` 为 `ra2yr.events`，`data` 即上面的信封。服务在 `initialize` 中声明 `logging` 能力，并接受 `logging/setLevel`（接受但不按级别过滤，事件总是发出）。
+MCP 服务持有它自己的 `EnginePort` 并订阅一次，因此同一信封会原样写进 `notifications/message`：`level` 为 `info`，`logger` 为 `ra2yr.events`，`data` 即上面的信封。Action 必须使用服务持有的那个实例才能送达客户端；在独立进程里自行 `EnginePort()` 发事件不会有订阅者。服务在 `initialize` 中声明 `logging` 能力，并接受 `logging/setLevel`（接受但不按级别过滤，事件总是发出）。
 
-事件与响应共用同一输出流，单线程内先写通知再写响应。收不到、如何处理、是否唤醒谁，都由客户端决定；服务端不提供确认、序号或补发。
+事件与响应共用同一输出流，单线程内串行写出。收不到、如何处理、是否唤醒谁，都由客户端决定；服务端不提供确认、序号或补发。
 
 ## MCP 与内部诊断
 

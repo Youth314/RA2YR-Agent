@@ -87,12 +87,11 @@ class McpNotificationTests(unittest.TestCase):
     def frames(self, stream):
         return [json.loads(line) for line in stream.getvalue().splitlines() if line]
 
-    def test_the_tool_writes_a_notification_and_then_a_response(self):
+    def test_an_action_emitting_through_the_port_reaches_the_client(self):
+        # emit_event is an Action-side API, not a tool: nothing here is a tool call.
         server, stream = self.server()
-        result = call(server, "emit_event", event="building_ready",
-                      data={"line": "structures"})
-        self.assertFalse(result["isError"])
-        self.assertEqual(result["structuredContent"]["event"], "building_ready")
+        port = server._port()
+        port.emit_event(event="building_ready", data={"line": "structures"})
         frames = self.frames(stream)
         self.assertEqual([frame.get("method") for frame in frames],
                          ["notifications/message"])
@@ -102,27 +101,24 @@ class McpNotificationTests(unittest.TestCase):
         self.assertEqual(notification["params"]["logger"], "ra2yr.events")
         self.assertEqual(notification["params"]["data"]["data"], {"line": "structures"})
 
-    def test_emit_event_is_dispatched_to_the_port_not_the_process_manager(self):
-        server, stream = self.server()
-        call(server, "emit_event", event="x")
-        self.assertIn("notifications/message", stream.getvalue())
+    def test_emit_event_is_not_registered_as_a_model_tool(self):
+        from ra2yr_agent.mcp.server import TOOLS
 
-    def test_invalid_arguments_become_tool_errors_without_a_notification(self):
+        self.assertNotIn("emit_event", [tool["name"] for tool in TOOLS])
+
+    def test_an_invalid_event_raises_to_the_action_and_writes_nothing(self):
         server, stream = self.server()
+        port = server._port()
         for arguments in ({"event": ""}, {"event": "x" * 65},
-                          {"event": "x", "data": [1]}, {}):
-            with self.subTest(arguments=arguments):
-                self.assertTrue(call(server, "emit_event", **arguments)["isError"])
+                          {"event": "x", "data": [1]}):
+            with self.subTest(arguments=arguments), self.assertRaises(ValueError):
+                port.emit_event(**arguments)
         self.assertEqual(stream.getvalue(), "")
 
-    def test_unknown_arguments_and_missing_payload_are_rejected(self):
-        server, _ = self.server()
-        self.assertTrue(call(server, "emit_event", event="x", extra=1)["isError"])
-        self.assertTrue(call(server, "emit_event")["isError"])
-
-    def test_without_an_output_stream_nothing_is_written_and_nothing_raises(self):
+    def test_without_an_output_stream_the_action_still_succeeds(self):
         server = MCPServer(EnginePort(Reader()))
-        self.assertFalse(call(server, "emit_event", event="x")["isError"])
+        envelope = server._port().emit_event(event="x")
+        self.assertEqual(envelope["event"], "x")
 
     def test_initialize_declares_logging_and_accepts_set_level(self):
         server, _ = self.server()
@@ -133,18 +129,17 @@ class McpNotificationTests(unittest.TestCase):
                                "params": {"level": "debug"}})
         self.assertEqual(level["result"], {})
 
-    def test_notifications_are_written_before_the_matching_response(self):
+    def test_a_notification_shares_the_stream_with_responses(self):
         server = MCPServer(EnginePort(Reader()), output=io.StringIO())
         source = io.StringIO(json.dumps({
-            "jsonrpc": "2.0", "id": 7, "method": "tools/call",
-            "params": {"name": "emit_event", "arguments": {"event": "x"}},
+            "jsonrpc": "2.0", "id": 7, "method": "tools/list",
         }) + "\n")
         sink = io.StringIO()
         server.run(source, sink)
+        server._port().emit_event(event="x")
         frames = [json.loads(line) for line in sink.getvalue().splitlines() if line]
-        self.assertEqual(frames[0]["method"], "notifications/message")
-        self.assertEqual(frames[1]["id"], 7)
-
+        self.assertEqual(frames[0]["id"], 7)
+        self.assertEqual(frames[1]["method"], "notifications/message")
 
 if __name__ == "__main__":
     unittest.main()

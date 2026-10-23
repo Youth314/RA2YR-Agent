@@ -1,6 +1,6 @@
 # MCP 工具参考
 
-stdio MCP 服务注册 17 个工具。它们由 `src/ra2yr_agent/mcp/server.py` 的 `TOOLS` 显式登记，调用时转发到同名 `EnginePort` 方法或游戏进程管理器；未登记的方法即使公开也不可见。接口语义与限制见 [EnginePort 游戏接口](engineport.md)与[游戏进程生命周期接口](game-process.md)，本文只描述每个工具的参数、返回与错误。
+stdio MCP 服务注册 16 个工具。它们由 `src/ra2yr_agent/mcp/server.py` 的 `TOOLS` 显式登记，调用时转发到同名 `EnginePort` 方法或游戏进程管理器；未登记的方法即使公开也不可见；事件发送 `emit_event` 只供 Action 使用，不注册为模型工具，见 [EnginePort 游戏接口](engineport.md#事件发送)。接口语义与限制见 [EnginePort 游戏接口](engineport.md)与[游戏进程生命周期接口](game-process.md)，本文只描述每个工具的参数、返回与错误。
 
 ## 通用约定
 
@@ -232,34 +232,6 @@ stdio MCP 服务注册 17 个工具。它们由 `src/ra2yr_agent/mcp/server.py` 
 ```
 
 `submitted=true` 只在游戏循环完成下令处理、返回匹配 command id 的类型化回执后给出；本地写入或排队确认都不算。它不保证引擎接受该动作，也不代表到达、命中或部署成功。命令是 fire-and-forget：不跟踪任务、不设失败条件、不自动重试；后续状态请自行查询。
-
-## 事件
-
-### `emit_event`
-
-把调用方给出的一个事件转发为 MCP 推送。
-
-| 参数 | 类型 | 说明 |
-| --- | --- | --- |
-| `event` | string | 必填，1–64 字符 |
-| `data` | object \| null | 可选，必须可 JSON 序列化 |
-
-返回信封本身：
-
-```json
-{"event": "building_ready", "frame": 1234, "data": {"line": "structures"}}
-```
-
-同时向客户端写一条通知：
-
-```json
-{"jsonrpc": "2.0", "method": "notifications/message",
- "params": {"level": "info", "logger": "ra2yr.events",
-            "data": {"event": "building_ready", "frame": 1234,
-                     "data": {"line": "structures"}}}}
-```
-
-服务端不观察对局、不判断时机、不保留历史，也没有重放：客户端没在听就收不到。`frame` 是上次观测到的帧号，`0` 表示尚未观测过对局。事件名与 `data` 的含义由调用方约定。
 
 ## 进程工具
 

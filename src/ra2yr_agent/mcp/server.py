@@ -212,24 +212,6 @@ TOOLS = [
         },
     },
     {
-        "name": "emit_event",
-        "description": (
-            "Send one event to the MCP client as a notifications/message. The caller supplies "
-            "both the event name and its data; the server does not watch the match or decide "
-            "when something happened, and it keeps no history, so a client that is not "
-            "listening misses the event. The name and payload are a caller convention."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "required": ["event"],
-            "properties": {
-                "event": {"type": "string", "minLength": 1, "maxLength": 64},
-                "data": {"type": ["object", "null"]},
-            },
-            "additionalProperties": False,
-        },
-    },
-    {
         "name": "start_game",
         "description": (
             "Start the prepared game instance, or report the one already running. "

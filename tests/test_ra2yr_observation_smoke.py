@@ -112,7 +112,7 @@ class ObservationSmokeTest(unittest.TestCase):
                          ["refresh_state", "get_game_info", "get_player_state", "query_units",
                           "query_buildings", "order_units_to_cell", "order_units_to_target",
                           "order_units", "list_buildable", "get_production_state",
-                          "produce", "place_building", "control_production", "emit_event",
+                          "produce", "place_building", "control_production",
                           "start_game", "get_game_status", "stop_game"])
         self.assertEqual(responses[2]["result"], {})
         self.assertTrue(responses[3]["result"]["isError"])
@@ -195,7 +195,7 @@ class ObservationSmokeTest(unittest.TestCase):
                           "query_units", "query_buildings", "order_units_to_cell", "order_units_to_target",
                           "order_units", "list_buildable",
                           "get_production_state", "produce", "place_building",
-                          "control_production", "emit_event", "start_game",
+                          "control_production", "start_game",
                           "get_game_status", "stop_game"])
         query_tool = tools["result"]["tools"][3]
         self.assertEqual(set(query_tool["inputSchema"]["properties"]),
