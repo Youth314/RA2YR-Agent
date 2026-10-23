@@ -143,7 +143,8 @@ TOOLS = [
         "name": "get_production_state",
         "description": (
             "Report the current player's six production lines in sidebar order. "
-            "A line keeps its factory for the whole match, so idle lines are listed too. "
+            "A line only has a factory while it is in use, so has_factory says whether the "
+            "line is active right now; idle lines still appear with current=null. "
             "current is what the line is building, queue holds the items behind it, "
             "progress counts up to total, and ready_to_place marks a finished building "
             "that waits for place_building."

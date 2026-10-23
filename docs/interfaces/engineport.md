@@ -208,6 +208,6 @@ MCP 侧把同一信封原样写进 `notifications/message`：`level` 为 `info`�
 
 ## MCP 与内部诊断
 
-游戏内工具显式注册后调用同名 EnginePort 公开方法，不会自动暴露所有公开方法；三组单位命令、生产与放置命令会改变当前对局，观测查询不改变对局。进程工具的独立入口见[游戏进程生命周期接口](game-process.md)。结果同时提供文本 JSON 和相同内容的 `structuredContent`，枚举转换为 `{"value": 2, "name": "MOVE"}` 这样的值/名称组合。参数错误、连接或引擎下令处理失败返回工具错误，不伪装成空对局或任务执行失败。
+游戏内工具显式注册后调用同名 EnginePort 公开方法，不会自动暴露所有公开方法；三组单位命令、生产与放置命令会改变当前对局，观测查询不改变对局。进程工具的独立入口见[游戏进程生命周期接口](game-process.md)，逐工具的参数字段与返回示例见 [MCP 工具参考](mcp-tools.md)。结果同时提供文本 JSON 和相同内容的 `structuredContent`，枚举转换为 `{"value": 2, "name": "MOVE"}` 这样的值/名称组合。参数错误、连接或引擎下令处理失败返回工具错误，不伪装成空对局或任务执行失败。
 
 公开 `EnginePort` 不提供原始 proto 读取或原始视图类型。调试读取由内部 `RA2YRCppObservationReader` 承担；[冒烟脚本](../../scripts/smoke_observation.py) 同时检查内部原始入口与拆分后的公开接口，只打印摘要，不调用直接 `GetGameState`，不下达命令或启停游戏。
