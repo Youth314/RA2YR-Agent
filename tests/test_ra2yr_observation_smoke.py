@@ -106,13 +106,14 @@ class ObservationSmokeTest(unittest.TestCase):
         ])
         self.assertEqual([response["id"] for response in responses], [1, 2, 3, 4])
         self.assertEqual(responses[0]["result"]["protocolVersion"], "2025-11-25")
-        self.assertEqual(responses[0]["result"]["capabilities"], {"tools": {"listChanged": False}})
+        self.assertEqual(responses[0]["result"]["capabilities"],
+                         {"tools": {"listChanged": False}, "logging": {}})
         self.assertEqual([tool["name"] for tool in responses[1]["result"]["tools"]],
                          ["refresh_state", "get_game_info", "get_player_state", "query_units",
                           "query_buildings", "order_units_to_cell", "order_units_to_target",
                           "order_units", "list_buildable", "get_production_state",
-                          "produce", "place_building", "control_production", "start_game",
-                          "get_game_status", "stop_game"])
+                          "produce", "place_building", "control_production", "emit_event",
+                          "start_game", "get_game_status", "stop_game"])
         self.assertEqual(responses[2]["result"], {})
         self.assertTrue(responses[3]["result"]["isError"])
         self.assertIn("unsupported", responses[3]["result"]["content"][0]["text"])
@@ -173,6 +174,9 @@ class ObservationSmokeTest(unittest.TestCase):
                 self.calls.append(kwargs)
                 return {"frame": 42, "current_player_house_id": 0, "units": [], "returned": 0}
 
+            def subscribe_events(self, sink):
+                self.subscribed = sink
+
         port = FakePort()
         server = MCPServer(engine_port=port)
         initialized = server.handle(
@@ -183,15 +187,16 @@ class ObservationSmokeTest(unittest.TestCase):
                 "params": {"protocolVersion": "2025-06-18"},
             }
         )
-        self.assertEqual(initialized["result"]["capabilities"], {"tools": {"listChanged": False}})
+        self.assertEqual(initialized["result"]["capabilities"],
+                         {"tools": {"listChanged": False}, "logging": {}})
         tools = server.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         self.assertEqual([tool["name"] for tool in tools["result"]["tools"]],
                          ["refresh_state", "get_game_info", "get_player_state",
                           "query_units", "query_buildings", "order_units_to_cell", "order_units_to_target",
                           "order_units", "list_buildable",
                           "get_production_state", "produce", "place_building",
-                          "control_production", "start_game", "get_game_status",
-                          "stop_game"])
+                          "control_production", "emit_event", "start_game",
+                          "get_game_status", "stop_game"])
         query_tool = tools["result"]["tools"][3]
         self.assertEqual(set(query_tool["inputSchema"]["properties"]),
                          {"id", "type_name", "owner", "visible", "fields"})

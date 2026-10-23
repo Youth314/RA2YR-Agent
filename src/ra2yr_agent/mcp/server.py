@@ -211,6 +211,24 @@ TOOLS = [
         },
     },
     {
+        "name": "emit_event",
+        "description": (
+            "Send one event to the MCP client as a notifications/message. The caller supplies "
+            "both the event name and its data; the server does not watch the match or decide "
+            "when something happened, and it keeps no history, so a client that is not "
+            "listening misses the event. The name and payload are a caller convention."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["event"],
+            "properties": {
+                "event": {"type": "string", "minLength": 1, "maxLength": 64},
+                "data": {"type": ["object", "null"]},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "start_game",
         "description": (
             "Start the prepared game instance, or report the one already running. "
@@ -252,9 +270,12 @@ LIFECYCLE_TOOLS = frozenset({"start_game", "get_game_status", "stop_game"})
 
 
 class MCPServer:
-    def __init__(self, engine_port: Any | None = None, game_manager: Any | None = None) -> None:
+    def __init__(self, engine_port: Any | None = None, game_manager: Any | None = None,
+                 output: TextIO | None = None) -> None:
         self._engine_port = engine_port
         self._game_manager = game_manager
+        self._output = output
+        self._events_attached = False
 
     def _games(self) -> Any:
         if self._game_manager is None:
@@ -268,7 +289,22 @@ class MCPServer:
             from ra2yr_agent.engine_port import EnginePort
 
             self._engine_port = EnginePort()
+        if not self._events_attached:
+            self._engine_port.subscribe_events(self._notify)
+            self._events_attached = True
         return self._engine_port
+
+    def _notify(self, envelope: dict[str, Any]) -> None:
+        """Write one server-initiated notification to the client stream."""
+        stream = self._output
+        if stream is None:
+            return
+        stream.write(json.dumps({
+            "jsonrpc": "2.0",
+            "method": "notifications/message",
+            "params": {"level": "info", "logger": "ra2yr.events", "data": envelope},
+        }, ensure_ascii=False, separators=(",", ":")) + "\n")
+        stream.flush()
 
     @staticmethod
     def _error(request_id: Any, code: int, message: str) -> dict[str, Any]:
@@ -300,7 +336,7 @@ class MCPServer:
                     return self._error(request_id, -32602, "unsupported MCP protocol version")
                 result = {
                     "protocolVersion": version,
-                    "capabilities": {"tools": {"listChanged": False}},
+                    "capabilities": {"tools": {"listChanged": False}, "logging": {}},
                     "serverInfo": {"name": "ra2yr-observation", "version": "0.1.0"},
                     "instructions": (
                         "Observations are read-only. produce, place_building and "
@@ -312,6 +348,9 @@ class MCPServer:
                         "game process and change nothing inside a match."),
                 }
             elif method == "ping":
+                result = {}
+            elif method == "logging/setLevel":
+                # Accepted for protocol compatibility; emitted events are not filtered.
                 result = {}
             elif method == "tools/list":
                 result = {"tools": TOOLS}
@@ -385,6 +424,8 @@ class MCPServer:
     def run(self, input_stream: TextIO | None = None, output_stream: TextIO | None = None) -> None:
         source = input_stream or sys.stdin
         sink = output_stream or sys.stdout
+        # Notifications share this stream with responses, so both write here.
+        self._output = sink
         for line in source:
             if len(line) > MAX_LINE_LENGTH:
                 response = self._error(None, -32700, "Message too large")

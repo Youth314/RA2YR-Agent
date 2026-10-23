@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import os
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from copy import deepcopy
 from typing import Any
 
@@ -23,6 +24,7 @@ from ..engine.ra2yrcpp.observations import RA2YRCppObservationReader
 COMMAND_TIMEOUT = 6.0
 PRODUCTION_ACTIONS = ("suspend", "resume", "cancel_current", "remove_queued")
 MAX_COUNT = 64
+MAX_EVENT_NAME = 64
 
 
 class EnginePort:
@@ -52,6 +54,7 @@ class EnginePort:
         self._catalog: dict[int, dict[str, Any]] = {}
         self._factories: Any = ()
         self._map_size = (0, 0)
+        self._event_sinks: list[Callable[[dict[str, Any]], None]] = []
 
     def _game_commands(self) -> RA2YRCppGameCommands:
         if self._commands is None:
@@ -395,3 +398,33 @@ class EnginePort:
         self.refresh_state()
         return self._pool.query_buildings(id=id, type_name=type_name, owner=owner,
                                           visible=visible, fields=fields)
+
+    def subscribe_events(self, sink: Callable[[dict[str, Any]], None]) -> None:
+        """Receive every emitted event envelope; the subscriber owns delivery."""
+        if not callable(sink):
+            raise ValueError("event sink must be callable")
+        self._event_sinks.append(sink)
+
+    def emit_event(self, *, event: str, data: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Hand one caller-supplied event to the subscribers.
+
+        This is a transport primitive: it neither watches the match nor decides
+        when something happened, and it keeps no history for a subscriber that
+        misses the call. The frame is the last observed one, not a fresh probe.
+        """
+        if not isinstance(event, str) or not event.strip():
+            raise ValueError("event must be a nonempty string")
+        name = event.strip()
+        if len(name) > MAX_EVENT_NAME:
+            raise ValueError(f"event must be at most {MAX_EVENT_NAME} characters")
+        if data is not None and not isinstance(data, dict):
+            raise ValueError("data must be an object or null")
+        envelope = {"event": name, "frame": int(self._frame),
+                    "data": deepcopy(data) if data is not None else None}
+        try:
+            json.dumps(envelope, ensure_ascii=False)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("data must be JSON serializable") from exc
+        for sink in self._event_sinks:
+            sink(deepcopy(envelope))
+        return envelope
