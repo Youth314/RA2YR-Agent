@@ -1,0 +1,25 @@
+# Bundle patch: mount the RA2YR MCP bridge in a dsh profile.
+#
+# This replaces the stock `@deepseek-ai/dsh-mcp-client` row for the game server,
+# because that bridge keeps its SDK client private and drops server
+# `notifications/message`. Tool registration is unchanged, so the model still
+# sees `mcp__ra2yr__*` tools with the same names and schemas.
+#
+# Install it as a bundle (`dsh plugin add`) and keep exactly one row for this
+# server: an extra stock row would open a second connection to the same game
+# service.
+- id: mcp-ra2yr
+  name: 'dsh-ra2yr-agent'
+  config:
+    serverName: ra2yr
+    transport: stdio
+    command: !!js process.env.RA2YR_PYTHON || 'python3'
+    args: [ 'scripts/run_mcp.py' ]
+    cwd: !!js |
+      process.env.RA2YR_AGENT_ROOT || (() => {
+        throw new Error('Set RA2YR_AGENT_ROOT to the absolute RA2YR-Agent checkout directory')
+      })()
+    # Queued events tolerated before the batch is delivered immediately.
+    maxPending: 32
+    # Empty discovers the session carrying this server's tools.
+    targetSession: ''
