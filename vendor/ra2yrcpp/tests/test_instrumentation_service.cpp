@@ -34,6 +34,7 @@
 #include <functional>
 #include <future>
 #include <memory>
+#include <mutex>
 #include <regex>
 #include <stdexcept>
 #include <string>
@@ -204,6 +205,104 @@ TEST_F(IServiceTest, TestHTTPRequest) {
     ASSERT_TRUE(protocol::from_json(bbody, &R));
   }
   iprintf("exit test");
+}
+
+namespace {
+
+void check_async_dispatch_handoff(bool fail) {
+  using manager_t = command::CommandManager<command::ISArg>;
+  using result_t = ra2yrproto::CommandResult;
+  constexpr u64 queue_id = 1;
+  manager_t manager;
+  manager.create_queue(queue_id);
+
+  std::promise<void> initial_started;
+  std::promise<void> release_initial;
+  auto initial_ready = initial_started.get_future();
+  auto release = release_initial.get_future();
+  std::promise<void> async_attempted;
+  auto attempted = async_attempted.get_future();
+  std::promise<void> async_started;
+  auto async_ready = async_started.get_future();
+  std::promise<void> release_async;
+  auto finish_async = release_async.get_future();
+  std::atomic<bool> async_entered{false};
+
+  auto registration = command::get_async_cmd<result_t>([&](auto* Q) {
+    auto* cmd = Q->c;
+    cmd->set_async_handler([&](auto* C) {
+      async_entered.store(true);
+      EXPECT_EQ(C->result_code().get(), command::ResultCode::OK);
+      async_started.set_value();
+      finish_async.wait();
+      if (fail) {
+        throw std::runtime_error("async dispatch rejected");
+      }
+      result_t result;
+      result.set_error_message("completed receipt");
+      C->command_data()->M.PackFrom(result);
+    });
+    initial_started.set_value();
+    release.wait();
+  });
+  manager.add_command(registration.first, registration.second);
+  result_t input;
+  input.set_error_message("original request");
+  command::ISArg args{nullptr, {}};
+  args.M.PackFrom(input);
+  auto cmd = manager.make_command(registration.first, std::move(args), queue_id);
+
+  auto initial = std::async(std::launch::async, [&] {
+    manager.invoke_user_command(cmd);
+  });
+  initial_ready.wait();
+  // Initial dispatch owns this lock until ISCommand's destructor and OK store.
+  const bool unlocked = cmd->dispatch_mutex().try_lock();
+  if (unlocked) {
+    cmd->dispatch_mutex().unlock();
+  }
+  EXPECT_FALSE(unlocked);
+  auto async = std::async(std::launch::async, [&] {
+    async_attempted.set_value();
+    cmd->run_async_handler();
+  });
+  attempted.wait();
+  EXPECT_FALSE(async_entered.load());
+  EXPECT_TRUE(cmd->pending().get());
+  EXPECT_TRUE(manager.flush_results(queue_id).empty());
+
+  release_initial.set_value();
+  initial.get();
+  async_ready.wait();
+  EXPECT_TRUE(cmd->pending().get());
+  EXPECT_TRUE(manager.flush_results(queue_id).empty());
+  release_async.set_value();
+  async.get();
+  EXPECT_TRUE(async_entered.load());
+  EXPECT_FALSE(cmd->pending().get());
+  auto results = manager.flush_results(queue_id);
+  ASSERT_EQ(results.size(), 1U);
+  EXPECT_EQ(results.front()->task_id(), cmd->task_id());
+  if (fail) {
+    EXPECT_EQ(cmd->result_code().get(), command::ResultCode::ERROR);
+    EXPECT_EQ(cmd->error_message(), "async dispatch rejected");
+  } else {
+    EXPECT_EQ(cmd->result_code().get(), command::ResultCode::OK);
+    result_t result;
+    ASSERT_TRUE(cmd->command_data()->M.UnpackTo(&result));
+    EXPECT_EQ(result.error_message(), "completed receipt");
+  }
+  EXPECT_TRUE(manager.flush_results(queue_id).empty());
+}
+
+}  // namespace
+
+TEST(CommandDispatchTest, AsyncReceiptFollowsInitialDispatch) {
+  check_async_dispatch_handoff(false);
+}
+
+TEST(CommandDispatchTest, AsyncErrorIsNotOverwrittenByInitialDispatch) {
+  check_async_dispatch_handoff(true);
 }
 
 class CommandTest : public ::testing::Test {

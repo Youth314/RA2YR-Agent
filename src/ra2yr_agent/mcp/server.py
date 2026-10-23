@@ -1,4 +1,4 @@
-"""Small stdio MCP server exposing game observations and process lifecycle."""
+"""Small stdio MCP server exposing observations, player commands and process lifecycle."""
 
 from __future__ import annotations
 
@@ -46,6 +46,40 @@ def _query_tool(name: str, fields: frozenset[str]) -> dict[str, Any]:
     }
 
 
+def _unit_order_tool(name: str, actions: list[str],
+                     target_fields: dict[str, Any]) -> dict[str, Any]:
+    target_description = (
+        "x/y are map cell indices, not engine coordinates. " if "x" in target_fields else
+        "target_id identifies a currently observed unit or building. " if "target_id" in target_fields else
+        "No target or destination is required. deploy uses the unit's native deployment action. "
+    )
+    return {
+        "name": name,
+        "description": (
+            f"Issue {', '.join(actions)} orders to currently observed, locally owned units "
+            "using IDs from query_units. "
+            f"{target_description}"
+            "submitted=true acknowledges game-loop dispatch, NOT arrival, damage or task success. "
+            "This is fire-and-forget: inspect subsequent observations yourself. "
+            "Unknown or partial submission must not be automatically retried."
+            + (" capture and repair both use the engineer enter/capture mission; the game "
+               "decides whether the target is repaired or captured."
+               if "capture" in actions else "")
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["unit_ids", "action", *target_fields],
+            "properties": {
+                "unit_ids": {"type": "array", "minItems": 1, "uniqueItems": True,
+                             "items": {"type": "integer", "minimum": 0}},
+                "action": {"enum": actions},
+                **target_fields,
+            },
+            "additionalProperties": False,
+        },
+    }
+
+
 TOOLS = [
     {
         "name": "refresh_state",
@@ -67,6 +101,14 @@ TOOLS = [
     },
     _query_tool("query_units", UNIT_FIELDS),
     _query_tool("query_buildings", BUILDING_FIELDS),
+    _unit_order_tool("order_units_to_cell", ["move", "attack_move"], {
+        "x": {"type": "integer", "minimum": 0},
+        "y": {"type": "integer", "minimum": 0},
+    }),
+    _unit_order_tool("order_units_to_target", ["attack", "capture", "repair"], {
+        "target_id": {"type": "integer", "minimum": 0},
+    }),
+    _unit_order_tool("order_units", ["stop", "deploy"], {}),
     {
         "name": "list_buildable",
         "description": (
@@ -262,8 +304,10 @@ class MCPServer:
                     "serverInfo": {"name": "ra2yr-observation", "version": "0.1.0"},
                     "instructions": (
                         "Observations are read-only. produce, place_building and "
-                        "control_production change the current player's own production and "
-                        "buildings inside the running match; they cannot act for other "
+                        "control_production change the current player's production and buildings. "
+                        "order_units_to_cell, order_units_to_target and order_units issue "
+                        "commands to the current player's units without waiting for task outcomes. "
+                        "These commands change the running match; they cannot act for other "
                         "players. start_game, get_game_status and stop_game only manage the "
                         "game process and change nothing inside a match."),
                 }
@@ -290,6 +334,9 @@ class MCPServer:
         unknown = set(arguments) - tool["inputSchema"]["properties"].keys()
         if unknown:
             return self._tool_error("unsupported argument(s): " + ", ".join(sorted(unknown)))
+        missing = set(tool["inputSchema"].get("required", ())) - arguments.keys()
+        if missing:
+            return self._tool_error("missing argument(s): " + ", ".join(sorted(missing)))
         if name in LIFECYCLE_TOOLS:
             try:
                 value = self._lifecycle(name, arguments)
@@ -311,7 +358,7 @@ class MCPServer:
             except (ValueError, RA2YRCppError) as exc:
                 return self._tool_error(str(exc))
             except Exception:
-                return self._tool_error("observation query failed")
+                return self._tool_error("game operation failed")
         return {
             "content": [{"type": "text", "text": json.dumps(value, ensure_ascii=False, separators=(",", ":"))}],
             "structuredContent": value,

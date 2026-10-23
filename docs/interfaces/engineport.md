@@ -1,6 +1,6 @@
-# EnginePort 观测与生产接口
+# EnginePort 游戏接口
 
-`ra2yr_agent.engine_port.EnginePort` 为可信 Python 代码提供可读字典；RA2YRCpp 命令、HTTP、protobuf 和地址关联留在内部实现。它提供状态刷新、对局信息、己方玩家状态、单位查询、建筑查询、可建造类型查询，以及只作用于本机玩家自己的生产与放置命令。
+`ra2yr_agent.engine_port.EnginePort` 为可信 Python 代码提供可读字典；RA2YRCpp 命令、HTTP、protobuf 和地址关联留在内部实现。它提供状态刷新、对局信息、己方玩家状态、单位查询、建筑查询、可建造类型查询，以及只操作本机玩家自身对象的生产、放置与单位命令。Action 通过这些公开方法与游戏交互，不直接使用内部协议客户端。
 
 ## 运行前提
 
@@ -110,7 +110,7 @@ if own["stage"] == GameStage.IN_GAME:
 
 确认的平民步兵描述归并为 `Civilian`／`平民`，建筑 `Building`、`ZZZ Building` 归并为 `Civilian Building`／`民用建筑`。归并有对象类别限制，不按 `CA`、`CIV` 前缀猜测，不决定所属方、驻军能力或可操作性。
 
-可见性采用 `MapData.cells[].shrouded` 表示的已探索格，不是逐玩家即时视线或隐形检测；尚未验证 Rift Generator 行为。只有在地图上、非 limbo、有位置且处于已探索格的对象才更新公开字段。历史不可见对象的名称、所属方、血量、位置、任务冻结在最后可见帧，筛选也使用这些旧值；未见过的隐藏对象不会登记。当前不提供任何游戏操作，`is_mine` 不构成操作授权。
+可见性采用 `MapData.cells[].shrouded` 表示的已探索格，不是逐玩家即时视线或隐形检测；尚未验证 Rift Generator 行为。只有在地图上、非 limbo、有位置且处于已探索格的对象才更新公开字段。历史不可见对象的名称、所属方、血量、位置、任务冻结在最后可见帧，筛选也使用这些旧值；未见过的隐藏对象不会登记。`is_mine` 是观测字段，不构成操作授权；单位命令会重新检查当前对象身份和归属。
 
 ### 对象池与身份生命周期
 
@@ -163,8 +163,32 @@ if own["stage"] == GameStage.IN_GAME:
 
 这些命令直接驱动玩家的工厂，不经过其他 House 的产线；`is_mine` 与可见性不构成操作授权。
 
+## 单位命令
+
+按目标参数形状提供三组接口，而不是把引擎任务枚举逐个暴露为工具：
+
+| 方法 | `action` | 目标参数 |
+| --- | --- | --- |
+| `order_units_to_cell(*, unit_ids, action, x, y)` | `move`、`attack_move` | 地图格索引 `x`、`y` |
+| `order_units_to_target(*, unit_ids, action, target_id)` | `attack`、`capture`、`repair` | 当前观测到的单位或建筑 ID |
+| `order_units(*, unit_ids, action)` | `stop`、`deploy` | 无 |
+
+`unit_ids` 是 `query_units` 返回的非空、无重复 ID 列表；目标 ID 来自单位或建筑查询。源必须是本机玩家当前可见、存活且在地图上的单位，不能用建筑或历史记录作为源。命令在下发前强制刷新，即使帧号未变也重新核对身份；所有 ID 在本次请求全部解析成功后才发送。目标不可用或历史不可见时拒绝，不用隐藏的实时坐标补齐目标。坐标必须是非负整数且在地图边界内，实际寻路、可通行性、单位能力与目标效果交由引擎处理。
+
+```python
+engine.order_units_to_cell(unit_ids=[2, 3], action="move", x=40, y=65)
+engine.order_units_to_target(unit_ids=[2, 3], action="attack", target_id=18)
+engine.order_units(unit_ids=[2, 3], action="stop")
+```
+
+三组返回同形状回执，例如 `{"action": "move", "unit_ids": [2, 3], "submitted": true}`。`submitted=true` 只在 RA2YRCpp 游戏循环完成下令处理、返回匹配 command id 的类型化回执后给出；本地 socket 写入、排队 ACK 都不足以宣告提交。它不保证引擎接受动作，也不代表到达、击毁或部署成功。部署的具体效果取决于单位，不能把它理解成所有单位都能展开基地。
+
+`capture` 与 `repair` 保留不同的操作意图，但都走工程师进入建筑的 `Mission_Capture`；实际维修或占领由引擎根据目标决定，不在 Python 中维护所属方或兵种能力规则。两者对己方受损建筑均已实测为恢复血量并消耗工程师；不要把 `repair` 当成建筑维修扳手、维修车或任意单位的通用维修命令。
+
+命令采用 fire-and-forget：不建立任务对象、不等待任务完成、不设置任务失败条件、不自动重试。模型通过后续查询自行观察位置、任务和血量。连接中断、回执缺失或超时可能发生在下令之后，报提交结果未知，不能当成确定未执行。批量下令不提供回滚事务保证；游戏侧执行中断时错误会说明可能部分提交，禁止自动重发整批。
+
 ## MCP 与内部诊断
 
-stdio MCP 注册与 Python 同名的十个工具：`refresh_state`、`get_game_info`、`get_player_state`、`query_units`、`query_buildings`、`list_buildable`、`get_production_state`、`produce`、`place_building`、`control_production`。参数与 Python 契约一致，每个查询复用同一个 `EnginePort` 的刷新机制，没有额外强制刷新。`produce`、`place_building` 与 `control_production` 会改变当前对局，其余工具只读。结果同时提供文本 JSON 和相同内容的 `structuredContent`，枚举转换为 `{"value": 2, "name": "MOVE"}` 这样的值/名称组合。连接或准备失败返回工具错误，不伪装成空对局。
+游戏内工具显式注册后调用同名 EnginePort 公开方法，不会自动暴露所有公开方法；三组单位命令、生产与放置命令会改变当前对局，观测查询不改变对局。进程工具的独立入口见[游戏进程生命周期接口](game-process.md)。结果同时提供文本 JSON 和相同内容的 `structuredContent`，枚举转换为 `{"value": 2, "name": "MOVE"}` 这样的值/名称组合。参数错误、连接或引擎下令处理失败返回工具错误，不伪装成空对局或任务执行失败。
 
 公开 `EnginePort` 不提供原始 proto 读取或原始视图类型。调试读取由内部 `RA2YRCppObservationReader` 承担；[冒烟脚本](../../scripts/smoke_observation.py) 同时检查内部原始入口与拆分后的公开接口，只打印摘要，不调用直接 `GetGameState`，不下达命令或启停游戏。

@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Any, Sequence
 
 from .async_client import RA2YRCppAsyncClient
-from .client import RA2YRCppClient
+from .client import RA2YRCppClient, RA2YRCppError
 
 #: Bytes per logical map cell.
 CELL_SIZE = 256
@@ -30,6 +30,24 @@ class RA2YRCppGameCommands:
                 host=self.client.host, port=self.client.port,
                 timeout=max(self.client._timeout, 30.0))
         return self._async_client
+
+    def unit_order(self, *, pointers: Sequence[int], action: str,
+                   target_pointer: int | None = None,
+                   cell: tuple[int, int] | None = None) -> None:
+        """Wait for the game-loop dispatch receipt, not the mission outcome."""
+        request = self.proto.commands_game.UnitOrder()
+        request.object_addresses.extend(pointers)
+        request.action = getattr(self.proto.ra2yr, f"UNIT_ACTION_{action.upper()}")
+        if target_pointer is not None:
+            request.target_object = target_pointer
+        if cell is not None:
+            request.coordinates.x = cell[0] * CELL_SIZE + CELL_SIZE // 2
+            request.coordinates.y = cell[1] * CELL_SIZE + CELL_SIZE // 2
+        response = self.async_client.execute(request)
+        if not response.submitted:
+            raise RA2YRCppError(
+                "unit order submission is unknown: missing game-loop receipt; "
+                "do not automatically retry")
 
     def production_control(self, *, action: str, line: str | None = None,
                            pointer: int = 0, array_index: int = 0,

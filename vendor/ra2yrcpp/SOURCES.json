@@ -37537,6 +37537,26 @@
       "sha256": "134135f648a43bfbea40080aaf45fd56f1302a035d7b92913e363bdaf1474910",
       "mode": "100644",
       "reason": "Declare the production control commands"
+    },
+    "src/commands_game.cpp": {
+      "sha256": "76479f30cf758aec8cd30bf68f0cc4d6ba0b45a475868958810001f0f7c47f38",
+      "mode": "100644",
+      "reason": "Validate unit-order boundaries and return game-loop dispatch receipts"
+    },
+    "src/protocol/ra2yrproto/ra2yrproto/commands_game.proto": {
+      "sha256": "984b485a857a24229bb1f87a13812a1c57be7993f9efa34ab3bbcbab5bf90bdb",
+      "mode": "100644",
+      "reason": "Add unit-order game-loop submission receipt"
+    },
+    "src/command/command_manager.hpp": {
+      "sha256": "a8f6f862529adae24f669317eb0e6541295a95d40fae77be3158947430fc5a28",
+      "mode": "100644",
+      "reason": "Serialize initial and asynchronous handlers before publishing results"
+    },
+    "tests/test_instrumentation_service.cpp": {
+      "sha256": "ec6e6753e6faa5ae1b30ea2da08352e26dce1294153d2486db5dcab56a2d20b9",
+      "mode": "100644",
+      "reason": "Regress asynchronous receipt and error handoff races"
     }
   }
 }

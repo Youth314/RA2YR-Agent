@@ -89,6 +89,8 @@ class Command {
 
   util::AtomicVariable<bool>& pending() { return pending_; }
 
+  std::mutex& dispatch_mutex() { return dispatch_mutex_; }
+
   std::atomic_bool& discard_result() { return discard_result_; }
 
   // cppcheck-suppress unusedFunction
@@ -110,6 +112,8 @@ class Command {
   }
 
   void run_async_handler() {
+    // Initial dispatch must finish saving its arguments and result code first.
+    std::lock_guard<std::mutex> guard(dispatch_mutex_);
     try {
       async_handler_(this);
     } catch (const std::exception& e) {
@@ -129,6 +133,7 @@ class Command {
   std::string error_message_;
   handler_t done_callback_;
   handler_t async_handler_;
+  std::mutex dispatch_mutex_;
 };
 
 /// Executes command handlers in single thread.
@@ -283,13 +288,17 @@ class CommandManager {
   // TODO(shmocz): could create internal command to clear the pending_tasks
   // vector in thread safe fashion.
   void emplace_user_command(command_ptr_t&& cmd) {
-    cmd->result_code().store(ResultCode::NONE);
-    try {
-      cmd->run();
-      cmd->result_code().store(ResultCode::OK);
-    } catch (const std::exception& e) {
-      eprintf("fail {}", e.what());
-      cmd->set_error(e.what());
+    {
+      // Include handler-local destructors and the initial result publication.
+      std::lock_guard<std::mutex> guard(cmd->dispatch_mutex());
+      cmd->result_code().store(ResultCode::NONE);
+      try {
+        cmd->run();
+        cmd->result_code().store(ResultCode::OK);
+      } catch (const std::exception& e) {
+        eprintf("fail {}", e.what());
+        cmd->set_error(e.what());
+      }
     }
 
     // TODO(shmocz): race condition for pending check? command added many times?

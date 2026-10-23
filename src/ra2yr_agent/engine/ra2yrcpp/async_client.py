@@ -22,6 +22,7 @@ ASYNC_COMMAND_TYPES = frozenset(
         "ra2yrproto.commands.PlaceBuilding",
         "ra2yrproto.commands.PlaceQuery",
         "ra2yrproto.commands.ProductionControl",
+        "ra2yrproto.commands.UnitOrder",
     }
 )
 
@@ -92,22 +93,26 @@ class RA2YRCppAsyncClient:
         envelope.command.Pack(command)
         try:
             self._connection.connect()
-            response = self._rpc(envelope)
         except (OSError, WebSocketError, ProtocolBootstrapError) as exc:
-            raise RA2YRCppError(f"RA2YRCpp request failed: {exc}") from exc
-        ack = core.RunCommandAck()
-        if not response.body.Unpack(ack):
-            raise RA2YRCppError("RA2YRCpp returned an unexpected response type")
-
-        deadline = time.monotonic() + self._timeout
+            raise RA2YRCppError(f"RA2YRCpp connection failed before submission: {exc}") from exc
+        # A send attempt may partially succeed, and losing the queue ACK does
+        # not prove the game never received or executed this command.
         self._pending = True
         try:
+            response = self._rpc(envelope)
+            ack = core.RunCommandAck()
+            if not response.body.Unpack(ack):
+                raise RA2YRCppError("RA2YRCpp returned an unexpected response type")
+            deadline = time.monotonic() + self._timeout
             while time.monotonic() < deadline:
                 polled = self._poll(ack.queue_id)
                 for result in polled.result.results:
                     if result.command_id != ack.id:
                         continue
                     if result.result_code != core.OK:
+                        # A matched engine error is a completed request, not a
+                        # missing receipt. It must not disable unrelated orders.
+                        self._pending = False
                         raise RA2YRCppError(
                             f"RA2YRCpp command failed: "
                             f"{result.error_message or 'unspecified command error'}")
@@ -117,7 +122,13 @@ class RA2YRCppAsyncClient:
                             "RA2YRCpp returned a mismatched command result")
                     self._pending = False
                     return typed
-        except (OSError, WebSocketError) as exc:
-            raise RA2YRCppError(f"RA2YRCpp request failed: {exc}") from exc
+        except Exception as exc:
+            # Includes malformed typed protobuf payloads after a successful send.
+            if not self._pending:
+                raise
+            raise RA2YRCppError(
+                "RA2YRCpp command completion is unknown; do not automatically retry "
+                f"or resend it on this connection: {exc}") from exc
         raise RA2YRCppError(
-            "RA2YRCpp command completion is unknown; do not resend it on this connection")
+            "RA2YRCpp command completion is unknown; do not automatically retry "
+            "or resend it on this connection")

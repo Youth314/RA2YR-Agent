@@ -51,6 +51,7 @@ class EnginePort:
         self._objects: dict[int, Any] = {}
         self._catalog: dict[int, dict[str, Any]] = {}
         self._factories: Any = ()
+        self._map_size = (0, 0)
 
     def _game_commands(self) -> RA2YRCppGameCommands:
         if self._commands is None:
@@ -128,6 +129,8 @@ class EnginePort:
         self._cache_key = key
         self._pool_ready = True
         self._keep_state(state, type_catalog)
+        self._map_size = ((int(map_data.width), int(map_data.height))
+                          if map_data is not None else (0, 0))
         return {"stage": game_info["stage"], "frame": self._pool.frame, "refreshed": True}
 
     def get_game_info(self) -> dict[str, Any]:
@@ -316,6 +319,60 @@ class EnginePort:
         self.refresh_state(force=True)
         row = self._line_row(line)
         return {**row, "changed": bool(response.changed)}
+
+    def order_units_to_cell(self, *, unit_ids: Sequence[int], action: str,
+                            x: int, y: int) -> dict[str, Any]:
+        """Dispatch move or attack_move to a map cell; do not await arrival."""
+        if action not in ("move", "attack_move"):
+            raise ValueError("action must be move or attack_move")
+        for value, name in ((x, "x"), (y, "y")):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{name} must be a nonnegative integer cell index")
+        return self._order_units(unit_ids, action, cell=(x, y))
+
+    def order_units_to_target(self, *, unit_ids: Sequence[int], action: str,
+                              target_id: int) -> dict[str, Any]:
+        """Dispatch an object-targeted order; the game decides its effect."""
+        if action not in ("attack", "capture", "repair"):
+            raise ValueError("action must be attack, capture or repair")
+        if isinstance(target_id, bool) or not isinstance(target_id, int) or target_id < 0:
+            raise ValueError("target_id must be a nonnegative integer")
+        return self._order_units(unit_ids, action, target_id=target_id)
+
+    def order_units(self, *, unit_ids: Sequence[int], action: str) -> dict[str, Any]:
+        """Dispatch stop or deploy without a target; do not await completion."""
+        if action not in ("stop", "deploy"):
+            raise ValueError("action must be stop or deploy")
+        return self._order_units(unit_ids, action)
+
+    def _order_units(self, unit_ids: Sequence[int], action: str, *,
+                     cell: tuple[int, int] | None = None,
+                     target_id: int | None = None) -> dict[str, Any]:
+        if not isinstance(unit_ids, Sequence) or isinstance(unit_ids, (str, bytes)) or not unit_ids:
+            raise ValueError("unit_ids must be a nonempty sequence of unique unit IDs")
+        ids = list(unit_ids)
+        if any(isinstance(id, bool) or not isinstance(id, int) or id < 0 for id in ids):
+            raise ValueError("unit_ids must contain nonnegative integers")
+        if len(set(ids)) != len(ids):
+            raise ValueError("unit_ids must be unique")
+        # Commands revalidate even in the same frame; cached historical rows
+        # must never authorize an order or supply a hidden target's position.
+        self.refresh_state(force=True)
+        if self._game_info["stage"] != GameStage.IN_GAME:
+            raise ValueError("no active match")
+        self._require_in_game()
+        pointers = [self._pool.resolve_address(id, kind="units", owned=True) for id in ids]
+        target = (self._pool.resolve_address(target_id)
+                  if target_id is not None else None)
+        if cell is not None and not (cell[0] < self._map_size[0] and cell[1] < self._map_size[1]):
+            raise ValueError("destination cell is outside the map")
+        try:
+            self._game_commands().unit_order(pointers=pointers, action=action,
+                                             target_pointer=target, cell=cell)
+        finally:
+            # Dispatch may change state even when its acknowledgement is lost.
+            self._pool_ready = False
+        return {"action": action, "unit_ids": ids, "submitted": True}
 
     def query_units(
         self, *, id: int | None = None, type_name: str | None = None,

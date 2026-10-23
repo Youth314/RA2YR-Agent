@@ -20,7 +20,8 @@ class SplitStateTests(unittest.TestCase):
         self.assertEqual(public, {"refresh_state", "get_game_info", "get_player_state",
                                   "query_units", "query_buildings", "list_buildable",
                                   "get_production_state", "produce", "place_building",
-                                  "control_production"})
+                                  "control_production", "order_units_to_cell",
+                                  "order_units_to_target", "order_units"})
         signature = inspect.signature(EnginePort.refresh_state)
         self.assertEqual(list(signature.parameters), ["self", "force"])
         self.assertEqual(signature.parameters["force"].kind, inspect.Parameter.KEYWORD_ONLY)

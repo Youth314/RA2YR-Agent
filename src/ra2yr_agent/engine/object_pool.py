@@ -114,6 +114,24 @@ class ObjectPool:
         self.frame = frame
         self.player_id = player_id
 
+    def resolve_address(self, id: int, *, kind: str | None = None,
+                        owned: bool = False) -> int:
+        """Resolve a live, currently observed public ID for an internal command."""
+        if isinstance(id, bool) or not isinstance(id, int) or id < 0:
+            raise QueryValidationError("object id must be a nonnegative integer")
+        slot = self._by_id.get(id)
+        if slot is None:
+            raise QueryValidationError(f"unknown or expired object id: {id}")
+        record = self._slots[slot]
+        row = record["data"]
+        if not record["alive"] or not row["visible"]:
+            raise QueryValidationError(f"object {id} is not currently observed on the map")
+        if kind is not None and record["kind"] != kind:
+            raise QueryValidationError(f"object {id} is not a {kind} object")
+        if owned and (self.player_id is None or row["owner_house_id"] != self.player_id):
+            raise QueryValidationError(f"object {id} is not owned by the current player")
+        return record["address"]
+
     def rows(self, kind: str, *, visible: bool | None = True) -> list[dict[str, Any]]:
         return [deepcopy(record["data"]) for slot in self._by_id.values()
                 if (record := self._slots[slot])["kind"] == kind

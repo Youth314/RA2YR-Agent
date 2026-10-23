@@ -125,6 +125,101 @@ class AsyncClientTests(unittest.TestCase):
         with self.assertRaisesRegex(RA2YRCppError, "never reported completion"):
             client.execute(self.request())
 
+    def assert_unknown_submission(self, client, connection, *, sends):
+        """A send attempt without a trusted completion must never be retried."""
+        with self.assertRaises(RA2YRCppError) as caught:
+            client.execute(PROTO.commands_game.UnitOrder())
+        self.assertIn("unknown", str(caught.exception))
+        self.assertIn("retry", str(caught.exception))
+        self.assertTrue(client.poisoned)
+        self.assertEqual(len(connection.sent), sends)
+        with self.assertRaisesRegex(RA2YRCppError, "never reported completion"):
+            client.execute(PROTO.commands_game.UnitOrder())
+        self.assertEqual(len(connection.sent), sends)
+
+    def test_connect_failure_does_not_poison_or_send(self):
+        client, connection = self.build([])
+        with patch.object(connection, "connect", side_effect=OSError("handshake failed")):
+            with self.assertRaisesRegex(RA2YRCppError, "handshake failed"):
+                client.execute(self.request())
+        self.assertFalse(client.poisoned)
+        self.assertEqual(connection.sent, [])
+        # The failed handshake did not submit anything; a fresh connection may
+        # carry a subsequent, distinct request without replaying the old one.
+        connection.replies.extend([ack(), poll([(7, self.request())])])
+        client.execute(self.request())
+        self.assertEqual(len(connection.sent), 2)
+
+    def test_send_failure_is_unknown_and_blocks_a_second_send(self):
+        client, connection = self.build([])
+        send = connection.send
+
+        def partial_send(payload):
+            send(payload)
+            raise OSError("sendall failed after partial write")
+
+        with patch.object(connection, "send", side_effect=partial_send):
+            self.assert_unknown_submission(client, connection, sends=1)
+
+    def test_lost_ack_after_send_is_unknown_and_poisons(self):
+        client, connection = self.build([])
+        with patch.object(connection, "recv", side_effect=TimeoutError("RunCommandAck lost")):
+            self.assert_unknown_submission(client, connection, sends=1)
+
+    def test_bad_ack_payload_is_unknown_and_poisons(self):
+        for payload in (b"\xff", response(PROTO.commands_game.UnitOrder())):
+            with self.subTest(payload=payload):
+                client, connection = self.build([payload])
+                self.assert_unknown_submission(client, connection, sends=1)
+
+    def test_lost_poll_reply_is_unknown_and_poisons(self):
+        client, connection = self.build([])
+        calls = iter([ack(), TimeoutError("poll result lost")])
+
+        def recv():
+            reply = next(calls)
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
+
+        with patch.object(connection, "recv", side_effect=recv):
+            self.assert_unknown_submission(client, connection, sends=2)
+
+    def test_bad_poll_payload_or_matching_result_is_unknown_and_poisons(self):
+        cases = [
+            [ack(), b"\xff"],
+            [ack(), response(PROTO.commands_game.UnitOrder())],
+            [ack(), poll([(7, PROTO.list_buildable.ListBuildable())])],
+        ]
+        for replies in cases:
+            with self.subTest(replies=replies):
+                client, connection = self.build(replies)
+                self.assert_unknown_submission(client, connection, sends=2)
+
+    def test_known_engine_error_finishes_the_request_and_allows_a_distinct_order(self):
+        body = PROTO.core.PollResults()
+        item = body.result.results.add()
+        item.command_id = 7
+        item.result_code = PROTO.core.ERROR
+        item.error_message = "target is no longer on the map"
+        next_order = PROTO.commands_game.UnitOrder(submitted=True)
+        client, connection = self.build([
+            ack(), response(body), ack(command_id=8), poll([(8, next_order)]),
+        ])
+        with self.assertRaisesRegex(RA2YRCppError, "target is no longer on the map"):
+            client.execute(PROTO.commands_game.UnitOrder())
+        self.assertFalse(client.poisoned)
+        result = client.execute(PROTO.commands_game.UnitOrder())
+        self.assertTrue(result.submitted)
+        self.assertEqual(len(connection.sent), 4)
+        submits = []
+        for payload in connection.sent:
+            envelope = PROTO.core.Command()
+            envelope.ParseFromString(payload)
+            submits.append(envelope.command_type)
+        self.assertEqual(submits, [PROTO.core.CLIENT_COMMAND, PROTO.core.POLL_BLOCKING,
+                                   PROTO.core.CLIENT_COMMAND, PROTO.core.POLL_BLOCKING])
+
     def test_non_allowlisted_command_is_refused_before_connecting(self):
         client, connection = self.build([])
         with self.assertRaisesRegex(RA2YRCppError, "not an allowed"):
