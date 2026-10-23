@@ -10,3 +10,6 @@
 /config/game-runtime.local.json
 __pycache__/
 *.pyc
+
+# Plugin development links and local node_modules
+node_modules/
