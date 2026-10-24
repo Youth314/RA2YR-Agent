@@ -12,11 +12,15 @@ import sys
 import zipfile
 
 if __package__:
-    from . import vendor_sources
+    from . import game_display, vendor_sources
 else:
+    import game_display
     import vendor_sources
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+from ra2yr_agent.runtime import process as game_process
+
 UPSTREAM = ROOT / "vendor/ra2yrcpp"
 SPAWNER_ARCHIVE_SHA256 = "a6d4a85cca7d5c56d864c5a36d9283214d66fb7b5e7ca47b0b65b2078a6bb95f"
 POWERSHELL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
@@ -67,13 +71,14 @@ def validate_target(source, target, protected=(), *, existing=False):
 def read_config(path):
     data = json.loads(path.read_text())
     required = {"source_dir", "target_dir", "spawner_archive", "map_file", "artifacts_dir", "windows_python"}
-    if not isinstance(data, dict) or set(data) != required:
-        raise ValueError(f"Config must contain exactly: {', '.join(sorted(required))}")
-    if any(not isinstance(value, str) or not value for value in data.values()):
+    if not isinstance(data, dict) or not required <= set(data) or set(data) - required - {"display"}:
+        raise ValueError(f"Config requires {', '.join(sorted(required))}; only display is optional")
+    if any(not isinstance(data[key], str) or not data[key] for key in required):
         raise ValueError("All config values must be nonempty strings")
     for key in required - {"windows_python"}:
         if not Path(data[key]).is_absolute():
             raise ValueError(f"Use an absolute WSL path for {key}")
+    game_display.settings(data)
     return data
 
 
@@ -101,6 +106,8 @@ def hardlink(source, target):
 def replace_file(path, produce):
     """Replace `path` with whatever `produce` writes to a temporary sibling name."""
     temp = path.with_name(path.name + ".updating")
+    if temp.exists() or temp.is_symlink():
+        raise ValueError(f"Refusing an existing update temporary file: {temp}")
     try:
         produce(temp)
         os.replace(temp, path)
@@ -183,14 +190,27 @@ class TargetWriter:
         self._settle(name, existed)
 
 
+def ensure_not_running(target):
+    """Fail closed if the managed Windows launcher is running or cannot be checked."""
+    if not Path(game_process.POWERSHELL).is_file():
+        raise ValueError("Windows process inspection is required before preparing game files")
+    running = game_process.instance_processes(target / LAUNCHER, require_paths=True)
+    if running:
+        raise ValueError(f"Game is running from {target}; close it before preparing or updating")
+
+
 def load_context(config, *, existing=False):
     """Validate every input and return the resolved preparation context."""
+    display = game_display.settings(config)
     source = Path(config["source_dir"])
     archive = Path(config["spawner_archive"])
     map_file = Path(config["map_file"])
     artifacts = Path(config["artifacts_dir"])
-    source, target = validate_target(source, Path(config["target_dir"]),
-                                     (archive, map_file, artifacts, ROOT), existing=existing)
+    protected = (archive, map_file, artifacts, ROOT)
+    if display["backend"] == "cnc-ddraw":
+        protected += (Path(display["archive"]),)
+    source, target = validate_target(source, Path(config["target_dir"]), protected, existing=existing)
+    display_dll = game_display.archive_dll(display["archive"]) if display["backend"] == "cnc-ddraw" else None
     if sha256(archive) != SPAWNER_ARCHIVE_SHA256:
         raise ValueError("Spawner archive does not match the approved fingerprint")
     manifest = json.loads((artifacts / "manifest.json").read_text())
@@ -208,7 +228,9 @@ def load_context(config, *, existing=False):
     map_data = map_file.read_bytes()
     if b"[Map]" not in map_data or b"[Basic]" not in map_data or b"\0" in map_data:
         raise ValueError("map_file must be an extracted plain INI map")
-    game_inputs = ("gamemd.exe", "BINKW32.DLL", "Blowfish.dll", "ddraw.dll", "DDrawCompat.ini", "RA2MD.INI")
+    game_inputs = ("gamemd.exe", "BINKW32.DLL", "Blowfish.dll", "RA2MD.INI")
+    if display["backend"] == "source":
+        game_inputs += ("ddraw.dll", "DDrawCompat.ini")
     for name in game_inputs:
         if not (source / name).is_file():
             raise ValueError(f"Missing game input: {name}")
@@ -218,7 +240,7 @@ def load_context(config, *, existing=False):
     return {"config": config, "source": source, "target": target, "archive": archive,
             "map_file": map_file, "artifacts": artifacts, "build": manifest,
             "source_info": source_info, "map_data": map_data, "mixes": mixes,
-            "game_inputs": game_inputs}
+            "game_inputs": game_inputs, "display": display, "display_dll": display_dll}
 
 
 def spawn_config():
@@ -303,9 +325,14 @@ def build_target(ctx, writer, previous=None):
         entries.append({"file": path.name, "role": "game-resource", "method": "hardlink",
                         "source": str(path), "size_bytes": path.stat().st_size})
     for name in ctx["game_inputs"][1:]:
+        if name in ("RA2MD.INI", "ddraw.dll", "DDrawCompat.ini"):
+            continue
         writer.copy(name, source / name)
         entries.append({"file": name, "role": "game-runtime-input", "method": "copy",
                         "source": str(source / name), "sha256": sha256(target / name)})
+    for name, data, metadata in ctx["display_plan"]:
+        writer.bytes(name, data)
+        entries.append({**metadata, "file": name, "sha256": sha256(target / name)})
     with zipfile.ZipFile(ctx["archive"]) as zip_input:
         for name in ("gamemd-spawn.exe", "cncnet5.dll"):
             writer.bytes(name, zip_input.read("release/cncnet/" + name))
@@ -339,7 +366,7 @@ def build_target(ctx, writer, previous=None):
 
 def write_record(target, ctx, entries, *, replace):
     record = {"source_dir": str(ctx["source"]), "target_dir": str(target), **ctx["source_info"],
-              "spawner_archive_sha256": SPAWNER_ARCHIVE_SHA256, "files": entries,
+              "spawner_archive_sha256": SPAWNER_ARCHIVE_SHA256, "display": ctx["display_state"], "files": entries,
               "linked_bytes": sum(entry["size_bytes"] for entry in entries if entry["method"] == "hardlink")}
     data = (json.dumps(record, indent=2, ensure_ascii=False) + "\n").encode()
     if replace:
@@ -382,6 +409,10 @@ def verify_existing(target, record):
                 intact = False
             if not intact:
                 raise ValueError(f"No longer the prepared hardlink: {entry['file']}")
+        elif entry.get("method") == "managed-ini":
+            if entry["file"] != "RA2MD.INI":
+                raise ValueError("Only RA2MD.INI may contain managed display fields")
+            game_display.verify_managed_ini(path.read_bytes(), entry)
         elif sha256(path) != entry.get("sha256"):
             raise ValueError(f"Modified since preparation: {entry['file']}")
     for directory, _, names in os.walk(target, followlinks=False):
@@ -396,6 +427,8 @@ def verify_existing(target, record):
 def prepare(config):
     ctx = load_context(config)
     target = ctx["target"]
+    ensure_not_running(target)
+    ctx["display_plan"], ctx["display_state"] = game_display.plan(ctx)
     target.mkdir(parents=True)
     try:
         entries = build_target(ctx, TargetWriter(target, replace=False))
@@ -412,12 +445,14 @@ def update(config):
     target = ctx["target"]
     record = read_record(target)
     missing, extras = verify_existing(target, record)
+    ctx["display_plan"], ctx["display_state"] = game_display.plan(ctx, record)
+    ensure_not_running(target)
     writer = TargetWriter(target, replace=True)
     try:
         entries = build_target(ctx, writer, record)
         write_record(target, ctx, entries, replace=True)
     except BaseException:
-        print(f"Update failed; the directory is left in its previous state: {target}", file=sys.stderr)
+        print(f"Update failed; partial changes are preserved for inspection: {target}", file=sys.stderr)
         raise
     print(f"Updated: {target}")
     print(f"Replaced: {', '.join(writer.replaced) if writer.replaced else 'nothing'}")

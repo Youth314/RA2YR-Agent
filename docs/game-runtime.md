@@ -50,6 +50,7 @@ python3 scripts/build_engine.py --build-dir build/game-runtime --reuse --jobs 4
 | `map_file` | 已解包的纯 INI 地图，使用绝对 WSL 路径 |
 | `artifacts_dir` | 含构建清单和程序的产物目录，使用绝对 WSL 路径 |
 | `windows_python` | 运行上游 patch 工具的 Windows Python 程序路径 |
+| `display` | 可选显示配置，省略时沿用安装目录显示方案；窗口化见[窗口化与回退](#窗口化与回退) |
 
 地图 .mmx/.yro 是容器，不能直接当作 `map_file`。准备入口复制所提供的解包地图并记录来源和哈希。
 
@@ -59,7 +60,7 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json
 
 [准备入口](../scripts/prepare_game.py)默认要求新目标且不与源目标重叠，在新目录中完成资源链接、程序部署、loader 生成和配置写入。失败时保留部分目录供检查，重新执行前需选择新目标或明确处理旧目录。
 
-已准备的目录改用 `--update` 就地刷新：先按清单校验现有内容，硬链接查是否仍指向源文件、其余查哈希，被修改即拒绝；再只替换变化项并重算清单。缺失项会重建，清单外的文件只报告不动，因为游戏自身会在该目录写日志和崩溃报告。
+已准备的目录改用 `--update` 就地刷新：先按清单校验现有内容，硬链接查是否仍指向源文件、普通文件查哈希，被修改即拒绝；窗口化受管 INI 的校验边界见[窗口化与回退](#窗口化与回退)。再只替换变化项并重算清单；缺失项会重建，清单外的文件只报告不动。新增显示文件若已存在但未在旧清单登记，会拒绝接管而非覆盖。创建或更新前必须成功核对 Windows 进程，若目标 launcher 正在运行或进程路径无法确认则拒绝部署，不自动关闭游戏。更新失败可能保留部分变更，不能当成事务回滚。
 
 ```bash
 python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
@@ -69,7 +70,9 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 |---|---|
 | `*.mix` | 图像、音效、规则等静态资源，硬链接到 Steam 安装 |
 | `BINKW32.DLL`、`Blowfish.dll`、`ddraw.dll` | 游戏运行依赖，独立复制 |
-| `RA2MD.INI`、`DDrawCompat.ini` | 从安装复制的显示配置，实验目录中独立保存 |
+| `RA2MD.INI` | 实验目录独立保存的游戏设置；窗口化时只管理指定 Video 键 |
+| `DDrawCompat.ini` | source 显示方案从安装复制的配置；切换到 cnc-ddraw 后保留但不生效 |
+| `ddraw.ini`、`cnc-ddraw.LICENSE` | 窗口化配置及上游 MIT 许可；只在选择 cnc-ddraw 时部署 |
 | `gamemd-spawn.exe`、`cncnet5.dll` | 固定指纹归档中的非 hardened spawner |
 | `gamemd-spawn-ra2yrcpp.exe` | 上游 patch 工具生成的启动程序 |
 | `libra2yrcpp.dll` | 游戏进程内的 hooks、状态读取与 WebSocket 服务 |
@@ -80,6 +83,37 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 | `game-runtime-manifest.json` | 文件角色、链接/复制/生成方式、来源与哈希清单 |
 
 硬链接共享底层内容，修改实验目录中的 MIX 也会修改原安装。准备入口只链接并读取这些资源；编辑资源时应先用独立复制件替代。程序、配置、地图和日志均与原安装分离。MIX 链接要求源目标位于同一文件系统。
+
+## 窗口化与回退
+
+窗口化使用固定版本 [cnc-ddraw v7.1.0.0](https://github.com/FunkyFr3sh/cnc-ddraw/releases/tag/v7.1.0.0)，不改动 spawner、游戏 hook 或 MCP 权限。下载 URL、归档和实际 DLL 的 SHA-256 固定在[显示部署模块](../scripts/game_display.py)，部署清单记录实际来源与文件哈希；这些哈希是本项目核验下载后计算的指纹，不冒充上游签名。上游 MIT [许可](../vendor/cnc-ddraw/LICENSE)随 DLL 复制到实验目录，仓库不提交发行二进制。准备脚本只读本地归档，不自动联网。
+
+从仓库根目录获取固定归档（不使用 `latest`）：
+
+```bash
+mkdir -p build/downloads
+curl --fail --location --output build/downloads/cnc-ddraw-v7.1.0.0.zip https://github.com/FunkyFr3sh/cnc-ddraw/releases/download/v7.1.0.0/cnc-ddraw.zip
+```
+
+从仓库根目录运行下面的只读命令，得到带当前绝对归档路径的 `display` 对象；将输出合并进本地准备配置，保留原有字段：
+
+```bash
+python3 - <<'PY'
+import json
+from pathlib import Path
+print(json.dumps({"display": {"backend": "cnc-ddraw", "archive": str(Path("build/downloads/cnc-ddraw-v7.1.0.0.zip").resolve()), "width": 1280, "height": 720}}, indent=2))
+PY
+```
+
+`width`/`height` 可省略，默认 1280×720，接受范围分别为 640–8192、480–8192，布尔值不算整数；尺寸是否能放入当前桌面仍需实机确认。已有目录停机后执行前述 `--update`，新目录执行普通准备命令。只替换实验副本的 `ddraw.dll`；游戏内部仍走全屏 DirectDraw，禁止另外叠加 `-WIN`。生成配置使用 `windowed=true`、`fullscreen=false`、`border=true`、`renderer=auto`、`noactivateapp=true`、`resizable=false`，并为自定义 launcher 名显式设置 RA2 兼容预设，避免误依赖别的 exe 名对应的配置段。
+
+尺寸指客户区，不含标题栏和边框；同时调整游戏的 `Video.ScreenWidth`、`Video.ScreenHeight`、`Video.AllowHiResModes`，不只是缩小渲染输出。游戏/用户改写其他 INI 项、注释、编码或格式不会被这些受管字段的校验当作整体哈希篡改，更新也保留其他设置。受管 Video 键被改写时则明确报错；应通过本地 `display` 配置调整尺寸，不能默默覆盖冲突。首次切入窗口化前的 Video 值记入清单，以便回退。
+
+cnc-ddraw 配置使用 `savesettings=0`，不在退出时回写窗口位置/尺寸；`ddraw.ini` 仍严格校验哈希，外部配置器或手工改动会阻止更新。窗口可移动，`Ctrl+Tab` 释放鼠标，`Alt+Enter` 可临时切换全屏，下次启动仍恢复声明的配置。不通过只读权限或启动时反复覆盖文件来掩盖配置冲突。不要设置 `CNC_DDRAW_CONFIG_FILE` 指向另一份配置，否则会绕开本项目的显示配置。
+
+回退时把本地配置改为 `"display":{"backend":"source"}`（或移除 `display`），停机后再次更新：从安装目录复制原显示 DLL/配置，只恢复窗口化接管前的 Video 键，其余游戏/用户设置保留。之后 source 模式下用户改动 Video 键不会被重复回退重置；再次启用窗口化则以当时的 Video 设置建立新回退基线。旧的 cnc-ddraw INI/许可文件保留为清单内的不活动文件，不擅自删除；source DDrawCompat 不读取它们。旧配置从未启用窗口化时继续使用原有整文件校验逻辑。
+
+实机验收需检查客户区尺寸、侧栏与点击坐标、切到浏览器后的帧推进及异步命令、最小化/恢复，以及建筑完成、单位损失、败北和退出事件。窗口化不等于联机支持，也不承诺修复“结算点继续后黑屏”；正常退出必须另外观察进程是否消失，不能只凭 `match_ended` 或强制终止判定通过。
 
 ## 启动与清理
 
@@ -94,7 +128,7 @@ python3 scripts/run_game.py stop       # 强制结束本目录启动的进程
 
 服务在启动后约三秒开始监听，`start` 默认最多等待 60 秒。命令行 `stop` 直接强制终止归属进程；MCP 的 `stop_game` 默认先请求窗口正常关闭，失败时才在 `force=true` 时终止，两者差异见[游戏进程生命周期接口](interfaces/game-process.md)。`taskkill` 的中文输出按容错解码读取。
 
-**游戏窗口失去前台时主循环暂停**，帧号不再推进而状态仍可读取。需要观察帧推进或让游戏继续运行时，先用 `focus` 置前；实测最小化状态下帧号几乎不动，置前后 6 秒推进约 260 帧。
+源安装的全屏 DDrawCompat 方案可能在失焦时暂停主循环，帧号不推进而状态仍可读取，此时可用 `focus` 置前。选择本项目[窗口化配置](#窗口化与回退)后，目标是允许失焦继续推进；应以连续帧号和异步命令实测为准，不能把服务端口仍监听当作游戏正常运行。
 
 ## CLI 行为与限制
 
@@ -119,7 +153,7 @@ python3 scripts/run_game.py stop       # 强制结束本目录启动的进程
 ## 故障排查
 
 - `GetGameState` 返回空 `state`：地图还没加载完，等待 `stage` 变为 `STAGE_INGAME` 后重试。
-- 帧号不推进：游戏窗口不在前台，主循环暂停；先用 `run_game.py focus` 置前。
+- 帧号不推进：先查是否进入对局、是否人为暂停；source 显示方案失焦可能暂停，可用 `run_game.py focus` 排查。窗口化仍失焦暂停时，核对加载的 DLL、有效 exe 配置段及 `CNC_DDRAW_CONFIG_FILE`，不要只看窗口外观。
 - `ra2yrcpp.log` 出现大量 `unknown TypeClass: 18`：解析器未处理 `AbstractType::IsotileType`，属常态噪声，不影响其他类型。
 - 实验目录出现清单外文件：游戏自身写出的 `ra2yrcpp.log`、`DDrawCompat-*.log` 和崩溃报告；`--update` 会列出但不处理它们。
 - 删除 `/mnt/d` 下的实验目录后仍报存在或无法删除：WSL 对 drvfs 的目录缓存不一致，从 WSL 侧删除，必要时 `wsl --shutdown` 后重试，不要用 Windows 资源管理器删。

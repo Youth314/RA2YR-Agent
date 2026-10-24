@@ -42,7 +42,7 @@ def normalize(path):
     return str(path).replace("/", "\\").rstrip("\\").lower()
 
 
-def parse_processes(text, executable):
+def parse_processes(text, executable, *, require_paths=False):
     """``(pid, creation time)`` pairs whose executable path is exactly ``executable``.
 
     Lines are ``pid|path`` or ``pid|path|creation time``; a missing third field
@@ -51,12 +51,18 @@ def parse_processes(text, executable):
     wanted = normalize(executable)
     found = []
     for line in (text or "").splitlines():
+        if require_paths and "\ufffd" in line:
+            raise ValueError("Cannot decode game process paths; refusing file deployment")
         pid, separator, rest = line.strip().partition("|")
         if not separator or not pid.strip().isdigit():
+            if require_paths and line.strip():
+                raise ValueError("Cannot verify game process paths from Windows process output")
             continue
         path, third, created = rest.rpartition("|")
         if not third:
             path, created = rest, ""
+        if require_paths and not path.strip():
+            raise ValueError("Cannot inspect a game process executable path; refusing file deployment")
         if normalize(path.strip()) != wanted:
             continue
         found.append((int(pid), created.strip()))
@@ -68,14 +74,16 @@ def parse_instances(text, executable):
     return [pid for pid, _ in parse_processes(text, executable)]
 
 
-def instance_processes(executable):
+def instance_processes(executable, *, require_paths=False):
     """``(pid, creation time)`` for every process started from this exact executable."""
     wanted = windows_path(executable)
     command = (
+        "$ErrorActionPreference='Stop'; "
+        "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false); "
         f"Get-CimInstance Win32_Process -Filter \"Name='{EXE}'\" | ForEach-Object {{ "
         "$c = $_.CreationDate; if ($c) { $cs = $c.ToString('o') } else { $cs = '' }; "
         "\"$($_.ProcessId)|$($_.ExecutablePath)|$cs\" }")
-    return parse_processes(powershell(command).stdout, wanted)
+    return parse_processes(powershell(command).stdout, wanted, require_paths=require_paths)
 
 
 def instance_pids(executable):
@@ -125,7 +133,7 @@ def launch(executable, target):
 
 
 def focus_window(pid):
-    """Bring the game window to the front; its main loop only advances while focused."""
+    """Bring the game window to the front; source renderers may pause when unfocused."""
     script = ('Add-Type -Namespace Ra2yr -Name Window -MemberDefinition '
               '\'[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); '
               '[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);\'; '
