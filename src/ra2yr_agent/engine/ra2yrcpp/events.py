@@ -18,8 +18,9 @@ class EventStreamClient:
     """Own one reconnecting receiver. No game observations are polled here.
 
     Connections start at the server's current sequence, without history replay.
-    Gaps and reconnects become explicit control events so a consumer can refresh
-    its state. A quiet stream is not a disconnect. Call close() to unblock recv.
+    Gaps and reconnects are reported as control records and logged, because the
+    stream cannot replay what it lost; consumers must re-read state instead.
+    A quiet stream is not a disconnect. Call close() to unblock recv.
     """
 
     def __init__(self, host: str, port: int, sink: Callable[[dict[str, Any]], None],
@@ -84,12 +85,16 @@ class EventStreamClient:
             raise WebSocketError("expected event stream protocol version 1 hello")
         stream, sequence = hello.stream_id, int(hello.sequence)
         if self._previous_stream is not None:
+            LOG.warning(
+                "RA2YR event stream reconnected; continuity was lost "
+                "(stream %s -> %s, sequence %s -> %s); re-read state",
+                self._previous_stream, stream, self._previous_sequence, sequence)
             self._deliver({
-                "notice": "event_stream_resync_required", "frame": 0,
+                "event": "event_stream_resync_required", "frame": 0,
                 "data": {"reason": "reconnected", "stream_id": stream,
                          "sequence": sequence, "previous_stream_id": self._previous_stream,
                          "previous_sequence": self._previous_sequence},
-                "urgent": False,
+                "interrupt": False,
             })
         self._previous_stream, self._previous_sequence = stream, sequence
         # Bound the hello wait, but let an established stream remain silent.
@@ -105,10 +110,12 @@ class EventStreamClient:
                 if not message.gap.dropped:
                     raise WebSocketError("event stream gap must report dropped records")
                 gap_reported = True
+                LOG.warning("RA2YR event stream dropped %d record(s)",
+                            int(message.gap.dropped))
                 self._deliver({
-                    "notice": "event_stream_gap", "frame": 0,
+                    "event": "event_stream_gap", "frame": 0,
                     "data": {"stream_id": stream, "dropped": int(message.gap.dropped)},
-                    "urgent": False,
+                    "interrupt": False,
                 })
                 continue
             if kind != "event":
@@ -117,10 +124,12 @@ class EventStreamClient:
             if incoming <= sequence:
                 raise WebSocketError("event stream sequence is not increasing")
             if incoming > sequence + 1 and not gap_reported:
+                LOG.warning("RA2YR event stream skipped %d record(s)",
+                            incoming - sequence - 1)
                 self._deliver({
-                    "notice": "event_stream_gap", "frame": 0,
+                    "event": "event_stream_gap", "frame": 0,
                     "data": {"stream_id": stream, "dropped": incoming - sequence - 1},
-                    "urgent": False,
+                    "interrupt": False,
                 })
             gap_reported = False
             event = message.event
@@ -129,8 +138,8 @@ class EventStreamClient:
             data = MessageToDict(event.data, preserving_proto_field_name=True)
             sequence = incoming
             self._previous_sequence = sequence
-            self._deliver({"notice": event.event, "frame": int(event.frame),
-                           "data": data, "urgent": bool(event.interrupt)})
+            self._deliver({"event": event.event, "frame": int(event.frame),
+                           "data": data, "interrupt": bool(event.interrupt)})
 
     def _run(self) -> None:
         last_error: str | None = None

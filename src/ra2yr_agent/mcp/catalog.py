@@ -6,8 +6,8 @@ is declared here, and the deployment configuration may still switch it off.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Any
+from dataclasses import dataclass, field
+from typing import Any, Callable
 
 from ra2yr_agent.actions import Action, by_name
 
@@ -66,6 +66,17 @@ LIFECYCLE_TOOLS: tuple[dict[str, Any], ...] = (
 LIFECYCLE_NAMES = frozenset(tool["name"] for tool in LIFECYCLE_TOOLS)
 
 
+def handler_for(action: Action, port: Any) -> Callable[[dict[str, Any]], None]:
+    """Adapt one Action to the port's event callback shape."""
+
+    def handle(event: dict[str, Any]) -> None:
+        if event.get("event") not in action.events:
+            return
+        action.on_event(port, event)
+
+    return handle
+
+
 @dataclass(frozen=True)
 class ToolCatalog:
     """Everything the transport layer needs to answer list/call."""
@@ -75,9 +86,25 @@ class ToolCatalog:
     lifecycle: frozenset[str]
     disabled: frozenset[str]
     source: str | None
+    _unsubscribers: list[Callable[[], None]] = field(default_factory=list,
+                                                     compare=False, repr=False)
 
     def action(self, name: str) -> Action | None:
         return self.actions.get(name)
+
+    def install(self, port: Any) -> None:
+        """Wire every enabled event Action to the port exactly once."""
+        if self._unsubscribers:
+            return
+        for action in self.actions.values():
+            if action.handles_events:
+                self._unsubscribers.append(
+                    port.subscribe_events(handler_for(action, port)))
+
+    def close(self) -> None:
+        """Stop delivering events to this catalog's handlers."""
+        while self._unsubscribers:
+            self._unsubscribers.pop()()
 
 
 def build_catalog(settings: ToolSettings | None = None) -> ToolCatalog:
@@ -85,7 +112,7 @@ def build_catalog(settings: ToolSettings | None = None) -> ToolCatalog:
     actions = by_name()
     tools: list[dict[str, Any]] = [
         action.tool_definition() for name, action in actions.items()
-        if name in settings.enabled
+        if name in settings.enabled and action.exposes_tool
     ]
     tools.extend(tool for tool in LIFECYCLE_TOOLS if tool["name"] in settings.enabled)
     enabled_actions = {name: action for name, action in actions.items()

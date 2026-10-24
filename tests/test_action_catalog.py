@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from ra2yr_agent.actions import ACTIONS, ACTION_NAMES
+from ra2yr_agent.actions import ACTIONS, ACTION_NAMES, TOOL_NAMES
 from ra2yr_agent.mcp.catalog import LIFECYCLE_NAMES, build_catalog
 from ra2yr_agent.mcp.config import CONFIG_ENV, ToolSettings, load_settings
 from ra2yr_agent.mcp.server import MCPServer
@@ -22,12 +22,18 @@ def all_enabled() -> ToolSettings:
 
 
 class CatalogTests(unittest.TestCase):
-    def test_every_action_and_lifecycle_tool_is_exposed_by_default(self):
+    def test_every_tool_is_exposed_by_default(self):
         catalog = build_catalog(all_enabled())
         names = [tool["name"] for tool in catalog.tools]
-        self.assertEqual(sorted(names), sorted(ACTION_NAMES | LIFECYCLE_NAMES))
+        self.assertEqual(sorted(names), sorted(TOOL_NAMES | LIFECYCLE_NAMES))
         self.assertEqual(len(catalog.actions), len(ACTIONS))
         self.assertEqual(catalog.lifecycle, LIFECYCLE_NAMES)
+
+    def test_an_event_action_is_installed_but_never_listed_as_a_tool(self):
+        catalog = build_catalog(all_enabled())
+        self.assertIn("building_ready", catalog.actions)
+        self.assertNotIn("building_ready", [tool["name"] for tool in catalog.tools])
+        self.assertTrue(catalog.actions["building_ready"].handles_events)
 
     def test_a_disabled_tool_is_neither_listed_nor_dispatchable(self):
         settings = ToolSettings(enabled=(ACTION_NAMES | LIFECYCLE_NAMES) - {"produce"},

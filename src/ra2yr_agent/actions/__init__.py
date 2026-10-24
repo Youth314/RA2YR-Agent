@@ -1,13 +1,17 @@
-"""Action catalog: the single list of gameplay tools this server can expose."""
+"""Action catalog: every tool and event handler this server can expose."""
 
 from __future__ import annotations
 
-from . import build, observe, orders
+from . import build, events, observe, orders
 from .base import Action
 
-ACTIONS: tuple[Action, ...] = observe.ACTIONS + build.ACTIONS + orders.ACTIONS
+ACTIONS: tuple[Action, ...] = (observe.ACTIONS + build.ACTIONS + orders.ACTIONS
+                               + events.ACTIONS)
 
 ACTION_NAMES: frozenset[str] = frozenset(action.name for action in ACTIONS)
+#: Names that actually appear in `tools/list`; event-only Actions never do.
+TOOL_NAMES: frozenset[str] = frozenset(action.name for action in ACTIONS
+                                      if action.exposes_tool)
 
 
 def by_name() -> dict[str, Action]:

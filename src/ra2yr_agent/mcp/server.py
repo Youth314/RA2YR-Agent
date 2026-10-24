@@ -43,9 +43,12 @@ class MCPServer:
         if self._engine_port is None:
             from ra2yr_agent.engine_port import EnginePort
 
-            self._engine_port = EnginePort()
+            self._engine_port = EnginePort(notice_sink=self._notify)
+        else:
+            self._engine_port.set_notice_sink(self._notify)
         if not self._events_attached:
-            self._engine_port.subscribe_notices(self._notify)
+            # Actions own the decision to notify; the catalog only wires them.
+            self._catalog.install(self._engine_port)
             self._events_attached = True
         return self._engine_port
 
@@ -223,6 +226,7 @@ class MCPServer:
                 if callable(close):
                     close()
             finally:
+                self._catalog.close()
                 with self._output_lock:
                     self._output = None
 

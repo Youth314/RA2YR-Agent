@@ -205,27 +205,48 @@ engine.order_units(unit_ids=[2, 3], action="stop")
 
 ## 通知模型
 
-`notify_agent(*, notice, data=None, urgent=False, frame=None)` 是**给 Action 用的通知接口**：Action 观察到需要模型注意的情况时，把一个通知交给宿主，由宿主决定是否以及何时唤醒模型。它本身不做任何判断，也不注册为 MCP 工具——模型已经在执行中，自己通知自己没有意义。
+两个方向要分清：
 
-它与游戏事件是两件事：游戏事件来自游戏侧推送，描述对局事实；通知只表达"请模型注意"，名称与 `data` 都是 Action 自己的约定。
+| 方向 | 接口 | 谁用 |
+| --- | --- | --- |
+| 游戏事实 → Action | `subscribe_events(handler)` | Action 注册回调，接收游戏事件 |
+| Action → 宿主 | `notify_agent(notice=, data=None, urgent=False, frame=None)` | Action 请求模型注意 |
 
-- 不观察对局、不比对帧、不推断"什么发生了"。
-- 不保留历史、不重放；没有订阅者时调用仍然成功。
-- 不刷新状态。传入 `frame` 时使用调用方给出的无符号 64 位帧号；省略时用上次观测到的帧号，`0` 表示尚未观测或该通知没有游戏帧。
-- `notice` 必须是非空字符串且不超过 64 字符；`data` 必须是对象或 `null` 且可 JSON 序列化；`urgent` 必须是布尔值。信封按值复制，互不影响。
-- `urgent` 只是调用方的偏好：`true` 表示希望尽快送达，`false` 表示可以合并后送达。服务端只把它写进信封，怎么响应由宿主决定。
+### 游戏事件
+
+`subscribe_events(handler)` 返回一个取消函数，调用即可停止接收；重复调用安全，回调进行中取消也安全。
 
 ```python
-# Action 内
-engine.subscribe_notices(sink)          # sink(envelope)，可注册多个
-engine.notify_agent(notice="building_ready", data={"line": "structures"})
-# → {"notice": "building_ready", "frame": 1234,
-#    "data": {"line": "structures"}, "urgent": False}
+def on_event(event):          # event = {"event", "frame", "data", "interrupt"}
+    if event["event"] == "building_ready_to_place":
+        ...
+
+unsubscribe = engine.subscribe_events(on_event)
 ```
 
-MCP 服务持有自己的 `EnginePort` 并订阅一次，因此同一信封会原样写进 `notifications/message`：`level` 为 `info`，`logger` 为 `ra2yr.notices`，`data` 即上面的信封。Action 必须使用服务持有的那个实例才能送达客户端。服务在 `initialize` 中声明 `logging` 能力，并接受 `logging/setLevel`（接受但不按级别过滤）。
+- 回调在接收线程执行，必须快速返回；
+- 单个回调抛异常只记日志，不影响其他回调；
+- 每个回调收到独立副本；
+- **事件本身不会通知模型**，要通知必须由 Action 显式调用 `notify_agent`。
 
-MCP 通知不提供确认或历史重放；游戏事件流的序号、缺口与重连行为见[通用事件推送](events.md)。独立 Python 调用方在 `subscribe_notices(sink)` 后调用 `start_events()` 启动游戏事件接收，使用完毕调用 `close()`；两者均幂等。C++ 推送的游戏事件使用源帧号，经同一个通知通道发射；接收线程不刷新对象池，也不向游戏连接发送命令。
+### 通知宿主
+
+`notify_agent` 只面向宿主：宿主在构造 `EnginePort` 时通过 `notice_sink` 注入出口，或用 `set_notice_sink` 更换。没有宿主时调用仍然成功，只是没有人接收。
+
+- 不观察对局、不保留历史、不重放。
+- 不刷新状态。`frame` 给定时原样使用，省略则用上次观测到的帧号，`0` 表示尚未观测。
+- `notice` 非空且不超过 64 字符；`data` 是对象或 `null` 且可 JSON 序列化；`urgent` 是布尔值。
+- `urgent` 只是偏好，投递时机由宿主决定。
+
+```python
+engine.notify_agent(notice="building_ready", data={"type_id": "GAPOWR"}, frame=1234)
+# → {"notice": "building_ready", "frame": 1234,
+#    "data": {"type_id": "GAPOWR"}, "urgent": False}
+```
+
+MCP 服务把自己作为宿主注入，因此通知会写进 `notifications/message`：`logger` 为 `ra2yr.notices`，`data` 即上面的信封。Action 必须使用服务持有的实例才能送达客户端。
+
+独立 Python 调用方：`EnginePort(notice_sink=sink)` 接收通知，`start_events()` 启动游戏事件接收，`close()` 回收；启动与关闭均幂等。
 
 ## MCP 与内部诊断
 

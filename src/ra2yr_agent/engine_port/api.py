@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import time
 from collections.abc import Callable, Sequence
@@ -22,6 +23,8 @@ from ..engine.ra2yrcpp.commands import RA2YRCppGameCommands
 from ..engine.ra2yrcpp.observations import RA2YRCppObservationReader
 from .link import GameLink
 
+LOG = logging.getLogger(__name__)
+
 #: How long a command may wait for the engine to show its effect.
 COMMAND_TIMEOUT = 6.0
 PRODUCTION_ACTIONS = ("suspend", "resume", "cancel_current", "remove_queued")
@@ -33,7 +36,11 @@ class EnginePort:
     """Expose readable observations and player commands; raw protocol stays below."""
 
     def __init__(self, reader: RA2YRCppObservationReader | None = None,
-                 commands: RA2YRCppGameCommands | None = None) -> None:
+                 commands: RA2YRCppGameCommands | None = None,
+                 notice_sink: Callable[[dict[str, Any]], None] | None = None) -> None:
+        if notice_sink is not None and not callable(notice_sink):
+            raise ValueError("notice sink must be callable")
+        self._notice_sink = notice_sink
         self._link: GameLink | None = None
         if reader is None:
             host = os.environ.get("RA2YR_HOST", "127.0.0.1")
@@ -58,7 +65,7 @@ class EnginePort:
         self._catalog: dict[int, dict[str, Any]] = {}
         self._factories: Any = ()
         self._map_size = (0, 0)
-        self._event_sinks: list[Callable[[dict[str, Any]], None]] = []
+        self._event_handlers: list[Callable[[dict[str, Any]], None]] = []
         self._event_lock = RLock()
         self._event_client: Any = None
         self._closed = False
@@ -435,12 +442,47 @@ class EnginePort:
         return self._pool.query_buildings(id=id, type_name=type_name, owner=owner,
                                           visible=visible, fields=fields)
 
-    def subscribe_notices(self, sink: Callable[[dict[str, Any]], None]) -> None:
-        """Receive every notice envelope; the subscriber owns delivery."""
-        if not callable(sink):
+    def set_notice_sink(self, sink: Callable[[dict[str, Any]], None] | None) -> None:
+        """Point notices at the host that delivers them; there is only one."""
+        if sink is not None and not callable(sink):
             raise ValueError("notice sink must be callable")
+        self._notice_sink = sink
+
+    def subscribe_events(
+        self, handler: Callable[[dict[str, Any]], None],
+    ) -> Callable[[], None]:
+        """Receive every game event; the returned call stops this registration.
+
+        Handlers run on the receiver thread, so they must stay short. Removing a
+        handler is idempotent and safe from inside a delivery.
+        """
+        if not callable(handler):
+            raise ValueError("event handler must be callable")
         with self._event_lock:
-            self._event_sinks.append(sink)
+            self._event_handlers.append(handler)
+
+        removed = False
+        def unsubscribe() -> None:
+            nonlocal removed
+            with self._event_lock:
+                if removed:
+                    return
+                removed = True
+                try:
+                    self._event_handlers.remove(handler)
+                except ValueError:
+                    pass
+        return unsubscribe
+
+    def _deliver_event(self, envelope: dict[str, Any]) -> None:
+        """Hand one game event to every Action that registered for it."""
+        with self._event_lock:
+            handlers = tuple(self._event_handlers)
+        for handler in handlers:
+            try:
+                handler(deepcopy(envelope))
+            except Exception:
+                LOG.exception("game event handler failed")
 
     def start_events(self) -> None:
         """Listen independently of tool calls; the receiver owns reconnection."""
@@ -451,7 +493,7 @@ class EnginePort:
                 return
             client = self._reader.client
             self._event_client = EventStreamClient(
-                client.host, client.port, lambda envelope: self.notify_agent(**envelope))
+                client.host, client.port, self._deliver_event)
             self._event_client.start()
 
     def close(self) -> None:
@@ -491,8 +533,6 @@ class EnginePort:
             json.dumps(envelope, ensure_ascii=False)
         except (TypeError, ValueError) as exc:
             raise ValueError("data must be JSON serializable") from exc
-        with self._event_lock:
-            sinks = tuple(self._event_sinks)
-        for sink in sinks:
-            sink(deepcopy(envelope))
+        if self._notice_sink is not None:
+            self._notice_sink(deepcopy(envelope))
         return envelope

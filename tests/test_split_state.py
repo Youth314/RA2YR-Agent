@@ -22,7 +22,8 @@ class SplitStateTests(unittest.TestCase):
                                   "get_production_state", "produce", "place_building",
                                   "control_production", "order_units_to_cell",
                                   "order_units_to_target", "order_units",
-                                  "notify_agent", "subscribe_notices", "start_events", "close",
+                                  "notify_agent", "set_notice_sink", "subscribe_events",
+                                  "start_events", "close",
                                   "attach_game"})
         signature = inspect.signature(EnginePort.refresh_state)
         self.assertEqual(list(signature.parameters), ["self", "force"])

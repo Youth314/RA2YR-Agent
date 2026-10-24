@@ -178,8 +178,12 @@ class ObservationSmokeTest(unittest.TestCase):
                 self.calls.append(kwargs)
                 return {"frame": 42, "current_player_house_id": 0, "units": [], "returned": 0}
 
-            def subscribe_notices(self, sink):
-                self.subscribed = sink
+            def set_notice_sink(self, sink):
+                self.notice_sink = sink
+
+            def subscribe_events(self, handler):
+                self.handler = handler
+                return lambda: None
 
         port = FakePort()
         server = MCPServer(engine_port=port)

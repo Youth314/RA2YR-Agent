@@ -11,6 +11,7 @@ from ra2yr_agent.engine.ra2yrcpp.events import EventStreamClient
 from ra2yr_agent.engine.ra2yrcpp.protocol import load_protocol, ProtocolBootstrapError
 from ra2yr_agent.engine.ra2yrcpp.websocket import WebSocketConnection, WebSocketError
 from ra2yr_agent.engine_port import EnginePort
+from ra2yr_agent.mcp.catalog import build_catalog
 from ra2yr_agent.mcp.server import MCPServer
 
 try:
@@ -59,41 +60,45 @@ class EventStreamTests(unittest.TestCase):
 
     def test_event_arrives_without_query_and_keeps_source_frame(self):
         self.receive_all([self.hello(), self.event()])
-        self.assertEqual(self.received, [{"notice": "example", "frame": 99,
-                                         "data": {"line": "structures"}, "urgent": False}])
+        self.assertEqual(self.received, [{"event": "example", "frame": 99,
+                                         "data": {"line": "structures"}, "interrupt": False}])
 
-    def test_building_ready_payload_reaches_mcp_without_refreshing_state(self):
+    def test_a_building_event_reaches_the_model_through_the_catalog_handler(self):
         for line, type_id in (("structures", "GAPOWR"), ("defense", "GAPILL")):
             with self.subTest(line=line):
-                port = EnginePort(reader=SimpleNamespace())
                 output = StringIO()
-                server = MCPServer(engine_port=port, output=output)
-                server._port()  # Attach the same notification sink as live MCP.
-                self.client = EventStreamClient(
-                    "127.0.0.1", 14521, lambda envelope: port.notify_agent(**envelope))
-                message = self.event(frame=12345)
-                message.event.event = "building_ready_to_place"
-                payload = {"type_id": type_id, "type_name": "Test Building",
-                           "line": line}
-                for key, value in payload.items():
-                    message.event.data.fields[key].string_value = value
-                message.event.data.fields["house_id"].number_value = 0
-                self.receive_all([self.hello(), message])
-                notification = json.loads(output.getvalue())
-                self.assertEqual(notification["method"], "notifications/message")
-                envelope = notification["params"]["data"]
+                sent = []
+                port = EnginePort(reader=SimpleNamespace(), notice_sink=sent.append)
+                catalog = build_catalog()
+                catalog.install(port)
+                try:
+                    self.client = EventStreamClient("127.0.0.1", 14521,
+                                                    port._deliver_event)
+                    message = self.event(frame=12345)
+                    message.event.event = "building_ready_to_place"
+                    payload = {"type_id": type_id, "type_name": "Test Building",
+                               "line": line}
+                    for key, value in payload.items():
+                        message.event.data.fields[key].string_value = value
+                    message.event.data.fields["house_id"].number_value = 0
+                    self.receive_all([self.hello(), message])
+                finally:
+                    catalog.close()
+                    port.close()
+                self.assertEqual(len(sent), 1)
+                envelope = sent[0]
                 self.assertEqual(envelope["notice"], "building_ready_to_place")
                 self.assertEqual(envelope["frame"], 12345)
                 self.assertIs(envelope["urgent"], False)
                 self.assertEqual(envelope["data"], {**payload, "house_id": 0})
                 self.assertEqual(port._frame, 0)
-                port.close()
+                self.assertTrue(output.getvalue() == "")
 
     def test_explicit_gap_is_not_reported_twice(self):
         gap = CORE.EventStreamMessage(stream_id="test", sequence=3)
         gap.gap.dropped = 3
         self.receive_all([self.hello(), gap, self.event(sequence=4)])
-        self.assertEqual([e["notice"] for e in self.received], ["event_stream_gap", "example"])
+        self.assertEqual([e["event"] for e in self.received], ["event_stream_gap", "example"])
         self.assertEqual(self.received[0]["data"]["dropped"], 3)
 
     def test_sequence_hole_requires_resync(self):
@@ -104,7 +109,7 @@ class EventStreamTests(unittest.TestCase):
         self.receive_all([self.hello(), self.event()])
         self.receive_all([self.hello(sequence=7, stream="next")])
         status = self.received[-1]
-        self.assertEqual(status["notice"], "event_stream_resync_required")
+        self.assertEqual(status["event"], "event_stream_resync_required")
         self.assertEqual(status["data"]["previous_sequence"], 1)
         self.assertEqual(status["data"]["stream_id"], "next")
 
@@ -163,9 +168,8 @@ class EventStreamTests(unittest.TestCase):
 
 class EventPortTests(unittest.TestCase):
     def test_source_frame_does_not_change_observation_cache(self):
-        port = EnginePort(reader=SimpleNamespace())
         events = []
-        port.subscribe_notices(events.append)
+        port = EnginePort(reader=SimpleNamespace(), notice_sink=events.append)
         port.notify_agent(notice="example", frame=812)
         self.assertEqual(events[0]["frame"], 812)
         self.assertEqual(port._frame, 0)
@@ -178,13 +182,19 @@ class EventPortTests(unittest.TestCase):
 
     def test_mcp_starts_receiver_after_initialized_and_closes_on_eof(self):
         calls = []
-        port = SimpleNamespace(subscribe_notices=lambda _: calls.append("subscribe"),
+
+        def subscribe(_handler):
+            calls.append("subscribe")
+            return lambda: calls.append("unsubscribe")
+
+        port = SimpleNamespace(set_notice_sink=lambda _sink: None,
+                               subscribe_events=subscribe,
                                start_events=lambda: calls.append("start"),
                                close=lambda: calls.append("close"))
         server = MCPServer(engine_port=port)
         server.run(StringIO('{"jsonrpc":"2.0","method":"notifications/initialized"}\n'),
                    StringIO())
-        self.assertEqual(calls, ["subscribe", "start", "close"])
+        self.assertEqual(calls, ["subscribe", "start", "close", "unsubscribe"])
         self.assertIsNone(server._output)
 
     def test_notifications_and_responses_share_one_writer(self):
