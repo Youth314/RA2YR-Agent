@@ -37557,6 +37557,31 @@
       "sha256": "ec6e6753e6faa5ae1b30ea2da08352e26dce1294153d2486db5dcab56a2d20b9",
       "mode": "100644",
       "reason": "Regress asynchronous receipt and error handoff races"
+    },
+    "src/websocket_server.hpp": {
+      "sha256": "6dd6560a12b3774f19fbd98f3e5b718144522c6411b233a784c1e50ba196f68c",
+      "mode": "100644",
+      "reason": "Add bounded receive-only WebSocket event streaming without changing command responses"
+    },
+    "src/websocket_server.cpp": {
+      "sha256": "c39d3bf38e25a674058bdd33454158a8262130deb3a821ca673c27fa80eb499b",
+      "mode": "100644",
+      "reason": "Add bounded receive-only WebSocket event streaming without changing command responses"
+    },
+    "src/instrumentation_service.hpp": {
+      "sha256": "25bb4a89290eb1a9c522686426e305d888740c1abc23e391086279e19541422c",
+      "mode": "100644",
+      "reason": "Add bounded receive-only WebSocket event streaming without changing command responses"
+    },
+    "src/instrumentation_service.cpp": {
+      "sha256": "2cc9cd16ff29ead13dfba80a93f6c151ff3b535388a5733d4c1793c3a2f5fb36",
+      "mode": "100644",
+      "reason": "Add bounded receive-only WebSocket event streaming without changing command responses"
+    },
+    "src/protocol/ra2yrproto/ra2yrproto/core.proto": {
+      "sha256": "325270e4e0bcf3b5253ed2a2be55686cac0c30525e3b8e8cf63f662d7abc0627",
+      "mode": "100644",
+      "reason": "Add bounded receive-only WebSocket event streaming without changing command responses"
     }
   }
 }

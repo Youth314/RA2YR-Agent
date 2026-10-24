@@ -8,6 +8,7 @@ import time
 from collections.abc import Callable, Sequence
 from copy import deepcopy
 from typing import Any
+from threading import RLock
 
 from ..engine.buildable import (KINDS, LINE_NAMES, LINES, project_buildable,
                                 readable_entries)
@@ -55,6 +56,9 @@ class EnginePort:
         self._factories: Any = ()
         self._map_size = (0, 0)
         self._event_sinks: list[Callable[[dict[str, Any]], None]] = []
+        self._event_lock = RLock()
+        self._event_client: Any = None
+        self._closed = False
 
     def _game_commands(self) -> RA2YRCppGameCommands:
         if self._commands is None:
@@ -403,15 +407,37 @@ class EnginePort:
         """Receive every emitted event envelope; the subscriber owns delivery."""
         if not callable(sink):
             raise ValueError("event sink must be callable")
-        self._event_sinks.append(sink)
+        with self._event_lock:
+            self._event_sinks.append(sink)
+
+    def start_events(self) -> None:
+        """Listen independently of tool calls; the receiver owns reconnection."""
+        from ..engine.ra2yrcpp.events import EventStreamClient
+
+        with self._event_lock:
+            if self._closed or self._event_client is not None:
+                return
+            client = self._reader.client
+            self._event_client = EventStreamClient(
+                client.host, client.port, lambda envelope: self.emit_event(**envelope))
+            self._event_client.start()
+
+    def close(self) -> None:
+        """Stop the background receiver; never join it while holding its sink lock."""
+        with self._event_lock:
+            self._closed = True
+            client, self._event_client = self._event_client, None
+        if client is not None:
+            client.close()
 
     def emit_event(self, *, event: str, data: dict[str, Any] | None = None,
-                   interrupt: bool = False) -> dict[str, Any]:
+                   interrupt: bool = False, frame: int | None = None) -> dict[str, Any]:
         """Hand one caller-supplied event to the subscribers.
 
         This is a transport primitive: it neither watches the match nor decides
         when something happened, and it keeps no history for a subscriber that
-        misses the call. The frame is the last observed one, not a fresh probe.
+        misses the call. An explicit frame preserves the event source's frame;
+        otherwise the last observed frame is used without a fresh probe.
         `interrupt` only carries the caller's preference; delivery is the host's.
         """
         if not isinstance(event, str) or not event.strip():
@@ -423,13 +449,18 @@ class EnginePort:
             raise ValueError("data must be an object or null")
         if not isinstance(interrupt, bool):
             raise ValueError("interrupt must be a boolean")
-        envelope = {"event": name, "frame": int(self._frame),
+        if frame is not None and (isinstance(frame, bool) or not isinstance(frame, int)
+                                  or not 0 <= frame <= (1 << 64) - 1):
+            raise ValueError("frame must be an unsigned 64-bit integer")
+        envelope = {"event": name, "frame": int(self._frame) if frame is None else frame,
                     "data": deepcopy(data) if data is not None else None,
                     "interrupt": interrupt}
         try:
             json.dumps(envelope, ensure_ascii=False)
         except (TypeError, ValueError) as exc:
             raise ValueError("data must be JSON serializable") from exc
-        for sink in self._event_sinks:
+        with self._event_lock:
+            sinks = tuple(self._event_sinks)
+        for sink in sinks:
             sink(deepcopy(envelope))
         return envelope

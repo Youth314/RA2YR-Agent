@@ -76,7 +76,7 @@ class FakeReader:
 class ObservationSmokeTest(unittest.TestCase):
     def test_stdio_entrypoint_discovers_tools_without_game_from_another_cwd(self) -> None:
         def exchange(messages):
-            # Discovery must not instantiate a game client, even with unusable settings.
+            # Discovery succeeds even if initialized cannot start the event receiver.
             env = dict(os.environ, PYTHONPATH="", RA2YR_HOST="invalid-game-host",
                        RA2YR_PORT="not-a-port", PYTHONIOENCODING="utf-8")
             with tempfile.TemporaryDirectory() as cwd:
@@ -86,7 +86,11 @@ class ObservationSmokeTest(unittest.TestCase):
                     text=True, encoding="utf-8", capture_output=True, cwd=cwd, env=env,
                     timeout=10, check=True,
                 )
-            self.assertEqual(process.stderr, "")
+            if any(message.get("method") == "notifications/initialized" for message in messages):
+                self.assertIn("could not start RA2YR event receiver:", process.stderr)
+                self.assertNotIn("Traceback", process.stderr)
+            else:
+                self.assertEqual(process.stderr, "")
             return [json.loads(line) for line in process.stdout.splitlines()]
 
         # DSH's automatic negotiation probes in a disposable stdio process.

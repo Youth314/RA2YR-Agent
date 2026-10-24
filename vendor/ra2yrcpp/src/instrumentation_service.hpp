@@ -58,6 +58,10 @@ class InstrumentationService {
       std::function<void(InstrumentationService*)> extra_init = nullptr);
   ~InstrumentationService();
 
+  /// Best-effort push, independent of command result queues. Invalid events
+  /// and overflow return false; consumers must resnapshot on gap/reconnect.
+  bool publish_event(const ra2yrproto::GameEvent& event);
+
   cmd_manager_t& cmd_manager();
   // TODO(shmocz): separate storage class
   util::acquire_t<storage_t, std::recursive_mutex> aq_storage();

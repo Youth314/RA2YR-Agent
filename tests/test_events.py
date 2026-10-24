@@ -144,12 +144,13 @@ class McpNotificationTests(unittest.TestCase):
 
     def test_a_notification_shares_the_stream_with_responses(self):
         server = MCPServer(EnginePort(Reader()), output=io.StringIO())
-        source = io.StringIO(json.dumps({
-            "jsonrpc": "2.0", "id": 7, "method": "tools/list",
-        }) + "\n")
+        def source():
+            yield json.dumps({
+                "jsonrpc": "2.0", "id": 7, "method": "tools/list",
+            }) + "\n"
+            server._port().emit_event(event="x")
         sink = io.StringIO()
-        server.run(source, sink)
-        server._port().emit_event(event="x")
+        server.run(source(), sink)
         frames = [json.loads(line) for line in sink.getvalue().splitlines() if line]
         self.assertEqual(frames[0]["id"], 7)
         self.assertEqual(frames[1]["method"], "notifications/message")

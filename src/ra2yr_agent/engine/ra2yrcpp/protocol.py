@@ -64,8 +64,8 @@ def load_protocol() -> ProtocolModules:
     """Load generated protobuf classes from the engine build directory.
 
     The CMake build generates the RA2YRCpp message modules but not Python
-    modules for Google's imported ``Any`` and descriptor schemas. Generate
-    those two modules into the ignored engine build output on first use.
+    modules for Google's imported Any, Struct and descriptor schemas. Generate
+    missing well-known modules into the ignored engine build output on first use.
     """
     global _modules
     if _modules is not None:
@@ -97,14 +97,14 @@ def load_protocol() -> ProtocolModules:
             well_known_path = protocol_path / "google/protobuf"
             missing = [
                 f"google/protobuf/{name}.proto"
-                for name in ("descriptor", "any")
+                for name in ("descriptor", "any", "struct")
                 if not (well_known_path / f"{name}_pb2.py").is_file()
             ]
             if missing:
                 protoc = shutil.which("protoc")
                 if protoc is None:
                     raise ProtocolBootstrapError(
-                        "protoc is required to generate protobuf Any/descriptor bindings"
+                        "protoc is required to generate protobuf well-known bindings"
                     )
                 well_known_path.mkdir(parents=True, exist_ok=True)
                 result = subprocess.run(
@@ -130,6 +130,9 @@ def load_protocol() -> ProtocolModules:
             if well_known_location not in package_locations:
                 package_locations.append(well_known_location)
             importlib.invalidate_caches()
+            # Event decoding imports this helper too; preload it while bytecode
+            # writes are disabled so read-only vendor snapshots stay pristine.
+            importlib.import_module("google.protobuf.json_format")
 
             try:
                 _modules = ProtocolModules(

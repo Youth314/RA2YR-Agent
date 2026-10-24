@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import logging
 import sys
+from threading import RLock
 from collections.abc import Mapping
 from typing import Any, TextIO
 
@@ -259,6 +261,7 @@ class MCPServer:
         self._game_manager = game_manager
         self._output = output
         self._events_attached = False
+        self._output_lock = RLock()
 
     def _games(self) -> Any:
         if self._game_manager is None:
@@ -279,15 +282,28 @@ class MCPServer:
 
     def _notify(self, envelope: dict[str, Any]) -> None:
         """Write one server-initiated notification to the client stream."""
-        stream = self._output
-        if stream is None:
-            return
-        stream.write(json.dumps({
+        self._write({
             "jsonrpc": "2.0",
             "method": "notifications/message",
             "params": {"level": "info", "logger": "ra2yr.events", "data": envelope},
-        }, ensure_ascii=False, separators=(",", ":")) + "\n")
-        stream.flush()
+        })
+
+    def _write(self, message: dict[str, Any]) -> None:
+        """Serialize notifications and tool replies through the same stream lock."""
+        line = json.dumps(message, ensure_ascii=False, separators=(",", ":")) + "\n"
+        with self._output_lock:
+            if self._output is not None:
+                self._output.write(line)
+                self._output.flush()
+
+    def _start_events(self) -> None:
+        try:
+            start = getattr(self._port(), "start_events", None)
+            if callable(start):
+                start()
+        except Exception as exc:
+            # A missing engine build must not prevent MCP initialization/tools/list.
+            logging.getLogger(__name__).warning("could not start RA2YR event receiver: %s", exc)
 
     @staticmethod
     def _error(request_id: Any, code: int, message: str) -> dict[str, Any]:
@@ -305,7 +321,11 @@ class MCPServer:
         notification = "id" not in message
         if not isinstance(method, str):
             return None if notification else self._error(request_id, -32600, "Invalid Request")
-        if notification and method in {"notifications/initialized", "notifications/cancelled"}:
+        if notification and method == "notifications/initialized":
+            if self._output is not None:
+                self._start_events()
+            return None
+        if notification and method == "notifications/cancelled":
             return None
         if notification:
             return None
@@ -407,21 +427,29 @@ class MCPServer:
     def run(self, input_stream: TextIO | None = None, output_stream: TextIO | None = None) -> None:
         source = input_stream or sys.stdin
         sink = output_stream or sys.stdout
-        # Notifications share this stream with responses, so both write here.
-        self._output = sink
-        for line in source:
-            if len(line) > MAX_LINE_LENGTH:
-                response = self._error(None, -32700, "Message too large")
-            else:
-                try:
-                    message = json.loads(line)
-                except (json.JSONDecodeError, UnicodeDecodeError):
-                    response = self._error(None, -32700, "Parse error")
+        with self._output_lock:
+            self._output = sink
+        try:
+            for line in source:
+                if len(line) > MAX_LINE_LENGTH:
+                    response = self._error(None, -32700, "Message too large")
                 else:
-                    response = self.handle(message)
-            if response is not None:
-                sink.write(json.dumps(response, ensure_ascii=False, separators=(",", ":")) + "\n")
-                sink.flush()
+                    try:
+                        message = json.loads(line)
+                    except (json.JSONDecodeError, UnicodeDecodeError):
+                        response = self._error(None, -32700, "Parse error")
+                    else:
+                        response = self.handle(message)
+                if response is not None:
+                    self._write(response)
+        finally:
+            close = getattr(self._engine_port, "close", None)
+            try:
+                if callable(close):
+                    close()
+            finally:
+                with self._output_lock:
+                    self._output = None
 
 
 def main() -> None:
