@@ -16,7 +16,7 @@ DSH bundle that connects the RA2YR MCP server and delivers its events to the gam
 | `url` / `headers` | — | Streamable HTTP 传输 |
 | `toolCallTimeoutMs` | 60000 | 单次工具调用超时 |
 | `maxPending` | 32 | 队列上限，达到即立即投递 |
-| `targetSession` | `''` | 指定会话；空则按挂载工具发现 |
+| `targetSession` | `''` | 投递目标；空则按挂载工具发现，多会话时建议显式指定 |
 
 ## 投递策略
 
@@ -31,6 +31,12 @@ DSH bundle that connects the RA2YR MCP server and delivers its events to the gam
 | 运行中转空闲 | 队列非空则 `followup` |
 
 同名事件合并为一条，计数累加，最多保留 8 个样本 payload。
+
+## 目标会话
+
+`targetSession` 为空时按发现规则选择：唯一挂着 `mcp__<serverName>__*` 工具的顶层会话，或其中唯一的空闲会话。发现不到时事件留在队列里，每秒重试一次，30 次后告警——不会外溢到其他会话。
+
+同时开着多个会话时请显式配置 `targetSession`：发现逻辑在候选多于一个时会放弃，事件只能等目标出现。
 
 ## 限制
 
