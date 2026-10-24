@@ -37559,14 +37559,14 @@
       "reason": "Regress asynchronous receipt and error handoff races"
     },
     "src/websocket_server.hpp": {
-      "sha256": "6dd6560a12b3774f19fbd98f3e5b718144522c6411b233a784c1e50ba196f68c",
+      "sha256": "c4b512946ea9e080ada496c983f291219d294a7534860395de2b3826dd3a6eb3",
       "mode": "100644",
-      "reason": "Add bounded receive-only WebSocket event streaming without changing command responses"
+      "reason": "Report a stable service instance id so clients can rebind after a game restart"
     },
     "src/websocket_server.cpp": {
-      "sha256": "c39d3bf38e25a674058bdd33454158a8262130deb3a821ca673c27fa80eb499b",
+      "sha256": "11e2e3a290a9e4ea32b8931a4a2e6aa422cdde2b2734d30d63ffbde6cfbcd57e",
       "mode": "100644",
-      "reason": "Add bounded receive-only WebSocket event streaming without changing command responses"
+      "reason": "Report a stable service instance id so clients can rebind after a game restart"
     },
     "src/instrumentation_service.hpp": {
       "sha256": "25bb4a89290eb1a9c522686426e305d888740c1abc23e391086279e19541422c",
@@ -37579,9 +37579,9 @@
       "reason": "Add bounded receive-only WebSocket event streaming without changing command responses"
     },
     "src/protocol/ra2yrproto/ra2yrproto/core.proto": {
-      "sha256": "325270e4e0bcf3b5253ed2a2be55686cac0c30525e3b8e8cf63f662d7abc0627",
+      "sha256": "e3262af1da47dba6666621420a606198dea6620ce481864b12482c00eeee5007",
       "mode": "100644",
-      "reason": "Add bounded receive-only WebSocket event streaming without changing command responses"
+      "reason": "Report a stable service instance id so clients can rebind after a game restart"
     },
     "src/hooks_yr.cpp": {
       "sha256": "258a4a8428a03a9e4c2f88f27b2fb1aa6fd6e7c2b746cdbcbc7e138f32dfe653",
@@ -37612,6 +37612,11 @@
       "sha256": "2af0376381d75ca1eb1429829738b594ea7af647d8c1ae9b489b058df4c276f2",
       "mode": "100644",
       "reason": "Publish local building-ready events from a guarded completion hook with preserved floating-point context"
+    },
+    "src/commands_builtin.cpp": {
+      "mode": "100644",
+      "sha256": "3f7cb6a2012bae1c653884b5c115202c85bd33e44a140a832c200260a9a27248",
+      "reason": "Report a stable service instance id so clients can rebind after a game restart"
     }
   }
 }

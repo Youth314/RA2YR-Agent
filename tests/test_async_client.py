@@ -87,7 +87,7 @@ class AsyncClientTests(unittest.TestCase):
         returned = client.execute(answer)
         self.assertTrue(returned.include_unavailable)
         self.assertEqual(len(connection.sent), 3)
-        self.assertFalse(client.poisoned)
+        self.assertFalse(client.retired)
 
     def test_empty_polls_are_retried_without_resending_the_command(self):
         answer = self.request()
@@ -115,14 +115,14 @@ class AsyncClientTests(unittest.TestCase):
         with self.assertRaisesRegex(RA2YRCppError, "no factory"):
             client.execute(self.request())
 
-    def test_unknown_completion_poisons_the_connection(self):
+    def test_unknown_completion_retires_the_connection(self):
         client, _ = self.build([ack()], timeout=5.0)
         clock = iter([0.0] + [999.0] * 8)  # deadline passes before the first poll
         with patch.object(ac_module.time, "monotonic", side_effect=lambda: next(clock)):
             with self.assertRaisesRegex(RA2YRCppError, "completion is unknown"):
                 client.execute(self.request())
-        self.assertTrue(client.poisoned)
-        with self.assertRaisesRegex(RA2YRCppError, "never reported completion"):
+        self.assertTrue(client.retired)
+        with self.assertRaisesRegex(RA2YRCppError, "was retired"):
             client.execute(self.request())
 
     def assert_unknown_submission(self, client, connection, *, sends):
@@ -131,18 +131,18 @@ class AsyncClientTests(unittest.TestCase):
             client.execute(PROTO.commands_game.UnitOrder())
         self.assertIn("unknown", str(caught.exception))
         self.assertIn("retry", str(caught.exception))
-        self.assertTrue(client.poisoned)
+        self.assertTrue(client.retired)
         self.assertEqual(len(connection.sent), sends)
-        with self.assertRaisesRegex(RA2YRCppError, "never reported completion"):
+        with self.assertRaisesRegex(RA2YRCppError, "was retired"):
             client.execute(PROTO.commands_game.UnitOrder())
         self.assertEqual(len(connection.sent), sends)
 
-    def test_connect_failure_does_not_poison_or_send(self):
+    def test_connect_failure_leaves_the_client_reusable(self):
         client, connection = self.build([])
         with patch.object(connection, "connect", side_effect=OSError("handshake failed")):
             with self.assertRaisesRegex(RA2YRCppError, "handshake failed"):
                 client.execute(self.request())
-        self.assertFalse(client.poisoned)
+        self.assertFalse(client.retired)
         self.assertEqual(connection.sent, [])
         # The failed handshake did not submit anything; a fresh connection may
         # carry a subsequent, distinct request without replaying the old one.
@@ -150,7 +150,7 @@ class AsyncClientTests(unittest.TestCase):
         client.execute(self.request())
         self.assertEqual(len(connection.sent), 2)
 
-    def test_send_failure_is_unknown_and_blocks_a_second_send(self):
+    def test_send_failure_is_unknown_and_retires_the_connection(self):
         client, connection = self.build([])
         send = connection.send
 
@@ -161,18 +161,18 @@ class AsyncClientTests(unittest.TestCase):
         with patch.object(connection, "send", side_effect=partial_send):
             self.assert_unknown_submission(client, connection, sends=1)
 
-    def test_lost_ack_after_send_is_unknown_and_poisons(self):
+    def test_lost_ack_after_send_is_unknown_and_retires(self):
         client, connection = self.build([])
         with patch.object(connection, "recv", side_effect=TimeoutError("RunCommandAck lost")):
             self.assert_unknown_submission(client, connection, sends=1)
 
-    def test_bad_ack_payload_is_unknown_and_poisons(self):
+    def test_bad_ack_payload_is_unknown_and_retires(self):
         for payload in (b"\xff", response(PROTO.commands_game.UnitOrder())):
             with self.subTest(payload=payload):
                 client, connection = self.build([payload])
                 self.assert_unknown_submission(client, connection, sends=1)
 
-    def test_lost_poll_reply_is_unknown_and_poisons(self):
+    def test_lost_poll_reply_is_unknown_and_retires(self):
         client, connection = self.build([])
         calls = iter([ack(), TimeoutError("poll result lost")])
 
@@ -185,7 +185,7 @@ class AsyncClientTests(unittest.TestCase):
         with patch.object(connection, "recv", side_effect=recv):
             self.assert_unknown_submission(client, connection, sends=2)
 
-    def test_bad_poll_payload_or_matching_result_is_unknown_and_poisons(self):
+    def test_bad_poll_payload_or_matching_result_is_unknown_and_retires(self):
         cases = [
             [ack(), b"\xff"],
             [ack(), response(PROTO.commands_game.UnitOrder())],
@@ -208,7 +208,7 @@ class AsyncClientTests(unittest.TestCase):
         ])
         with self.assertRaisesRegex(RA2YRCppError, "target is no longer on the map"):
             client.execute(PROTO.commands_game.UnitOrder())
-        self.assertFalse(client.poisoned)
+        self.assertFalse(client.retired)
         result = client.execute(PROTO.commands_game.UnitOrder())
         self.assertTrue(result.submitted)
         self.assertEqual(len(connection.sent), 4)

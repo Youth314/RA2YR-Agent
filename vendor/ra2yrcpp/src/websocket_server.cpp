@@ -388,6 +388,10 @@ void WebsocketServer::send_response(connection_hdl h, WSReply* msg) {
   });
 }
 
+const std::string& WebsocketServer::instance_id() const {
+  return server_->stream_id;
+}
+
 void WebsocketServer::start() {
   auto* io = static_cast<lib::asio::io_service*>(service_->get_service());
   auto initialize = [this, io]() {

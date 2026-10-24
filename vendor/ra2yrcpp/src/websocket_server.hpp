@@ -64,6 +64,9 @@ class WebsocketServer {
   /// or dropped on overflow. Never waits for network or queue capacity.
   bool publish_event(const ra2yrproto::GameEvent& event);
 
+  /// Identity of this service instance; changes when the game process restarts.
+  const std::string& instance_id() const;
+
   void start();
   /// Shutdown all active connections and stop accepting new connections.
   void shutdown();

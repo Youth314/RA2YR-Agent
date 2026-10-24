@@ -117,7 +117,7 @@ class ObservationSmokeTest(unittest.TestCase):
                           "query_buildings", "order_units_to_cell", "order_units_to_target",
                           "order_units", "list_buildable", "get_production_state",
                           "produce", "place_building", "control_production",
-                          "start_game", "get_game_status", "stop_game"])
+                          "start_game", "get_game_status", "stop_game", "connect_game"])
         self.assertEqual(responses[2]["result"], {})
         self.assertTrue(responses[3]["result"]["isError"])
         self.assertIn("unsupported", responses[3]["result"]["content"][0]["text"])
@@ -200,7 +200,7 @@ class ObservationSmokeTest(unittest.TestCase):
                           "order_units", "list_buildable",
                           "get_production_state", "produce", "place_building",
                           "control_production", "start_game",
-                          "get_game_status", "stop_game"])
+                          "get_game_status", "stop_game", "connect_game"])
         query_tool = tools["result"]["tools"][3]
         self.assertEqual(set(query_tool["inputSchema"]["properties"]),
                          {"id", "type_name", "owner", "visible", "fields"})

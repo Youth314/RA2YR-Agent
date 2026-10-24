@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Callable
 
 from .async_client import RA2YRCppAsyncClient
 from .client import RA2YRCppClient
@@ -20,10 +20,12 @@ READ_VALUE_FIELDS = (
 
 class RA2YRCppObservationReader:
     def __init__(self, client: RA2YRCppClient | None = None,
-                 async_client: RA2YRCppAsyncClient | None = None) -> None:
+                 async_client: RA2YRCppAsyncClient | None = None,
+                 async_provider: Callable[[], RA2YRCppAsyncClient] | None = None) -> None:
         self.client = client or RA2YRCppClient()
         self.proto = self.client._proto
         self._async_client = async_client
+        self._async_provider = async_provider
 
     def get_system_state(self) -> Any:
         """Call the upstream GetSystemState command."""
@@ -36,6 +38,8 @@ class RA2YRCppObservationReader:
     @property
     def async_client(self) -> RA2YRCppAsyncClient:
         """Open the persistent connection lazily; it is only needed by async commands."""
+        if self._async_provider is not None:
+            return self._async_provider()
         if self._async_client is None:
             self._async_client = RA2YRCppAsyncClient(
                 host=self.client.host, port=self.client.port,

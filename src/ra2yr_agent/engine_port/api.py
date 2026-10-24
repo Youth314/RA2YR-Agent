@@ -20,6 +20,7 @@ from ..engine.state import GameStage, project_state
 from ..engine.ra2yrcpp.client import RA2YRCppClient
 from ..engine.ra2yrcpp.commands import RA2YRCppGameCommands
 from ..engine.ra2yrcpp.observations import RA2YRCppObservationReader
+from .link import GameLink
 
 #: How long a command may wait for the engine to show its effect.
 COMMAND_TIMEOUT = 6.0
@@ -33,13 +34,15 @@ class EnginePort:
 
     def __init__(self, reader: RA2YRCppObservationReader | None = None,
                  commands: RA2YRCppGameCommands | None = None) -> None:
+        self._link: GameLink | None = None
         if reader is None:
             host = os.environ.get("RA2YR_HOST", "127.0.0.1")
             port = int(os.environ.get("RA2YR_PORT", "14521"))
             timeout = float(os.environ.get("RA2YR_TIMEOUT", "5"))
+            client = RA2YRCppClient(host=host, port=port, timeout=timeout)
+            self._link = GameLink(client)
             reader = RA2YRCppObservationReader(
-                client=RA2YRCppClient(host=host, port=port, timeout=timeout)
-            )
+                client=client, async_provider=self._link.channel)
         self._reader = reader
         self._commands = commands
         self._pool = ObjectPool()
@@ -61,10 +64,39 @@ class EnginePort:
         self._closed = False
 
     def _game_commands(self) -> RA2YRCppGameCommands:
-        if self._commands is None:
-            self._commands = RA2YRCppGameCommands(
-                client=self._reader.client, async_client=self._reader.async_client)
-        return self._commands
+        if self._commands is not None:
+            return self._commands
+        if self._link is None:
+            # Injected readers keep owning their own connection lifecycle.
+            self._link = GameLink(self._reader.client)
+            self._reader._async_provider = self._link.channel
+        # A retired channel is replaced, so the command object is per call.
+        return RA2YRCppGameCommands(
+            client=self._reader.client, async_client=self._link.channel())
+
+    def attach_game(self) -> dict[str, Any]:
+        """Bind the command channel to the running game instance, explicitly."""
+        if self._link is None:
+            self._link = GameLink(self._reader.client)
+            self._reader._async_provider = self._link.channel
+        result = self._link.attach()
+        if result["restarted"]:
+            self._forget_match()
+        return {**result, "attached": True}
+
+    def _forget_match(self) -> None:
+        """Drop observations that belong to the instance we just left."""
+        self._pool.reset()
+        self._pool_ready = False
+        self._pool_signature = None
+        self._cache_key = None
+        self._game_info = {}
+        self._player_state = {}
+        self._objects = {}
+        self._factories = ()
+        self._house_pointer = 0
+        self._house_index = -1
+        self._map_size = (0, 0)
 
     def _keep_state(self, state: Any, type_catalog: Any) -> None:
         """Retain what later queries need; addresses stay inside this object."""

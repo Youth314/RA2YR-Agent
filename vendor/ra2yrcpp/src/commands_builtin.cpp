@@ -47,6 +47,7 @@ ra2yrcpp::commands_builtin::get_commands() {
           state->add_queues()->set_queue_id(k);
         }
         state->set_directory(process::getcwd());
+        state->set_instance_id(srv->instance_id());
       }),
       get_cmd<ra2yrproto::commands::GetValue>([](auto* Q) {
         // NB: ensure correct radix

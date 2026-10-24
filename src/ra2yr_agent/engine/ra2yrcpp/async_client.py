@@ -40,15 +40,27 @@ class RA2YRCppAsyncClient:
         self._connection = connection or WebSocketConnection(
             self._host, self._port, timeout=self._timeout)
         self._proto = validated._proto
-        self._pending = False
+        self._retired = False
 
     @property
-    def poisoned(self) -> bool:
-        """A submitted command never reported completion; the socket is unusable."""
-        return self._pending
+    def retired(self) -> bool:
+        """This socket must not be used again; build a new client instead."""
+        return self._retired
+
+    def retire(self) -> None:
+        """Drop this socket without claiming the last command never ran.
+
+        Retirement is what keeps an unknown outcome attached to the command that
+        caused it instead of disabling every later command in the process.
+        """
+        self._retired = True
+        try:
+            self._connection.close()
+        except Exception:  # pragma: no cover - closing must never mask the cause
+            pass
 
     def close(self) -> None:
-        self._connection.close()
+        self.retire()
 
     def _rpc(self, envelope) -> object:
         self._connection.send(envelope.SerializeToString())
@@ -80,9 +92,10 @@ class RA2YRCppAsyncClient:
 
     def execute(self, command: object) -> object:
         """Submit one async command and return its typed result."""
-        if self._pending:
+        if self._retired:
             raise RA2YRCppError(
-                "a previous command never reported completion; open a new connection")
+                "this connection was retired after an earlier failure; "
+                "a new connection is required")
         descriptor = getattr(command, "DESCRIPTOR", None)
         name = getattr(descriptor, "full_name", None)
         if name not in ASYNC_COMMAND_TYPES:
@@ -94,10 +107,12 @@ class RA2YRCppAsyncClient:
         try:
             self._connection.connect()
         except (OSError, WebSocketError, ProtocolBootstrapError) as exc:
+            # Nothing was submitted, and WebSocketConnection leaves no socket
+            # behind, so this client may still connect once the game is up.
             raise RA2YRCppError(f"RA2YRCpp connection failed before submission: {exc}") from exc
         # A send attempt may partially succeed, and losing the queue ACK does
         # not prove the game never received or executed this command.
-        self._pending = True
+        submitted = True
         try:
             response = self._rpc(envelope)
             ack = core.RunCommandAck()
@@ -112,7 +127,7 @@ class RA2YRCppAsyncClient:
                     if result.result_code != core.OK:
                         # A matched engine error is a completed request, not a
                         # missing receipt. It must not disable unrelated orders.
-                        self._pending = False
+                        submitted = False
                         raise RA2YRCppError(
                             f"RA2YRCpp command failed: "
                             f"{result.error_message or 'unspecified command error'}")
@@ -120,15 +135,18 @@ class RA2YRCppAsyncClient:
                     if not result.result.Unpack(typed):
                         raise RA2YRCppError(
                             "RA2YRCpp returned a mismatched command result")
-                    self._pending = False
+                    submitted = False
                     return typed
         except Exception as exc:
-            # Includes malformed typed protobuf payloads after a successful send.
-            if not self._pending:
+            # Only an unmatched submission is uncertain. A definite engine
+            # rejection leaves the socket healthy for a later, distinct order.
+            if not submitted:
                 raise
+            self.retire()
             raise RA2YRCppError(
                 "RA2YRCpp command completion is unknown; do not automatically retry "
                 f"or resend it on this connection: {exc}") from exc
+        self.retire()
         raise RA2YRCppError(
             "RA2YRCpp command completion is unknown; do not automatically retry "
             "or resend it on this connection")

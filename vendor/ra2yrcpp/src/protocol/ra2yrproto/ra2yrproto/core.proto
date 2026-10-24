@@ -104,6 +104,8 @@ message SystemState {
   repeated Connection connections = 1;
   repeated CommandQueue queues = 2;
   string directory = 3;
+  // Identifies one service instance; a new game process reports a new value.
+  string instance_id = 4;
 }
 
 message HookEntry {

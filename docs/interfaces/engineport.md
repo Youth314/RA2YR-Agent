@@ -29,6 +29,22 @@ if own["stage"] == GameStage.IN_GAME:
 
 观测与命令接口顺序调用，不提供跨线程同步。事件接收使用独立后台线程，不更新观测缓存；订阅回调应快速返回，不在回调中并发调用观测或命令接口。各次查询可能跨游戏帧，需检查返回的 `frame`，不能把连续调用当作原子事务。返回字典及嵌套内容均为副本，调用方修改不会改变缓存或池。
 
+## 连接生命周期
+
+MCP 服务的生命周期与游戏进程相互独立：游戏可以被关闭、重启或替换。异步命令需要保持打开的连接，因此 `EnginePort` 把它们交给一层独立的连接管理，而不是把「上一次命令结果未知」永久记录在实例上。
+
+- 命令通道在首次需要时自动建立；`attach_game()` 可以显式重建，返回 `instance_id`、`previous_instance_id` 与 `restarted`。
+- 服务实例标识由游戏侧 `GetSystemState` 的 `instance_id` 提供，每次游戏进程启动都会变化。`restarted=true` 时本实例的观测缓存、对象池与玩家信息会被清空，需要重新查询。
+- 一次提交如果没拿到匹配回执，错误会说明「结果未知、不要自动重放」，并且这条 socket 会被退役；下一次命令使用新建的连接，不会因为上一条未知的命令永久失效。
+- 连接失败发生在提交之前时不退役连接，游戏随后启动仍可在同一通道上成功。
+- 退役不等于上一条命令没执行。重连后用查询对账，不要盲目重发。
+
+```python
+attach = engine.attach_game()      # {"instance_id": ..., "restarted": True, "attached": True}
+if attach["restarted"]:
+    engine.query_units()           # 上一个实例的缓存已被丢弃
+```
+
 ## 刷新与同帧复用
 
 `refresh_state(*, force=False)` 返回 `{"stage": GameStage.IN_GAME, "frame": 1234, "refreshed": True}` 这样的摘要，不包含玩家资金或对象列表。`refreshed=True` 表示本次完成了整轮缓存/对象池刷新；`False` 表示复用此前成功刷新过的同帧观测。

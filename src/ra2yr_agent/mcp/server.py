@@ -249,9 +249,23 @@ TOOLS = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "connect_game",
+        "description": (
+            "Attach the command channel to the game instance that is running now. "
+            "Safe to call repeatedly. Call it after a game restart or after an error that "
+            "says the connection is stale; the reply reports the instance id, whether the "
+            "game changed, and the connection state."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"game_id": {"type": ["string", "null"], "minLength": 1}},
+            "additionalProperties": False,
+        },
+    },
 ]
 
-LIFECYCLE_TOOLS = frozenset({"start_game", "get_game_status", "stop_game"})
+LIFECYCLE_TOOLS = frozenset({"start_game", "get_game_status", "stop_game", "connect_game"})
 
 
 class MCPServer:
@@ -382,7 +396,7 @@ class MCPServer:
         if name in LIFECYCLE_TOOLS:
             try:
                 value = self._lifecycle(name, arguments)
-            except (ValueError, GameProcessError) as exc:
+            except (ValueError, GameProcessError, RA2YRCppError) as exc:
                 return self._tool_error(str(exc))
             except Exception:
                 return self._tool_error("game process operation failed")
@@ -416,6 +430,14 @@ class MCPServer:
             if game_id is not None and (not isinstance(game_id, str) or not game_id):
                 raise ValueError("game_id must be a nonempty string")
             return manager.status(game_id)
+        if name == "connect_game":
+            game_id = arguments.get("game_id")
+            if game_id is not None and (not isinstance(game_id, str) or not game_id):
+                raise ValueError("game_id must be a nonempty string")
+            status = manager.status(game_id)
+            if status.get("game") is None:
+                raise ValueError("no game is running; start it with start_game first")
+            return {**status, "connection": self._port().attach_game()}
         game_id = arguments.get("game_id")
         if not isinstance(game_id, str) or not game_id:
             raise ValueError("game_id is required")

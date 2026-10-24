@@ -1,6 +1,6 @@
 # MCP 工具参考
 
-stdio MCP 服务注册 16 个工具。它们由 `src/ra2yr_agent/mcp/server.py` 的 `TOOLS` 显式登记，调用时转发到同名 `EnginePort` 方法或游戏进程管理器；未登记的方法即使公开也不可见；事件发送 `emit_event` 只供 Action 使用，不注册为模型工具，见 [EnginePort 游戏接口](engineport.md#事件发送)。接口语义与限制见 [EnginePort 游戏接口](engineport.md)与[游戏进程生命周期接口](game-process.md)，本文只描述每个工具的参数、返回与错误。
+stdio MCP 服务注册 17 个工具。它们由 `src/ra2yr_agent/mcp/server.py` 的 `TOOLS` 显式登记，调用时转发到同名 `EnginePort` 方法或游戏进程管理器；未登记的方法即使公开也不可见；事件发送 `emit_event` 只供 Action 使用，不注册为模型工具，见 [EnginePort 游戏接口](engineport.md#事件发送)。接口语义与限制见 [EnginePort 游戏接口](engineport.md)与[游戏进程生命周期接口](game-process.md)，本文只描述每个工具的参数、返回与错误。
 
 ## 通用约定
 
@@ -233,9 +233,9 @@ stdio MCP 服务注册 16 个工具。它们由 `src/ra2yr_agent/mcp/server.py` 
 
 `submitted=true` 只在游戏循环完成下令处理、返回匹配 command id 的类型化回执后给出；本地写入或排队确认都不算。它不保证引擎接受该动作，也不代表到达、命中或部署成功。命令是 fire-and-forget：不跟踪任务、不设失败条件、不自动重试；后续状态请自行查询。
 
-## 进程工具
+## 进程与连接工具
 
-三个工具只管理游戏进程，不改变对局内容。
+这四个工具只管理游戏进程和本服务的连接，不改变对局内容。
 
 ### `start_game`
 
@@ -262,6 +262,25 @@ stdio MCP 服务注册 16 个工具。它们由 `src/ra2yr_agent/mcp/server.py` 
 
 无实例时 `game` 为 `null`。`engine_ready` 只表示端口在监听，不代表已进入对局。
 
+### `connect_game`
+
+把命令通道重新绑定到当前运行的游戏实例。游戏重启、或报错提示连接已过期后调用；重复调用是安全的。
+
+| 参数 | 类型 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `game_id` | string \| null | `null` | 指定后校验是否与该实例匹配 |
+
+```json
+{"state": "running", "game": {"game_id": "game-75449deb9bc04e6e", "pid": 36424,
+ "state": "running", "engine_ready": true, "port": 14521,
+ "directory": "/mnt/d/Games/ra2yr-agent"},
+ "directory": "/mnt/d/Games/ra2yr-agent", "port": 14521,
+ "connection": {"instance_id": "18e15f39d6da28e8-1-…", "previous_instance_id": null,
+                "restarted": false, "attached": true}}
+```
+
+`restarted=true` 表示服务实例标识变化，此前的观测缓存已失效，需要重新查询。没有运行中的游戏时报错并提示先用 `start_game`。普通工具调用也会在需要时自动建连，因此这个工具不是每次必调。
+
 ### `stop_game`
 
 | 参数 | 类型 | 默认 | 说明 |
@@ -282,5 +301,6 @@ stdio MCP 服务注册 16 个工具。它们由 `src/ra2yr_agent/mcp/server.py` 
 | 未进入对局 | `isError: true`，例如需要先开始一局 |
 | 游戏连接失败或引擎拒绝 | `isError: true`，透出引擎或连接原因 |
 | 下令回执缺失或超时 | `isError: true`，说明提交结果未知，不应自动重试 |
+| 连接已退役 | `isError: true`，提示调用 `connect_game` |
 
 工具错误不会伪装成空对局或任务执行结果。
