@@ -23,7 +23,7 @@ export const inject = ['tools', 'agents', 'sessions', 'systemPrompt']
 
 export { ConfigSchema as Config }
 export { readEnvelope } from './bridge.ts'
-export type { EventEnvelope, QueueEntry } from './bridge.ts'
+export type { NoticeEnvelope, QueueEntry } from './bridge.ts'
 
 /**
  * Connect the MCP server, publish its tools, its instructions and its events.

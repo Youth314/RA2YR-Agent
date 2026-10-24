@@ -12,7 +12,8 @@ from test_current_state import Reader, unit
 from ra2yr_agent.engine_port import EnginePort
 from ra2yr_agent.engine.ra2yrcpp.client import RA2YRCppError
 from ra2yr_agent.engine.ra2yrcpp.commands import RA2YRCppGameCommands
-from ra2yr_agent.mcp.server import MCPServer, TOOLS
+from ra2yr_agent.mcp.catalog import build_catalog
+from ra2yr_agent.mcp.server import MCPServer
 from test_async_client import PROTO, requires_proto, FakeConnection, ack, poll
 from ra2yr_agent.engine.ra2yrcpp.async_client import RA2YRCppAsyncClient
 
@@ -140,7 +141,7 @@ class UnitOrderTests(unittest.TestCase):
         self.assertTrue(call("order_units", unit_ids=[self.own], action="stop", x=1)["isError"])
         self.assertTrue(call("order_units", unit_ids=[self.enemy], action="stop")["isError"])
         for name in ("order_units", "order_units_to_target", "order_units_to_cell"):
-            tool = next(t for t in TOOLS if t["name"] == name)
+            tool = next(t for t in build_catalog().tools if t["name"] == name)
             self.assertFalse(tool["inputSchema"]["additionalProperties"])
             self.assertIn("NOT", tool["description"])
 

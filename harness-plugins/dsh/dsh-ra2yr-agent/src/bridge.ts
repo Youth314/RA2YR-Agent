@@ -31,21 +31,21 @@ declare module '@deepseek-ai/dsh-llm' {
   }
 }
 
-/** One event as the server wrote it into the notification payload. */
-export interface EventEnvelope {
-  readonly event: string
+/** One notice as the server wrote it into the notification payload. */
+export interface NoticeEnvelope {
+  readonly notice: string
   readonly frame?: number
   readonly data?: unknown
-  readonly interrupt?: boolean
+  readonly urgent?: boolean
 }
 
-/** Queued events merged under one name. */
+/** Queued notices merged under one name. */
 export interface QueueEntry {
-  readonly event: string
-  /** How many events were merged under this name. */
+  readonly notice: string
+  /** How many notices were merged under this name. */
   count: number
   /** Bounded payload samples, oldest first. */
-  readonly samples: EventEnvelope[]
+  readonly samples: NoticeEnvelope[]
 }
 
 /** Delivery settings fixed at plugin load. */
@@ -62,15 +62,15 @@ export interface BridgeConfig {
 const MAX_SAMPLES = 8
 
 /** Narrow an untrusted notification payload to an envelope. */
-export function readEnvelope(params: unknown): EventEnvelope | undefined {
+export function readEnvelope(params: unknown): NoticeEnvelope | undefined {
   const data = (params as { data?: unknown } | null)?.data
   if (typeof data !== 'object' || data === null) return undefined
   const candidate = data as Record<string, unknown>
-  if (typeof candidate.event !== 'string' || candidate.event === '') return undefined
-  const envelope: EventEnvelope = {
-    event: candidate.event,
+  if (typeof candidate.notice !== 'string' || candidate.notice === '') return undefined
+  const envelope: NoticeEnvelope = {
+    notice: candidate.notice,
     ...(typeof candidate.frame === 'number' ? { frame: candidate.frame } : {}),
-    ...(typeof candidate.interrupt === 'boolean' ? { interrupt: candidate.interrupt } : {}),
+    ...(typeof candidate.urgent === 'boolean' ? { urgent: candidate.urgent } : {}),
     ...(candidate.data === undefined ? {} : { data: candidate.data }),
   }
   return envelope
@@ -110,7 +110,7 @@ export function createBridge(ctx: Context, config: BridgeConfig): (params: unkno
       content: [{ type: 'text', text: render(entries) }],
       source: {
         kind: 'ra2yr-mcp-event',
-        events: entries.map(entry => entry.event),
+        events: entries.map(entry => entry.notice),
         count: entries.reduce((total, entry) => total + entry.count, 0),
         urgent,
       },
@@ -194,7 +194,7 @@ export function createBridge(ctx: Context, config: BridgeConfig): (params: unkno
     const envelope = readEnvelope(params)
     if (envelope === undefined) return
     const agent = target()
-    const entry: QueueEntry = { event: envelope.event, count: 1, samples: [envelope] }
+    const entry: QueueEntry = { notice: envelope.notice, count: 1, samples: [envelope] }
     // An idle agent starts a fresh turn: nothing to interrupt.
     if (agent !== undefined && agent.status === 'idle') {
       retries = 0
@@ -203,12 +203,12 @@ export function createBridge(ctx: Context, config: BridgeConfig): (params: unkno
     }
     // An active turn is only cut short when asked, or when the queue would
     // otherwise keep growing behind a long tool call.
-    if (agent !== undefined && (envelope.interrupt === true
+    if (agent !== undefined && (envelope.urgent === true
         || queue.length + 1 >= config.maxPending)) {
       void flushNow(agent, true, entry)
       return
     }
-    const existing = queue.find(item => item.event === envelope.event)
+    const existing = queue.find(item => item.notice === envelope.notice)
     if (existing === undefined) {
       queue.push(entry)
     } else {

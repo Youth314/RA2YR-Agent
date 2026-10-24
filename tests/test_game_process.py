@@ -250,7 +250,7 @@ class ServerLifecycleTests(unittest.TestCase):
         listed = server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
         names = [tool["name"] for tool in listed["result"]["tools"]]
         self.assertEqual(names[-4:],
-                         ["start_game", "get_game_status", "stop_game", "connect_game"])
+                         ["start_game", "get_game_status", "connect_game", "stop_game"])
 
     def test_lifecycle_calls_reach_the_manager(self):
         fake = self.FakeManager()

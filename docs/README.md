@@ -8,7 +8,7 @@
 - [开发说明](development.md)：当前开发条件、工作入口与可用检查。
 - [游戏侧运行环境](game-runtime.md)：vendor 源码与许可边界、固定引擎构建、独立游戏副本和文件来源。
 - [EnginePort 游戏接口](interfaces/engineport.md)：Python Action API、生产、放置与单位命令及可见性限制。
-- [MCP 工具参考](interfaces/mcp-tools.md)：每个注册工具的描述、参数、返回与错误语义。
+- [MCP 工具参考](interfaces/mcp-tools.md)：Action 提供的工具、参数、返回、错误语义与启用配置。
 - [通用事件推送](interfaces/events.md)：C++ 发布入口、独立事件流、缓存上限及断连恢复边界。
 - [游戏进程生命周期接口](interfaces/game-process.md)：启动、状态查询与关闭工具的语义和限制。
 - [DSH MCP 接入](dsh-mcp.md)：可选配置、现有 profile 接入、工具发现与实机验证。

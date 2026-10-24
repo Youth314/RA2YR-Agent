@@ -1,6 +1,10 @@
 # MCP 工具参考
 
-stdio MCP 服务注册 17 个工具。它们由 `src/ra2yr_agent/mcp/server.py` 的 `TOOLS` 显式登记，调用时转发到同名 `EnginePort` 方法或游戏进程管理器；未登记的方法即使公开也不可见；事件发送 `emit_event` 只供 Action 使用，不注册为模型工具，见 [EnginePort 游戏接口](engineport.md#事件发送)。接口语义与限制见 [EnginePort 游戏接口](engineport.md)与[游戏进程生命周期接口](game-process.md)，本文只描述每个工具的参数、返回与错误。
+stdio MCP 服务默认注册 17 个工具：13 个来自 `src/ra2yr_agent/actions/` 的 Action，4 个是进程与连接工具。Action 自带名字、描述、参数 schema、校验和实现，是工具的唯一来源；`EnginePort` 只被 Action 调用，本身不产生工具。通知接口 `notify_agent` 只供 Action 使用，不注册为模型工具，见 [EnginePort 通知模型](engineport.md#通知模型)。
+
+工具集合可由配置文件收窄：默认读取 `config/actions.local.json`（可用 `RA2YR_ACTIONS_CONFIG` 指定别的路径），缺失时全部启用。文件形如 `{"default": true, "tools": {"order_units": false}}`；`default` 决定未列出的工具，出现未知名时服务启动失败而不是静默忽略。被禁用的工具不出现在 `tools/list`，直接调用返回“已被配置禁用”。
+
+接口语义与限制见 [EnginePort 游戏接口](engineport.md)与[游戏进程生命周期接口](game-process.md)，本文只描述每个工具的参数、返回与错误。
 
 ## 通用约定
 

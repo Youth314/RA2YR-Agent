@@ -24,20 +24,20 @@ declare module '@deepseek-ai/dsh-llm' {
         } & ContextFormed;
     }
 }
-/** One event as the server wrote it into the notification payload. */
-export interface EventEnvelope {
-    readonly event: string;
+/** One notice as the server wrote it into the notification payload. */
+export interface NoticeEnvelope {
+    readonly notice: string;
     readonly frame?: number;
     readonly data?: unknown;
-    readonly interrupt?: boolean;
+    readonly urgent?: boolean;
 }
-/** Queued events merged under one name. */
+/** Queued notices merged under one name. */
 export interface QueueEntry {
-    readonly event: string;
-    /** How many events were merged under this name. */
+    readonly notice: string;
+    /** How many notices were merged under this name. */
     count: number;
     /** Bounded payload samples, oldest first. */
-    readonly samples: EventEnvelope[];
+    readonly samples: NoticeEnvelope[];
 }
 /** Delivery settings fixed at plugin load. */
 export interface BridgeConfig {
@@ -49,7 +49,7 @@ export interface BridgeConfig {
     readonly targetSession: string;
 }
 /** Narrow an untrusted notification payload to an envelope. */
-export declare function readEnvelope(params: unknown): EventEnvelope | undefined;
+export declare function readEnvelope(params: unknown): NoticeEnvelope | undefined;
 /**
  * Install the delivery policy.
  * @param ctx - plugin context carrying agents, sessions and the tool registry.

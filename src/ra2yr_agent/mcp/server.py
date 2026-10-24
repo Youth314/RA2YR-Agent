@@ -9,9 +9,9 @@ from threading import RLock
 from collections.abc import Mapping
 from typing import Any, TextIO
 
-from ra2yr_agent.engine.object_pool import BUILDING_FIELDS, UNIT_FIELDS, validate_query
 from ra2yr_agent.engine.ra2yrcpp.client import RA2YRCppError
-from ra2yr_agent.engine.state import readable_value
+from ra2yr_agent.mcp.catalog import ToolCatalog, build_catalog
+from ra2yr_agent.mcp.presentation import readable_value
 from ra2yr_agent.runtime import GameProcessError
 
 
@@ -21,259 +21,14 @@ SUPPORTED_PROTOCOL_VERSIONS = frozenset(
 MAX_LINE_LENGTH = 1_048_576
 
 
-def _query_tool(name: str, fields: frozenset[str]) -> dict[str, Any]:
-    return {
-        "name": name,
-        "description": (
-            "Check current frame and query pooled observations by ID, English type name, "
-            "owner and visibility. Invisible records are last-seen, possibly destroyed; "
-            "never hidden real-time data. Omitting fields returns a short default row; "
-            "fields=['*'] returns every field, and naming fields also adds "
-            "id/visible/observed_frame."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "id": {"type": ["integer", "null"], "minimum": 0},
-                "type_name": {"type": ["string", "null"], "minLength": 1},
-                "owner": {"oneOf": [{"enum": ["self"]}, {"type": "integer", "minimum": 0}, {"type": "null"}]},
-                "visible": {"type": ["boolean", "null"], "default": True},
-                "fields": {
-                    "type": ["array", "null"], "uniqueItems": True,
-                    "items": {"type": "string", "enum": sorted(fields) + ["*"]},
-                },
-            },
-            "additionalProperties": False,
-        },
-    }
-
-
-def _unit_order_tool(name: str, actions: list[str],
-                     target_fields: dict[str, Any]) -> dict[str, Any]:
-    target_description = (
-        "x/y are map cell indices, not engine coordinates. " if "x" in target_fields else
-        "target_id identifies a currently observed unit or building. " if "target_id" in target_fields else
-        "No target or destination is required. deploy uses the unit's native deployment action. "
-    )
-    return {
-        "name": name,
-        "description": (
-            f"Issue {', '.join(actions)} orders to currently observed, locally owned units "
-            "using IDs from query_units. "
-            f"{target_description}"
-            "submitted=true acknowledges game-loop dispatch, NOT arrival, damage or task success. "
-            "This is fire-and-forget: inspect subsequent observations yourself. "
-            "Unknown or partial submission must not be automatically retried."
-            + (" capture and repair both use the engineer enter/capture mission; the game "
-               "decides whether the target is repaired or captured."
-               if "capture" in actions else "")
-        ),
-        "inputSchema": {
-            "type": "object",
-            "required": ["unit_ids", "action", *target_fields],
-            "properties": {
-                "unit_ids": {"type": "array", "minItems": 1, "uniqueItems": True,
-                             "items": {"type": "integer", "minimum": 0}},
-                "action": {"enum": actions},
-                **target_fields,
-            },
-            "additionalProperties": False,
-        },
-    }
-
-
-TOOLS = [
-    {
-        "name": "refresh_state",
-        "description": "Probe game frame; refresh shared observations once per frame/roster, or force a refresh.",
-        "inputSchema": {
-            "type": "object", "properties": {"force": {"type": "boolean", "default": False}},
-            "additionalProperties": False,
-        },
-    },
-    {
-        "name": "get_game_info",
-        "description": "Read game stage/frame and public player roster, countries and defeat status. Unknown start positions are null.",
-        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
-    },
-    {
-        "name": "get_player_state",
-        "description": "Read only the current player's identity, money and power, or player=null outside a game.",
-        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
-    },
-    _query_tool("query_units", UNIT_FIELDS),
-    _query_tool("query_buildings", BUILDING_FIELDS),
-    _unit_order_tool("order_units_to_cell", ["move", "attack_move"], {
-        "x": {"type": "integer", "minimum": 0},
-        "y": {"type": "integer", "minimum": 0},
-    }),
-    _unit_order_tool("order_units_to_target", ["attack", "capture", "repair"], {
-        "target_id": {"type": "integer", "minimum": 0},
-    }),
-    _unit_order_tool("order_units", ["stop", "deploy"], {}),
-    {
-        "name": "list_buildable",
-        "description": (
-            "Ask the engine which types the current player can build right now. "
-            "Verdicts come from the game's own CanBuild check, not from prerequisites alone; "
-            "include_unavailable also reports unlocked-but-blocked types. "
-            "line is the production line: different lines build in parallel, the same line "
-            "queues one at a time."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "include_unavailable": {"type": "boolean", "default": False},
-                "kind": {
-                    "oneOf": [
-                        {"enum": ["building", "unit", "infantry", "aircraft"]},
-                        {"type": "null"},
-                    ]
-                },
-                "line": {
-                    "oneOf": [
-                        {"enum": ["structures", "defense", "infantry",
-                                  "vehicles", "naval", "aircraft"]},
-                        {"type": "null"},
-                    ]
-                },
-            },
-            "additionalProperties": False,
-        },
-    },
-    {
-        "name": "get_production_state",
-        "description": (
-            "Report the current player's six production lines in sidebar order. "
-            "A line only has a factory while it is in use, so has_factory says whether the "
-            "line is active right now; idle lines still appear with current=null. "
-            "current is what the line is building, queue holds the items behind it, "
-            "progress counts up to total, and ready_to_place marks a finished building "
-            "that waits for place_building."
-        ),
-        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
-    },
-    {
-        "name": "produce",
-        "description": (
-            "Queue production of one type for the current player and return once the engine "
-            "accepted the order, not when the item finishes. Units queue behind whatever the "
-            "line already builds; buildings are produced one at a time and must be placed "
-            "before the line starts another. Use get_production_state to follow progress and "
-            "list_buildable to discover the accepted types."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "required": ["type"],
-            "properties": {
-                "type": {"type": "string", "minLength": 1},
-                "count": {"type": "integer", "minimum": 1, "maximum": 64, "default": 1},
-            },
-            "additionalProperties": False,
-        },
-    },
-    {
-        "name": "place_building",
-        "description": (
-            "Place a completed building on a legal cell. Without x and y the server searches "
-            "outward from the centre of the player's base and lets the engine pick the first "
-            "legal cell; with x and y it places at that cell index if the engine allows it. "
-            "Only buildings waiting in get_production_state can be placed."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "required": ["type"],
-            "properties": {
-                "type": {"type": "string", "minLength": 1},
-                "x": {"type": ["integer", "null"]},
-                "y": {"type": ["integer", "null"]},
-            },
-            "additionalProperties": False,
-        },
-    },
-    {
-        "name": "control_production",
-        "description": (
-            "Change one production line of the current player. suspend and resume pause and "
-            "unpause the line, cancel_current abandons the item being built, remove_queued "
-            "drops count items of the given type from the queue. Returns the updated line."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "required": ["action", "line"],
-            "properties": {
-                "action": {"enum": ["suspend", "resume", "cancel_current", "remove_queued"]},
-                "line": {
-                    "enum": ["structures", "defense", "infantry",
-                             "vehicles", "naval", "aircraft"]
-                },
-                "type": {"type": ["string", "null"]},
-                "count": {"type": "integer", "minimum": 1, "maximum": 64, "default": 1},
-            },
-            "additionalProperties": False,
-        },
-    },
-    {
-        "name": "start_game",
-        "description": (
-            "Start the prepared game instance, or report the one already running. "
-            "Starting the game does not start a match and has no effect on the current session."
-        ),
-        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
-    },
-    {
-        "name": "get_game_status",
-        "description": (
-            "Report the game process id, state and whether the observation service is ready. "
-            "engine_ready means the port is listening, not that a match is in progress."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {"game_id": {"type": ["string", "null"], "minLength": 1}},
-            "additionalProperties": False,
-        },
-    },
-    {
-        "name": "stop_game",
-        "description": (
-            "Close the game process. By default the window is asked to close and the call "
-            "reports whether it exited; force=true terminates the process instead."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "game_id": {"type": "string", "minLength": 1},
-                "force": {"type": "boolean", "default": False},
-            },
-            "required": ["game_id"],
-            "additionalProperties": False,
-        },
-    },
-    {
-        "name": "connect_game",
-        "description": (
-            "Attach the command channel to the game instance that is running now. "
-            "Safe to call repeatedly. Call it after a game restart or after an error that "
-            "says the connection is stale; the reply reports the instance id, whether the "
-            "game changed, and the connection state."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {"game_id": {"type": ["string", "null"], "minLength": 1}},
-            "additionalProperties": False,
-        },
-    },
-]
-
-LIFECYCLE_TOOLS = frozenset({"start_game", "get_game_status", "stop_game", "connect_game"})
-
-
 class MCPServer:
     def __init__(self, engine_port: Any | None = None, game_manager: Any | None = None,
-                 output: TextIO | None = None) -> None:
+                 output: TextIO | None = None,
+                 catalog: ToolCatalog | None = None) -> None:
         self._engine_port = engine_port
         self._game_manager = game_manager
         self._output = output
+        self._catalog = catalog or build_catalog()
         self._events_attached = False
         self._output_lock = RLock()
 
@@ -290,16 +45,16 @@ class MCPServer:
 
             self._engine_port = EnginePort()
         if not self._events_attached:
-            self._engine_port.subscribe_events(self._notify)
+            self._engine_port.subscribe_notices(self._notify)
             self._events_attached = True
         return self._engine_port
 
     def _notify(self, envelope: dict[str, Any]) -> None:
-        """Write one server-initiated notification to the client stream."""
+        """Write one Action or game-stream notice to the client stream."""
         self._write({
             "jsonrpc": "2.0",
             "method": "notifications/message",
-            "params": {"level": "info", "logger": "ra2yr.events", "data": envelope},
+            "params": {"level": "info", "logger": "ra2yr.notices", "data": envelope},
         })
 
     def _write(self, message: dict[str, Any]) -> None:
@@ -370,7 +125,7 @@ class MCPServer:
                 # Accepted for protocol compatibility; emitted events are not filtered.
                 result = {}
             elif method == "tools/list":
-                result = {"tools": TOOLS}
+                result = {"tools": list(self._catalog.tools)}
             elif method == "tools/call":
                 result = self._call_tool(params)
             else:
@@ -381,19 +136,23 @@ class MCPServer:
 
     def _call_tool(self, params: Mapping[str, Any]) -> dict[str, Any]:
         name = params.get("name")
-        tool = next((item for item in TOOLS if item["name"] == name), None)
-        if tool is None:
+        action = self._catalog.action(name) if isinstance(name, str) else None
+        lifecycle = isinstance(name, str) and name in self._catalog.lifecycle
+        if action is None and not lifecycle:
+            if name in self._catalog.disabled:
+                return self._tool_error(f'tool "{name}" is disabled by configuration')
             return self._tool_error("unknown tool")
+        definition = next(tool for tool in self._catalog.tools if tool["name"] == name)
         arguments = params.get("arguments", {})
         if not isinstance(arguments, Mapping):
             return self._tool_error("arguments must be an object")
-        unknown = set(arguments) - tool["inputSchema"]["properties"].keys()
+        unknown = set(arguments) - definition["inputSchema"]["properties"].keys()
         if unknown:
             return self._tool_error("unsupported argument(s): " + ", ".join(sorted(unknown)))
-        missing = set(tool["inputSchema"].get("required", ())) - arguments.keys()
+        missing = set(definition["inputSchema"].get("required", ())) - arguments.keys()
         if missing:
             return self._tool_error("missing argument(s): " + ", ".join(sorted(missing)))
-        if name in LIFECYCLE_TOOLS:
+        if action is None:
             try:
                 value = self._lifecycle(name, arguments)
             except (ValueError, GameProcessError, RA2YRCppError) as exc:
@@ -402,15 +161,9 @@ class MCPServer:
                 return self._tool_error("game process operation failed")
         else:
             try:
-                if name in ("query_units", "query_buildings"):
-                    validate_query(arguments.get("id"), arguments.get("type_name"),
-                                   arguments.get("owner"), arguments.get("visible", True),
-                                   arguments.get("fields"),
-                                   kind="buildings" if name == "query_buildings" else "units")
-                elif name == "refresh_state" and not isinstance(
-                        arguments.get("force", False), bool):
-                    raise ValueError("force must be a boolean")
-                value = readable_value(getattr(self._port(), name)(**dict(arguments)))
+                if action.validate is not None:
+                    action.validate(arguments)
+                value = readable_value(action.invoke(self._port(), arguments))
             except (ValueError, RA2YRCppError) as exc:
                 return self._tool_error(str(exc))
             except Exception:

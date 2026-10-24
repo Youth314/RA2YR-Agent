@@ -18,12 +18,12 @@ export function readEnvelope(params) {
     if (typeof data !== 'object' || data === null)
         return undefined;
     const candidate = data;
-    if (typeof candidate.event !== 'string' || candidate.event === '')
+    if (typeof candidate.notice !== 'string' || candidate.notice === '')
         return undefined;
     const envelope = {
-        event: candidate.event,
+        notice: candidate.notice,
         ...(typeof candidate.frame === 'number' ? { frame: candidate.frame } : {}),
-        ...(typeof candidate.interrupt === 'boolean' ? { interrupt: candidate.interrupt } : {}),
+        ...(typeof candidate.urgent === 'boolean' ? { urgent: candidate.urgent } : {}),
         ...(candidate.data === undefined ? {} : { data: candidate.data }),
     };
     return envelope;
@@ -57,7 +57,7 @@ export function createBridge(ctx, config) {
         content: [{ type: 'text', text: render(entries) }],
         source: {
             kind: 'ra2yr-mcp-event',
-            events: entries.map(entry => entry.event),
+            events: entries.map(entry => entry.notice),
             count: entries.reduce((total, entry) => total + entry.count, 0),
             urgent,
         },
@@ -146,7 +146,7 @@ export function createBridge(ctx, config) {
         if (envelope === undefined)
             return;
         const agent = target();
-        const entry = { event: envelope.event, count: 1, samples: [envelope] };
+        const entry = { notice: envelope.notice, count: 1, samples: [envelope] };
         // An idle agent starts a fresh turn: nothing to interrupt.
         if (agent !== undefined && agent.status === 'idle') {
             retries = 0;
@@ -155,12 +155,12 @@ export function createBridge(ctx, config) {
         }
         // An active turn is only cut short when asked, or when the queue would
         // otherwise keep growing behind a long tool call.
-        if (agent !== undefined && (envelope.interrupt === true
+        if (agent !== undefined && (envelope.urgent === true
             || queue.length + 1 >= config.maxPending)) {
             void flushNow(agent, true, entry);
             return;
         }
-        const existing = queue.find(item => item.event === envelope.event);
+        const existing = queue.find(item => item.notice === envelope.notice);
         if (existing === undefined) {
             queue.push(entry);
         }

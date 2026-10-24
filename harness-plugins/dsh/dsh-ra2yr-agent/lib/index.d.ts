@@ -17,7 +17,7 @@ export declare const name = "ra2yr-agent";
 export declare const inject: string[];
 export { ConfigSchema as Config };
 export { readEnvelope } from './bridge.ts';
-export type { EventEnvelope, QueueEntry } from './bridge.ts';
+export type { NoticeEnvelope, QueueEntry } from './bridge.ts';
 /**
  * Connect the MCP server, publish its tools, its instructions and its events.
  *

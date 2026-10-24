@@ -1,0 +1,99 @@
+"""Tools come from Actions, and a deployment may switch them off."""
+
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from ra2yr_agent.actions import ACTIONS, ACTION_NAMES
+from ra2yr_agent.mcp.catalog import LIFECYCLE_NAMES, build_catalog
+from ra2yr_agent.mcp.config import CONFIG_ENV, ToolSettings, load_settings
+from ra2yr_agent.mcp.server import MCPServer
+
+
+def all_enabled() -> ToolSettings:
+    return ToolSettings(enabled=ACTION_NAMES | LIFECYCLE_NAMES, disabled=frozenset(),
+                        source=None)
+
+
+class CatalogTests(unittest.TestCase):
+    def test_every_action_and_lifecycle_tool_is_exposed_by_default(self):
+        catalog = build_catalog(all_enabled())
+        names = [tool["name"] for tool in catalog.tools]
+        self.assertEqual(sorted(names), sorted(ACTION_NAMES | LIFECYCLE_NAMES))
+        self.assertEqual(len(catalog.actions), len(ACTIONS))
+        self.assertEqual(catalog.lifecycle, LIFECYCLE_NAMES)
+
+    def test_a_disabled_tool_is_neither_listed_nor_dispatchable(self):
+        settings = ToolSettings(enabled=(ACTION_NAMES | LIFECYCLE_NAMES) - {"produce"},
+                                disabled=frozenset({"produce"}), source="test")
+        catalog = build_catalog(settings)
+        self.assertNotIn("produce", [tool["name"] for tool in catalog.tools])
+        self.assertIsNone(catalog.action("produce"))
+
+        server = MCPServer(catalog=catalog)
+        result = server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                "params": {"name": "produce", "arguments": {"type": "GAPOWR"}}})
+        self.assertTrue(result["result"]["isError"])
+        self.assertIn("disabled", result["result"]["content"][0]["text"])
+
+    def test_an_unknown_tool_is_still_reported_as_unknown(self):
+        server = MCPServer(catalog=build_catalog(all_enabled()))
+        result = server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                "params": {"name": "launch_missiles", "arguments": {}}})
+        self.assertTrue(result["result"]["isError"])
+        self.assertIn("unknown tool", result["result"]["content"][0]["text"])
+
+
+class SettingsTests(unittest.TestCase):
+    def write(self, payload) -> Path:
+        handle = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
+        handle.write(payload if isinstance(payload, str) else json.dumps(payload))
+        handle.close()
+        self.addCleanup(os.unlink, handle.name)
+        return Path(handle.name)
+
+    def test_a_missing_file_enables_everything(self):
+        settings = load_settings(Path(tempfile.gettempdir()) / "no-such-actions.json")
+        self.assertEqual(settings.enabled, ACTION_NAMES | LIFECYCLE_NAMES)
+        self.assertEqual(settings.disabled, frozenset())
+        self.assertIsNone(settings.source)
+
+    def test_default_applies_to_unlisted_tools(self):
+        settings = load_settings(self.write({"default": False, "tools": {"produce": True}}))
+        self.assertEqual(settings.enabled, frozenset({"produce"}))
+        self.assertIn("order_units", settings.disabled)
+
+    def test_an_unknown_name_fails_instead_of_disabling_nothing(self):
+        path = self.write({"tools": {"order_unit": False}})
+        with self.assertRaisesRegex(ValueError, "order_unit"):
+            load_settings(path)
+
+    def test_the_environment_variable_selects_the_file(self):
+        path = self.write({"tools": {"produce": False}})
+        with patch.dict(os.environ, {CONFIG_ENV: str(path)}):
+            settings = load_settings()
+        self.assertIn("produce", settings.disabled)
+        self.assertEqual(settings.source, str(path))
+
+    def test_unsupported_shapes_are_rejected(self):
+        for payload in ({"tools": []}, {"default": "yes"}, {"tools": {"produce": 1}},
+                        {"extra": True}, []):
+            with self.subTest(payload=payload), self.assertRaises(ValueError):
+                load_settings(self.write(payload))
+
+
+class ShippedExampleTests(unittest.TestCase):
+    def test_the_example_configuration_is_valid(self):
+        path = Path(__file__).resolve().parents[1] / "config/actions.example.json"
+        settings = load_settings(path)
+        self.assertIn("control_production", settings.disabled)
+
+
+if __name__ == "__main__":
+    unittest.main()

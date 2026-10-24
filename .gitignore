@@ -13,3 +13,4 @@ __pycache__/
 
 # Plugin development links and local node_modules
 node_modules/
+/config/actions.local.json

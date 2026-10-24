@@ -125,7 +125,7 @@ class ConnectToolTests(unittest.TestCase):
         def __init__(self):
             self.attach_calls = []
 
-        def subscribe_events(self, _sink):
+        def subscribe_notices(self, _sink):
             pass
 
         def attach_game(self):

@@ -1,0 +1,6 @@
+{
+  "default": true,
+  "tools": {
+    "control_production": false
+  }
+}
