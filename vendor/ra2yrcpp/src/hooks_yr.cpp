@@ -328,6 +328,7 @@ u32 __cdecl ra2yrcpp::hooks_yr::factory_building_ready_to_place(
     if (regs == nullptr) {
       return 0U;
     }
+
     const auto* factory = reinterpret_cast<const FactoryClass*>(regs->esi);
     const auto* owner = HouseClass::CurrentPlayer.get();
     if (factory == nullptr || owner == nullptr || factory->Owner != owner ||
@@ -337,8 +338,16 @@ u32 __cdecl ra2yrcpp::hooks_yr::factory_building_ready_to_place(
       return 0U;
     }
     const auto* product = factory->Object;
-    if (product == nullptr || product->WhatAmI() != AbstractType::Building ||
-        product->Owner != owner) {
+    if (product == nullptr || product->Owner != owner) {
+      return 0U;
+    }
+    // WhatAmI is vtable slot 11 in this build; the YRpp virtual shorthand
+    // reads slot 0 and returns a wrong value, so use the shared ABI call.
+    auto* abi = &MainData::get().data()->abi;
+    if (ra2::abi::AbstractClass_WhatAmI::call(
+            abi, reinterpret_cast<AbstractClass*>(
+                     const_cast<TechnoClass*>(product))) !=
+        AbstractType::Building) {
       return 0U;
     }
     const auto* type = static_cast<const BuildingClass*>(product)->Type;
@@ -447,6 +456,7 @@ DEFINE_HOOK(0x55de4f, GameLoopBegin, 0x7) {
 
   // Save state
   StateSave::get()->execute();
+
 
   // If in single-step mode, release storage lock and wait for game to be
   // unlocked.

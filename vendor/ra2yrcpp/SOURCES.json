@@ -37584,7 +37584,7 @@
       "reason": "Add bounded receive-only WebSocket event streaming without changing command responses"
     },
     "src/hooks_yr.cpp": {
-      "sha256": "50525ad73908ed40973edad85253e0b829af8c1c525cbcd41c9a85f90b358139",
+      "sha256": "258a4a8428a03a9e4c2f88f27b2fb1aa6fd6e7c2b746cdbcbc7e138f32dfe653",
       "mode": "100644",
       "reason": "Publish local building-ready events from a guarded completion hook with preserved floating-point context"
     },
