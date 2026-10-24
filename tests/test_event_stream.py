@@ -62,6 +62,33 @@ class EventStreamTests(unittest.TestCase):
         self.assertEqual(self.received, [{"event": "example", "frame": 99,
                                          "data": {"line": "structures"}, "interrupt": False}])
 
+    def test_building_ready_payload_reaches_mcp_without_refreshing_state(self):
+        for line, type_id in (("structures", "GAPOWR"), ("defense", "GAPILL")):
+            with self.subTest(line=line):
+                port = EnginePort(reader=SimpleNamespace())
+                output = StringIO()
+                server = MCPServer(engine_port=port, output=output)
+                server._port()  # Attach the same notification sink as live MCP.
+                self.client = EventStreamClient(
+                    "127.0.0.1", 14521, lambda envelope: port.emit_event(**envelope))
+                message = self.event(frame=12345)
+                message.event.event = "building_ready_to_place"
+                payload = {"type_id": type_id, "type_name": "Test Building",
+                           "line": line}
+                for key, value in payload.items():
+                    message.event.data.fields[key].string_value = value
+                message.event.data.fields["house_id"].number_value = 0
+                self.receive_all([self.hello(), message])
+                notification = json.loads(output.getvalue())
+                self.assertEqual(notification["method"], "notifications/message")
+                envelope = notification["params"]["data"]
+                self.assertEqual(envelope["event"], "building_ready_to_place")
+                self.assertEqual(envelope["frame"], 12345)
+                self.assertIs(envelope["interrupt"], False)
+                self.assertEqual(envelope["data"], {**payload, "house_id": 0})
+                self.assertEqual(port._frame, 0)
+                port.close()
+
     def test_explicit_gap_is_not_reported_twice(self):
         gap = CORE.EventStreamMessage(stream_id="test", sequence=3)
         gap.gap.dropped = 3

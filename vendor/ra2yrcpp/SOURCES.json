@@ -37582,6 +37582,36 @@
       "sha256": "325270e4e0bcf3b5253ed2a2be55686cac0c30525e3b8e8cf63f662d7abc0627",
       "mode": "100644",
       "reason": "Add bounded receive-only WebSocket event streaming without changing command responses"
+    },
+    "src/hooks_yr.cpp": {
+      "sha256": "50525ad73908ed40973edad85253e0b829af8c1c525cbcd41c9a85f90b358139",
+      "mode": "100644",
+      "reason": "Publish local building-ready events from a guarded completion hook with preserved floating-point context"
+    },
+    "src/hooks_yr.hpp": {
+      "sha256": "b9c0c58e59482c3df33c022430814a65afd74564057ba7fb3431414a8a35a903",
+      "mode": "100644",
+      "reason": "Publish local building-ready events from a guarded completion hook with preserved floating-point context"
+    },
+    "src/ra2yrcpp.cpp": {
+      "sha256": "6f0bedd51d9018477554e4a725efe4780a7ff22e8453a971f057f5f8dc6e6266",
+      "mode": "100644",
+      "reason": "Publish local building-ready events from a guarded completion hook with preserved floating-point context"
+    },
+    "src/ra2yrcpp.hpp": {
+      "sha256": "da2cdfc62aa735a0207065b88aa1856adb684da75fa258f29bae3b69c62cc784",
+      "mode": "100644",
+      "reason": "Publish local building-ready events from a guarded completion hook with preserved floating-point context"
+    },
+    "src/hook.cpp": {
+      "sha256": "64535c714651f7966a34387a47bf478107f62b818a05b2aa461ee0743c7576c9",
+      "mode": "100644",
+      "reason": "Publish local building-ready events from a guarded completion hook with preserved floating-point context"
+    },
+    "src/hook.hpp": {
+      "sha256": "2af0376381d75ca1eb1429829738b594ea7af647d8c1ae9b489b058df4c276f2",
+      "mode": "100644",
+      "reason": "Publish local building-ready events from a guarded completion hook with preserved floating-point context"
     }
   }
 }

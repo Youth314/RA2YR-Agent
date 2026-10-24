@@ -29,12 +29,13 @@ using hook_fn = u32 __cdecl (*)(X86Regs*);
 /// executed without Syringe (e.g.) with custom loader code, the internal
 /// prologue format should be used.
 struct SyringeHook : Xbyak::CodeGenerator {
-  SyringeHook(addr_t target, addr_t hook_function, std::size_t code_length);
+  SyringeHook(addr_t target, addr_t hook_function, std::size_t code_length,
+              bool preserve_fp = false);
 };
 
 class Hook {
  public:
-  Hook(HookEntry h, hook_fn fn);
+  Hook(HookEntry h, hook_fn fn, bool preserve_fp = false);
 
  private:
   SyringeHook trampoline_;

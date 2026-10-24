@@ -28,6 +28,10 @@ namespace ra2yrcpp::hooks_yr {
 
 using gpb::RepeatedPtrField;
 
+// Self-loader only: installed explicitly after validating the original bytes.
+// Do not expose this as Syringe metadata; Syringe cannot apply that guard.
+u32 __cdecl factory_building_ready_to_place(X86Regs* regs) noexcept;
+
 // General purpose data container to hold resources that need to be freed at
 // game exit.
 class ServiceData {

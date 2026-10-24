@@ -18,13 +18,37 @@ static void patch_code(u8* target_address, const u8* code,
 
 // This differs from Syringe, which uses relative call
 SyringeHook::SyringeHook(addr_t target, addr_t hook_function,
-                         std::size_t code_length) {
+                         std::size_t code_length, bool preserve_fp) {
   nop(code_length, false);  // placeholder for original instruction(s)
   x86::save_regs(this);
-  push(esp);
+  if (preserve_fp) {
+    // Keep X86Regs at its original address; EBX is callee-saved by cdecl.
+    // FXSAVE needs 16-byte alignment and preserves x87/MMX, XMM and MXCSR.
+    mov(ebx, esp);
+    sub(esp, 528);
+    and_(esp, -16);
+    // This vendored Xbyak has FXRSTOR but no FXSAVE mnemonic.
+    db(0x0f);
+    db(0xae);
+    db(0x04);
+    db(0x24);  // fxsave [esp] (32-bit format)
+    fninit();
+    mov(eax, 0x1f80);  // masked exceptions, round-to-nearest for callback code
+    push(eax);
+    ldmxcsr(ptr[esp]);
+    add(esp, 4);
+    sub(esp, 12);  // align cdecl call site without touching the saved FP image
+    push(ebx);
+  } else {
+    push(esp);
+  }
   mov(eax, hook_function);
   call(eax);
-  add(esp, 0x4);
+  add(esp, preserve_fp ? 16 : 4);
+  if (preserve_fp) {
+    fxrstor(ptr[esp]);
+    mov(esp, ebx);
+  }
   x86::restore_regs(this);
   push(target + code_length);
   ret();
@@ -43,8 +67,8 @@ struct JumpTo : Xbyak::CodeGenerator {
   }
 };
 
-Hook::Hook(HookEntry h, hook_fn fn)
-    : trampoline_(h.address, reinterpret_cast<addr_t>(fn), h.size) {
+Hook::Hook(HookEntry h, hook_fn fn, bool preserve_fp)
+    : trampoline_(h.address, reinterpret_cast<addr_t>(fn), h.size, preserve_fp) {
   // Create the main hook prologue
   // TODO: use correct signature
   auto* p = trampoline_.getCode<u8*>();

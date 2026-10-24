@@ -15,7 +15,7 @@ struct Main {
   void create_all_hooks();
   void create_all_hooks(char* hooks_section, std::size_t section_size,
                         void* dll_handle);
-  void create_hook(hook::HookEntry h, hook::hook_fn f);
+  void create_hook(hook::HookEntry h, hook::hook_fn f, bool preserve_fp = false);
   void load_configuration(const char* config_path);
   void start_service();
   ra2yrcpp::config::Config& config();

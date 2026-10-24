@@ -318,6 +318,71 @@ util::acquire_t<MainData, std::recursive_mutex> MainData::acquire() {
   return util::acquire(&get(), &lock_);
 }
 
+u32 __cdecl ra2yrcpp::hooks_yr::factory_building_ready_to_place(
+    X86Regs* regs) noexcept {
+  // 0x4C9C34 is the normal tick's one-shot completion branch. Our trampoline
+  // executes its seven-byte Balance=0 store first, then resumes at 0x4C9C3B.
+  // ESI (not ECX) still identifies the factory, which retains its product.
+  // Loading a save or SetObject does not pass this branch: resnapshot on attach.
+  try {
+    if (regs == nullptr) {
+      return 0U;
+    }
+    const auto* factory = reinterpret_cast<const FactoryClass*>(regs->esi);
+    const auto* owner = HouseClass::CurrentPlayer.get();
+    if (factory == nullptr || owner == nullptr || factory->Owner != owner ||
+        !factory->IsSuspended ||
+        factory->Production.Value != cfg::PRODUCTION_STEPS ||
+        Unsorted::CurrentFrame < 0) {
+      return 0U;
+    }
+    const auto* product = factory->Object;
+    if (product == nullptr || product->WhatAmI() != AbstractType::Building ||
+        product->Owner != owner) {
+      return 0U;
+    }
+    const auto* type = static_cast<const BuildingClass*>(product)->Type;
+    const auto house_id = owner->ArrayIndex;
+    if (type == nullptr || house_id < 0 ||
+        house_id >= HouseClass::Array->Count ||
+        (*HouseClass::Array)[house_id] != owner) {
+      return 0U;
+    }
+    const char* line;
+    if (factory == owner->Primary_ForBuildings) {
+      line = "structures";
+    } else if (factory == owner->Primary_ForDefenses) {
+      line = "defense";
+    } else {
+      // Match list_buildable's sidebar categorization, not IsBaseDefense.
+      line = type->BuildCat == BuildCat::Combat ? "defense" : "structures";
+    }
+    auto* service = ra2yrcpp::Main::get()->service_;
+    if (service == nullptr) {
+      return 0U;
+    }
+    ra2yrproto::GameEvent event;
+    event.set_event("building_ready_to_place");
+    event.set_frame(Unsorted::CurrentFrame);
+    event.set_interrupt(false);
+    auto* fields = event.mutable_data()->mutable_fields();
+    // Bounded copies: no game pointers or operable object IDs leave this hook.
+    (*fields)["type_id"].set_string_value(
+        std::string(type->ID, strnlen(type->ID, sizeof(type->ID))));
+    (*fields)["type_name"].set_string_value(
+        std::string(type->Name, strnlen(type->Name, sizeof(type->Name))));
+    (*fields)["line"].set_string_value(line);
+    (*fields)["house_id"].set_number_value(house_id);
+    // Only copies scalar data into the bounded event queue; no network I/O.
+    // The installer enables full FP preservation, including protobuf doubles.
+    (void)service->publish_event(event);
+  } catch (...) {
+    // Logging here must not allocate/throw while unwinding across game frames.
+    OutputDebugStringA("ra2yrcpp: building_ready_to_place callback failed\n");
+  }
+  return 0U;
+}
+
 DEFINE_HOOK(0x7b3d6f, TunnelSendTo, 0x6) {
   auto [mut, M] = MainData::acquire();
 
