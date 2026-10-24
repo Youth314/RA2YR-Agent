@@ -13,7 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from ra2yr_agent.engine.observations import QueryValidationError
 from ra2yr_agent.engine.object_pool import UNIT_FIELDS
-from ra2yr_agent.engine.state import readable_value, type_name, type_name_zh
+from ra2yr_agent.engine.state import type_name, type_name_zh
+from ra2yr_agent.mcp.presentation import readable_value
 from ra2yr_agent.engine.unit_names import UNIT_NAMES_ZH
 from ra2yr_agent.engine_port import EnginePort, GameStage, Mission, Veterancy
 from ra2yr_agent.mcp.server import MCPServer

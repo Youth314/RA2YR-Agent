@@ -85,11 +85,11 @@ class EventStreamClient:
         stream, sequence = hello.stream_id, int(hello.sequence)
         if self._previous_stream is not None:
             self._deliver({
-                "event": "event_stream_resync_required", "frame": 0,
+                "notice": "event_stream_resync_required", "frame": 0,
                 "data": {"reason": "reconnected", "stream_id": stream,
                          "sequence": sequence, "previous_stream_id": self._previous_stream,
                          "previous_sequence": self._previous_sequence},
-                "interrupt": False,
+                "urgent": False,
             })
         self._previous_stream, self._previous_sequence = stream, sequence
         # Bound the hello wait, but let an established stream remain silent.
@@ -106,9 +106,9 @@ class EventStreamClient:
                     raise WebSocketError("event stream gap must report dropped records")
                 gap_reported = True
                 self._deliver({
-                    "event": "event_stream_gap", "frame": 0,
+                    "notice": "event_stream_gap", "frame": 0,
                     "data": {"stream_id": stream, "dropped": int(message.gap.dropped)},
-                    "interrupt": False,
+                    "urgent": False,
                 })
                 continue
             if kind != "event":
@@ -118,9 +118,9 @@ class EventStreamClient:
                 raise WebSocketError("event stream sequence is not increasing")
             if incoming > sequence + 1 and not gap_reported:
                 self._deliver({
-                    "event": "event_stream_gap", "frame": 0,
+                    "notice": "event_stream_gap", "frame": 0,
                     "data": {"stream_id": stream, "dropped": incoming - sequence - 1},
-                    "interrupt": False,
+                    "urgent": False,
                 })
             gap_reported = False
             event = message.event
@@ -129,8 +129,8 @@ class EventStreamClient:
             data = MessageToDict(event.data, preserving_proto_field_name=True)
             sequence = incoming
             self._previous_sequence = sequence
-            self._deliver({"event": event.event, "frame": int(event.frame),
-                           "data": data, "interrupt": bool(event.interrupt)})
+            self._deliver({"notice": event.event, "frame": int(event.frame),
+                           "data": data, "urgent": bool(event.interrupt)})
 
     def _run(self) -> None:
         last_error: str | None = None

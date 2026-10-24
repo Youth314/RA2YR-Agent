@@ -203,29 +203,29 @@ engine.order_units(unit_ids=[2, 3], action="stop")
 
 命令采用 fire-and-forget：不建立任务对象、不等待任务完成、不设置任务失败条件、不自动重试。模型通过后续查询自行观察位置、任务和血量。连接中断、回执缺失或超时可能发生在下令之后，报提交结果未知，不能当成确定未执行。批量下令不提供回滚事务保证；游戏侧执行中断时错误会说明可能部分提交，禁止自动重发整批。
 
-## 事件发送
+## 通知模型
 
-`emit_event(*, event, data=None, interrupt=False, frame=None)` 是**给 Action 用的纯发射器**：把 Action 给出的一个事件交给订阅者，不做任何判断。它不注册为 MCP 工具——模型已经在执行中，自己发事件唤醒自己没有意义；谁该在什么时刻发，是 Action 的设计问题。
+`notify_agent(*, notice, data=None, urgent=False, frame=None)` 是**给 Action 用的通知接口**：Action 观察到需要模型注意的情况时，把一个通知交给宿主，由宿主决定是否以及何时唤醒模型。它本身不做任何判断，也不注册为 MCP 工具——模型已经在执行中，自己通知自己没有意义。
 
-- 不观察对局、不比对帧、不推断"什么发生了"，也不定义事件名字的含义；名字与 `data` 都是 Action 的约定。
-- 不保留历史，也不重放。订阅者当时不在，就收不到；没有订阅者时调用本身仍然成功。
-- 不刷新状态。传入 `frame` 时使用事件源提供的无符号 64 位帧号，不改变观测缓存；省略时使用上次观测到的帧号，`0` 表示尚未观测或控制通知没有游戏帧。
-- `event` 必须是非空字符串且不超过 64 字符；`data` 必须是对象或 `null`，且可 JSON 序列化；`interrupt` 必须是布尔值。信封按值复制，调用方修改入参或接收方修改副本都不影响其他订阅者。
-- `interrupt` 只是调用方的投递偏好：`true` 表示希望立即送达，`false` 表示可以在合适时机合并送达。服务端只把它写进信封，不做任何调度；怎么响应由宿主决定。
+它与游戏事件是两件事：游戏事件来自游戏侧推送，描述对局事实；通知只表达"请模型注意"，名称与 `data` 都是 Action 自己的约定。
+
+- 不观察对局、不比对帧、不推断"什么发生了"。
+- 不保留历史、不重放；没有订阅者时调用仍然成功。
+- 不刷新状态。传入 `frame` 时使用调用方给出的无符号 64 位帧号；省略时用上次观测到的帧号，`0` 表示尚未观测或该通知没有游戏帧。
+- `notice` 必须是非空字符串且不超过 64 字符；`data` 必须是对象或 `null` 且可 JSON 序列化；`urgent` 必须是布尔值。信封按值复制，互不影响。
+- `urgent` 只是调用方的偏好：`true` 表示希望尽快送达，`false` 表示可以合并后送达。服务端只把它写进信封，怎么响应由宿主决定。
 
 ```python
 # Action 内
-engine.subscribe_events(sink)          # sink(envelope) ，可注册多个
-engine.emit_event(event="building_ready", data={"line": "structures"})
-# → {"event": "building_ready", "frame": 1234,
-#    "data": {"line": "structures"}, "interrupt": false}
+engine.subscribe_notices(sink)          # sink(envelope)，可注册多个
+engine.notify_agent(notice="building_ready", data={"line": "structures"})
+# → {"notice": "building_ready", "frame": 1234,
+#    "data": {"line": "structures"}, "urgent": False}
 ```
 
-MCP 服务持有它自己的 `EnginePort` 并订阅一次，因此同一信封会原样写进 `notifications/message`：`level` 为 `info`，`logger` 为 `ra2yr.events`，`data` 即上面的信封。Action 必须使用服务持有的那个实例才能送达客户端；在独立进程里自行 `EnginePort()` 发事件不会有订阅者。服务在 `initialize` 中声明 `logging` 能力，并接受 `logging/setLevel`（接受但不按级别过滤，事件总是发出）。
+MCP 服务持有自己的 `EnginePort` 并订阅一次，因此同一信封会原样写进 `notifications/message`：`level` 为 `info`，`logger` 为 `ra2yr.notices`，`data` 即上面的信封。Action 必须使用服务持有的那个实例才能送达客户端。服务在 `initialize` 中声明 `logging` 能力，并接受 `logging/setLevel`（接受但不按级别过滤）。
 
-MCP 收到 `notifications/initialized` 后启动独立的 RA2YRCpp 事件接收器，无需等待模型调用游戏工具；stdin 结束时关闭接收器。事件与响应共用同一输出锁串行写出。MCP 通知不提供确认或历史重放；原始事件流的序号、缺口与重连行为见[通用事件推送](events.md)。
-
-独立 Python 调用方在 `subscribe_events(sink)` 后调用 `start_events()` 启动接收，使用完毕调用 `close()`；启动和关闭均幂等，关闭后的实例不重启接收器。C++ 推送事件使用源帧号，经同一个 `emit_event` 发射；事件接收线程不刷新对象池，也不向游戏连接发送命令。
+MCP 通知不提供确认或历史重放；游戏事件流的序号、缺口与重连行为见[通用事件推送](events.md)。独立 Python 调用方在 `subscribe_notices(sink)` 后调用 `start_events()` 启动游戏事件接收，使用完毕调用 `close()`；两者均幂等。C++ 推送的游戏事件使用源帧号，经同一个通知通道发射；接收线程不刷新对象池，也不向游戏连接发送命令。
 
 ## MCP 与内部诊断
 

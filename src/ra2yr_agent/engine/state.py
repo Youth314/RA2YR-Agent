@@ -67,17 +67,6 @@ def _enum_or_none(enum: type[IntEnum], value: int) -> IntEnum | None:
         return None
 
 
-def readable_value(value: Any) -> Any:
-    """Keep both integer values and semantic names in JSON-facing output."""
-    if isinstance(value, IntEnum):
-        return {"value": int(value), "name": value.name}
-    if isinstance(value, dict):
-        return {key: readable_value(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [readable_value(item) for item in value]
-    return value
-
-
 def project_state(
     state: Any, map_data: Any | None, *, type_catalog: Any = (),
 ) -> tuple[dict[str, Any], dict[str, Any], list[tuple[int, str, dict[str, Any]]]]:

@@ -26,7 +26,7 @@ from .link import GameLink
 COMMAND_TIMEOUT = 6.0
 PRODUCTION_ACTIONS = ("suspend", "resume", "cancel_current", "remove_queued")
 MAX_COUNT = 64
-MAX_EVENT_NAME = 64
+MAX_NOTICE_NAME = 64
 
 
 class EnginePort:
@@ -435,10 +435,10 @@ class EnginePort:
         return self._pool.query_buildings(id=id, type_name=type_name, owner=owner,
                                           visible=visible, fields=fields)
 
-    def subscribe_events(self, sink: Callable[[dict[str, Any]], None]) -> None:
-        """Receive every emitted event envelope; the subscriber owns delivery."""
+    def subscribe_notices(self, sink: Callable[[dict[str, Any]], None]) -> None:
+        """Receive every notice envelope; the subscriber owns delivery."""
         if not callable(sink):
-            raise ValueError("event sink must be callable")
+            raise ValueError("notice sink must be callable")
         with self._event_lock:
             self._event_sinks.append(sink)
 
@@ -451,7 +451,7 @@ class EnginePort:
                 return
             client = self._reader.client
             self._event_client = EventStreamClient(
-                client.host, client.port, lambda envelope: self.emit_event(**envelope))
+                client.host, client.port, lambda envelope: self.notify_agent(**envelope))
             self._event_client.start()
 
     def close(self) -> None:
@@ -462,31 +462,31 @@ class EnginePort:
         if client is not None:
             client.close()
 
-    def emit_event(self, *, event: str, data: dict[str, Any] | None = None,
-                   interrupt: bool = False, frame: int | None = None) -> dict[str, Any]:
-        """Hand one caller-supplied event to the subscribers.
+    def notify_agent(self, *, notice: str, data: dict[str, Any] | None = None,
+                     urgent: bool = False, frame: int | None = None) -> dict[str, Any]:
+        """Ask the host to make the model aware of something an Action observed.
 
-        This is a transport primitive: it neither watches the match nor decides
-        when something happened, and it keeps no history for a subscriber that
-        misses the call. An explicit frame preserves the event source's frame;
-        otherwise the last observed frame is used without a fresh probe.
-        `interrupt` only carries the caller's preference; delivery is the host's.
+        This is a transport primitive, not a match watcher: it keeps no history,
+        decides nothing about when something happened, and does not wake anyone
+        by itself. An explicit frame preserves the source's frame; otherwise the
+        last observed frame is used without a fresh probe. `urgent` is only the
+        caller's preference; acting on it is the host's decision.
         """
-        if not isinstance(event, str) or not event.strip():
-            raise ValueError("event must be a nonempty string")
-        name = event.strip()
-        if len(name) > MAX_EVENT_NAME:
-            raise ValueError(f"event must be at most {MAX_EVENT_NAME} characters")
+        if not isinstance(notice, str) or not notice.strip():
+            raise ValueError("notice must be a nonempty string")
+        name = notice.strip()
+        if len(name) > MAX_NOTICE_NAME:
+            raise ValueError(f"notice must be at most {MAX_NOTICE_NAME} characters")
         if data is not None and not isinstance(data, dict):
             raise ValueError("data must be an object or null")
-        if not isinstance(interrupt, bool):
-            raise ValueError("interrupt must be a boolean")
+        if not isinstance(urgent, bool):
+            raise ValueError("urgent must be a boolean")
         if frame is not None and (isinstance(frame, bool) or not isinstance(frame, int)
                                   or not 0 <= frame <= (1 << 64) - 1):
             raise ValueError("frame must be an unsigned 64-bit integer")
-        envelope = {"event": name, "frame": int(self._frame) if frame is None else frame,
+        envelope = {"notice": name, "frame": int(self._frame) if frame is None else frame,
                     "data": deepcopy(data) if data is not None else None,
-                    "interrupt": interrupt}
+                    "urgent": urgent}
         try:
             json.dumps(envelope, ensure_ascii=False)
         except (TypeError, ValueError) as exc:

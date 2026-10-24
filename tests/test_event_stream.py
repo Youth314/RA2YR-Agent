@@ -59,8 +59,8 @@ class EventStreamTests(unittest.TestCase):
 
     def test_event_arrives_without_query_and_keeps_source_frame(self):
         self.receive_all([self.hello(), self.event()])
-        self.assertEqual(self.received, [{"event": "example", "frame": 99,
-                                         "data": {"line": "structures"}, "interrupt": False}])
+        self.assertEqual(self.received, [{"notice": "example", "frame": 99,
+                                         "data": {"line": "structures"}, "urgent": False}])
 
     def test_building_ready_payload_reaches_mcp_without_refreshing_state(self):
         for line, type_id in (("structures", "GAPOWR"), ("defense", "GAPILL")):
@@ -70,7 +70,7 @@ class EventStreamTests(unittest.TestCase):
                 server = MCPServer(engine_port=port, output=output)
                 server._port()  # Attach the same notification sink as live MCP.
                 self.client = EventStreamClient(
-                    "127.0.0.1", 14521, lambda envelope: port.emit_event(**envelope))
+                    "127.0.0.1", 14521, lambda envelope: port.notify_agent(**envelope))
                 message = self.event(frame=12345)
                 message.event.event = "building_ready_to_place"
                 payload = {"type_id": type_id, "type_name": "Test Building",
@@ -82,9 +82,9 @@ class EventStreamTests(unittest.TestCase):
                 notification = json.loads(output.getvalue())
                 self.assertEqual(notification["method"], "notifications/message")
                 envelope = notification["params"]["data"]
-                self.assertEqual(envelope["event"], "building_ready_to_place")
+                self.assertEqual(envelope["notice"], "building_ready_to_place")
                 self.assertEqual(envelope["frame"], 12345)
-                self.assertIs(envelope["interrupt"], False)
+                self.assertIs(envelope["urgent"], False)
                 self.assertEqual(envelope["data"], {**payload, "house_id": 0})
                 self.assertEqual(port._frame, 0)
                 port.close()
@@ -93,7 +93,7 @@ class EventStreamTests(unittest.TestCase):
         gap = CORE.EventStreamMessage(stream_id="test", sequence=3)
         gap.gap.dropped = 3
         self.receive_all([self.hello(), gap, self.event(sequence=4)])
-        self.assertEqual([e["event"] for e in self.received], ["event_stream_gap", "example"])
+        self.assertEqual([e["notice"] for e in self.received], ["event_stream_gap", "example"])
         self.assertEqual(self.received[0]["data"]["dropped"], 3)
 
     def test_sequence_hole_requires_resync(self):
@@ -104,7 +104,7 @@ class EventStreamTests(unittest.TestCase):
         self.receive_all([self.hello(), self.event()])
         self.receive_all([self.hello(sequence=7, stream="next")])
         status = self.received[-1]
-        self.assertEqual(status["event"], "event_stream_resync_required")
+        self.assertEqual(status["notice"], "event_stream_resync_required")
         self.assertEqual(status["data"]["previous_sequence"], 1)
         self.assertEqual(status["data"]["stream_id"], "next")
 
@@ -165,20 +165,20 @@ class EventPortTests(unittest.TestCase):
     def test_source_frame_does_not_change_observation_cache(self):
         port = EnginePort(reader=SimpleNamespace())
         events = []
-        port.subscribe_events(events.append)
-        port.emit_event(event="example", frame=812)
+        port.subscribe_notices(events.append)
+        port.notify_agent(notice="example", frame=812)
         self.assertEqual(events[0]["frame"], 812)
         self.assertEqual(port._frame, 0)
-        self.assertEqual(port.emit_event(event="local")["frame"], 0)
+        self.assertEqual(port.notify_agent(notice="local")["frame"], 0)
         for value in (True, -1, 1.5, 1 << 64):
             with self.subTest(value=value), self.assertRaises(ValueError):
-                port.emit_event(event="bad", frame=value)
+                port.notify_agent(notice="bad", frame=value)
         port.close()
         port.close()
 
     def test_mcp_starts_receiver_after_initialized_and_closes_on_eof(self):
         calls = []
-        port = SimpleNamespace(subscribe_events=lambda _: calls.append("subscribe"),
+        port = SimpleNamespace(subscribe_notices=lambda _: calls.append("subscribe"),
                                start_events=lambda: calls.append("start"),
                                close=lambda: calls.append("close"))
         server = MCPServer(engine_port=port)
@@ -192,7 +192,7 @@ class EventPortTests(unittest.TestCase):
         server = MCPServer(output=sink)
         def notify():
             for i in range(100):
-                server._notify({"event": "example", "frame": i})
+                server._notify({"notice": "example", "frame": i})
         worker = Thread(target=notify)
         worker.start()
         for i in range(100):

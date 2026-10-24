@@ -26,12 +26,12 @@ service->publish_event(event);
 | `stream_id` | 本次服务实例的身份，不是对局 ID；同一服务内切局仍需业务源管理自己的局次 |
 | `sequence` | 发布的事件序号；合法事件即使因队列满被丢弃也占用序号 |
 | `hello` | 首包，`protocol_version=1`，其序号为订阅时最新发布序号 |
-| `event` | `GameEvent`：名称 `event`、源帧号 `frame`、对象数据 `data`、投递偏好 `interrupt` |
+| `event` | `GameEvent`：名称 `event`、源帧号 `frame`、对象数据 `data`、投递偏好 `interrupt`；到达 Python 后包装成 `notice`/`urgent` 信封 |
 | `gap` | 明确告知丢失条数 `dropped`，序号为对应缺口末端 |
 
 每次连接先发 `hello` 再发后续事件；新订阅者不会收到 hello 序号以前尚在队列中的记录。事件按序发送，不提供历史重放、逐条确认或 exactly-once 保证。首次订阅需要调用方自行建立状态基线，不能把连接成功解释为已收到之前的事实。
 
-`data` 使用 protobuf `Struct`，映射为 JSON 对象；数值遵循双精度语义，较大整数身份应编码成字符串。Python 传递事件的名称、数据、源帧号和 `interrupt`，原始流身份与游标用于接收器的连续性检查，不充当模型可操作的对象 ID。
+`data` 使用 protobuf `Struct`，映射为 JSON 对象；数值遵循双精度语义，较大整数身份应编码成字符串。Python 把每条记录转成 `{"notice", "frame", "data", "urgent"}` 信封，原始流身份与游标只用于接收器的连续性检查，不充当模型可操作的对象 ID。
 
 ## 有界缓存与背压
 
@@ -41,7 +41,7 @@ service->publish_event(event);
 
 ## 建筑完成待放置
 
-`building_ready_to_place` 表示本机当前玩家的建筑在工厂正常生产更新分支中完成、等待放置，`interrupt=false`。它不代表建筑已经落地，也不保证消费者处理时该建筑仍待放置；行动必须再次经过现有放置工具的状态和归属校验。接收器按[EnginePort 事件发送](engineport.md#事件发送)直接转发，不增加业务过滤或自动放置。
+`building_ready_to_place` 表示本机当前玩家的建筑在工厂正常生产更新分支中完成、等待放置，`urgent=false`。它不代表建筑已经落地，也不保证消费者处理时该建筑仍待放置；行动必须再次经过现有放置工具的状态和归属校验。接收器按[EnginePort 通知模型](engineport.md#通知模型)直接转发，不增加业务过滤或自动放置。
 
 | `data` 字段 | 含义 |
 | --- | --- |
@@ -69,6 +69,6 @@ Python 验证 hello 版本、流身份、事件序号和帧大小。握手/首�
 | `event_stream_gap` | 服务端报告丢失或接收器发现序号缺口；`data` 包含 `stream_id` 和 `dropped` |
 | `event_stream_resync_required` | 已经建立过流后再次连接成功，连续性不再保证；包含前后流身份及游标 |
 
-这两类不是游戏事实，`frame=0`、`interrupt=false`。消费者收到后应重新查询所需状态；接收器不会自行刷新游戏缓存。重连不能恢复已经丢失的短暂事实，也不会伪造完成通知。事件源未来若提供状态补报，必须与自然发生事件区分。
+这两类不是游戏事实，`frame=0`、`urgent=false`。消费者收到后应重新查询所需状态；接收器不会自行刷新游戏缓存。重连不能恢复已经丢失的短暂事实，也不会伪造完成通知。事件源未来若提供状态补报，必须与自然发生事件区分。
 
 MCP 初始化完成即启动接收，stdin 结束时停止并回收；独立 Python 使用者需显式 `close()`。需要重新构建 DLL 和 Python 绑定才能使用新协议，旧游戏副本不会因仓库源码修改而自动更新；构建、部署边界见[游戏侧运行环境](../game-runtime.md)。
