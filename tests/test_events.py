@@ -152,6 +152,8 @@ class BuildingReadyActionTests(unittest.TestCase):
         self.assertEqual(sent[0]["notice"], BUILDING_READY)
         self.assertEqual(sent[0]["frame"], 4321)
         self.assertEqual(sent[0]["data"]["type_id"], "GAPOWR")
+        self.assertEqual(sent[0]["data"]["house_id"], 0)
+        self.assertIsInstance(sent[0]["data"]["house_id"], int)
         self.assertNotIn("unrelated", sent[0]["data"])
 
     def test_after_close_no_further_notice_is_produced(self):

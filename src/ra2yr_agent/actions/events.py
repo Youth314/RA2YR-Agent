@@ -18,13 +18,22 @@ BUILDING_READY = "building_ready_to_place"
 
 #: Fields worth showing the model; anything else stays in the log only.
 NOTICE_FIELDS = ("type_id", "type_name", "line", "house_id")
+#: Fields that are identifiers rather than measurements.
+INTEGER_FIELDS = ("house_id",)
+
+
+def _plain(value: Any, field: str) -> Any:
+    """Struct stores numbers as doubles; identifiers should read as integers."""
+    if field in INTEGER_FIELDS and isinstance(value, float) and value.is_integer():
+        return int(value)
+    return value
 
 
 def on_building_ready(port: Any, event: Mapping[str, Any]) -> None:
     """Tell the model which building now waits for placement."""
     data = event.get("data")
     fields = dict(data) if isinstance(data, Mapping) else {}
-    notice = {key: fields[key] for key in NOTICE_FIELDS if key in fields}
+    notice = {key: _plain(fields[key], key) for key in NOTICE_FIELDS if key in fields}
     port.notify_agent(notice=BUILDING_READY, data=notice, urgent=False,
                       frame=event.get("frame"))
 
