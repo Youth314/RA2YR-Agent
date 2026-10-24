@@ -63,10 +63,22 @@ class EventStreamTests(unittest.TestCase):
         self.assertEqual(self.received, [{"event": "example", "frame": 99,
                                          "data": {"line": "structures"}, "interrupt": False}])
 
-    def test_a_building_event_reaches_the_model_through_the_catalog_handler(self):
-        for line, type_id in (("structures", "GAPOWR"), ("defense", "GAPILL")):
-            with self.subTest(line=line):
-                output = StringIO()
+    def test_events_reach_the_model_through_the_catalog_handlers(self):
+        cases = [
+            ("building_ready_to_place", {"type_id": "GAPOWR", "type_name": "Test Building",
+                                         "line": "structures", "house_id": 0}, False),
+            ("building_ready_to_place", {"type_id": "GAPILL", "line": "defense"}, False),
+            ("unit_lost", {"house_id": 0, "type_id": "MTNK",
+                           "type_name": "Grizzly Tank", "kind": "unit"}, False),
+            ("unit_lost", {"type_id": "MTNK"}, False),
+            ("player_defeated", {"house_id": 0, "is_local": True}, True),
+            ("player_defeated", {"house_id": 1, "is_local": False}, False),
+        ]
+        for name in ("match_loading", "match_started", "match_ended"):
+            cases.append((name, {"match_id": 7, "stage": name, "house_id": 0,
+                                 "result": "victory"}, name == "match_ended"))
+        for name, payload, urgent in cases:
+            with self.subTest(event=name, payload=payload):
                 sent = []
                 port = EnginePort(reader=SimpleNamespace(), notice_sink=sent.append)
                 catalog = build_catalog()
@@ -75,24 +87,24 @@ class EventStreamTests(unittest.TestCase):
                     self.client = EventStreamClient("127.0.0.1", 14521,
                                                     port._deliver_event)
                     message = self.event(frame=12345)
-                    message.event.event = "building_ready_to_place"
-                    payload = {"type_id": type_id, "type_name": "Test Building",
-                               "line": line}
-                    for key, value in payload.items():
-                        message.event.data.fields[key].string_value = value
-                    message.event.data.fields["house_id"].number_value = 0
+                    message.event.event = name
+                    message.event.data.Clear()
+                    message.event.data.update({**payload, "pointer_self": 123,
+                                                "unrelated": "dropped"})
                     self.receive_all([self.hello(), message])
                 finally:
                     catalog.close()
                     port.close()
                 self.assertEqual(len(sent), 1)
                 envelope = sent[0]
-                self.assertEqual(envelope["notice"], "building_ready_to_place")
+                self.assertEqual(envelope["notice"], name)
                 self.assertEqual(envelope["frame"], 12345)
-                self.assertIs(envelope["urgent"], False)
-                self.assertEqual(envelope["data"], {**payload, "house_id": 0})
+                self.assertIs(envelope["urgent"], urgent)
+                self.assertEqual(envelope["data"], payload)
+                for key in ("house_id", "match_id"):
+                    if key in payload:
+                        self.assertIsInstance(envelope["data"][key], int)
                 self.assertEqual(port._frame, 0)
-                self.assertTrue(output.getvalue() == "")
 
     def test_explicit_gap_is_not_reported_twice(self):
         gap = CORE.EventStreamMessage(stream_id="test", sequence=3)
@@ -194,7 +206,9 @@ class EventPortTests(unittest.TestCase):
         server = MCPServer(engine_port=port)
         server.run(StringIO('{"jsonrpc":"2.0","method":"notifications/initialized"}\n'),
                    StringIO())
-        self.assertEqual(calls, ["subscribe", "start", "close", "unsubscribe"])
+        event_actions = sum(action.handles_events for action in server._catalog.actions.values())
+        self.assertEqual(calls, ["subscribe"] * event_actions + ["start", "close"]
+                         + ["unsubscribe"] * event_actions)
         self.assertIsNone(server._output)
 
     def test_notifications_and_responses_share_one_writer(self):

@@ -141,6 +141,8 @@ class MCPServer:
         name = params.get("name")
         action = self._catalog.action(name) if isinstance(name, str) else None
         lifecycle = isinstance(name, str) and name in self._catalog.lifecycle
+        if action is not None and not action.exposes_tool:
+            return self._tool_error("unknown tool")
         if action is None and not lifecycle:
             if name in self._catalog.disabled:
                 return self._tool_error(f'tool "{name}" is disabled by configuration')

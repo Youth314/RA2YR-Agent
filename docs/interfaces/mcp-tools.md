@@ -2,7 +2,7 @@
 
 stdio MCP 服务默认注册 17 个工具：13 个来自 `src/ra2yr_agent/actions/` 的 Action，4 个是进程与连接工具。Action 自带名字、描述、参数 schema、校验和实现，是工具的唯一来源；`EnginePort` 只被 Action 调用，本身不产生工具。通知接口 `notify_agent` 只供 Action 使用，不注册为模型工具，见 [EnginePort 通知模型](engineport.md#通知模型)。
 
-Action 也可以只处理事件、不暴露为工具：它们声明关心哪些游戏事件，收到后自行决定是否调用 `notify_agent` 通知模型。这类 Action 不出现在 `tools/list`，但同样受下面的配置开关约束——关掉它就等于不再产生相应的通知。
+Action 也可以只处理事件、不暴露为工具：它们声明关心哪些游戏事件，收到后自行决定是否调用 `notify_agent` 通知模型。这类 Action 不出现在 `tools/list`，也不能经 `tools/call` 调用，但同样受下面的配置开关约束——关掉它就等于不再产生相应的通知。可配置名为 `building_ready`、`unit_lost`、`player_defeated`、`match_lifecycle`；事件字段、紧急策略与覆盖边界见[通用事件推送](events.md)。
 
 工具集合可由配置文件收窄：默认读取 `config/actions.local.json`（可用 `RA2YR_ACTIONS_CONFIG` 指定别的路径），缺失时全部启用。文件形如 `{"default": true, "tools": {"order_units": false}}`；`default` 决定未列出的工具，出现未知名时服务启动失败而不是静默忽略。被禁用的工具不出现在 `tools/list`，直接调用返回“已被配置禁用”。
 

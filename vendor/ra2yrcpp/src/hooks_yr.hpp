@@ -5,6 +5,7 @@
 #include "async_queue.hpp"
 #include "command/is_command.hpp"
 #include "config.hpp"
+#include "match_events.hpp"
 #include "ra2/abi.hpp"
 #include "ra2/state_context.hpp"
 #include "types.h"
@@ -18,6 +19,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <vector>
 
 namespace util_command {
 template <typename T>
@@ -31,9 +33,10 @@ using gpb::RepeatedPtrField;
 // Self-loader only: installed explicitly after validating the original bytes.
 // Do not expose this as Syringe metadata; Syringe cannot apply that guard.
 u32 __cdecl factory_building_ready_to_place(X86Regs* regs) noexcept;
+u32 __cdecl unit_lost(X86Regs* regs) noexcept;
+u32 __cdecl player_defeated(X86Regs* regs) noexcept;
 
-// General purpose data container to hold resources that need to be freed at
-// game exit.
+// Service-lifetime resources; scenario-specific state is reset at boundaries.
 class ServiceData {
  public:
   ServiceData() = default;
@@ -54,13 +57,15 @@ struct GameDataYR {
   ra2yrproto::ra2yr::StorageValue sv;
   std::unique_ptr<ra2::StateContext> ctx{nullptr};
   util::AtomicVariable<bool> game_paused{false};
+  MatchEvents match_events;
+  // AcceptDefeat may be called more than once for the same house.
+  std::vector<int> defeated_houses;
 };
 
 /// Singleton
 class MainData {
  public:
   void initialize_service_datas();
-  void deinitialize_service_datas();
   GameDataYR* data();
   static MainData& get();
   static util::acquire_t<MainData, std::recursive_mutex> acquire();
@@ -96,19 +101,21 @@ class GameDataInterface : public ServiceData {
 
 class GameCommandData : public GameDataInterface {
  public:
-  using work_t = std::function<void()>;
+  using work_t = std::function<void(bool)>;
   static constexpr auto id = ServiceDataId::GAME_COMMAND;
 
   GameCommandData();
   void put_work(work_t fn);
   void consume_work();
+  void start_work();
+  void stop_work();
 
   // Get global instance
   static GameCommandData* get();
   static std::unique_ptr<GameCommandData> create();
 
  private:
-  async_queue::AsyncQueue<work_t> work;
+  MatchWorkQueue work;
 };
 
 template <typename T>
@@ -116,8 +123,23 @@ void get_gameloop_command(const ra2yrcpp::command::ISCommand<T>* Q,
                           std::function<void(GameCommandData*)> fn) {
   auto* ctx = GameCommandData::get();
   auto* cmd = Q->c;
-  cmd->set_async_handler([ctx, fn](auto*) { fn(ctx); });
-  ctx->put_work([cmd]() { cmd->run_async_handler(); });
+  auto cancelled = std::make_shared<bool>(false);
+  cmd->set_async_handler([ctx, fn, cancelled](auto*) {
+    if (*cancelled) {
+      throw std::runtime_error("scenario ended before command dispatch");
+    }
+    fn(ctx);
+  });
+  try {
+    ctx->put_work([cmd, cancelled](bool cancel) {
+      *cancelled = cancel;
+      cmd->run_async_handler();
+    });
+  } catch (...) {
+    // Initial dispatch will publish its error; no async callback was accepted.
+    cmd->pending().store(false);
+    throw;
+  }
 }
 
 };  // namespace ra2yrcpp::hooks_yr

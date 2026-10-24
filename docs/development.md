@@ -17,4 +17,4 @@
 - CI 检查：从仓库根目录执行 `CI_DIFF_BASE=main ./scripts/check-ci.sh`，要求目标分支已存在于本地。
 - 本地未提交和已暂存差异：分别执行 `git diff --check` 与 `git diff --cached --check`。
 
-离线脚本测试从仓库根目录执行 `python3 -m unittest discover -s tests -v`，使用 Python 3.11 及以上版本，不启动游戏。
+离线脚本测试从仓库根目录执行 `python3 -m unittest discover -s tests -v`，使用 Python 3.11 及以上版本，不启动游戏。生命周期与命令队列回归测试在检测到 `c++` 编译器时编译并运行标准 C++17 测试（含退出/入队并发）；缺少编译器时明确跳过该项，其余测试仍运行。

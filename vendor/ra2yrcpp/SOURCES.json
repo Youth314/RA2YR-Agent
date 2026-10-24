@@ -37584,19 +37584,19 @@
       "reason": "Report a stable service instance id so clients can rebind after a game restart"
     },
     "src/hooks_yr.cpp": {
-      "sha256": "258a4a8428a03a9e4c2f88f27b2fb1aa6fd6e7c2b746cdbcbc7e138f32dfe653",
+      "sha256": "98f800d258184f63d6671ede7ec2e38db585511c9fea0c5e65b60d587b822d86",
       "mode": "100644",
-      "reason": "Publish local building-ready events from a guarded completion hook with preserved floating-point context"
+      "reason": "Publish guarded local unit-loss, public defeat and scenario lifecycle events with per-match state reset"
     },
     "src/hooks_yr.hpp": {
-      "sha256": "b9c0c58e59482c3df33c022430814a65afd74564057ba7fb3431414a8a35a903",
+      "sha256": "5e397c559aa80cc0c0c9beae387bb02a1eeed25cab4d515c0c705ac49eadda7a",
       "mode": "100644",
-      "reason": "Publish local building-ready events from a guarded completion hook with preserved floating-point context"
+      "reason": "Publish guarded local unit-loss, public defeat and scenario lifecycle events with per-match state reset"
     },
     "src/ra2yrcpp.cpp": {
-      "sha256": "6f0bedd51d9018477554e4a725efe4780a7ff22e8453a971f057f5f8dc6e6266",
+      "sha256": "8d7adc3f5c9b8a9cf08038445f35aae4f477e175edcbb534416aae37b3ef46b9",
       "mode": "100644",
-      "reason": "Publish local building-ready events from a guarded completion hook with preserved floating-point context"
+      "reason": "Publish guarded local unit-loss, public defeat and scenario lifecycle events with per-match state reset"
     },
     "src/ra2yrcpp.hpp": {
       "sha256": "da2cdfc62aa735a0207065b88aa1856adb684da75fa258f29bae3b69c62cc784",
@@ -37617,6 +37617,11 @@
       "mode": "100644",
       "sha256": "3f7cb6a2012bae1c653884b5c115202c85bd33e44a140a832c200260a9a27248",
       "reason": "Report a stable service instance id so clients can rebind after a game restart"
+    },
+    "src/match_events.hpp": {
+      "sha256": "0c0ed40a5c589a7dc1609ee427ce1873bae18ea0de5e32e71da7501d8523a226",
+      "mode": "100644",
+      "reason": "Publish guarded local unit-loss, public defeat and scenario lifecycle events with per-match state reset"
     }
   }
 }

@@ -31,9 +31,21 @@ class CatalogTests(unittest.TestCase):
 
     def test_an_event_action_is_installed_but_never_listed_as_a_tool(self):
         catalog = build_catalog(all_enabled())
-        self.assertIn("building_ready", catalog.actions)
-        self.assertNotIn("building_ready", [tool["name"] for tool in catalog.tools])
-        self.assertTrue(catalog.actions["building_ready"].handles_events)
+        for name in ("building_ready", "unit_lost", "player_defeated", "match_lifecycle"):
+            with self.subTest(action=name):
+                self.assertIn(name, catalog.actions)
+                self.assertNotIn(name, [tool["name"] for tool in catalog.tools])
+                self.assertTrue(catalog.actions[name].handles_events)
+                self.assertFalse(catalog.actions[name].exposes_tool)
+
+    def test_event_only_actions_cannot_be_called_as_tools(self):
+        server = MCPServer(catalog=build_catalog(all_enabled()))
+        for name in ("building_ready", "unit_lost", "player_defeated", "match_lifecycle"):
+            with self.subTest(action=name):
+                result = server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                        "params": {"name": name, "arguments": {}}})
+                self.assertTrue(result["result"]["isError"])
+                self.assertEqual(result["result"]["content"][0]["text"], "unknown tool")
 
     def test_a_disabled_tool_is_neither_listed_nor_dispatchable(self):
         settings = ToolSettings(enabled=(ACTION_NAMES | LIFECYCLE_NAMES) - {"produce"},
@@ -74,6 +86,13 @@ class SettingsTests(unittest.TestCase):
         settings = load_settings(self.write({"default": False, "tools": {"produce": True}}))
         self.assertEqual(settings.enabled, frozenset({"produce"}))
         self.assertIn("order_units", settings.disabled)
+
+    def test_each_event_only_action_can_be_disabled(self):
+        for name in ("building_ready", "unit_lost", "player_defeated", "match_lifecycle"):
+            with self.subTest(action=name):
+                settings = load_settings(self.write({"tools": {name: False}}))
+                self.assertEqual(settings.disabled, frozenset({name}))
+                self.assertNotIn(name, build_catalog(settings).actions)
 
     def test_an_unknown_name_fails_instead_of_disabling_nothing(self):
         path = self.write({"tools": {"order_unit": False}})

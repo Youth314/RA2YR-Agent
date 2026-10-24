@@ -4,7 +4,7 @@
 
 RA2YRCpp 通过同一监听端口的独立 WebSocket 路径 `/events` 主动推送事件；原命令连接与 HTTP 请求协议不变。此路径只接收服务端推送，不创建命令结果队列，客户端发送应用消息会被关闭，普通 HTTP 请求返回 426。Python 使用独立接收线程，不轮询状态、不与命令 socket 竞争读取；EnginePort 和 MCP 的使用方式见[事件发送](engineport.md#事件发送)。
 
-游戏事件只交给 Action：接收器把记录分发给登记在 `actions/` 里的处理器，是否通知模型由该 Action 决定。当前游戏侧接入的事件源见[建筑完成待放置](#建筑完成待放置)。C++ Action/hook 调用 `InstrumentationService::publish_event(const ra2yrproto::GameEvent&)`；发布者负责正确的帧号、所属玩家过滤、业务去重和可 JSON 表达的有限数据。不得把内部全图情报不加过滤地公开给模型。`publish_event` 返回 `true` 只表示进入本地队列，不表示任何订阅者已经收到。
+游戏事件只交给 Action：接收器把记录分发给登记在 `actions/` 里的处理器，是否通知模型由该 Action 决定。当前游戏侧接入[建筑完成待放置](#建筑完成待放置)、[己方单位损失](#己方单位损失)、[玩家失败](#玩家失败)和[对局生命周期](#对局生命周期)。C++ Action/hook 调用 `InstrumentationService::publish_event(const ra2yrproto::GameEvent&)`；发布者负责正确的帧号、所属玩家过滤、业务去重和可 JSON 表达的有限数据。不得把内部全图情报不加过滤地公开给模型。`publish_event` 返回 `true` 只表示进入本地队列，不表示任何订阅者已经收到。
 
 ```cpp
 ra2yrproto::GameEvent event;
@@ -26,7 +26,7 @@ service->publish_event(event);
 | `stream_id` | 本次服务实例的身份，不是对局 ID；同一服务内切局仍需业务源管理自己的局次 |
 | `sequence` | 发布的事件序号；合法事件即使因队列满被丢弃也占用序号 |
 | `hello` | 首包，`protocol_version=1`，其序号为订阅时最新发布序号 |
-| `event` | `GameEvent`：名称 `event`、源帧号 `frame`、对象数据 `data`、投递偏好 `interrupt`；到达 Python 后包装成 `notice`/`urgent` 信封 |
+| `event` | `GameEvent`：名称 `event`、源帧号 `frame`、对象数据 `data`、投递偏好 `interrupt`；Python 原样交给 Action，再由 Action 决定通知名称、字段和 `urgent` |
 | `gap` | 明确告知丢失条数 `dropped`，序号为对应缺口末端 |
 
 每次连接先发 `hello` 再发后续事件；新订阅者不会收到 hello 序号以前尚在队列中的记录。事件按序发送，不提供历史重放、逐条确认或 exactly-once 保证。首次订阅需要调用方自行建立状态基线，不能把连接成功解释为已收到之前的事实。
@@ -59,6 +59,36 @@ service->publish_event(event);
 该 hook 仅由本项目自加载安装器显式注册，不放入可被外部 Syringe 无条件安装的 `.syhks00` 列表。安装前读取并严格校验七字节原指令，检查操作系统启用的 SSE 支持；不匹配或不支持时记录告警并跳过该事件源，其他 hook 和通信服务仍按原流程启动。此签名保护不是任意版本兼容保证。新 hook 的 trampoline 单独保存、恢复 x87/MMX、XMM、MXCSR 以及通用寄存器和 flags，避免事件封装代码改变原游戏执行状态；原有 hook 的默认路径不变。
 
 `0x4CA1A0` 会清空完成产品并复位进度，不是进入待放置的转换点。本事件不钩取该函数、EVA 播报或雷达提醒。
+
+## 己方单位损失
+
+`unit_lost` 接入原生本地 `UnitLost` 雷达/EVA 提醒分支，额外要求单位的 Owner 严格等于当前玩家。只复制 `house_id`、`type_id`、`type_name`、`kind`（`infantry`、`vehicle`、`aircraft`，其中舰船归为 `vehicle`）；不发送指针、可操作对象 ID、攻击者或敌方位置。对应 `unit_lost` Action 以非紧急通知投递这些字段。
+
+它表示原生损失提醒的**尝试**，不是完整死亡审计：原生分支排除 `Spawned` 子单位，不覆盖建筑，也不承诺每类销毁路径都经过此分支。hook 位于雷达距离/重复抑制之前，因此事件不保证随后真的出现雷达动画或声音。对象离开观察池、进入运输工具、视野消失、出售或部署均不会由本实现自行推断为损失；不得据此计算精确伤亡总数。
+
+受检程序与建筑 hook 相同。在 `0x4D98F8` 严格校验六字节 `51 B9 07 00 00 00`（`push ecx; mov ecx,7`），回调从 `ESI` 读取单位；后续 `0x4D98FE` 调用 `RadarEventClass::Create`，成功分支引用 `EVA_UnitLost`。类型判定复用 ABI 的 `WhatAmI` 槽 11，随后读取对应具体类的 Type；名称复制有界。不钩全局雷达入口，避免地图合成雷达提醒冒充损失。
+
+## 玩家失败
+
+`player_defeated` 表示一个 House 经过原生 `AcceptDefeat` 写入败北状态，是公开的玩家结果而非单位情报。`data` 只含 `house_id` 和布尔值 `is_local`；`player_defeated` Action 对所有此类事实通知模型，只有 `is_local=true` 才标记紧急。其他玩家败北不等于本机失败，也不等于整局已经退出。
+
+在 `0x4FC0C2` 校验七字节 `C6 86 F5 01 00 00 01`（`mov byte ptr [esi+0x1F5],1`），原指令执行后验证 House 数组索引与指针一致、`Defeated=true` 且处于当前对局；按局次和 House 编号去重。读档、重附着或订阅前已败北的玩家不补报，应查询公开状态建立基线。Win/Lose 函数入口在此 spawner 中已有跳转补丁，本实现不覆盖这些入口。
+
+新增损失/败北 hook 与建筑 hook 一样只由自加载安装器显式安装：原始指令签名不匹配或 SSE/FXSAVE 不可用时跳过并记录错误；回调保存浮点及通用寄存器状态，捕获异常，不跨游戏栈抛出，不等待网络。
+
+## 对局生命周期
+
+`match_lifecycle` Action 处理以下三种事件，只有 `match_ended` 为紧急通知。进程启动、WebSocket 连接和重新附着本身不产生对局事件。
+
+| 事件 | 原生边界 | `data` |
+| --- | --- | --- |
+| `match_loading` | 本局首次加载进度回调 | `match_id`、`stage="loading"`，可用时附 `house_id` |
+| `match_started` | 本局首次游戏循环，读档路径可省略 loading | 相同局次，`stage="ingame"`，可用时附 `house_id` |
+| `match_ended` | 已加载或已开始的局次进入场景退出清理 | 相同局次，`stage="exited"`、`result`，可用时附 `house_id` |
+
+`match_id` 是游戏服务进程内递增的局次编号，不跨进程全局唯一；源帧号在新局可重新从零开始，加载期可能仍是旧帧号。重复进度、逐帧回调和重复退出清理只产生一次对应转换；启动时的空清理不产生结束事件。加载未进入游戏就退出时 `result="aborted"`；正常退出时读取本机 House 的 `IsWinner`、`IsLoser`/`Defeated` 得到 `won`/`lost`，不能确认则为 `unknown`，绝不因退出就猜测胜负。`match_ended` 表示离开场景，不是胜负刚判定时的通知；玩家败北可更早独立到达。
+
+生命周期复用 `UpdateLoadProgress`（`0x643C62`）、`GameLoopBegin`（`0x55DE4F`）和 `ExitGameLoop`（`0x72DFB0`）现有 hook，并为其启用完整浮点保存。场景退出保留通信服务和命令队列对象；录制在已有快照写完后结束 gzip 成员，下局以追加成员方式继续，不截断已有录制。退出时停止接单并让已接受的待执行命令以明确取消错误结束，不遗留永久 pending。下局加载或首帧重建场景存储、类型缓存及败北去重状态，首个快照完成后重新接单，不把上一局命令带入新场景。强杀、崩溃、未经过这些原生入口或断线期间错过的转换无法保证通知，不把 socket 断开伪造成对局结束。纯 C++ 状态机离线测试覆盖重复回调、加载取消、无进度的开始和同进程连续局次；实际游戏覆盖仍需运行验收。
 
 ## 断连、缺口与退出
 

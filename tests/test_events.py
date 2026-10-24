@@ -10,7 +10,9 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from test_current_state import Reader
-from ra2yr_agent.actions.events import BUILDING_READY
+from ra2yr_agent.actions import ACTION_NAMES
+from ra2yr_agent.actions.events import ACTIONS as EVENT_ACTIONS, BUILDING_READY
+from ra2yr_agent.mcp.config import ToolSettings
 from ra2yr_agent.engine_port import EnginePort
 from ra2yr_agent.mcp.catalog import build_catalog
 from ra2yr_agent.mcp.server import MCPServer
@@ -165,6 +167,90 @@ class BuildingReadyActionTests(unittest.TestCase):
         port._deliver_event({"event": BUILDING_READY, "frame": 1, "data": {},
                              "interrupt": False})
         self.assertEqual(sent, [])
+
+
+class EventActionTests(unittest.TestCase):
+    def install(self, disabled=()):
+        self.sent = []
+        port = EnginePort(Reader(), notice_sink=self.sent.append)
+        self.addCleanup(port.close)
+        settings = ToolSettings(enabled=ACTION_NAMES - set(disabled),
+                                disabled=frozenset(disabled), source="test")
+        catalog = build_catalog(settings)
+        catalog.install(port)
+        self.addCleanup(catalog.close)
+        return port, catalog
+
+    def deliver(self, port, name, data):
+        port._deliver_event({"event": name, "frame": 4321, "data": data,
+                             "interrupt": True})
+
+    def test_notice_fields_and_urgency_are_action_policy(self):
+        cases = [
+            ("unit_lost", {"house_id": 2.0, "type_id": "MTNK",
+                           "type_name": "Grizzly Tank", "kind": "unit"}, False),
+            ("player_defeated", {"house_id": 2.0, "is_local": True}, True),
+            ("player_defeated", {"house_id": 3.0, "is_local": False}, False),
+            ("player_defeated", {"house_id": 3.0}, False),
+            ("player_defeated", {"is_local": "true"}, False),
+            ("player_defeated", {"is_local": 1}, False),
+        ]
+        for name in ("match_loading", "match_started", "match_ended"):
+            cases.append((name, {"match_id": 7.0, "stage": name,
+                                 "house_id": 2.0, "result": "victory"},
+                          name == "match_ended"))
+        port, _ = self.install()
+        for name, payload, urgent in cases:
+            with self.subTest(event=name, payload=payload):
+                self.deliver(port, name, {**payload, "unrelated": "dropped",
+                                          "pointer_self": 123, "line": "vehicles"})
+                notice = self.sent[-1]
+                self.assertEqual(notice["notice"], name)
+                self.assertEqual(notice["frame"], 4321)
+                self.assertEqual(notice["data"], payload)
+                self.assertIs(notice["urgent"], urgent)
+                for key in ("house_id", "match_id"):
+                    if key in payload:
+                        self.assertIsInstance(notice["data"][key], int)
+        self.assertEqual(len(self.sent), len(cases))
+
+    def test_missing_fields_and_non_mapping_payloads_still_notify(self):
+        port, _ = self.install()
+        for action in EVENT_ACTIONS:
+            for name in action.events:
+                for payload in ({}, None, [], "invalid"):
+                    with self.subTest(event=name, payload=payload):
+                        self.deliver(port, name, payload)
+                        self.assertEqual(self.sent[-1]["data"], {})
+                        self.assertEqual(self.sent[-1]["notice"], name)
+                        self.assertIs(self.sent[-1]["urgent"], name == "match_ended")
+
+    def test_each_disabled_action_stops_only_its_own_notices(self):
+        for disabled in EVENT_ACTIONS:
+            with self.subTest(action=disabled.name):
+                port, _ = self.install(disabled=(disabled.name,))
+                expected = []
+                for action in EVENT_ACTIONS:
+                    for name in action.events:
+                        self.deliver(port, name, {})
+                        if action is not disabled:
+                            expected.append(name)
+                self.assertEqual([item["notice"] for item in self.sent], expected)
+
+    def test_unknown_events_are_ignored(self):
+        port, _ = self.install()
+        for name in ("unknown", "match_lifecycle", "building_ready"):
+            self.deliver(port, name, {})
+        self.assertEqual(self.sent, [])
+
+    def test_close_unsubscribes_all_event_actions(self):
+        port, catalog = self.install()
+        catalog.close()
+        catalog.close()
+        for action in EVENT_ACTIONS:
+            for name in action.events:
+                self.deliver(port, name, {})
+        self.assertEqual(self.sent, [])
 
 
 class McpNoticeTests(unittest.TestCase):

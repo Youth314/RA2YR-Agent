@@ -39,7 +39,12 @@ void Main::create_all_hooks(char* hooks_section, std::size_t section_size,
           fmt::format("couldn't find hook function: {}", fn_name));
     }
     // Patch target code
-    create_hook(*H, proc_address);
+    const bool event_hook = fn_name == "UpdateLoadProgress" ||
+                            fn_name == "GameLoopBegin" || fn_name == "ExitGameLoop";
+    if (event_hook && !IsProcessorFeaturePresent(PF_XMMI_INSTRUCTIONS_AVAILABLE)) {
+      throw std::runtime_error("Lifecycle hooks require SSE/FXSAVE support");
+    }
+    create_hook(*H, proc_address, event_hook);
   }
 }
 
@@ -66,6 +71,32 @@ static void install_building_ready_hook(Main* main) {
   main->create_hook(entry, hooks_yr::factory_building_ready_to_place, true);
 }
 
+static void install_loss_hooks(Main* main) {
+  if (!IsProcessorFeaturePresent(PF_XMMI_INSTRUCTIONS_AVAILABLE)) {
+    eprintf("Skipping loss hooks: SSE/FXSAVE unavailable");
+    return;
+  }
+  const auto install = [main](hook::HookEntry entry, hook::hook_fn callback,
+                              const unsigned char* expected) {
+    unsigned char original[7]{};
+    if (windows_utils::read_memory(process::get_current_process_handle(), original,
+                                  reinterpret_cast<const void*>(entry.address),
+                                  entry.size) == 0 ||
+        std::memcmp(original, expected, entry.size) != 0) {
+      eprintf("Skipping {} at {:#x}: original signature unreadable or mismatched",
+              entry.name, entry.address);
+      return;
+    }
+    main->create_hook(entry, callback, true);
+  };
+  // Only position-independent whole instructions may be copied by Hook.
+  constexpr unsigned char unit_bytes[]{0x51, 0xB9, 0x07, 0, 0, 0};
+  constexpr unsigned char defeat_bytes[]{0xC6, 0x86, 0xF5, 0x01, 0, 0, 0x01};
+  install({0x4D98F8, sizeof(unit_bytes), "UnitLost"}, hooks_yr::unit_lost, unit_bytes);
+  install({0x4FC0C2, sizeof(defeat_bytes), "PlayerDefeated"},
+          hooks_yr::player_defeated, defeat_bytes);
+}
+
 void Main::create_all_hooks() {
   auto P = process::get_current_process();
   void* dll = windows_utils::find_dll(cfg::DLL_NAME);
@@ -81,6 +112,7 @@ void Main::create_all_hooks() {
 
   create_all_hooks(reinterpret_cast<char*>(section.data), section.length, dll);
   install_building_ready_hook(this);
+  install_loss_hooks(this);
 }
 
 Main* Main::get() {
