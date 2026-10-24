@@ -95,11 +95,50 @@ export function createBridge(ctx, config) {
         const events = drain();
         return { kind: 'enter', messages: [...decision.messages, message(events, false)] };
     });
+    /**
+     * Retry a queued batch when no target could be resolved yet.
+     *
+     * Events can arrive while the plugin is activating, before any Session has
+     * this server's tools. Without this, such a batch waits for an unrelated
+     * turn or a status change that may never come.
+     */
+    let retry;
+    let retries = 0;
+    const RETRY_DELAY_MS = 1_000;
+    const MAX_RETRIES = 30;
+    const scheduleFlush = () => {
+        if (retry !== undefined)
+            return;
+        if (retries >= MAX_RETRIES) {
+            ctx.logger.warn(`dsh-ra2yr-agent(${config.serverName}): ${String(queue.length)} queued event(s) `
+                + 'have no target session; set targetSession to deliver them');
+            return;
+        }
+        retry = setTimeout(() => {
+            retry = undefined;
+            retries += 1;
+            const agent = target();
+            if (agent === undefined || queue.length === 0) {
+                scheduleFlush();
+                return;
+            }
+            retries = 0;
+            void flushNow(agent, false);
+        }, RETRY_DELAY_MS);
+    };
+    ctx.effect(() => () => {
+        if (retry !== undefined)
+            clearTimeout(retry);
+        retry = undefined;
+    }, 'ra2yr-agent.retry');
     // Idle is the other delivery point: a queued batch would otherwise wait for a
     // turn that may never start.
     ctx.on('agent/status', (payload) => {
-        if (payload.status !== 'idle' || queue.length === 0 || payload.agent !== target())
+        if (payload.status !== 'idle' || queue.length === 0)
             return;
+        if (payload.agent !== target())
+            return;
+        retries = 0;
         void flushNow(payload.agent, false);
     });
     return (params) => {
@@ -110,6 +149,7 @@ export function createBridge(ctx, config) {
         const entry = { event: envelope.event, count: 1, samples: [envelope] };
         // An idle agent starts a fresh turn: nothing to interrupt.
         if (agent !== undefined && agent.status === 'idle') {
+            retries = 0;
             void flushNow(agent, false, entry);
             return;
         }
@@ -129,5 +169,7 @@ export function createBridge(ctx, config) {
             if (existing.samples.length < MAX_SAMPLES)
                 existing.samples.push(envelope);
         }
+        if (agent === undefined)
+            scheduleFlush();
     };
 }
