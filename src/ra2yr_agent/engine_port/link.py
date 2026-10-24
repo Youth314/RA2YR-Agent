@@ -56,7 +56,9 @@ class GameLink:
 
     def attach(self) -> dict[str, Any]:
         """Drop any previous channel and bind to the instance running now."""
-        instance = self.probe_instance()
+        return self._rebind(self.probe_instance())
+
+    def _rebind(self, instance: str) -> dict[str, Any]:
         previous, previous_id = self._channel, self.instance_id
         if previous is not None:
             previous.retire()
@@ -67,9 +69,19 @@ class GameLink:
                 "restarted": previous_id is not None and previous_id != instance}
 
     def channel(self) -> Any:
-        """Return a channel safe to submit on, attaching when needed."""
-        if not self.attached:
-            self.attach()
+        """Return a channel safe to submit on, rebinding when the game changed.
+
+        Checking the instance before reuse costs one small read, and it turns
+        "the game was replaced" into a clean rebind instead of a write to a dead
+        socket whose outcome would be unknowable.
+        """
+        if self._channel is not None and not getattr(self._channel, "retired", True):
+            current = self.probe_instance()
+            if current == self.instance_id:
+                return self._channel
+            self._rebind(current)
+            return self._channel
+        self._rebind(self.probe_instance())
         return self._channel
 
     def close(self) -> None:
