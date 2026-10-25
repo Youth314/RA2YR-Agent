@@ -26,7 +26,7 @@ def settings(config):
     backend = value.get("backend", "source")
     allowed = ({"backend"} if backend == "source"
                else {"backend", "archive", "width", "height", "window_width",
-                     "window_height", "windowed", "border"})
+                     "window_height", "windowed", "border", "resizable"})
     if backend not in ("source", "cnc-ddraw") or set(value) - allowed:
         raise ValueError("display backend must be source or cnc-ddraw, with supported fields only")
     if backend == "source":
@@ -48,7 +48,7 @@ def settings(config):
         if type(number) is not int or not 320 <= number <= 8192:
             raise ValueError(f"display.{key} must be an integer from 320 to 8192")
         result[key] = number
-    for key, default in (("windowed", True), ("border", True)):
+    for key, default in (("windowed", True), ("border", True), ("resizable", True)):
         flag = value.get(key, default)
         if not isinstance(flag, bool):
             raise ValueError(f"display.{key} must be a boolean")
@@ -155,7 +155,7 @@ height={height}
 renderer=auto
 noactivateapp=true
 savesettings=0
-resizable=false
+resizable={str(display.get('resizable', True)).lower()}
 [gamemd-spawn-ra2yrcpp]
 checkfile=.\\blowfish.dll
 nonexclusive=false
