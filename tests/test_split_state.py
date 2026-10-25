@@ -5,6 +5,7 @@ from __future__ import annotations
 import inspect
 import json
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from test_current_state import Reader, unit
@@ -170,6 +171,30 @@ class SplitStateTests(unittest.TestCase):
         reader.state.stage = GameStage.IN_GAME
         self.assertNotIn(engine.query_units()["units"][0]["id"], {unit_id, building_id})
         self.assertNotIn(engine.query_buildings()["buildings"][0]["id"], {unit_id, building_id})
+
+    def test_superweapons_follow_current_grants_without_history(self):
+        reader = Reader()
+        power = SimpleNamespace(type=10, id="ForceShieldSpecial", granted=True)
+        reader.state.houses[0].superweapons = [power]
+        engine = EnginePort(reader)
+        initial = engine.get_game_info()
+        self.assertEqual(initial["players"][0]["superweapons"],
+                         [{"type": 10, "id": "ForceShieldSpecial"}])
+        self.assertEqual(initial["players"][1]["superweapons"], [])
+
+        power.granted = False
+        reader.state.current_frame += 1
+        self.assertEqual(engine.get_game_info()["players"][0]["superweapons"], [])
+        self.assertEqual(len(initial["players"][0]["superweapons"]), 1)
+
+        reader.state.houses[0].superweapons = [
+            SimpleNamespace(type=3, id="ChronoSphereSpecial", granted=True)]
+        reader.state.current_frame += 1
+        self.assertEqual(engine.get_game_info()["players"][0]["superweapons"],
+                         [{"type": 3, "id": "ChronoSphereSpecial"}])
+        reader.state.houses[0].superweapons = []
+        reader.state.current_frame += 1
+        self.assertEqual(engine.get_game_info()["players"][0]["superweapons"], [])
 
     def test_metadata_privacy_and_deepcopy(self):
         reader = Reader()

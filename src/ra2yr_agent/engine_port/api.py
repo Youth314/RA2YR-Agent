@@ -537,8 +537,8 @@ class EnginePort:
                       if item["type"] == superweapon), None)
         if entry is None:
             raise ValueError(f"the player does not hold superweapon {superweapon}")
-        # The charge flags the engine exposes are unreliable, so readiness is
-        # only reported, never enforced: Fire_SW is the authority on it.
+        # The public observation exposes held types only. The native command
+        # validates readiness against the live game before launching.
         try:
             launched = self._game_commands().launch_superweapon(
                 superweapon=superweapon, cell=(x, y))

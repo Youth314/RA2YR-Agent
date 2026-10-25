@@ -37514,7 +37514,7 @@
       "reason": "Add factory fields, repair state, primary flag, unit actions and superweapon rows"
     },
     "src/ra2/state_parser.cpp": {
-      "sha256": "a42a8582950c4a1ac6ace827f03bd4624df1fca24f0bbf5320fc98b371f12e81",
+      "sha256": "e0598c140cefabc4ff9c37851523493fa49571536e4c57104c967ab8f72f1ad1",
       "mode": "100644",
       "reason": "Report factory fields, repair state, primary factory and superweapon charge"
     },

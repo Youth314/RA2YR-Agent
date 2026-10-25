@@ -68,19 +68,11 @@ def _enum_or_none(enum: type[IntEnum], value: int) -> IntEnum | None:
 
 
 def _superweapons(house) -> list[dict[str, Any]]:
-    """One row per held superweapon type, in the order the engine lists them.
-
-    Only the type is reported: the charge flags this class exposes do not track
-    the running match, and the launch itself reports readiness. The engine's
-    per-house vector also reports a count that runs past the data, so the first
-    row of each type is kept and the rest discarded.
-    """
-    rows: dict[int, dict[str, Any]] = {}
-    for item in getattr(house, "superweapons", ()):
-        if not item.granted or item.type in rows:
-            continue
-        rows[item.type] = {"type": item.type, "id": item.id or None}
-    return list(rows.values())
+    """Project currently granted powers; charge fields are not public API."""
+    return [
+        {"type": item.type, "id": item.id or None}
+        for item in getattr(house, "superweapons", ()) if item.granted
+    ]
 
 
 def project_state(
