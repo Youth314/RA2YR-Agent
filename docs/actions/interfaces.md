@@ -58,14 +58,17 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 | 方法 | `action` | 目标 |
 | --- | --- | --- |
 | `order_units_to_cell(*, unit_ids, action, x, y)` | `move`、`attack_move` | 地图格索引 |
-| `order_units_to_target(*, unit_ids, action, target_id)` | `attack`、`capture`、`repair` | 观测到的单位或建筑 ID |
-| `order_units(*, unit_ids, action)` | `stop`、`deploy` | 无 |
+| `order_units_to_target(*, unit_ids, action, target_id)` | `attack`、`capture`、`repair`、`enter` | 观测到的单位或建筑 ID |
+| `order_units(*, unit_ids, action)` | `stop`、`deploy`、`unload`、`guard`、`scatter` | 无 |
 
 - `unit_ids` 来自 `query_units`，必须非空、无重复；源必须当前可见、存活、在地图上，且属于本机玩家。
 - 命令下发前会强制刷新并重新核对身份；所有 ID 都解析成功后才发送。
 - `submitted=true` 只表示游戏循环完成下令处理，不表示到达、命中和任务成功。
 - 命令是 fire-and-forget：不等待结果、不自动重试。提交结果未知时不要整批重发。
 - `capture` 与 `repair` 都走工程师进入建筑的原生任务，实际效果由引擎判定。
+- `enter` 覆盖三种行为：进入运输载具、进入建筑驻军、渗透或爆破敌方建筑。引擎只有一个进入任务，具体行为由**目标类型**决定；目标不允许时命令直接报错。
+- `unload` 让运输载具卸下载员，发起方是载具本身；`guard` 是警戒，`scatter` 是散开，三者都不需要目标。
+- 引擎拒绝一次下令时会返回失败，命令因此报错而不是伪装成已受理。
 
 ## 建筑命令
 

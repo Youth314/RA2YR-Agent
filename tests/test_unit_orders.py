@@ -69,14 +69,14 @@ class UnitOrderTests(unittest.TestCase):
                                                            target_pointer=None, cell=(2, 3)))
 
     def test_target_may_be_a_unit_or_a_building(self):
-        for action in ("attack", "capture", "repair"):
+        for action in ("attack", "capture", "repair", "enter"):
             for target, pointer in ((self.enemy, 901), (self.building, 902)):
                 self.port.order_units_to_target(unit_ids=[self.own], action=action, target_id=target)
                 self.assertEqual(self.commands.calls[-1]["target_pointer"], pointer)
                 self.assertEqual(self.commands.calls[-1]["action"], action)
 
     def test_targetless_actions_have_no_target(self):
-        for action in ("stop", "deploy"):
+        for action in ("stop", "deploy", "unload", "guard", "scatter"):
             self.port.order_units(unit_ids=[self.own], action=action)
             self.assertEqual(self.commands.calls[-1], dict(pointers=[900], action=action,
                                                            target_pointer=None, cell=None))
@@ -249,6 +249,16 @@ class UnitOrderTests(unittest.TestCase):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 self.port.set_rally_point(**kwargs)
         self.assertEqual(len(self.commands.rallies), 1)
+
+
+    def test_a_refused_order_is_an_error_not_a_receipt(self):
+        self.commands.error = RA2YRCppError("the engine refused to enter")
+        for call in (lambda: self.port.order_units_to_target(
+                         unit_ids=[self.own], action="enter", target_id=self.building),
+                     lambda: self.port.order_units(
+                         unit_ids=[self.own], action="scatter")):
+            with self.subTest(call=call), self.assertRaisesRegex(RA2YRCppError, "refused"):
+                call()
 
     def test_mcp_uses_the_same_port_methods_and_rejects_missing_or_extra_fields(self):
         server = MCPServer(self.port)

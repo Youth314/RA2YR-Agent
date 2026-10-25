@@ -25,13 +25,17 @@ def unit_order_description(actions: list[str], target_fields: dict[str, Any]) ->
     target = (
         "x/y are map cell indices, not engine coordinates. " if "x" in target_fields else
         "target_id identifies a currently observed unit or building. " if "target_id" in target_fields
-        else "No target or destination is required. deploy uses the unit's native deployment action. "
+        else ("No target or destination is required. deploy uses the unit's native "
+              "deployment action; unload leaves a transport; guard and scatter are "
+              "formation orders. ")
     )
     return (
         f"Issue {', '.join(actions)} orders to currently observed, locally owned units "
         f"using IDs from query_units. {target}"
         + ("capture and repair both use the engineer enter/capture mission; the game "
-           "decides whether the target is repaired or captured."
+           "decides whether the target is repaired or captured. enter covers boarding a "
+           "transport, garrisoning a building and infiltrating an enemy one; the target "
+           "type decides which, and an impossible combination is refused."
            if "capture" in actions else "")
     )
 
@@ -48,17 +52,17 @@ ACTIONS = (
     ),
     Action(
         name="order_units_to_target",
-        description=unit_order_description(["attack", "capture", "repair"],
+        description=unit_order_description(["attack", "capture", "repair", "enter"],
                                            {"target_id": {}}),
-        input_schema=unit_order_schema(["attack", "capture", "repair"], {
+        input_schema=unit_order_schema(["attack", "capture", "repair", "enter"], {
             "target_id": {"type": "integer", "minimum": 0},
         }),
         invoke=lambda port, arguments: port.order_units_to_target(**dict(arguments)),
     ),
     Action(
         name="order_units",
-        description=unit_order_description(["stop", "deploy"], {}),
-        input_schema=unit_order_schema(["stop", "deploy"], {}),
+        description=unit_order_description(["stop", "deploy", "unload", "guard", "scatter"], {}),
+        input_schema=unit_order_schema(["stop", "deploy", "unload", "guard", "scatter"], {}),
         invoke=lambda port, arguments: port.order_units(**dict(arguments)),
     ),
     Action(

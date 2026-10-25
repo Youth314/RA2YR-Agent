@@ -37509,9 +37509,9 @@
       "reason": "Declarations for the read-only query commands"
     },
     "src/protocol/ra2yrproto/ra2yrproto/ra2yr.proto": {
-      "sha256": "1908fbee010e78eaeb48a0f170f7e59c74b55cf6f669f0cc24883192623508f6",
+      "sha256": "0085f37eac5387e31c6b9bfc856c944f3f03ce116a001c69a61037d389e0d0a0",
       "mode": "100644",
-      "reason": "Add factory fields, repair state and primary factory flag"
+      "reason": "Add unit actions for enter, unload, guard and scatter"
     },
     "src/ra2/state_parser.cpp": {
       "sha256": "d86ae7caeb6236a1049f9303d18205abe6dc151e56ee0a2bee75325eed66346e",
@@ -37539,9 +37539,9 @@
       "reason": "Declare the production control commands"
     },
     "src/commands_game.cpp": {
-      "sha256": "2022ef97e080088a56e270bfc18170cbbc515e3e3cee2fd547ed6d70e64f8fc8",
+      "sha256": "a85b3af5b32447c722fb84a5e9c12710d575e37a7463b7501dbf76979d7667a3",
       "mode": "100644",
-      "reason": "Validate orders and receipts, repair, primary factory and rally point"
+      "reason": "Validate orders, surface engine verdicts and add enter/unload/guard/scatter"
     },
     "src/protocol/ra2yrproto/ra2yrproto/commands_game.proto": {
       "sha256": "5a2436bd09d606aedb09e7851c81446ad8c6a8e15eceaabeb18c7c55351d927e",

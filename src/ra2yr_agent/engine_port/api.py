@@ -392,16 +392,17 @@ class EnginePort:
     def order_units_to_target(self, *, unit_ids: Sequence[int], action: str,
                               target_id: int) -> dict[str, Any]:
         """Dispatch an object-targeted order; the game decides its effect."""
-        if action not in ("attack", "capture", "repair"):
-            raise ValueError("action must be attack, capture or repair")
+        if action not in ("attack", "capture", "repair", "enter"):
+            raise ValueError("action must be attack, capture, repair or enter")
         if isinstance(target_id, bool) or not isinstance(target_id, int) or target_id < 0:
             raise ValueError("target_id must be a nonnegative integer")
         return self._order_units(unit_ids, action, target_id=target_id)
 
     def order_units(self, *, unit_ids: Sequence[int], action: str) -> dict[str, Any]:
         """Dispatch stop or deploy without a target; do not await completion."""
-        if action not in ("stop", "deploy"):
-            raise ValueError("action must be stop or deploy")
+        if action not in ("stop", "deploy", "unload", "guard", "scatter"):
+            raise ValueError(
+                "action must be stop, deploy, unload, guard or scatter")
         return self._order_units(unit_ids, action)
 
     def _order_units(self, unit_ids: Sequence[int], action: str, *,

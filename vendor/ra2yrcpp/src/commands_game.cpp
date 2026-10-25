@@ -41,8 +41,17 @@ struct UnitOrderCtx {
     return src_object_ == nullptr ? 0U : src_object_->pointer_self();
   }
 
-  void click_event(ra2yrproto::ra2yr::NetworkEvent e) {
-    ctx_->abi_->ClickEvent(p_obj(), e);
+  bool click_event(ra2yrproto::ra2yr::NetworkEvent e) {
+    return ctx_->abi_->ClickEvent(p_obj(), e);
+  }
+
+  // The engine answers every dispatched order with a verdict. A refused order
+  // must reach the caller instead of looking like an accepted one.
+  void require_accepted(bool accepted, const char* what) {
+    if (!accepted) {
+      throw std::runtime_error(
+          fmt::format("the engine refused to {}", what));
+    }
   }
 
   bool requires_target_object() {
@@ -50,6 +59,7 @@ struct UnitOrderCtx {
       case r2p::UnitAction::UNIT_ACTION_ATTACK:
       case r2p::UnitAction::UNIT_ACTION_CAPTURE:
       case r2p::UnitAction::UNIT_ACTION_REPAIR:
+      case r2p::UnitAction::UNIT_ACTION_ENTER:
         return true;
       default:
         return false;
@@ -63,6 +73,10 @@ struct UnitOrderCtx {
       case r2p::UnitAction::UNIT_ACTION_CAPTURE:
         return false;
       case r2p::UnitAction::UNIT_ACTION_REPAIR:
+        return false;
+      case r2p::UnitAction::UNIT_ACTION_GUARD:
+        return false;
+      case r2p::UnitAction::UNIT_ACTION_UNLOAD:
         return false;
       default:
         return true;
@@ -95,10 +109,13 @@ struct UnitOrderCtx {
     using r2p::UnitAction;
     switch (uo().action()) {
       case UnitAction::UNIT_ACTION_DEPLOY:
-        click_event(r2p::NETWORK_EVENT_Deploy);
+        require_accepted(click_event(r2p::NETWORK_EVENT_Deploy), "deploy");
         break;
       case UnitAction::UNIT_ACTION_SELL:
-        click_event(r2p::NETWORK_EVENT_Sell);
+        require_accepted(click_event(r2p::NETWORK_EVENT_Sell), "sell");
+        break;
+      case UnitAction::UNIT_ACTION_SCATTER:
+        require_accepted(click_event(r2p::NETWORK_EVENT_Scatter), "scatter");
         break;
       case UnitAction::UNIT_ACTION_SELL_CELL: {
         ra2yrproto::ra2yr::Event E;
@@ -107,25 +124,34 @@ struct UnitOrderCtx {
         (void)ctx_->add_event(E);
       } break;
       case UnitAction::UNIT_ACTION_SELECT:
-        (void)ctx_->abi_->SelectObject(p_obj());
+        require_accepted(ctx_->abi_->SelectObject(p_obj()), "select");
         break;
       case UnitAction::UNIT_ACTION_MOVE:
-        (void)click_mission(r2p::Mission_Move);
+        require_accepted(click_mission(r2p::Mission_Move), "move");
         break;
       case UnitAction::UNIT_ACTION_CAPTURE:
-        (void)click_mission(r2p::Mission_Capture);
+        require_accepted(click_mission(r2p::Mission_Capture), "capture");
         break;
       case UnitAction::UNIT_ACTION_ATTACK:
-        (void)click_mission(r2p::Mission_Attack);
+        require_accepted(click_mission(r2p::Mission_Attack), "attack");
         break;
       case UnitAction::UNIT_ACTION_ATTACK_MOVE:
-        (void)click_mission(r2p::Mission_AttackMove);
+        require_accepted(click_mission(r2p::Mission_AttackMove), "attack-move");
         break;
       case UnitAction::UNIT_ACTION_REPAIR:
-        (void)click_mission(r2p::Mission_Capture);
+        require_accepted(click_mission(r2p::Mission_Capture), "repair");
         break;
       case UnitAction::UNIT_ACTION_STOP:
-        (void)click_mission(r2p::Mission_Stop);
+        require_accepted(click_mission(r2p::Mission_Stop), "stop");
+        break;
+      case UnitAction::UNIT_ACTION_ENTER:
+        require_accepted(click_mission(r2p::Mission_Enter), "enter");
+        break;
+      case UnitAction::UNIT_ACTION_UNLOAD:
+        require_accepted(click_mission(r2p::Mission_Unload), "unload");
+        break;
+      case UnitAction::UNIT_ACTION_GUARD:
+        require_accepted(click_mission(r2p::Mission_Guard), "guard");
         break;
 
       default:
@@ -141,7 +167,9 @@ struct UnitOrderCtx {
         UnitAction::UNIT_ACTION_SELL_CELL, UnitAction::UNIT_ACTION_SELECT,
         UnitAction::UNIT_ACTION_MOVE, UnitAction::UNIT_ACTION_CAPTURE,
         UnitAction::UNIT_ACTION_ATTACK, UnitAction::UNIT_ACTION_ATTACK_MOVE,
-        UnitAction::UNIT_ACTION_REPAIR, UnitAction::UNIT_ACTION_STOP};
+        UnitAction::UNIT_ACTION_REPAIR, UnitAction::UNIT_ACTION_STOP,
+        UnitAction::UNIT_ACTION_ENTER, UnitAction::UNIT_ACTION_UNLOAD,
+        UnitAction::UNIT_ACTION_GUARD, UnitAction::UNIT_ACTION_SCATTER};
     if (allowed.count(uo().action()) == 0) {
       throw std::runtime_error("invalid unit action");
     }
