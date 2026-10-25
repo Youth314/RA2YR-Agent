@@ -37594,7 +37594,7 @@
       "reason": "Declare event hooks and per-match transition state"
     },
     "src/ra2yrcpp.cpp": {
-      "sha256": "5b9b5bdbc51d8c2141bdca61d513990069367290db9f6dd4693add31e2fbb7d3",
+      "sha256": "5c7e06075bc33e4657f2cde6f15f2174a91f9acd6a8f3f4c37f96bd101daa5ab",
       "mode": "100644",
       "reason": "Install product, loss and attack hooks by signature"
     },

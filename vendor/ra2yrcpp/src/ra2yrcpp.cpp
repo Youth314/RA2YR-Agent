@@ -104,6 +104,13 @@ static void install_attack_hooks(Main* main) {
   }
   const auto install = [main](hook::HookEntry entry, hook::hook_fn callback,
                               const unsigned char* expected) {
+    // The prologue jump is push imm32; ret, which is six bytes. A shorter site
+    // would underflow the padding calculation inside Hook.
+    if (entry.size < 6) {
+      eprintf("Skipping {}: a {}-byte site is too short to patch", entry.name,
+              entry.size);
+      return;
+    }
     unsigned char original[8]{};
     if (windows_utils::read_memory(process::get_current_process_handle(), original,
                                   reinterpret_cast<const void*>(entry.address),
@@ -120,9 +127,12 @@ static void install_attack_hooks(Main* main) {
   constexpr unsigned char building_bytes[]{0x83, 0xEC, 0x0C, 0x56, 0x8B,
                                            0x74, 0x24, 0x14};
   // 0x7384DC sits after the engine's harvester and owner checks; ESI is the unit.
-  constexpr unsigned char harvester_bytes[]{0x8B, 0x06};
-  // 0x441F60 BuildingClass::AfterDestruction: sub esp,0x40; this stays in ECX.
-  constexpr unsigned char destroyed_bytes[]{0x83, 0xEC, 0x40};
+  // mov eax,[esi]; lea ecx,[esp+0x38] - six whole bytes, both position-free.
+  constexpr unsigned char harvester_bytes[]{0x8B, 0x06, 0x8D, 0x4C, 0x24, 0x38};
+  // 0x441F60 BuildingClass::AfterDestruction: sub esp,0x40; push ebx; push ebp;
+  // mov ebx,ecx. ECX still holds the building.
+  constexpr unsigned char destroyed_bytes[]{0x83, 0xEC, 0x40, 0x53,
+                                           0x55, 0x8B, 0xD9};
   install({0x4F93E0, sizeof(building_bytes), "BuildingUnderAttack"},
           hooks_yr::building_under_attack, building_bytes);
   install({0x7384DC, sizeof(harvester_bytes), "HarvesterUnderAttack"},
