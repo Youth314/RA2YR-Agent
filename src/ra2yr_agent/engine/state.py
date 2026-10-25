@@ -67,6 +67,25 @@ def _enum_or_none(enum: type[IntEnum], value: int) -> IntEnum | None:
         return None
 
 
+def _superweapons(house) -> list[dict[str, Any]]:
+    """One row per held superweapon type, in the order the engine lists them.
+
+    The engine's per-house vector reports a count that runs past the data, so
+    the first row of each type is kept and the rest discarded.
+    """
+    rows: dict[int, dict[str, Any]] = {}
+    for item in getattr(house, "superweapons", ()):
+        if not item.granted or item.type in rows:
+            continue
+        rows[item.type] = {
+            "type": item.type, "id": item.id or None, "granted": item.granted,
+            "charged": item.charged, "on_hold": item.on_hold,
+            "charge_remaining_frames": item.charge_remaining_frames,
+            "recharge_frames": item.recharge_frames,
+        }
+    return list(rows.values())
+
+
 def project_state(
     state: Any, map_data: Any | None, *, type_catalog: Any = (),
 ) -> tuple[dict[str, Any], dict[str, Any], list[tuple[int, str, dict[str, Any]]]]:
@@ -90,13 +109,7 @@ def project_state(
         "defeated": house.defeated,
         "current_player": house.current_player,
         # Public: the game shows every house's superweapon charge.
-        "superweapons": [
-            {"type": item.type, "id": item.id or None, "granted": item.granted,
-             "charged": item.charged, "on_hold": item.on_hold,
-             "charge_remaining_frames": item.charge_remaining_frames,
-             "recharge_frames": item.recharge_frames}
-            for item in getattr(house, "superweapons", ())
-        ],
+        "superweapons": _superweapons(house),
         "start_position": None, "start_cell": None, "color": None, "team": None,
     } for house in state.houses]
     players = [house for house in state.houses if house.current_player]
