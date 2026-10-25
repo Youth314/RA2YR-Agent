@@ -2,9 +2,10 @@
  * Delivery policy for server events: buffer them, merge repeats, and hand the
  * batch to the game agent at the moment it can accept model-facing context.
  *
- * Only non-interrupt events are ever queued; everything else is delivered on
- * arrival. A queue that reaches the cap is delivered immediately, because a
- * long tool call may leave no step boundary to flush at.
+ * Events belong to the session that connected the game, not to a configured
+ * id: whoever calls `connect_game` becomes the owner. While no owner exists the
+ * queue simply holds, and a new owner starts from an empty queue because facts
+ * from before the connection are stale.
  *
  * @module
  */
@@ -56,4 +57,11 @@ export declare function readEnvelope(params: unknown): NoticeEnvelope | undefine
  * @param config - server namespace and queue limits.
  * @returns a handler that accepts one notification payload.
  */
-export declare function createBridge(ctx: Context, config: BridgeConfig): (params: unknown) => void;
+/** Delivery face of the bridge: the notification sink plus the owner binding. */
+export interface Bridge {
+    /** Accept one `notifications/message` payload. */
+    notify(params: unknown): void;
+    /** Bind the session that just connected the game; drops any backlog. */
+    setOwner(agent: unknown): void;
+}
+export declare function createBridge(ctx: Context, config: BridgeConfig): Bridge;

@@ -32,7 +32,7 @@ function publicName(serverName, rawName) {
     return `mcp__${serverName}__${rawName}`;
 }
 /** Register every listed tool and return their disposers. */
-async function registerTools(client, ctx, config) {
+async function registerTools(client, ctx, config, onConnectGame) {
     const disposers = new Map();
     if (client.getServerCapabilities()?.tools === undefined)
         return disposers;
@@ -46,7 +46,14 @@ async function registerTools(client, ctx, config) {
             inputSchema: tool.inputSchema,
             outputSchema: tool.outputSchema,
             taskRequired: tool.execution?.taskSupport === 'required',
-            call: (args, execution) => client.callTool({ name: tool.name, arguments: args }, { signal: execution.signal, timeout: config.toolCallTimeoutMs, toolDefinition: tool }),
+            call: async (args, execution) => {
+                const result = await client.callTool({ name: tool.name, arguments: args }, { signal: execution.signal, timeout: config.toolCallTimeoutMs, toolDefinition: tool });
+                // Whoever connects owns this connection's events; a failed call keeps
+                // the previous owner.
+                if (tool.name === 'connect_game' && !result.isError)
+                    onConnectGame(execution.agent);
+                return result;
+            },
         }),
     ]);
     try {
@@ -73,7 +80,7 @@ async function registerTools(client, ctx, config) {
  * @param onEvent - receiver for each notification's params.
  * @returns the live connection handle.
  */
-export async function connect(ctx, config, onEvent) {
+export async function connect(ctx, config, onEvent, onConnectGame = () => { }) {
     const client = new Client({ name: 'dsh-ra2yr-agent', version: '0.1.0' }, { capabilities: {} });
     client.setNotificationHandler('notifications/message', { params: LoggingMessageNotificationParamsSchema }, (params) => {
         try {
@@ -84,7 +91,7 @@ export async function connect(ctx, config, onEvent) {
         }
     });
     await client.connect(createTransport(config));
-    const disposers = await registerTools(client, ctx, config);
+    const disposers = await registerTools(client, ctx, config, onConnectGame);
     const serverText = client.getInstructions()?.trimEnd() ?? '';
     const instructions = serverText === ''
         ? ''

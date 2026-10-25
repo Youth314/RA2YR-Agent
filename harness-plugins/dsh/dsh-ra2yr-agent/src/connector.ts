@@ -44,6 +44,7 @@ async function registerTools(
   client: Client,
   ctx: Context,
   config: Config,
+  onConnectGame: (agent: unknown) => void,
 ): Promise<Map<string, () => void>> {
   const disposers = new Map<string, () => void>()
   if (client.getServerCapabilities()?.tools === undefined) return disposers
@@ -57,10 +58,16 @@ async function registerTools(
       inputSchema: tool.inputSchema,
       outputSchema: tool.outputSchema,
       taskRequired: tool.execution?.taskSupport === 'required',
-      call: (args, execution) => client.callTool(
-        { name: tool.name, arguments: args },
-        { signal: execution.signal, timeout: config.toolCallTimeoutMs, toolDefinition: tool },
-      ),
+      call: async (args, execution) => {
+        const result = await client.callTool(
+          { name: tool.name, arguments: args },
+          { signal: execution.signal, timeout: config.toolCallTimeoutMs, toolDefinition: tool },
+        )
+        // Whoever connects owns this connection's events; a failed call keeps
+        // the previous owner.
+        if (tool.name === 'connect_game' && !result.isError) onConnectGame(execution.agent)
+        return result
+      },
     }),
   ])
   try {
@@ -98,6 +105,7 @@ export async function connect(
   ctx: Context,
   config: Config,
   onEvent: (params: unknown) => void,
+  onConnectGame: (agent: unknown) => void = () => {},
 ): Promise<Connection> {
   const client = new Client({ name: 'dsh-ra2yr-agent', version: '0.1.0' }, { capabilities: {} })
   client.setNotificationHandler('notifications/message',
@@ -111,7 +119,7 @@ export async function connect(
     })
 
   await client.connect(createTransport(config))
-  const disposers = await registerTools(client, ctx, config)
+  const disposers = await registerTools(client, ctx, config, onConnectGame)
   const serverText = client.getInstructions()?.trimEnd() ?? ''
   const instructions = serverText === ''
     ? ''

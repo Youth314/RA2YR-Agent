@@ -2,9 +2,10 @@
  * Delivery policy for server events: buffer them, merge repeats, and hand the
  * batch to the game agent at the moment it can accept model-facing context.
  *
- * Only non-interrupt events are ever queued; everything else is delivered on
- * arrival. A queue that reaches the cap is delivered immediately, because a
- * long tool call may leave no step boundary to flush at.
+ * Events belong to the session that connected the game, not to a configured
+ * id: whoever calls `connect_game` becomes the owner. While no owner exists the
+ * queue simply holds, and a new owner starts from an empty queue because facts
+ * from before the connection are stale.
  *
  * @module
  */
@@ -82,18 +83,22 @@ export function readEnvelope(params: unknown): NoticeEnvelope | undefined {
  * @param config - server namespace and queue limits.
  * @returns a handler that accepts one notification payload.
  */
-export function createBridge(ctx: Context, config: BridgeConfig): (params: unknown) => void {
+/** Delivery face of the bridge: the notification sink plus the owner binding. */
+export interface Bridge {
+  /** Accept one `notifications/message` payload. */
+  notify(params: unknown): void
+  /** Bind the session that just connected the game; drops any backlog. */
+  setOwner(agent: unknown): void
+}
+
+export function createBridge(ctx: Context, config: BridgeConfig): Bridge {
   const queue: QueueEntry[] = []
-  const prefix = `mcp__${config.serverName}__`
+  let owner: Agent | undefined
 
   const target = (): Agent | undefined => {
     const explicit = config.targetSession.trim()
     if (explicit !== '') return ctx.agents.get(SessionId(explicit))
-    const mounted = ctx.agents.roots().filter(agent =>
-      ctx.tools.schemas(agent).some(tool => tool.name.startsWith(prefix)))
-    if (mounted.length === 1) return mounted[0]
-    const idle = mounted.filter(agent => agent.status === 'idle')
-    return idle.length === 1 ? idle[0] : undefined
+    return owner
   }
 
   const drain = (): QueueEntry[] => {
@@ -145,76 +150,38 @@ export function createBridge(ctx: Context, config: BridgeConfig): (params: unkno
     return { kind: 'enter', messages: [...decision.messages, message(events, false)] }
   })
 
-  /**
-   * Retry a queued batch when no target could be resolved yet.
-   *
-   * Events can arrive while the plugin is activating, before any Session has
-   * this server's tools. Without this, such a batch waits for an unrelated
-   * turn or a status change that may never come.
-   */
-  let retry: ReturnType<typeof setTimeout> | undefined
-  let retries = 0
-  const RETRY_DELAY_MS = 1_000
-  const MAX_RETRIES = 30
-  const scheduleFlush = (): void => {
-    if (retry !== undefined) return
-    if (retries >= MAX_RETRIES) {
-      ctx.logger.warn(
-        `dsh-ra2yr-agent(${config.serverName}): ${String(queue.length)} queued event(s) `
-        + 'have no target session; set targetSession to deliver them')
-      return
+  // A new owner starts clean: anything queued before the connection describes a
+  // match this session has not observed, and stale notices mislead.
+  const setOwner = (agent: unknown): void => {
+    owner = (agent as Agent | undefined) ?? undefined
+    if (queue.length !== 0) {
+      const dropped = queue.reduce((total, item) => total + item.count, 0)
+      queue.length = 0
+      ctx.logger.info(
+        `dsh-ra2yr-agent(${config.serverName}): dropped ${String(dropped)} event(s) `
+        + 'queued before connect_game')
     }
-    retry = setTimeout(() => {
-      retry = undefined
-      retries += 1
-      const agent = target()
-      if (agent === undefined || queue.length === 0) {
-        scheduleFlush()
-        return
-      }
-      retries = 0
-      void flushNow(agent, false)
-    }, RETRY_DELAY_MS)
   }
-  ctx.effect(() => () => {
-    if (retry !== undefined) clearTimeout(retry)
-    retry = undefined
-  }, 'ra2yr-agent.retry')
 
-  // Idle is the other delivery point: a queued batch would otherwise wait for a
-  // turn that may never start.
-  ctx.on('agent/status', (payload) => {
-    if (payload.status !== 'idle' || queue.length === 0) return
-    if (payload.agent !== target()) return
-    retries = 0
-    void flushNow(payload.agent, false)
-  })
-
-  return (params: unknown): void => {
+  const notify = (params: unknown): void => {
     const envelope = readEnvelope(params)
     if (envelope === undefined) return
     const agent = target()
     const entry: QueueEntry = { notice: envelope.notice, count: 1, samples: [envelope] }
-    // An idle agent starts a fresh turn: nothing to interrupt.
-    if (agent !== undefined && agent.status === 'idle') {
-      retries = 0
-      void flushNow(agent, false, entry)
-      return
-    }
-    // An active turn is only cut short when asked, or when the queue would
-    // otherwise keep growing behind a long tool call.
-    if (agent !== undefined && (envelope.urgent === true
-        || queue.length + 1 >= config.maxPending)) {
+    // Urgent news is the only thing allowed to cut a running turn short.
+    if (agent !== undefined && envelope.urgent === true) {
       void flushNow(agent, true, entry)
       return
     }
     const existing = queue.find(item => item.notice === envelope.notice)
     if (existing === undefined) {
       queue.push(entry)
+      if (queue.length > config.maxPending) queue.shift()
     } else {
       existing.count += 1
       if (existing.samples.length < MAX_SAMPLES) existing.samples.push(envelope)
     }
-    if (agent === undefined) scheduleFlush()
   }
+
+  return { notify, setOwner }
 }
