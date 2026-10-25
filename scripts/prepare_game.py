@@ -245,14 +245,47 @@ def load_context(config, *, existing=False):
             "game_inputs": game_inputs, "display": display, "display_dll": display_dll}
 
 
-#: Spawn settings the runtime config may override, with their defaults and bounds.
-SPAWN_DEFAULTS = {
-    "ai_players": (1, 0, 7),
-    "credits": (10000, 0, 100000),
-    "game_speed": (1, 0, 6),
-    "unit_count": (10, 0, 100),
-    "tech_level": (10, 0, 10),
+#: Every spawn.ini setting the runtime config may override.
+#: name -> (ini key, default, kind); kind is ("int", low, high), ("bool",) or
+#: ("text", max length). Keys are spelled exactly as the spawner compares them.
+SPAWN_SETTINGS = {
+    "name": ("Name", "Agent", ("text", 39)),
+    "color": ("Color", 6, ("int", 0, 8)),
+    "ai_players": ("AIPlayers", 1, ("int", 0, 7)),
+    "ai_difficulty": ("AIDifficulty", 1, ("int", 0, 2)),
+    "credits": ("Credits", 10000, ("int", 0, 100000)),
+    "game_speed": ("GameSpeed", 1, ("int", 0, 6)),
+    "unit_count": ("UnitCount", 10, ("int", 0, 100)),
+    "tech_level": ("TechLevel", 10, ("int", 0, 10)),
+    "seed": ("Seed", 1, ("int", 0, 2147483647)),
+    "short_game": ("ShortGame", True, ("bool",)),
+    "crates": ("Crates", False, ("bool",)),
+    "mcv_redeploy": ("MCVRedeploy", True, ("bool",)),
+    "multi_engineer": ("MultiEngineer", True, ("bool",)),
+    "build_off_ally": ("BuildOffAlly", True, ("bool",)),
+    "bases": ("Bases", True, ("bool",)),
+    "superweapons": ("Superweapons", True, ("bool",)),
+    "harvester_truce": ("HarvesterTruce", False, ("bool",)),
+    "bridge_destroy": ("BridgeDestroy", True, ("bool",)),
+    "allies_allowed": ("AlliesAllowed", False, ("bool",)),
 }
+#: Values the spawner needs but this runtime keeps fixed.
+SPAWN_HEADER = {
+    "Scenario": "spawnmap.ini",
+    "Side": "1",
+    "FogOfWar": "No",
+}
+SPAWN_FOOTER = """[HouseHandicaps]
+Multi2=2
+[HouseCountries]
+Multi2=1
+"""
+#: Render order, so the generated file stays diffable between runs.
+SPAWN_ORDER = ("Name", "Scenario", "Side", "Color", "AIPlayers", "AIDifficulty",
+               "Seed", "ShortGame", "Bases", "MCVRedeploy", "BuildOffAlly", "Crates",
+               "UnitCount", "GameSpeed", "Credits", "TechLevel", "FogOfWar",
+               "MultiEngineer", "Superweapons", "HarvesterTruce", "BridgeDestroy",
+               "AlliesAllowed")
 
 
 def spawn_settings(config):
@@ -260,47 +293,53 @@ def spawn_settings(config):
     raw = config.get("spawn", {})
     if not isinstance(raw, dict):
         raise ValueError("spawn must be an object")
-    unknown = set(raw) - set(SPAWN_DEFAULTS)
+    unknown = set(raw) - set(SPAWN_SETTINGS)
     if unknown:
         raise ValueError(f"unknown spawn setting(s): {', '.join(sorted(unknown))}")
     settings = {}
-    for name, (default, low, high) in SPAWN_DEFAULTS.items():
+    for name, (_, default, kind) in SPAWN_SETTINGS.items():
         value = raw.get(name, default)
+        settings[name] = _check_spawn_value(name, value, kind)
+    return settings
+
+
+def _check_spawn_value(name, value, kind):
+    """Reject a spawn value the spawner would misread, before it reaches the game."""
+    if kind[0] == "int":
+        low, high = kind[1], kind[2]
         if isinstance(value, bool) or not isinstance(value, int):
             raise ValueError(f"spawn.{name} must be an integer")
         if not low <= value <= high:
             raise ValueError(f"spawn.{name} must be between {low} and {high}")
-        settings[name] = value
-    return settings
+        return value
+    if kind[0] == "bool":
+        # The spawner accepts True/False, Yes/No, T/F and 1/0. Anything else,
+        # including Off/On, silently falls back to the default.
+        if not isinstance(value, bool):
+            raise ValueError(f"spawn.{name} must be true or false")
+        return "True" if value else "False"
+    if kind[0] == "text":
+        limit = kind[1]
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"spawn.{name} must be a nonempty string")
+        if len(value) > limit:
+            raise ValueError(f"spawn.{name} must be at most {limit} characters")
+        if any(character in "\r\n" for character in value):
+            raise ValueError(f"spawn.{name} must be a single line")
+        return value
+    raise ValueError(f"spawn.{name} has no supported type")
 
 
 def spawn_config(config):
-    """Render spawn.ini; only the settings a test may need are configurable."""
+    """Render spawn.ini from the fixed header plus the configured overrides."""
     settings = spawn_settings(config)
-    return f"""[Settings]
-Name=Agent
-Scenario=spawnmap.ini
-Side=1
-Color=6
-AIPlayers={settings["ai_players"]}
-Seed=1
-ShortGame=True
-MCVRedeploy=True
-BuildOffAlly=True
-Crates=False
-UnitCount={settings["unit_count"]}
-GameSpeed={settings["game_speed"]}
-Credits={settings["credits"]}
-TechLevel={settings["tech_level"]}
-FogOfWar=No
-MultiEngineer=Yes
-[HouseHandicaps]
-Multi2=2
-[HouseCountries]
-Multi2=1
-[HouseColors]
-Multi2=1
-"""
+    values = dict(SPAWN_HEADER)
+    for setting, (key, _, _) in SPAWN_SETTINGS.items():
+        values[key] = str(settings[setting])
+    lines = ["[Settings]"]
+    for key in SPAWN_ORDER:
+        lines.append(f"{key}={values[key]}")
+    return "\n".join(lines) + "\n" + SPAWN_FOOTER
 
 
 def probe_config():

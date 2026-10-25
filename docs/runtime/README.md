@@ -100,11 +100,29 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 
 | 键 | 范围 | 默认 | 用途 |
 | --- | --- | --- | --- |
+| `name` | 1–39 字符，单行 | `Agent` | 玩家名 |
+| `color` | 0–8 | 6 | 玩家颜色索引；8 是特殊/随机 |
 | `ai_players` | 0–7 | 1 | 电脑对手数量；0 表示只有本机玩家，适合安静地验证操作 |
+| `ai_difficulty` | 0–2 | 1 | 电脑难度档位 |
 | `credits` | 0–100000 | 10000 | 起始资金 |
 | `game_speed` | 0–6 | 1 | 游戏速度档位，**数值越大越慢**；0 最快 |
 | `unit_count` | 0–100 | 10 | 起始单位数量 |
 | `tech_level` | 0–10 | 10 | 科技等级上限 |
+| `seed` | 0–2147483647 | 1 | 随机种子，固定后同一局可复现 |
+| `short_game` | 布尔 | `true` | 残局速战：关键建筑被毁即判负 |
+| `bases` | 布尔 | `true` | 开局是否带基地 |
+| `mcv_redeploy` | 布尔 | `true` | 基地车可回收；关闭后 `redeploy_building` 会失效 |
+| `build_off_ally` | 布尔 | `true` | 允许在盟友建筑旁建造 |
+| `crates` | 布尔 | `false` | 地图上是否生成箱子 |
+| `multi_engineer` | 布尔 | `true` | 允许多个工程师同时占领同一建筑 |
+| `superweapons` | 布尔 | `true` | 是否启用超级武器 |
+| `harvester_truce` | 布尔 | `false` | 采矿车是否免疫攻击 |
+| `bridge_destroy` | 布尔 | `true` | 桥梁是否可被摧毁 |
+| `allies_allowed` | 布尔 | `false` | 是否允许结盟 |
+
+布尔值必须写成 JSON 的 `true` / `false`。出生程序只识别 `True`/`Yes`/`1` 和 `False`/`No`/`0` 这类写法，写成 `"Off"` 之类的字符串会被静默忽略并退回默认值，因此这里直接拒绝。
+
+`fog_of_war` 暂不开放：当前观测只处理未探索区域，不处理战争迷雾，开启后雾中的敌方单位会被观测到。
 
 省略整个 `spawn` 节时使用默认值。未知键或越界值会让准备直接失败，不会写出一个引擎无法启动的配置。
 

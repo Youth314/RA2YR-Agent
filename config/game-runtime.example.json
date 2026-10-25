@@ -12,10 +12,24 @@
     "height": 720
   },
   "spawn": {
+    "name": "Agent",
+    "color": 6,
     "ai_players": 1,
+    "ai_difficulty": 1,
     "credits": 10000,
     "game_speed": 1,
     "unit_count": 10,
-    "tech_level": 10
+    "tech_level": 10,
+    "seed": 1,
+    "short_game": true,
+    "bases": true,
+    "mcv_redeploy": true,
+    "build_off_ally": true,
+    "crates": false,
+    "multi_engineer": true,
+    "superweapons": true,
+    "harvester_truce": false,
+    "bridge_destroy": true,
+    "allies_allowed": false
   }
 }

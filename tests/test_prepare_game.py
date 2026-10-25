@@ -99,6 +99,42 @@ class PrepareSafetyTests(unittest.TestCase):
                         prepare_game.prepare(config)
                 self.assertFalse(target.exists())
 
+    def test_spawn_defaults_render_every_supported_setting(self):
+        text = prepare_game.spawn_config({})
+        self.assertTrue(text.startswith("[Settings]\n"))
+        for line in ("Name=Agent", "AIPlayers=1", "AIDifficulty=1", "Seed=1",
+                     "ShortGame=True", "Bases=True", "MCVRedeploy=True",
+                     "Crates=False", "MultiEngineer=True", "Superweapons=True",
+                     "HarvesterTruce=False", "BridgeDestroy=True",
+                     "AlliesAllowed=False", "FogOfWar=No", "Side=1"):
+            with self.subTest(line=line):
+                self.assertIn(line + "\n", text)
+        self.assertTrue(text.endswith("[HouseHandicaps]\nMulti2=2\n[HouseCountries]\nMulti2=1\n"))
+
+    def test_spawn_overrides_apply_to_bools_text_and_integers(self):
+        text = prepare_game.spawn_config({"spawn": {
+            "name": "Tester", "color": 3, "seed": 42, "bases": False,
+            "crates": True, "superweapons": False, "ai_difficulty": 2}})
+        for line in ("Name=Tester", "Color=3", "Seed=42", "Bases=False",
+                     "Crates=True", "Superweapons=False", "AIDifficulty=2"):
+            with self.subTest(line=line):
+                self.assertIn(line + "\n", text)
+
+    def test_spawn_rejects_values_the_spawner_would_misread(self):
+        for spawn, message in (
+            ({"crates": 1}, "crates must be true or false"),
+            ({"crates": "Off"}, "crates must be true or false"),
+            ({"name": ""}, "name must be a nonempty string"),
+            ({"name": "x" * 40}, "name must be at most 39"),
+            ({"name": "a\nb"}, "name must be a single line"),
+            ({"color": 9}, "color must be between 0 and 8"),
+            ({"ai_difficulty": 3}, "ai_difficulty must be between 0 and 2"),
+            ({"seed": -1}, "seed must be between 0 and 2147483647"),
+            ({"unknown": True}, "unknown spawn setting"),
+        ):
+            with self.subTest(spawn=spawn), self.assertRaisesRegex(ValueError, message):
+                prepare_game.spawn_config({"spawn": spawn})
+
     def test_powershell_literal_escapes_single_quotes(self):
         self.assertEqual(prepare_game.quote("a'b"), "'a''b'")
 
