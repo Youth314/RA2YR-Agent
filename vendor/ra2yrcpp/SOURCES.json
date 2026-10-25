@@ -37509,13 +37509,13 @@
       "reason": "Declarations for the read-only query commands"
     },
     "src/protocol/ra2yrproto/ra2yrproto/ra2yr.proto": {
-      "sha256": "09f91cbb8e6c3d1175ed2096f08c538159df9cd51758c98492b182db217ea691",
-      "reason": "Add passenger details, current weapon index, type weapon tables, and the attack-ground unit action"
+      "sha256": "61eb4e6e59ccf3a893e7a163dd03bf8469088a93688cd9de8cc9ee99eea356da",
+      "reason": "Add unit attack target, passenger details, current weapon index, type weapon tables, attack-ground, guard-target and redeploy unit actions"
     },
     "src/ra2/state_parser.cpp": {
-      "sha256": "d8f23e192ff8bf1a5f47e7cb239cb29dd7462b170d0dfa23c8041d2b219da8b5",
+      "sha256": "7f195d8a740beb700255bcf21d3f1f8cf4e58a68c8e23817ffec37862340f809",
       "mode": "100644",
-      "reason": "Parse passenger composition for the local player only, expose the engine weapon slot index, and publish the type weapon tables; keep clears so reused messages cannot carry stale rows"
+      "reason": "Parse the local player unit attack target, passenger composition, and weapon slot index; publish type weapon tables and clear reused messages every frame"
     },
     "src/protocol/ra2yrproto/ra2yrproto/production.proto": {
       "sha256": "e3c8711dd07b957a7a2bdb0ef0b533e8f26ca1c6b405d3e9952a44666289579a",
@@ -37523,9 +37523,9 @@
       "reason": "Add the production control command"
     },
     "src/ra2/abi.hpp": {
-      "sha256": "29415d6f67c8f962dad452592c806c56b84e95dfa81d168222fa6ca1873cef59",
+      "sha256": "1e3a0326b3132fdfaeeb901a6d6a07ce32e73c606fc66a6041b9f461b792e748",
       "mode": "100644",
-      "reason": "Declare factory, virtual, repair, rally, canfire and fire-sw callers"
+      "reason": "Add the building cell-click slot used to repack deployed buildings"
     },
     "src/ra2/production.cpp": {
       "sha256": "931463499344f3443c98cd0894bc910722a750fe7f63c2b660a78d4f06d7cd4f",
@@ -37538,8 +37538,8 @@
       "reason": "Declare the production control commands"
     },
     "src/commands_game.cpp": {
-      "sha256": "d5ec9a37ea4908b95b5472ff850076997a82ac3066e08f334716de2ec27eed1f",
-      "reason": "Dispatch guard as the native Area_Guard mission, stop as the idle event, and attack_ground as an attack on the cell; add validated local two-stage Chronosphere dispatch and refuse single-stage Chronosphere requests"
+      "sha256": "7cdd2174172d582977a40eaeb5560678e12e8033df71c7df8c06899de388f698",
+      "reason": "Pass target objects through for attack/capture/repair, dispatch guard as Area_Guard, stop as the idle event, attack_ground on a cell, protect a friendly target, repack a building through its cell-click slot, and the validated local two-stage Chronosphere dispatch"
     },
     "src/protocol/ra2yrproto/ra2yrproto/commands_game.proto": {
       "sha256": "6e809d3ceaad7c3e6739c2dbc6d0fa62a5810ac5c370c07e6edabc20c0615edb",
