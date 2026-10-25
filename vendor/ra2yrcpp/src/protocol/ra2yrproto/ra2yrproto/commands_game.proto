@@ -33,3 +33,12 @@ message BuildingRepair {
   // still costs credits and heals over time afterwards.
   bool submitted = 3;
 }
+
+// Selects one local building as its production line's primary factory. The
+// engine derives the line from the building type, so no line is passed and a
+// repeat of the same request leaves the state unchanged.
+message SetPrimaryFactory {
+  uint32 object_address = 1;
+  // Result only: set after the game loop accepted the request.
+  bool submitted = 2;
+}

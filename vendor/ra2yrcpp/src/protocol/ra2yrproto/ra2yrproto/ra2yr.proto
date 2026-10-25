@@ -284,6 +284,8 @@ message Object {
   int32 max_occupants = 23;
   // Building repair state as the game shows it, not a capability verdict.
   bool being_repaired = 24;
+  // Whether this building currently leads its production line.
+  bool is_primary_factory = 25;
 }
 
 enum LoadStage {

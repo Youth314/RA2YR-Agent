@@ -22,6 +22,7 @@ class Commands:
     def __init__(self):
         self.calls = []
         self.repairs = []
+        self.primaries = []
         self.error = None
 
     def unit_order(self, **kwargs):
@@ -31,6 +32,11 @@ class Commands:
 
     def set_building_repair(self, **kwargs):
         self.repairs.append(kwargs)
+        if self.error is not None:
+            raise self.error
+
+    def set_primary_factory(self, **kwargs):
+        self.primaries.append(kwargs)
         if self.error is not None:
             raise self.error
 
@@ -203,6 +209,25 @@ class UnitOrderTests(unittest.TestCase):
         self.assertTrue(call(building_ids=[mine])["isError"])
         self.assertTrue(call(building_ids=[mine], on=True, action="toggle")["isError"])
 
+
+    def test_primary_factory_targets_one_owned_building(self):
+        mine = self._own_building()
+        self.assertEqual(self.port.set_primary_factory(building_id=mine),
+                         {"building_id": mine, "submitted": True})
+        self.assertEqual(self.commands.primaries, [dict(pointer=905)])
+        for bad in ([], True, -1, 1.5, self.own, self.building, 999999):
+            with self.subTest(building_id=bad), self.assertRaises((ValueError, TypeError)):
+                self.port.set_primary_factory(building_id=bad)
+        self.assertEqual(len(self.commands.primaries), 1)
+
+    def test_mcp_exposes_primary_factory(self):
+        mine = self._own_building()
+        server = MCPServer(self.port)
+        result = server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                "params": {"name": "set_primary_factory",
+                                           "arguments": {"building_id": mine}}})["result"]
+        self.assertTrue(result["structuredContent"]["submitted"])
+
     def test_mcp_uses_the_same_port_methods_and_rejects_missing_or_extra_fields(self):
         server = MCPServer(self.port)
         def call(name, **args):
@@ -268,6 +293,25 @@ class WireTests(unittest.TestCase):
         with self.assertRaisesRegex(RA2YRCppError, "missing game-loop receipt"):
             RA2YRCppGameCommands(NS(_proto=PROTO), NoReceipt()).set_building_repair(
                 pointers=[123], on=True)
+
+    def test_primary_factory_wire_names_one_object_and_requires_a_receipt(self):
+        class Async:
+            def execute(self, request):
+                self.request = request
+                return PROTO.commands_game.SetPrimaryFactory(submitted=True)
+
+        async_client = Async()
+        commands = RA2YRCppGameCommands(NS(_proto=PROTO), async_client)
+        commands.set_primary_factory(pointer=4242)
+        self.assertEqual(async_client.request.object_address, 4242)
+
+        class NoReceipt:
+            def execute(self, request):
+                return PROTO.commands_game.SetPrimaryFactory()
+
+        with self.assertRaisesRegex(RA2YRCppError, "missing game-loop receipt"):
+            RA2YRCppGameCommands(NS(_proto=PROTO), NoReceipt()).set_primary_factory(
+                pointer=4242)
 
     def test_target_and_targetless_wire_shapes(self):
         class Async:

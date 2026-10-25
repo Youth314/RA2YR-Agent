@@ -463,6 +463,22 @@ class EnginePort:
             self._pool_ready = False
         return {"on": on, "building_ids": ids, "submitted": True}
 
+    def set_primary_factory(self, *, building_id: int) -> dict[str, Any]:
+        """Make one local building its line's primary factory; the engine picks the line."""
+        if isinstance(building_id, bool) or not isinstance(building_id, int) or building_id < 0:
+            raise ValueError("building_id must be a nonnegative integer")
+        self.refresh_state(force=True)
+        if self._game_info["stage"] != GameStage.IN_GAME:
+            raise ValueError("no active match")
+        self._require_in_game()
+        pointer = self._pool.resolve_address(building_id, kind="buildings", owned=True)
+        try:
+            self._game_commands().set_primary_factory(pointer=pointer)
+        finally:
+            # Dispatch may change state even when its acknowledgement is lost.
+            self._pool_ready = False
+        return {"building_id": building_id, "submitted": True}
+
     def query_units(
         self, *, id: int | None = None, type_name: str | None = None,
         owner: int | str | None = None, visible: bool | None = True,

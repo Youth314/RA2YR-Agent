@@ -60,6 +60,16 @@ class RA2YRCppGameCommands:
                 "repair state submission is unknown: missing game-loop receipt; "
                 "do not automatically retry")
 
+    def set_primary_factory(self, *, pointer: int) -> None:
+        """Ask the engine to make one building its line's primary factory."""
+        request = self.proto.commands_game.SetPrimaryFactory()
+        request.object_address = pointer
+        response = self.async_client.execute(request)
+        if not response.submitted:
+            raise RA2YRCppError(
+                "primary factory submission is unknown: missing game-loop receipt; "
+                "do not automatically retry")
+
     def production_control(self, *, action: str, line: str | None = None,
                            pointer: int = 0, array_index: int = 0,
                            abstract_type: int = 0, count: int = 1,

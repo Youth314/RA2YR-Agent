@@ -97,4 +97,20 @@ ACTIONS = (
         },
         invoke=lambda port, arguments: port.set_building_repair(**dict(arguments)),
     ),
+    Action(
+        name="set_primary_factory",
+        description=(
+            "Make one currently observed, locally owned building the primary factory "
+            "of its production line, using an ID from query_buildings. The engine "
+            "derives the line from the building type and rejects buildings that "
+            "cannot lead one."
+        ),
+        input_schema={
+            "type": "object",
+            "required": ["building_id"],
+            "properties": {"building_id": {"type": "integer", "minimum": 0}},
+            "additionalProperties": False,
+        },
+        invoke=lambda port, arguments: port.set_primary_factory(**dict(arguments)),
+    ),
 )

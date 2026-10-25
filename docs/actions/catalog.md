@@ -1,7 +1,7 @@
 # Action 目录
 
 > 本文件由 `scripts/gen_action_docs.py` 从 `src/ra2yr_agent/actions/` 生成，请勿手工编辑。
-> 当前共 22 个 Action：15 个工具、7 个事件处理器。
+> 当前共 23 个 Action：16 个工具、7 个事件处理器。
 
 ## 工具
 
@@ -24,6 +24,7 @@
 | `order_units` | Issue stop, deploy orders to currently observed, locally owned units using IDs from query_units. No target or destination is required. deploy uses the unit's native deployment action. | `unit_ids`（array, 必填）<br>`action`（enum, 必填） |
 | `sell_buildings` | Sell currently observed, locally owned buildings using IDs from query_buildings. The game decides whether each sale happens; the building disappears and credits arrive later. | `building_ids`（array, 必填） |
 | `set_building_repair` | Set the repair state of currently observed, locally owned buildings using IDs from query_buildings. Repair drains credits and heals over time. | `building_ids`（array, 必填）<br>`on`（boolean, 必填） |
+| `set_primary_factory` | Make one currently observed, locally owned building the primary factory of its production line, using an ID from query_buildings. The engine derives the line from the building type and rejects buildings that cannot lead one. | `building_id`（integer, 必填） |
 
 ## 事件处理器
 

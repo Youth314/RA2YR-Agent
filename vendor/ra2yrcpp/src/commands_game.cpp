@@ -317,12 +317,51 @@ auto building_repair() {
   });
 }
 
+auto set_primary_factory() {
+  return get_async_cmd<ra2yrproto::commands::SetPrimaryFactory>([](auto* Q) {
+    auto args = Q->command_data();
+    auto* command = Q->c;
+
+    get_gameloop_command(Q, [args, command](auto* cb) {
+      auto* ctx = cb->get_state_context();
+      auto* abi = cb->abi();
+      const auto* house = ctx->current_player();
+      if (house == nullptr) {
+        throw std::runtime_error("no local player house");
+      }
+      const auto address = args.object_address();
+      const auto* object = ctx->get_object_entry(address).o;
+      if (object->in_limbo() || !object->on_map() ||
+          object->pointer_house() != house->self()) {
+        throw std::runtime_error(
+            "primary factory must be an on-map, locally owned building");
+      }
+      auto* live = reinterpret_cast<AbstractClass*>(
+          static_cast<std::uintptr_t>(address));
+      if (ra2::abi::AbstractClass_WhatAmI::call(abi, live) !=
+          AbstractType::Building) {
+        throw std::runtime_error("primary factory must be a building");
+      }
+      // The engine's own click path derives the line from the building type and
+      // decides whether this building can lead one at all.
+      if (!abi->ClickEvent(address, ra2yrproto::ra2yr::NETWORK_EVENT_Primary)) {
+        throw std::runtime_error(
+            "the engine rejected this building as a primary factory");
+      }
+      auto result = args;
+      result.set_submitted(true);
+      command->command_data()->M.PackFrom(result);
+    });
+  });
+}
+
 std::map<std::string, ra2yrcpp::command::iservice_cmd::handler_t>
 ra2yrcpp::commands_game::get_commands() {
   return {
-      unit_order(),     //
-      produce_order(),  //
-      place_building(),  //
-      building_repair()  //
+      unit_order(),          //
+      produce_order(),       //
+      place_building(),      //
+      building_repair(),     //
+      set_primary_factory()  //
   };
 }

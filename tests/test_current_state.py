@@ -36,6 +36,7 @@ def unit(**kwargs):
                   object_type=15, on_map=True, in_limbo=False, health=75,
                   coordinates=NS(x=257, y=257, z=12), current_mission=2,
                   veterancy=-1, occupants=-1, max_occupants=-1, being_repaired=False,
+                  is_primary_factory=False,
                   HasField=lambda field: field == "coordinates")
     values.update(kwargs)
     return NS(**values)
@@ -141,6 +142,15 @@ class CurrentStateTests(unittest.TestCase):
                           "position", "garrison"})
         self.assertEqual(building["garrison"], {"current": 2, "maximum": 5})
         self.assertFalse(building["is_mine"])
+
+    def test_primary_factory_flag_is_opt_in(self):
+        reader = Reader()
+        reader.state.objects = [unit(object_type=6, is_primary_factory=True,
+                                     pointer_house=200)]
+        engine = EnginePort(reader)
+        self.assertNotIn("is_primary_factory", engine.query_buildings()["buildings"][0])
+        selected = engine.query_buildings(fields=["is_primary_factory"])["buildings"][0]
+        self.assertIs(selected["is_primary_factory"], True)
 
     def test_repair_state_is_opt_in_and_absent_from_the_default_row(self):
         reader = Reader()
