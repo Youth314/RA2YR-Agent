@@ -390,8 +390,8 @@ class EnginePort:
                             group: object = None, action: str,
                             x: int, y: int) -> dict[str, Any]:
         """Dispatch move or attack_move to a map cell; do not await arrival."""
-        if action not in ("move", "attack_move"):
-            raise ValueError("action must be move or attack_move")
+        if action not in ("move", "attack_move", "attack_ground"):
+            raise ValueError("action must be move, attack_move or attack_ground")
         for value, name in ((x, "x"), (y, "y")):
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise ValueError(f"{name} must be a nonnegative integer cell index")

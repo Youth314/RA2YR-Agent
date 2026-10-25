@@ -28,6 +28,12 @@ class UnitActionMappingTests(unittest.TestCase):
         self.assertIn("NETWORK_EVENT_Idle", body)
         self.assertNotIn("Mission_Stop", body)
 
+    def test_attack_ground_targets_the_cell_in_the_object_slot(self):
+        body = arm("ATTACK_GROUND")
+        self.assertIn("Mission_Attack", body)
+        self.assertIn("get_map_cell", body)
+        self.assertIn("reinterpret_cast<std::uintptr_t>(cell)", body)
+
     def test_timeless_actions_keep_their_native_producers(self):
         self.assertIn("NETWORK_EVENT_Scatter", arm("SCATTER"))
         self.assertIn("NETWORK_EVENT_Deploy", arm("DEPLOY"))

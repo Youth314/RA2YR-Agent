@@ -61,6 +61,15 @@ class UnitOrderTests(unittest.TestCase):
         self.own, self.enemy = [r["id"] for r in rows]
         self.building = self.port.query_buildings()["buildings"][0]["id"]
 
+    def test_attack_ground_is_a_cell_order_with_its_own_action(self):
+        result = self.port.order_units_to_cell(unit_ids=[self.own], action="attack_ground",
+                                               x=2, y=3)
+        self.assertEqual(result["action"], "attack_ground")
+        self.assertEqual(self.commands.calls[0]["cell"], (2, 3))
+        with self.assertRaisesRegex(ValueError, "move, attack_move or attack_ground"):
+            self.port.order_units_to_cell(unit_ids=[self.own], action="attack", x=2, y=3)
+        self.assertEqual(len(self.commands.calls), 1)
+
     def test_cell_actions_share_a_signature_and_return_only_a_receipt(self):
         for action in ("move", "attack_move"):
             receipt = self.port.order_units_to_cell(unit_ids=[self.own], action=action, x=2, y=3)

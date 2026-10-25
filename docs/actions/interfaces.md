@@ -73,11 +73,12 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 
 | 方法 | `action` | 目标 |
 | --- | --- | --- |
-| `order_units_to_cell(*, unit_ids, action, x, y)` | `move`、`attack_move` | 地图格索引 |
+| `order_units_to_cell(*, unit_ids, action, x, y)` | `move`、`attack_move`、`attack_ground` | 地图格索引 |
 | `order_units_to_target(*, unit_ids, action, target_id)` | `attack`、`capture`、`repair`、`enter` | 观测到的单位或建筑 ID |
 | `order_units(*, unit_ids, action)` | `stop`、`deploy`、`unload`、`guard`、`scatter` | 无 |
 
 - `unit_ids` 来自 `query_units`，必须非空、无重复；源必须当前可见、存活、在地图上，且属于本机玩家。
+- `attack_ground` 攻击指定的地图格本身，用于格上没有可选目标时；它和 `attack` 走同一个任务，区别只在目标是格子而不是对象。
 - 命令下发前会强制刷新并重新核对身份；所有 ID 都解析成功后才发送。
 - `submitted=true` 只表示游戏循环完成下令处理，不表示到达、命中和任务成功。
 - 命令是 fire-and-forget：不等待结果、不自动重试。提交结果未知时不要整批重发。

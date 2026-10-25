@@ -54,8 +54,10 @@ def unit_order_description(actions: list[str], target_fields: dict[str, Any]) ->
 ACTIONS = (
     Action(
         name="order_units_to_cell",
-        description=unit_order_description(["move", "attack_move"], {"x": {}, "y": {}}),
-        input_schema=unit_order_schema(["move", "attack_move"], {
+        description=(unit_order_description(["move", "attack_move"], {"x": {}, "y": {}})
+                     + " action=attack_ground attacks the cell itself when there is no "
+                       "object to target."),
+        input_schema=unit_order_schema(["move", "attack_move", "attack_ground"], {
             "x": {"type": "integer", "minimum": 0},
             "y": {"type": "integer", "minimum": 0},
         }),

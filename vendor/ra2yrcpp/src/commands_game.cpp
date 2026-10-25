@@ -175,6 +175,21 @@ struct UnitOrderCtx {
       case UnitAction::UNIT_ACTION_UNLOAD:
         require_accepted(click_mission(r2p::Mission_Unload), "unload");
         break;
+      case UnitAction::UNIT_ACTION_ATTACK_GROUND: {
+        // The UI passes the cell in the target-object slot when attacking
+        // ground; the mission stays Attack and no target cell is supplied.
+        auto* cell = ra2::get_map_cell(uo().coordinates());
+        if (cell == nullptr) {
+          throw std::runtime_error("invalid attack cell");
+        }
+        require_accepted(
+            ra2::abi::ClickMission::call(
+                ctx_->abi_, p_obj(), static_cast<Mission>(r2p::Mission_Attack),
+                reinterpret_cast<std::uintptr_t>(cell),
+                static_cast<CellClass*>(nullptr), static_cast<CellClass*>(nullptr)),
+            "attack ground");
+        break;
+      }
       case UnitAction::UNIT_ACTION_GUARD:
         // Guard(5) and the guard command differ: the command sends
         // Area_Guard(11), whose handler also resumes harvesting.
@@ -196,7 +211,8 @@ struct UnitOrderCtx {
         UnitAction::UNIT_ACTION_ATTACK, UnitAction::UNIT_ACTION_ATTACK_MOVE,
         UnitAction::UNIT_ACTION_REPAIR, UnitAction::UNIT_ACTION_STOP,
         UnitAction::UNIT_ACTION_ENTER, UnitAction::UNIT_ACTION_UNLOAD,
-        UnitAction::UNIT_ACTION_GUARD, UnitAction::UNIT_ACTION_SCATTER};
+        UnitAction::UNIT_ACTION_GUARD, UnitAction::UNIT_ACTION_SCATTER,
+        UnitAction::UNIT_ACTION_ATTACK_GROUND};
     if (allowed.count(uo().action()) == 0) {
       throw std::runtime_error("invalid unit action");
     }

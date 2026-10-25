@@ -677,6 +677,9 @@ enum UnitAction {
   UNIT_ACTION_GUARD = 15;
   // Scatter is a click event, not a mission, but shares this command.
   UNIT_ACTION_SCATTER = 16;
+  // Attack a map cell rather than an object, as the UI does when the cell holds
+  // nothing to target.
+  UNIT_ACTION_ATTACK_GROUND = 17;
 }
 
 enum ProduceAction {
