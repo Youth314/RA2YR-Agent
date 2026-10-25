@@ -9,6 +9,9 @@ message UnitOrder {
   ra2yrproto.ra2yr.UnitAction action = 2;
   uint32 target_object = 3;
   ra2yrproto.ra2yr.Coordinates coordinates = 4;
+  // Enter-family missions degrade into an attack when a target cell is passed,
+  // so the caller can leave it out even for actions that normally carry one.
+  bool omit_target_cell = 6;
   // Result only: set after the game-loop handler has issued all orders.
   // This acknowledges submission, not arrival, damage or task completion.
   bool submitted = 5;

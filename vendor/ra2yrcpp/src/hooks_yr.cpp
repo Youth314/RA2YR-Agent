@@ -744,6 +744,25 @@ u32 __cdecl ra2yrcpp::hooks_yr::harvester_under_attack(X86Regs* regs) noexcept {
   return 0U;
 }
 
+u32 __cdecl ra2yrcpp::hooks_yr::debug_clicked_mission(X86Regs* regs) noexcept {
+  // TEMPORARY: records the arguments the game itself passes into
+  // TechnoClass::ClickedMission, so the enter-family call can be replicated.
+  try {
+    if (regs == nullptr) {
+      return 0U;
+    }
+    const auto* p = reinterpret_cast<const std::uintptr_t*>(regs->esp);
+    const auto mission = static_cast<int>(p[0x8c / sizeof(std::uintptr_t)]);
+    const auto target = p[0x90 / sizeof(std::uintptr_t)];
+    const auto cell = p[0x94 / sizeof(std::uintptr_t)];
+    const auto nearest = p[0x98 / sizeof(std::uintptr_t)];
+    dprintf("CLICKED_MISSION mission={} this={:#x} target={:#x} cell={:#x} nearest={:#x}",
+            mission, static_cast<std::uintptr_t>(regs->ecx), target, cell, nearest);
+  } catch (...) {
+  }
+  return 0U;
+}
+
 u32 __cdecl ra2yrcpp::hooks_yr::superweapon_launched(
     X86Regs* regs) noexcept {
   // 0x6CC390 is SuperClass::Launch, the per-type effect dispatcher every launch

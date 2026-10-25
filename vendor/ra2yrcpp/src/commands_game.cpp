@@ -91,7 +91,7 @@ struct UnitOrderCtx {
       p_target = uo().target_object();
     }
     // TODO(shmocz): figure out events where the cell should be null
-    if (requires_target_cell()) {
+    if (requires_target_cell() && !uo().omit_target_cell()) {
       auto c = uo().coordinates();
       if (p_target != 0U && !uo().has_coordinates()) {
         c = ctx_->get_object_entry(p_target).o->coordinates();

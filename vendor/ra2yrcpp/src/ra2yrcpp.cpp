@@ -148,6 +148,10 @@ static void install_attack_hooks(Main* main) {
   constexpr unsigned char launch_bytes[]{0x81, 0xEC, 0xD4, 0x01, 0x00, 0x00};
   install({0x6CC390, sizeof(launch_bytes), "SuperWeaponLaunched"},
           hooks_yr::superweapon_launched, launch_bytes);
+  // TEMPORARY diagnostic: log the arguments of every mission click.
+  constexpr unsigned char click_bytes[]{0x81, 0xEC, 0x88, 0x00, 0x00, 0x00};
+  install({0x6FFBE0, sizeof(click_bytes), "DebugClickedMission"},
+          hooks_yr::debug_clicked_mission, click_bytes);
 }
 
 void Main::create_all_hooks() {

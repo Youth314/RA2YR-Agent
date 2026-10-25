@@ -422,7 +422,8 @@ class EnginePort:
             raise ValueError("destination cell is outside the map")
         try:
             self._game_commands().unit_order(pointers=pointers, action=action,
-                                             target_pointer=target, cell=cell)
+                                             target_pointer=target, cell=cell,
+                                             omit_cell=action == "enter")
         finally:
             # Dispatch may change state even when its acknowledgement is lost.
             self._pool_ready = False
