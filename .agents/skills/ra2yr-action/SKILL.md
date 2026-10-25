@@ -1,17 +1,40 @@
 ---
 name: ra2yr-action
-description: 编写或修改 RA2YR 的 Action——模型工具或事件处理器。给出可调用接口的入口、返回值与错误约定，以及收录进本仓库时的改动范围。
+description: 在 src/ra2yr_agent/actions/ 下编写或修改 Action。规定唯一允许改动的文件范围、必须参考的接口文档，以及越界时的处理方式。
 ---
 
 # 编写 Action
 
-## 适用条件
+## 强制规则
 
-- 给模型暴露一个新的游戏操作，或调整既有工具的参数与返回。
-- 新增事件处理器，或改变某类事件的通知策略。
-- 修改既有 Action 的校验、描述或通知字段。
+**只允许修改下面这个目录里的 Python 文件：**
 
-不适用于：改动 EnginePort 的读写能力、修改进程与连接工具、新增 C++ 事件源。
+```
+src/ra2yr_agent/actions/
+```
+
+排除以下两个文件，它们不可修改：
+
+| 禁止修改 | 原因 |
+| --- | --- |
+| `src/ra2yr_agent/actions/base.py` | `Action` 定义本身，改它等于改变所有 Action 的契约 |
+| `src/ra2yr_agent/actions/__init__.py` | 注册表与模块装配，由维护者管理 |
+
+目录内其余文件可改：`observe.py`、`build.py`、`orders.py`、`events.py`。
+
+**除上述目录外，不得写入任何文件。** 包括 `src/ra2yr_agent/engine_port/`、`src/ra2yr_agent/mcp/`、`tests/`、`docs/`、`config/`、`scripts/`、`vendor/`、`harness-plugins/`。
+
+**必须依据这些文档，不得凭记忆或推测：**
+
+| 文档 | 用途 |
+| --- | --- |
+| [docs/actions/interfaces.md](../../../docs/actions/interfaces.md) | 可调用的 EnginePort 方法、参数与返回 |
+| [docs/actions/conventions.md](../../../docs/actions/conventions.md) | 返回形态、枚举、对象 ID、错误类型、刷新语义 |
+| [docs/actions/catalog.md](../../../docs/actions/catalog.md) | 现有 Action 的名称、形态与参数，避免重名与重复实现 |
+
+文档里没有的接口就是不存在。需要接口文档未覆盖的能力时，停止修改并说明缺什么，不要绕到 `engine_port` 或 `mcp` 里自己接。
+
+**越界时的处理：** 如果完成任务必须改动白名单外的文件，立即停下，说明需要改哪个文件、为什么，把决定交给维护者。不要先改再解释。
 
 ## 前置条件
 
@@ -36,14 +59,12 @@ description: 编写或修改 RA2YR 的 Action——模型工具或事件处理�
 
 ## 能调用什么
 
-接口清单、参数与返回见 [docs/actions/interfaces.md](../../../docs/actions/interfaces.md)；返回形态、枚举、对象 ID 与错误类型见 [docs/actions/conventions.md](../../../docs/actions/conventions.md)。
-
-要点：
+以 [docs/actions/interfaces.md](../../../docs/actions/interfaces.md) 为准。要点：
 
 - 所有方法都是关键字参数，返回可 JSON 序列化的字典。
 - 对象 ID 只能来自 `query_units` 或 `query_buildings`，不要构造。
 - 参数非法抛 `ValueError`；引擎拒绝或连接问题抛 `RA2YRCppError`，都不吞掉。
-- 事件处理器不自己订阅，收到事件后自己挑字段调用 `notify_agent`。
+- 事件处理器不自己订阅，收到事件后挑字段调用 `notify_agent`。
 
 ## 最小示例
 
@@ -84,41 +105,32 @@ def on_event(port, event):
 ACTION = Action(name="unit_lost", description="...", events=("unit_lost",), on_event=on_event)
 ```
 
-## 收录进本仓库时
-
-只在向本仓库提交时需要；在别的工程里用这份 skill 时可以忽略。
-
-| 位置 | 动作 |
-| --- | --- |
-| `src/ra2yr_agent/actions/<模块>.py` | 新增或修改 Action |
-| `src/ra2yr_agent/actions/__init__.py` | 仅在新建模块时拼接 `ACTIONS` |
-| `tests/` | 参数校验、目录可见性、配置禁用、事件到通知的映射 |
-| `docs/actions/catalog.md` | 运行 `python3 scripts/gen_action_docs.py` 重新生成 |
-| `config/actions.example.json` | 新增可配置 Action 时补一行示例 |
-| `docs/actions/interfaces.md` | 仅当 Action 需要暴露新的调用方式时补充 |
-
-不要改 `mcp/server.py` 的工具清单，也不要让 Action 自己订阅事件。
+结果加入所在模块的 `ACTIONS` 元组。新建模块需要改 `__init__.py`，因此不在允许范围内——要新增模块请交给维护者。
 
 ## 验证
 
+只读检查，不写文件：
+
 ```bash
-python3 scripts/gen_action_docs.py
+python3 scripts/gen_action_docs.py --check
 python3 -m unittest discover -s tests -v
-CI_DIFF_BASE=main ./scripts/check-ci.sh
 ```
 
 人工确认：
 
 - 新工具使 `tools/list` 条目加一；处理器不增加条目，调用返回 unknown tool。
 - 非法参数在触达游戏前被拒绝。
-- 在配置里关闭该名字后，工具消失或通知停止。
+- 名字与 [catalog.md](../../../docs/actions/catalog.md) 中已有 Action 不重复。
+
+`catalog.md` 的重新生成、测试补充和配置示例更新由维护者完成；如果本次改动使其过期，在结论里提醒。
 
 ## 失败处理
 
 | 现象 | 原因与处理 |
 | --- | --- |
+| `gen_action_docs.py --check` 报过期 | 改动影响目录，提醒维护者重新生成，不要自己写 `docs/` |
 | 启动报 `unknown tool name(s)` | 配置写了不存在的名字；名字必须是 Action 名 |
 | 调用报 unsupported argument | schema 的 `properties` 漏了该参数 |
 | 调用返回 unknown tool | 这是处理器，或该名字被配置关闭 |
-| CI 报 catalog 过期 | 运行 `python3 scripts/gen_action_docs.py` 后重跑 |
 | 事件不触发 | 确认 `events` 声明正确，且游戏侧确实发布该事件名 |
+| 需要新接口 | 停止，按上文「越界时的处理」上报 |
