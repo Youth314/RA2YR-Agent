@@ -152,6 +152,10 @@ static void install_attack_hooks(Main* main) {
   constexpr unsigned char click_bytes[]{0x81, 0xEC, 0x88, 0x00, 0x00, 0x00};
   install({0x6FFBE0, sizeof(click_bytes), "DebugClickedMission"},
           hooks_yr::debug_clicked_mission, click_bytes);
+  // TEMPORARY diagnostic: dump every game event as it is applied.
+  constexpr unsigned char execute_bytes[]{0x81, 0xEC, 0x70, 0x03, 0x00, 0x00};
+  install({0x4C6CB0, sizeof(execute_bytes), "DebugEventExecute"},
+          hooks_yr::debug_event_execute, execute_bytes);
 }
 
 void Main::create_all_hooks() {

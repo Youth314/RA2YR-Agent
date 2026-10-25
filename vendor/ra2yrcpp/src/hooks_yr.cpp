@@ -744,6 +744,35 @@ u32 __cdecl ra2yrcpp::hooks_yr::harvester_under_attack(X86Regs* regs) noexcept {
   return 0U;
 }
 
+u32 __cdecl ra2yrcpp::hooks_yr::debug_event_execute(X86Regs* regs) noexcept {
+  // TEMPORARY: dumps the game event about to be applied. A GameEvent built by a
+  // human click and one built by a command should look identical here.
+  try {
+    if (regs == nullptr) {
+      return 0U;
+    }
+    const auto base = static_cast<std::uintptr_t>(regs->ecx);
+    if (base == 0U) {
+      return 0U;
+    }
+    const auto byte_at = [base](std::size_t offset) {
+      return *reinterpret_cast<const std::uint8_t*>(base + offset);
+    };
+    const auto u16_at = [base](std::size_t offset) {
+      return *reinterpret_cast<const std::uint16_t*>(base + offset);
+    };
+    const auto u32_at = [base](std::size_t offset) {
+      return *reinterpret_cast<const std::uint32_t*>(base + offset);
+    };
+    eprintf(
+        "EVENT_EXEC type={} house={} mission={} whom={:#x} target={:#x} dest={:#x} plan={}",
+        byte_at(0x00), u16_at(0x02), u32_at(0x0c), u32_at(0x07), u32_at(0x0e),
+        u32_at(0x13), byte_at(0x1d));
+  } catch (...) {
+  }
+  return 0U;
+}
+
 u32 __cdecl ra2yrcpp::hooks_yr::debug_clicked_mission(X86Regs* regs) noexcept {
   // TEMPORARY: records the arguments the game itself passes into
   // TechnoClass::ClickedMission, so the enter-family call can be replicated.
@@ -756,7 +785,7 @@ u32 __cdecl ra2yrcpp::hooks_yr::debug_clicked_mission(X86Regs* regs) noexcept {
     const auto target = p[0x90 / sizeof(std::uintptr_t)];
     const auto cell = p[0x94 / sizeof(std::uintptr_t)];
     const auto nearest = p[0x98 / sizeof(std::uintptr_t)];
-    dprintf("CLICKED_MISSION mission={} this={:#x} target={:#x} cell={:#x} nearest={:#x}",
+    eprintf("CLICKED_MISSION mission={} this={:#x} target={:#x} cell={:#x} nearest={:#x}",
             mission, static_cast<std::uintptr_t>(regs->ecx), target, cell, nearest);
   } catch (...) {
   }

@@ -173,6 +173,13 @@ export function createBridge(ctx: Context, config: BridgeConfig): Bridge {
       void flushNow(agent, true, entry)
       return
     }
+    // An idle owner has nothing to interrupt, so a queued batch would wait for
+    // a turn that may never start. Wake it once with whatever has accumulated.
+    if (agent !== undefined && agent.status === 'idle') {
+      queue.push(entry)
+      void flushNow(agent, false)
+      return
+    }
     const existing = queue.find(item => item.notice === envelope.notice)
     if (existing === undefined) {
       queue.push(entry)
