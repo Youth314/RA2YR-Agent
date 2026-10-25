@@ -99,6 +99,7 @@ struct StateSave : public GameDataInterface {
   std::vector<ra2::Cell> cells;
   std::string record_path;
 
+
   static constexpr auto id = ServiceDataId::STATE_SAVE;
 
   StateSave(std::shared_ptr<std::ostream> record_stream, std::string path)
@@ -129,7 +130,7 @@ struct StateSave : public GameDataInterface {
   }
 
   std::shared_ptr<ra2yrproto::ra2yr::GameState> state_to_protobuf(
-      const bool do_type_classes = false) {
+      const bool do_type_classes = false, const bool copy_for_recording = true) {
     auto* sval = &data()->sv;
     auto* gbuf = sval->mutable_game_state();
 
@@ -187,6 +188,9 @@ struct StateSave : public GameDataInterface {
     ra2::parse_EventLists(gbuf, sval->mutable_event_buffer(),
                           cfg::EVENT_BUFFER_SIZE);
 
+    if (!copy_for_recording) {
+      return nullptr;
+    }
     return std::make_shared<ra2yrproto::ra2yr::GameState>(*gbuf);
   }
 
@@ -215,8 +219,13 @@ struct StateSave : public GameDataInterface {
   }
 
   void execute() {
-    auto st = state_to_protobuf(type_classes()->empty());
-    work.push(st);
+    // The worker only feeds the recorder, so an unrecorded match keeps the
+    // snapshot in place instead of deep-copying it once per frame.
+    const bool recording = !record_path.empty();
+    auto st = state_to_protobuf(type_classes()->empty(), recording);
+    if (st != nullptr) {
+      work.push(st);
+    }
   }
 
   static StateSave* get() { return get_service_data<StateSave>(); }

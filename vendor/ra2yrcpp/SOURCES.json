@@ -37584,7 +37584,7 @@
       "reason": "Report a stable service instance id so clients can rebind after a game restart"
     },
     "src/hooks_yr.cpp": {
-      "sha256": "0a1a59033169e909a2ccb58fffdafea3d4254a6f5d6688dfa3ed36d11f195b89",
+      "sha256": "37e0ea348cea71c0c5e25d0b8a4d75533e1e394c0996302ea5fb79fe65091049",
       "mode": "100644",
       "reason": "Publish product, economy, attack, destruction and superweapon events"
     },
