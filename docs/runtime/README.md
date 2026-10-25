@@ -155,7 +155,7 @@ print(json.dumps({"display": {"backend": "cnc-ddraw", "archive": str(Path("build
 PY
 ```
 
-`width`/`height` 可省略，默认 1280×720，接受范围分别为 640–8192、480–8192，布尔值不算整数；尺寸是否能放入当前桌面仍需实机确认。已有目录停机后执行前述 `--update`，新目录执行普通准备命令。只替换实验副本的 `ddraw.dll`；游戏内部仍走全屏 DirectDraw，禁止另外叠加 `-WIN`。生成配置使用 `windowed=true`、`fullscreen=false`、`border=true`、`renderer=auto`、`noactivateapp=true`、`resizable=false`，并为自定义 launcher 名显式设置 RA2 兼容预设，避免误依赖别的 exe 名对应的配置段。
+`width`/`height` 可省略，默认 1280×720，接受范围分别为 640–8192、480–8192，布尔值不算整数；尺寸是否能放入当前桌面仍需实机确认。`window_width`/`window_height`（320–8192，默认取 `width`/`height`）只决定窗口客户区大小，`windowed`（默认 `true`）与 `border`（默认 `true`）决定是否全屏、是否带边框；渲染分辨率始终由 `width`/`height` 决定，因此可以「大窗口小渲染」或反之。已有目录停机后执行前述 `--update`，新目录执行普通准备命令。只替换实验副本的 `ddraw.dll`；游戏内部仍走全屏 DirectDraw，禁止另外叠加 `-WIN`。生成配置的 `windowed`/`fullscreen` 按配置互斥写出（`windowed=false` 时写 `fullscreen=true`），`border` 同配置，其余固定为 `renderer=auto`、`noactivateapp=true`、`resizable=false`，并为自定义 launcher 名显式设置 RA2 兼容预设，避免误依赖别的 exe 名对应的配置段。
 
 尺寸指客户区，不含标题栏和边框；同时调整游戏的 `Video.ScreenWidth`、`Video.ScreenHeight`、`Video.AllowHiResModes`，不只是缩小渲染输出。游戏/用户改写其他 INI 项、注释、编码或格式不会被这些受管字段的校验当作整体哈希篡改，更新也保留其他设置。受管 Video 键被改写时则明确报错；应通过本地 `display` 配置调整尺寸，不能默默覆盖冲突。首次切入窗口化前的 Video 值记入清单，以便回退。
 

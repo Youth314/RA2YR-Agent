@@ -24,7 +24,9 @@ def settings(config):
     if not isinstance(value, dict):
         raise ValueError("display must be an object")
     backend = value.get("backend", "source")
-    allowed = {"backend"} if backend == "source" else {"backend", "archive", "width", "height"}
+    allowed = ({"backend"} if backend == "source"
+               else {"backend", "archive", "width", "height", "window_width",
+                     "window_height", "windowed", "border"})
     if backend not in ("source", "cnc-ddraw") or set(value) - allowed:
         raise ValueError("display backend must be source or cnc-ddraw, with supported fields only")
     if backend == "source":
@@ -38,6 +40,19 @@ def settings(config):
         if type(number) is not int or not minimum <= number <= 8192:
             raise ValueError(f"display.{key} must be an integer from {minimum} to 8192")
         result[key] = number
+    # Window size is the client area cnc-ddraw draws into; it defaults to the
+    # game resolution but may differ, for example when running windowed on a
+    # smaller desktop than the requested render size.
+    for key, source in (("window_width", "width"), ("window_height", "height")):
+        number = value.get(key, result[source])
+        if type(number) is not int or not 320 <= number <= 8192:
+            raise ValueError(f"display.{key} must be an integer from 320 to 8192")
+        result[key] = number
+    for key, default in (("windowed", True), ("border", True)):
+        flag = value.get(key, default)
+        if not isinstance(flag, bool):
+            raise ValueError(f"display.{key} must be a boolean")
+        result[key] = flag
     return result
 
 
@@ -123,15 +138,20 @@ def verify_managed_ini(data, entry):
 
 
 def wrapper_ini(display):
+    """Render cnc-ddraw's INI; window size falls back to the render size."""
+    windowed = display.get("windowed", True)
+    width = display.get("window_width", display["width"])
+    height = display.get("window_height", display["height"])
+    border = display.get("border", True)
     # Explicit executable profile: the custom loader name is not an upstream
     # game preset. Carry the RA2 compatibility settings into that exact profile.
     return (f"""; Managed by ra2yr-agent. Edit display in the preparation config instead.
 [ddraw]
-windowed=true
-fullscreen=false
-border=true
-width={display['width']}
-height={display['height']}
+windowed={str(windowed).lower()}
+fullscreen={str(not windowed).lower()}
+border={str(border).lower()}
+width={width}
+height={height}
 renderer=auto
 noactivateapp=true
 savesettings=0
