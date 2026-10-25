@@ -12,7 +12,9 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 
 返回对局阶段、帧号和公开玩家名单。玩家项含 `house_id`、`name`、`country_id`、`alive`、`defeated`、`current_player`、`superweapons`；出生位置、颜色、队伍当前恒为 `null` 并列入 `unavailable_fields`。名单包含中立与特殊 House，不能据此统计参赛人数。
 
-`superweapons` 是每个玩家持有的超级武器列表，每项含 `type`（0–11）、`id`、`granted`、`charged`、`on_hold`、`charge_remaining_frames`、`recharge_frames`。倒计时在游戏里本来就对所有人可见，所以这里不做过滤。
+`superweapons` 是每个玩家持有的超级武器与支援技能列表，每项只含 `type`（0–11）和 `id`。引擎在 `SuperWeaponType` 里把「超级武器」和「支援技能」当作同一类东西，伞兵、侦察机、电力护盾都在其中，发射入口也是同一个。
+
+**只暴露类型，不暴露充能状态**：实测该处可读的充能标记与这局对战不同步（就绪时仍报未就绪、倒计时不动），暴露出去只会误导。就绪与否由 `superweapon_ready` 事件通知，能否发射由引擎在发射时判定。
 
 ### `get_player_state()`
 
@@ -105,7 +107,7 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 
 对一格地图目标发射当前玩家已就绪的超级武器或支援技能，返回 `superweapon`、`cell`、`submitted`、`launched`。
 
-`superweapon` 是类型序号 0–11，取自 `get_game_info` 的 `superweapons`。发射前会核对玩家确实持有、已就绪且未挂起，未就绪时直接报错并说明剩余帧数。`launched` 是引擎自己的返回值——`submitted` 只表示命令下发成功，两者分开看。
+`superweapon` 是类型序号 0–11，取自 `get_game_info` 的 `superweapons`。命令只核对玩家确实持有该类型，**不把充能状态当闸门**：可读的充能标记不可信，`launched` 才是引擎的判定。`submitted` 只表示命令下发成功，两者分开看。
 
 **只能指定格子，不能指定目标物体**：引擎的发射入口只接收格子和技能序号。目标格是否有效、效果是否生效，都要靠后续观察确认。
 

@@ -27,7 +27,7 @@
 | `set_primary_factory` | Make one currently observed, locally owned building the primary factory of its production line, using an ID from query_buildings. The engine derives the line from the building type and rejects buildings that cannot lead one. | `building_id`（integer, 必填） |
 | `set_rally_point` | Move where one currently observed, locally owned factory sends newly produced units, using an ID from query_buildings and a map cell. The engine keeps no readable rally state, so confirm it by watching where the next unit goes. | `building_id`（integer, 必填）<br>`x`（integer, 必填）<br>`y`（integer, 必填） |
 | `unload_building` | Order one currently observed, locally owned building to release its garrison, using an ID from query_buildings. Emptying a transport is order_units with action unload instead. | `building_id`（integer, 必填） |
-| `launch_superweapon` | Fire one ready superweapon or support power of the current player at a map cell. The type index comes from get_game_info's player superweapons; the target is a cell, never a unit or building. | `superweapon`（integer, 必填）<br>`x`（integer, 必填）<br>`y`（integer, 必填） |
+| `launch_superweapon` | Fire one superweapon or support power of the current player at a map cell: nuclear or lightning strikes, Iron Curtain, Chronosphere, and also the support powers such as paradrop, spy plane and force shield, which the engine classifies the same way. The type index comes from get_game_info's player superweapons; the target is a cell, never a unit or building. Whether it can fire is decided by the engine. | `superweapon`（integer, 必填）<br>`x`（integer, 必填）<br>`y`（integer, 必填） |
 
 ## 事件处理器
 

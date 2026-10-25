@@ -154,9 +154,12 @@ ACTIONS = (
     Action(
         name="launch_superweapon",
         description=(
-            "Fire one ready superweapon or support power of the current player at a "
-            "map cell. The type index comes from get_game_info's player "
-            "superweapons; the target is a cell, never a unit or building."
+            "Fire one superweapon or support power of the current player at a map "
+            "cell: nuclear or lightning strikes, Iron Curtain, Chronosphere, and also "
+            "the support powers such as paradrop, spy plane and force shield, which "
+            "the engine classifies the same way. The type index comes from "
+            "get_game_info's player superweapons; the target is a cell, never a unit "
+            "or building. Whether it can fire is decided by the engine."
         ),
         input_schema={
             "type": "object",

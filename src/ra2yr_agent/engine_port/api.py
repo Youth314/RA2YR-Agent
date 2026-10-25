@@ -536,10 +536,8 @@ class EnginePort:
                       if item["type"] == superweapon), None)
         if entry is None:
             raise ValueError(f"the player does not hold superweapon {superweapon}")
-        if not entry["charged"]:
-            raise ValueError(
-                f"superweapon {superweapon} is not ready; "
-                f"{entry['charge_remaining_frames']} frames remain")
+        # The charge flags the engine exposes are unreliable, so readiness is
+        # only reported, never enforced: Fire_SW is the authority on it.
         try:
             launched = self._game_commands().launch_superweapon(
                 superweapon=superweapon, cell=(x, y))
