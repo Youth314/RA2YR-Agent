@@ -133,6 +133,21 @@ class ObjectPool:
             raise QueryValidationError(f"object {id} is not owned by the current player")
         return record["address"]
 
+    def state(self, id: int) -> str:
+        """Report whether an ID is observable now, merely retained, or gone.
+
+        A retained ID keeps its number while the object is off the map, for
+        example while it rides in a transport, so callers must not treat it as
+        dead merely because it is not currently observed.
+        """
+        slot = self._by_id.get(id)
+        if slot is None:
+            return "gone"
+        record = self._slots[slot]
+        if not record["alive"]:
+            return "gone"
+        return "active" if record["data"]["visible"] else "unobserved"
+
     def rows(self, kind: str, *, visible: bool | None = True) -> list[dict[str, Any]]:
         return [deepcopy(record["data"]) for slot in self._by_id.values()
                 if (record := self._slots[slot])["kind"] == kind

@@ -14,7 +14,7 @@ from threading import RLock
 from ..engine.buildable import (KINDS, LINE_NAMES, LINES, project_buildable,
                                 readable_entries)
 from ..engine.object_pool import ObjectPool, validate_query
-from ..engine.observations import UNIT_TYPES
+from ..engine.observations import UNIT_TYPES, QueryValidationError
 from ..engine.production import (BUILDING_LINES, base_cell, candidate_cells,
                                  find_type, project_production)
 from ..engine.state import GameStage, project_state
@@ -22,6 +22,7 @@ from ..engine.ra2yrcpp.client import RA2YRCppClient
 from ..engine.ra2yrcpp.commands import RA2YRCppGameCommands
 from ..engine.ra2yrcpp.observations import RA2YRCppObservationReader
 from .link import GameLink
+from .groups import GroupRegistry, validate_group_name
 
 LOG = logging.getLogger(__name__)
 
@@ -81,6 +82,7 @@ class EnginePort:
         self._event_handlers: list[Callable[[dict[str, Any]], None]] = []
         self._event_lock = RLock()
         self._event_client: Any = None
+        self._groups = GroupRegistry()
         self._closed = False
 
     def _game_commands(self) -> RA2YRCppGameCommands:
@@ -379,7 +381,8 @@ class EnginePort:
         row = self._line_row(line)
         return {**row, "changed": bool(response.changed)}
 
-    def order_units_to_cell(self, *, unit_ids: Sequence[int], action: str,
+    def order_units_to_cell(self, *, unit_ids: Sequence[int] | None = None,
+                            group: object = None, action: str,
                             x: int, y: int) -> dict[str, Any]:
         """Dispatch move or attack_move to a map cell; do not await arrival."""
         if action not in ("move", "attack_move"):
@@ -387,35 +390,61 @@ class EnginePort:
         for value, name in ((x, "x"), (y, "y")):
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise ValueError(f"{name} must be a nonnegative integer cell index")
-        return self._order_units(unit_ids, action, cell=(x, y))
+        return self._order_units(unit_ids, action, group=group, cell=(x, y))
 
-    def order_units_to_target(self, *, unit_ids: Sequence[int], action: str,
+    def order_units_to_target(self, *, unit_ids: Sequence[int] | None = None,
+                              group: object = None, action: str,
                               target_id: int) -> dict[str, Any]:
         """Dispatch an object-targeted order; the game decides its effect."""
         if action not in ("attack", "capture", "repair", "enter"):
             raise ValueError("action must be attack, capture, repair or enter")
         if isinstance(target_id, bool) or not isinstance(target_id, int) or target_id < 0:
             raise ValueError("target_id must be a nonnegative integer")
-        return self._order_units(unit_ids, action, target_id=target_id)
+        return self._order_units(unit_ids, action, group=group, target_id=target_id)
 
-    def order_units(self, *, unit_ids: Sequence[int], action: str) -> dict[str, Any]:
+    def order_units(self, *, unit_ids: Sequence[int] | None = None,
+                    group: object = None, action: str) -> dict[str, Any]:
         """Dispatch stop or deploy without a target; do not await completion."""
         if action not in ("stop", "deploy", "unload", "guard", "scatter"):
             raise ValueError(
                 "action must be stop, deploy, unload, guard or scatter")
-        return self._order_units(unit_ids, action)
+        return self._order_units(unit_ids, action, group=group)
 
-    def _order_units(self, unit_ids: Sequence[int], action: str, *,
+    def _order_units(self, unit_ids: Sequence[int] | None, action: str, *,
+                     group: object = None,
                      cell: tuple[int, int] | None = None,
                      target_id: int | None = None) -> dict[str, Any]:
-        ids = _id_batch(unit_ids, "unit_ids", "unit")
+        if (unit_ids is None) == (group is None):
+            raise ValueError("provide exactly one of unit_ids or group")
+        name = None if group is None else validate_group_name(group)
+        ids = [] if unit_ids is None else _id_batch(unit_ids, "unit_ids", "unit")
         # Commands revalidate even in the same frame; cached historical rows
         # must never authorize an order or supply a hidden target's position.
         self.refresh_state(force=True)
         if self._game_info["stage"] != GameStage.IN_GAME:
             raise ValueError("no active match")
         self._require_in_game()
-        pointers = [self._pool.resolve_address(id, kind="units", owned=True) for id in ids]
+        skipped: list[dict[str, Any]] = []
+        if name is None:
+            pointers = [self._pool.resolve_address(id, kind="units", owned=True)
+                        for id in ids]
+        else:
+            members = self._groups.members(name)
+            pointers, ids = [], []
+            for member in members:
+                try:
+                    pointers.append(
+                        self._pool.resolve_address(member, kind="units", owned=True))
+                except QueryValidationError:
+                    # Retained IDs survive transports and garrisons, so a member
+                    # that cannot receive orders now stays in the group.
+                    skipped.append({"id": member, "state": self._pool.state(member)})
+                    continue
+                ids.append(member)
+            if not ids:
+                raise ValueError(
+                    f"group '{name}' has no unit that can take an order now; "
+                    f"check query_groups")
         target = (self._pool.resolve_address(target_id)
                   if target_id is not None else None)
         if cell is not None and not (cell[0] < self._map_size[0] and cell[1] < self._map_size[1]):
@@ -427,7 +456,43 @@ class EnginePort:
         finally:
             # Dispatch may change state even when its acknowledgement is lost.
             self._pool_ready = False
-        return {"action": action, "unit_ids": ids, "submitted": True}
+        receipt = {"action": action, "unit_ids": ids, "submitted": True}
+        if name is not None:
+            receipt["group"] = name
+            receipt["skipped"] = skipped
+        return receipt
+
+    def set_group(self, *, name: object, unit_ids: Sequence[int]) -> dict[str, Any]:
+        """Name a set of local units so later orders can reference it by name."""
+        ids = _id_batch(unit_ids, "unit_ids", "unit")
+        key = validate_group_name(name)
+        self.refresh_state(force=True)
+        if self._game_info["stage"] != GameStage.IN_GAME:
+            raise ValueError("no active match")
+        self._require_in_game()
+        for id in ids:
+            self._pool.resolve_address(id, kind="units", owned=True)
+        self._groups.set(key, ids)
+        return {"group": key, "unit_ids": ids, "submitted": True}
+
+    def query_groups(self) -> dict[str, Any]:
+        """List session groups; each member reports whether it can take orders now."""
+        self.refresh_state()
+        groups = []
+        for name, members in self._groups.items():
+            rows = []
+            for member in members:
+                state = self._pool.state(member)
+                rows.append({"id": member, "state": state})
+            groups.append({"group": name, "count": len(members),
+                           "active_count": sum(1 for row in rows if row["state"] == "active"),
+                           "members": rows})
+        return {"groups": groups}
+
+    def clear_group(self, *, name: object) -> dict[str, Any]:
+        """Forget a session group; member units keep their current orders."""
+        key = validate_group_name(name)
+        return {"group": key, "cleared": self._groups.clear(key)}
 
     def sell_buildings(self, *, building_ids: Sequence[int]) -> dict[str, Any]:
         """Dispatch one sell order; removal and refund are not awaited."""

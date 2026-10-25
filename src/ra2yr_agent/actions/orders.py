@@ -2,23 +2,33 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
-from .base import Action
+from .base import Action, require
 
 
 def unit_order_schema(actions: list[str], target_fields: dict[str, Any]) -> dict[str, Any]:
     return {
         "type": "object",
-        "required": ["unit_ids", "action", *target_fields],
+        "required": ["action", *target_fields],
+        "anyOf": [{"required": ["unit_ids"]}, {"required": ["group"]}],
         "properties": {
             "unit_ids": {"type": "array", "minItems": 1, "uniqueItems": True,
                          "items": {"type": "integer", "minimum": 0}},
+            "group": {"type": "string", "minLength": 1, "maxLength": 32},
             "action": {"enum": actions},
             **target_fields,
         },
         "additionalProperties": False,
     }
+
+
+def validate_unit_selection(arguments: Mapping[str, Any]) -> None:
+    """A batch comes either from explicit IDs or from a session group name."""
+    has_ids = "unit_ids" in arguments
+    has_group = "group" in arguments
+    require(has_ids != has_group, "provide exactly one of unit_ids or group")
 
 
 def unit_order_description(actions: list[str], target_fields: dict[str, Any]) -> str:
@@ -49,6 +59,7 @@ ACTIONS = (
             "x": {"type": "integer", "minimum": 0},
             "y": {"type": "integer", "minimum": 0},
         }),
+        validate=validate_unit_selection,
         invoke=lambda port, arguments: port.order_units_to_cell(**dict(arguments)),
     ),
     Action(
@@ -58,12 +69,14 @@ ACTIONS = (
         input_schema=unit_order_schema(["attack", "capture", "repair", "enter"], {
             "target_id": {"type": "integer", "minimum": 0},
         }),
+        validate=validate_unit_selection,
         invoke=lambda port, arguments: port.order_units_to_target(**dict(arguments)),
     ),
     Action(
         name="order_units",
         description=unit_order_description(["stop", "deploy", "unload", "guard", "scatter"], {}),
         input_schema=unit_order_schema(["stop", "deploy", "unload", "guard", "scatter"], {}),
+        validate=validate_unit_selection,
         invoke=lambda port, arguments: port.order_units(**dict(arguments)),
     ),
     Action(
@@ -198,5 +211,50 @@ ACTIONS = (
             "additionalProperties": False,
         },
         invoke=lambda port, arguments: port.launch_chronosphere(**dict(arguments)),
+    ),
+    Action(
+        name="set_group",
+        description=(
+            "Name a set of currently observed, locally owned units so the order tools "
+            "can take group instead of repeating unit_ids. Groups exist only in this "
+            "session: a restart or a new match leaves stale IDs behind, which the order "
+            "tools then skip and report. Replaces any group of the same name."
+        ),
+        input_schema={
+            "type": "object",
+            "required": ["name", "unit_ids"],
+            "properties": {
+                "name": {"type": "string", "minLength": 1, "maxLength": 32},
+                "unit_ids": {"type": "array", "minItems": 1, "uniqueItems": True,
+                             "items": {"type": "integer", "minimum": 0}},
+            },
+            "additionalProperties": False,
+        },
+        invoke=lambda port, arguments: port.set_group(**dict(arguments)),
+    ),
+    Action(
+        name="query_groups",
+        description=(
+            "List the session's groups with each member's current validity. A member "
+            "becomes invalid when the unit is destroyed, leaves the map or is no longer "
+            "observed; rebuild the group with set_group."
+        ),
+        input_schema={"type": "object", "properties": {},
+                      "additionalProperties": False},
+        invoke=lambda port, arguments: port.query_groups(**dict(arguments)),
+    ),
+    Action(
+        name="clear_group",
+        description=(
+            "Forget a session group. Its units keep whatever orders they already have; "
+            "clearing an unknown name is reported rather than treated as an error."
+        ),
+        input_schema={
+            "type": "object",
+            "required": ["name"],
+            "properties": {"name": {"type": "string", "minLength": 1, "maxLength": 32}},
+            "additionalProperties": False,
+        },
+        invoke=lambda port, arguments: port.clear_group(**dict(arguments)),
     ),
 )

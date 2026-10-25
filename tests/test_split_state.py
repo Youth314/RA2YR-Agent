@@ -25,6 +25,7 @@ class SplitStateTests(unittest.TestCase):
                                   "order_units_to_target", "order_units",
                                   "sell_buildings", "set_building_repair", "set_primary_factory",
                                   "set_rally_point", "unload_building", "launch_superweapon", "launch_chronosphere",
+                          "set_group", "query_groups", "clear_group",
                                   "notify_agent", "set_notice_sink", "subscribe_events",
                                   "start_events", "close",
                                   "attach_game"})
