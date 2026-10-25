@@ -101,7 +101,11 @@ class GameLinkTests(unittest.TestCase):
 
 class AttachedPortTests(unittest.TestCase):
     def build(self, instance_id="instance-a"):
-        port = EnginePort(reader=SimpleNamespace(client=Client(instance_id)))
+        # Only the observation reset is under test, so a channel factory keeps
+        # this case independent of the generated protocol bindings.
+        client = Client(instance_id)
+        port = EnginePort(reader=SimpleNamespace(client=client))
+        port._link = GameLink(client, channel_factory=Channel)
         return port
 
     def test_attaching_drops_observations_when_the_game_changed(self):
