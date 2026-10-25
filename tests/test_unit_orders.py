@@ -66,7 +66,8 @@ class UnitOrderTests(unittest.TestCase):
             receipt = self.port.order_units_to_cell(unit_ids=[self.own], action=action, x=2, y=3)
             self.assertEqual(receipt, {"action": action, "unit_ids": [self.own], "submitted": True})
             self.assertEqual(self.commands.calls[-1], dict(pointers=[900], action=action,
-                                                           target_pointer=None, cell=(2, 3)))
+                                                           target_pointer=None, cell=(2, 3),
+                                                           omit_cell=False))
 
     def test_target_may_be_a_unit_or_a_building(self):
         for action in ("attack", "capture", "repair", "enter"):
@@ -79,7 +80,8 @@ class UnitOrderTests(unittest.TestCase):
         for action in ("stop", "deploy", "unload", "guard", "scatter"):
             self.port.order_units(unit_ids=[self.own], action=action)
             self.assertEqual(self.commands.calls[-1], dict(pointers=[900], action=action,
-                                                           target_pointer=None, cell=None))
+                                                           target_pointer=None, cell=None,
+                                                           omit_cell=False))
 
     def test_does_not_enforce_unit_capabilities_or_current_mission(self):
         self.reader.state.objects[0].current_mission = -1
