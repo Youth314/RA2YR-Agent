@@ -26,8 +26,9 @@ def unit_order_description(actions: list[str], target_fields: dict[str, Any]) ->
         "x/y are map cell indices, not engine coordinates. " if "x" in target_fields else
         "target_id identifies a currently observed unit or building. " if "target_id" in target_fields
         else ("No target or destination is required. deploy uses the unit's native "
-              "deployment action; unload leaves a transport; guard and scatter are "
-              "formation orders. ")
+              "deployment action; unload leaves a transport; guard issues the same "
+              "area-guard mission as the in-game guard command, so miners resume "
+              "harvesting; scatter spreads the formation. ")
     )
     return (
         f"Issue {', '.join(actions)} orders to currently observed, locally owned units "

@@ -37539,8 +37539,8 @@
       "reason": "Declare the production control commands"
     },
     "src/commands_game.cpp": {
-      "sha256": "ad81b1e3febbd3aa5621dd800dd1f38cfda0caa89e989d0b200ca6e0ff5c54eb",
-      "reason": "Add validated local two-stage Chronosphere dispatch and refuse single-stage Chronosphere requests"
+      "sha256": "a902a6a0d083c6d8036810c54b89c00747b28d2589026da3392dc7ab2350cf0f",
+      "reason": "Dispatch guard as the native Area_Guard mission and stop as the idle event so both match the in-game commands; add validated local two-stage Chronosphere dispatch and refuse single-stage Chronosphere requests"
     },
     "src/protocol/ra2yrproto/ra2yrproto/commands_game.proto": {
       "sha256": "6e809d3ceaad7c3e6739c2dbc6d0fa62a5810ac5c370c07e6edabc20c0615edb",

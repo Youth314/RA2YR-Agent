@@ -169,13 +169,16 @@ struct UnitOrderCtx {
         break;
       }
       case UnitAction::UNIT_ACTION_STOP:
-        require_accepted(click_mission(r2p::Mission_Stop), "stop");
+        // The UI's stop command sends the idle event, not a Stop mission.
+        require_accepted(click_event(r2p::NETWORK_EVENT_Idle), "stop");
         break;
       case UnitAction::UNIT_ACTION_UNLOAD:
         require_accepted(click_mission(r2p::Mission_Unload), "unload");
         break;
       case UnitAction::UNIT_ACTION_GUARD:
-        require_accepted(click_mission(r2p::Mission_Guard), "guard");
+        // Guard(5) and the guard command differ: the command sends
+        // Area_Guard(11), whose handler also resumes harvesting.
+        require_accepted(click_mission(r2p::Mission_Area_Guard), "guard");
         break;
 
       default:
