@@ -260,6 +260,16 @@ class UnitOrderTests(unittest.TestCase):
             with self.subTest(call=call), self.assertRaisesRegex(RA2YRCppError, "refused"):
                 call()
 
+
+    def test_unload_building_uses_a_building_as_the_source(self):
+        mine = self._own_building()
+        self.assertEqual(self.port.unload_building(building_id=mine),
+                         {"building_id": mine, "submitted": True})
+        self.assertEqual(self.commands.calls[-1], dict(pointers=[905], action="unload"))
+        for bad in (self.own, self.building, 999999, True, -1):
+            with self.subTest(building_id=bad), self.assertRaises(ValueError):
+                self.port.unload_building(building_id=bad)
+
     def test_mcp_uses_the_same_port_methods_and_rejects_missing_or_extra_fields(self):
         server = MCPServer(self.port)
         def call(name, **args):

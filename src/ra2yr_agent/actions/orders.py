@@ -136,4 +136,19 @@ ACTIONS = (
         },
         invoke=lambda port, arguments: port.set_rally_point(**dict(arguments)),
     ),
+    Action(
+        name="unload_building",
+        description=(
+            "Order one currently observed, locally owned building to release its "
+            "garrison, using an ID from query_buildings. Emptying a transport is "
+            "order_units with action unload instead."
+        ),
+        input_schema={
+            "type": "object",
+            "required": ["building_id"],
+            "properties": {"building_id": {"type": "integer", "minimum": 0}},
+            "additionalProperties": False,
+        },
+        invoke=lambda port, arguments: port.unload_building(**dict(arguments)),
+    ),
 )
