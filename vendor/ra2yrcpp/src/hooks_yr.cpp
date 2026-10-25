@@ -536,8 +536,44 @@ void publish_economy_transitions(GameDataYR* data, const HouseClass* player) {
   }
 }
 
+namespace {
+
+//: Outcome the game decided while the match was still running. The engine clears
+//: IsWinner when the victory delay expires, so the exit frame alone cannot tell
+//: a win from an abort; this latch is sampled every frame instead.
+enum class MatchOutcome { pending, won, lost };
+MatchOutcome g_match_outcome = MatchOutcome::pending;
+
+void reset_match_outcome() { g_match_outcome = MatchOutcome::pending; }
+
+void sample_match_outcome(HouseClass* player) {
+  if (!valid_house(player) || g_match_outcome != MatchOutcome::pending) {
+    return;
+  }
+  if (player->IsWinner) {
+    g_match_outcome = MatchOutcome::won;
+  } else if (player->IsLoser || player->Defeated || player->IsGiverUpper ||
+             player->IsResigner) {
+    g_match_outcome = MatchOutcome::lost;
+  }
+}
+
+const char* match_outcome_name(MatchOutcome outcome) {
+  switch (outcome) {
+    case MatchOutcome::won:
+      return "won";
+    case MatchOutcome::lost:
+      return "lost";
+    default:
+      return "unknown";
+  }
+}
+
+}  // namespace
+
 void prepare_match(MainData* main) {
   auto* data = main->data();
+  reset_match_outcome();
   // The command queue and recording sinks live for the entire service lifetime.
   // Cancel callbacks before invalidating their scenario data; never run them in
   // the next match and never truncate the existing recording streams.
@@ -1008,6 +1044,7 @@ DEFINE_HOOK(0x643c62, UpdateLoadProgress, 0x6) {
   return 0U;
 }
 
+
 DEFINE_HOOK(0x72dfb0, ExitGameLoop, 0x6) {
   (void)R;
   auto [mut, M] = MainData::acquire();
@@ -1021,12 +1058,10 @@ DEFINE_HOOK(0x72dfb0, ExitGameLoop, 0x6) {
       const char* result = "unknown";
       if (was_loading) {
         result = "aborted";
-      } else if (valid_house(player)) {
-        if (player->IsWinner) {
-          result = "won";
-        } else if (player->IsLoser || player->Defeated) {
-          result = "lost";
-        }
+      } else {
+        // The per-frame latch saw the verdict before the engine cleared it.
+        sample_match_outcome(const_cast<HouseClass*>(player));
+        result = match_outcome_name(g_match_outcome);
       }
       publish_match_event("match_ended", "exited", result);
       StateSave::get()->finish_recording();
@@ -1074,6 +1109,7 @@ DEFINE_HOOK(0x55de4f, GameLoopBegin, 0x7) {
   try {
     auto* data = M->data();
     if (data->match_events.stage == MatchEvents::Stage::ingame) {
+      sample_match_outcome(HouseClass::CurrentPlayer.get());
       publish_economy_transitions(data, HouseClass::CurrentPlayer.get());
     }
   } catch (...) {

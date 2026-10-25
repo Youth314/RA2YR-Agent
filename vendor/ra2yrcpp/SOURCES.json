@@ -37581,9 +37581,9 @@
       "reason": "Report a stable service instance id so clients can rebind after a game restart"
     },
     "src/hooks_yr.cpp": {
-      "sha256": "37e0ea348cea71c0c5e25d0b8a4d75533e1e394c0996302ea5fb79fe65091049",
+      "sha256": "91bfe468a5034a401c49d646b144cb1dce314e479c9d8fa11fa6c0266b13edc4",
       "mode": "100644",
-      "reason": "Publish product, economy, attack, destruction and superweapon events"
+      "reason": "Publish product, economy, attack, destruction and superweapon events; latch the match outcome every frame so match_ended can report won/lost after the engine clears IsWinner"
     },
     "src/hooks_yr.hpp": {
       "sha256": "c83c0ef843d2db131f680b237201393665fc4bc17847f4ed3be00f2c7c84f7f6",
