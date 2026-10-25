@@ -3,12 +3,14 @@
 #include "ra2yrproto/commands_game.pb.h"
 #include "ra2yrproto/ra2yr.pb.h"
 
+#include "chronosphere.hpp"
 #include "command/is_command.hpp"
 #include "hooks_yr.hpp"
 #include "logging.hpp"
 #include "ra2/abi.hpp"
 #include "ra2/common.hpp"
 #include "ra2/state_context.hpp"
+#include "ra2/state_parser.hpp"
 #include "ra2/yrpp_export.hpp"
 #include "types.h"
 
@@ -444,12 +446,104 @@ auto set_rally_point() {
   });
 }
 
+// Validate leptons before Coord2Cell narrows to signed shorts. TryGetCellAt
+// alone accepts allocated cells outside the legal diamond-shaped map area.
+CellStruct chronosphere_cell(const r2p::Coordinates& coordinates) {
+  constexpr int CELL_SIZE = 256;
+  constexpr int MAP_SIDE = 512;
+  if (coordinates.x() < 0 || coordinates.y() < 0 || coordinates.z() != 0 ||
+      coordinates.x() / CELL_SIZE >= MAP_SIDE ||
+      coordinates.y() / CELL_SIZE >= MAP_SIDE) {
+    throw std::runtime_error("invalid Chronosphere cell coordinates");
+  }
+  return ra2::coord_to_cell(coordinates);
+}
+
+auto launch_chronosphere() {
+  return get_async_cmd<ra2yrproto::commands::LaunchChronosphere>([](auto* Q) {
+    auto args = Q->command_data();
+    auto* command = Q->c;
+    get_gameloop_command(Q, [args, command](auto* cb) {
+      auto* ctx = cb->get_state_context();
+      auto* abi = cb->abi();
+      const auto* player = ctx->current_player();
+      if (player == nullptr || !ra2::is_local(cb->game_state()->houses())) {
+        throw std::runtime_error(
+            "Chronosphere direct dispatch requires a local single-human game");
+      }
+      // The pooled roster is not sufficient authorization for native mutation.
+      // Recheck the live roster and current player inside this same closure.
+      auto* houses = HouseClass::Array.get();
+      ra2yrcpp::chronosphere::validate_vector(*houses);
+      auto* house = HouseClass::CurrentPlayer.get();
+      int human_count = 0;
+      bool local_present = false;
+      for (int i = 0; i < houses->Count; ++i) {
+        auto* candidate = houses->Items[i];
+        if (candidate != nullptr) {
+          human_count += candidate->IsHumanPlayer ? 1 : 0;
+          local_present = local_present || candidate == house;
+        }
+      }
+      if (house == nullptr || !local_present || human_count != 1 ||
+          reinterpret_cast<std::uintptr_t>(house) != player->self() ||
+          !house->IsHumanPlayer || house->Defeated || house->IsObserver()) {
+        throw std::runtime_error(
+            "Chronosphere requires the live, undefeated local human player");
+      }
+      // Do not interrupt an outstanding UI action (including a pending warp),
+      // and never clear or modify the engine's selection globals ourselves.
+      if (Unsorted::CurrentSWType.get() != -1) {
+        throw std::runtime_error("a superweapon UI action is already pending");
+      }
+      if (!args.has_source() || !args.has_destination()) {
+        throw std::runtime_error("Chronosphere needs source and destination cells");
+      }
+      const auto source = chronosphere_cell(args.source());
+      const auto destination = chronosphere_cell(args.destination());
+      auto* map = MapClass::Instance.get();
+      if (map == nullptr) {
+        throw std::runtime_error("no live map for Chronosphere");
+      }
+      using CoordinatesLegal = ra2::abi::Caller<
+          0x568300U, bool __cdecl (*)(MapClass*, const CellStruct*)>;
+      for (const auto& cell : {source, destination}) {
+        auto* live = map->TryGetCellAt(cell);
+        if (live == nullptr || live->MapCoords.X != cell.X ||
+            live->MapCoords.Y != cell.Y ||
+            !CoordinatesLegal::call(abi, map, &cell)) {
+          throw std::runtime_error("Chronosphere cell is outside the legal map");
+        }
+      }
+      // Both Fire_SW calls use HOUSE vector indexes, never the type enum.
+      // This bypasses the network event queue: multiplayer is not supported.
+      ra2yrcpp::chronosphere::launch(
+          house, *SuperWeaponTypeClass::Array.get(), source, destination,
+          [abi](auto* super) {
+            return ra2::abi::SuperClass_CanFire::call(abi, super) != 0;
+          },
+          [abi, house](int index, const auto& cell) {
+            (void)ra2::abi::HouseClass_Fire_SW::call(abi, house, index, &cell);
+          });
+      auto result = args;
+      result.set_submitted(true);
+      result.set_source_activated(true);
+      result.set_destination_dispatched(true);
+      command->command_data()->M.PackFrom(result);
+    });
+  });
+}
+
 auto launch_superweapon() {
   return get_async_cmd<ra2yrproto::commands::LaunchSuperweapon>([](auto* Q) {
     auto args = Q->command_data();
     auto* command = Q->c;
 
     get_gameloop_command(Q, [args, command](auto* cb) {
+      if (args.superweapon() == 3 || args.superweapon() == 4) {
+        throw std::runtime_error(
+            "Chronosphere requires the two-stage LaunchChronosphere command");
+      }
       auto* ctx = cb->get_state_context();
       auto* abi = cb->abi();
       auto* house = reinterpret_cast<HouseClass*>(ctx->current_player()->self());
@@ -505,6 +599,7 @@ ra2yrcpp::commands_game::get_commands() {
       building_repair(),     //
       set_primary_factory(), //
       set_rally_point(),     //
-      launch_superweapon()   //
+      launch_superweapon(),  //
+      launch_chronosphere()  //
   };
 }

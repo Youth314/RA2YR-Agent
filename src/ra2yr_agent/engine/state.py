@@ -68,11 +68,20 @@ def _enum_or_none(enum: type[IntEnum], value: int) -> IntEnum | None:
 
 
 def _superweapons(house) -> list[dict[str, Any]]:
-    """Project currently granted powers; charge fields are not public API."""
-    return [
-        {"type": item.type, "id": item.id or None}
-        for item in getattr(house, "superweapons", ()) if item.granted
-    ]
+    """Project held powers, with charge details only for the local player."""
+    rows = []
+    for item in getattr(house, "superweapons", ()):
+        if not item.granted:
+            continue
+        row = {"type": item.type, "id": item.id or None}
+        if house.current_player:
+            row.update(
+                charged=item.charged, on_hold=item.on_hold,
+                charge_remaining_frames=item.charge_remaining_frames,
+                recharge_frames=item.recharge_frames,
+            )
+        rows.append(row)
+    return rows
 
 
 def project_state(

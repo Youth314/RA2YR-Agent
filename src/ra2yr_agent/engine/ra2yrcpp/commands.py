@@ -83,7 +83,7 @@ class RA2YRCppGameCommands:
                 "do not automatically retry")
 
     def launch_superweapon(self, *, superweapon: int, cell: tuple[int, int]) -> bool:
-        """Fire one of the player's superweapons at a cell; returns the engine verdict."""
+        """Dispatch a power at a cell; the native return is not effect confirmation."""
         request = self.proto.commands_game.LaunchSuperweapon()
         request.superweapon = superweapon
         request.coordinates.x = cell[0] * CELL_SIZE + CELL_SIZE // 2
@@ -94,6 +94,21 @@ class RA2YRCppGameCommands:
                 "superweapon launch is unknown: missing game-loop receipt; "
                 "do not automatically retry")
         return bool(response.launched)
+
+    def launch_chronosphere(self, *, source: tuple[int, int],
+                            destination: tuple[int, int]) -> dict[str, bool]:
+        """Submit both phases once; a missing or partial receipt is never retried."""
+        request = self.proto.commands_game.LaunchChronosphere()
+        for coords, cell in ((request.source, source), (request.destination, destination)):
+            coords.x = cell[0] * CELL_SIZE + CELL_SIZE // 2
+            coords.y = cell[1] * CELL_SIZE + CELL_SIZE // 2
+        response = self.async_client.execute(request)
+        if not response.submitted or not response.source_activated \
+                or not response.destination_dispatched:
+            raise RA2YRCppError(
+                "chronosphere submission is partial or unknown: missing stage receipt; "
+                "re-read state and do not automatically retry")
+        return {"source_activated": True, "destination_dispatched": True}
 
     def production_control(self, *, action: str, line: str | None = None,
                            pointer: int = 0, array_index: int = 0,

@@ -1,7 +1,7 @@
 # Action 目录
 
 > 本文件由 `scripts/gen_action_docs.py` 从 `src/ra2yr_agent/actions/` 生成，请勿手工编辑。
-> 当前共 31 个 Action：19 个工具、12 个事件处理器。
+> 当前共 32 个 Action：20 个工具、12 个事件处理器。
 
 ## 工具
 
@@ -27,7 +27,8 @@
 | `set_primary_factory` | Make one currently observed, locally owned building the primary factory of its production line, using an ID from query_buildings. The engine derives the line from the building type and rejects buildings that cannot lead one. | `building_id`（integer, 必填） |
 | `set_rally_point` | Move where one currently observed, locally owned factory sends newly produced units, using an ID from query_buildings and a map cell. The engine keeps no readable rally state, so confirm it by watching where the next unit goes. | `building_id`（integer, 必填）<br>`x`（integer, 必填）<br>`y`（integer, 必填） |
 | `unload_building` | Order one currently observed, locally owned building to release its garrison, using an ID from query_buildings. Emptying a transport is order_units with action unload instead. | `building_id`（integer, 必填） |
-| `launch_superweapon` | Fire one superweapon or support power of the current player at a map cell: nuclear or lightning strikes, Iron Curtain, Chronosphere, and also the support powers such as paradrop, spy plane and force shield, which the engine classifies the same way. The type index comes from get_game_info's player superweapons; the target is a cell, never a unit or building. Whether it can fire is decided by the engine. | `superweapon`（integer, 必填）<br>`x`（integer, 必填）<br>`y`（integer, 必填） |
+| `launch_superweapon` | Fire one superweapon or support power of the current player at a map cell: nuclear or lightning strikes, Iron Curtain, and also the support powers such as paradrop, spy plane and force shield, which the engine classifies the same way. The type index comes from get_game_info's player superweapons; the target is a cell, never a unit or building. Whether it can fire is decided by the engine. A dispatched receipt is not effect confirmation. For types 3 and 4 use launch_chronosphere with both source and target cells instead. | `superweapon`（integer, 必填）<br>`x`（integer, 必填）<br>`y`（integer, 必填） |
+| `launch_chronosphere` | Dispatch the Chronosphere source and destination phases in one command. All four coordinates are map cell indices. Only local single-player matches are supported. Both cells and native stage dependencies are validated before selecting the source. The receipt confirms stage dispatch, not teleport success; verify units' positions afterward. A failure can leave a partial or unknown submission: never retry it automatically. | `source_x`（integer, 必填）<br>`source_y`（integer, 必填）<br>`target_x`（integer, 必填）<br>`target_y`（integer, 必填） |
 
 ## 事件处理器
 

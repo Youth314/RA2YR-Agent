@@ -24,7 +24,7 @@ class SplitStateTests(unittest.TestCase):
                                   "control_production", "order_units_to_cell",
                                   "order_units_to_target", "order_units",
                                   "sell_buildings", "set_building_repair", "set_primary_factory",
-                                  "set_rally_point", "unload_building", "launch_superweapon",
+                                  "set_rally_point", "unload_building", "launch_superweapon", "launch_chronosphere",
                                   "notify_agent", "set_notice_sink", "subscribe_events",
                                   "start_events", "close",
                                   "attach_game"})
@@ -174,12 +174,16 @@ class SplitStateTests(unittest.TestCase):
 
     def test_superweapons_follow_current_grants_without_history(self):
         reader = Reader()
-        power = SimpleNamespace(type=10, id="ForceShieldSpecial", granted=True)
+        power = SimpleNamespace(
+            type=10, id="ForceShieldSpecial", granted=True, charged=False,
+            on_hold=False, charge_remaining_frames=4500, recharge_frames=4500)
         reader.state.houses[0].superweapons = [power]
         engine = EnginePort(reader)
         initial = engine.get_game_info()
         self.assertEqual(initial["players"][0]["superweapons"],
-                         [{"type": 10, "id": "ForceShieldSpecial"}])
+                         [{"type": 10, "id": "ForceShieldSpecial", "charged": False,
+                           "on_hold": False, "charge_remaining_frames": 4500,
+                           "recharge_frames": 4500}])
         self.assertEqual(initial["players"][1]["superweapons"], [])
 
         power.granted = False
@@ -188,13 +192,45 @@ class SplitStateTests(unittest.TestCase):
         self.assertEqual(len(initial["players"][0]["superweapons"]), 1)
 
         reader.state.houses[0].superweapons = [
-            SimpleNamespace(type=3, id="ChronoSphereSpecial", granted=True)]
+            SimpleNamespace(type=3, id="ChronoSphereSpecial", granted=True,
+                            charged=False, on_hold=False,
+                            charge_remaining_frames=6300, recharge_frames=6300)]
         reader.state.current_frame += 1
         self.assertEqual(engine.get_game_info()["players"][0]["superweapons"],
-                         [{"type": 3, "id": "ChronoSphereSpecial"}])
+                         [{"type": 3, "id": "ChronoSphereSpecial", "charged": False,
+                           "on_hold": False, "charge_remaining_frames": 6300,
+                           "recharge_frames": 6300}])
         reader.state.houses[0].superweapons = []
         reader.state.current_frame += 1
         self.assertEqual(engine.get_game_info()["players"][0]["superweapons"], [])
+
+    def test_own_superweapon_charge_updates_without_exposing_other_houses_timers(self):
+        reader = Reader()
+        power = SimpleNamespace(
+            type=3, id="ChronoSphereSpecial", granted=True, charged=False,
+            on_hold=False, charge_remaining_frames=6101, recharge_frames=6300)
+        reader.state.houses[0].superweapons = [power]
+        reader.state.houses[1].superweapons = [power]
+        engine = EnginePort(reader)
+        initial = engine.get_game_info()
+        own = initial["players"][0]["superweapons"][0]
+        self.assertEqual(own["charge_remaining_frames"], 6101)
+        self.assertFalse(own["charged"])
+        self.assertEqual(initial["players"][1]["superweapons"],
+                         [{"type": 3, "id": "ChronoSphereSpecial"}])
+        for remaining, held, charged in ((5975, False, False), (5975, True, False),
+                                         (0, False, True), (6299, False, False)):
+            with self.subTest(remaining=remaining, on_hold=held, charged=charged):
+                power.charge_remaining_frames = remaining
+                power.on_hold = held
+                power.charged = charged
+                reader.state.current_frame += 1
+                current = engine.get_game_info()["players"][0]["superweapons"][0]
+                self.assertEqual(current["charge_remaining_frames"], remaining)
+                self.assertIs(current["on_hold"], held)
+                self.assertIs(current["charged"], charged)
+                self.assertEqual(current["recharge_frames"], 6300)
+        self.assertEqual(own["charge_remaining_frames"], 6101)
 
     def test_metadata_privacy_and_deepcopy(self):
         reader = Reader()

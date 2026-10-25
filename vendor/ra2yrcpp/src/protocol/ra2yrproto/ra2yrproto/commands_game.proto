@@ -51,8 +51,8 @@ message SetRallyPoint {
   bool submitted = 3;
 }
 
-// Fires one of the current player's superweapons. The engine takes a target
-// cell and no target object, so every ability is aimed the same way.
+// Fires one of the current player's single-target superweapons. Chronosphere
+// source and warp types must use LaunchChronosphere instead.
 message LaunchSuperweapon {
   // SuperWeaponType enum value, 0..11.
   int32 superweapon = 1;
@@ -60,4 +60,16 @@ message LaunchSuperweapon {
   bool submitted = 3;
   // Whether the engine's own launch call reported success.
   bool launched = 4;
+}
+
+// Local single-human only. Both stages execute in one game-loop closure;
+// these receipts do not confirm that any objects were successfully teleported.
+message LaunchChronosphere {
+  ra2yrproto.ra2yr.Coordinates source = 1;
+  ra2yrproto.ra2yr.Coordinates destination = 2;
+  bool submitted = 3;
+  // The source stored the requested cell and consumed its charged state.
+  bool source_activated = 4;
+  // The destination Fire_SW call returned; its native bool is not an outcome.
+  bool destination_dispatched = 5;
 }

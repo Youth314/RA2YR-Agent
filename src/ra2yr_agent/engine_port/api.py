@@ -524,6 +524,8 @@ class EnginePort:
         if isinstance(superweapon, bool) or not isinstance(superweapon, int) \
                 or not 0 <= superweapon <= 11:
             raise ValueError("superweapon must be a type index from 0 to 11")
+        if superweapon in (3, 4):
+            raise ValueError("use launch_chronosphere with source and target cells")
         for value, name in ((x, "x"), (y, "y")):
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise ValueError(f"{name} must be a nonnegative integer cell index")
@@ -537,16 +539,44 @@ class EnginePort:
                       if item["type"] == superweapon), None)
         if entry is None:
             raise ValueError(f"the player does not hold superweapon {superweapon}")
-        # The public observation exposes held types only. The native command
-        # validates readiness against the live game before launching.
+        # Readiness may change after observation; the native command revalidates
+        # the live state. Fire_SW's fixed-true result only acknowledges dispatch.
         try:
-            launched = self._game_commands().launch_superweapon(
+            dispatched = self._game_commands().launch_superweapon(
                 superweapon=superweapon, cell=(x, y))
         finally:
             # Dispatch may change state even when its acknowledgement is lost.
             self._pool_ready = False
         return {"superweapon": superweapon, "cell": {"x": x, "y": y},
-                "submitted": True, "launched": launched}
+                "submitted": True, "dispatched": dispatched}
+
+    def launch_chronosphere(self, *, source_x: int, source_y: int,
+                           target_x: int, target_y: int) -> dict[str, Any]:
+        """Dispatch both Chronosphere phases in one local game-loop command."""
+        for name, value in (("source_x", source_x), ("source_y", source_y),
+                            ("target_x", target_x), ("target_y", target_y)):
+            if isinstance(value, bool) or not isinstance(value, int) \
+                    or not 0 <= value <= 32767:
+                raise ValueError(f"{name} must be a cell index from 0 to 32767")
+        self.refresh_state(force=True)
+        if self._game_info["stage"] != GameStage.IN_GAME:
+            raise ValueError("no active match")
+        self._require_in_game()
+        for label, x, y in (("source", source_x, source_y),
+                            ("target", target_x, target_y)):
+            if not (x < self._map_size[0] and y < self._map_size[1]):
+                raise ValueError(f"{label} cell is outside the map")
+        if not any(s["type"] == 3 for s in self._player_row().get("superweapons", ())):
+            raise ValueError("the player does not hold a Chronosphere")
+        try:
+            stages = self._game_commands().launch_chronosphere(
+                source=(source_x, source_y), destination=(target_x, target_y))
+        finally:
+            # Either stage may have executed even if its acknowledgement is lost.
+            self._pool_ready = False
+        return {"source": {"x": source_x, "y": source_y},
+                "target": {"x": target_x, "y": target_y},
+                "submitted": True, **stages}
 
     def _player_row(self) -> dict[str, Any]:
         for house in self._game_info.get("players", ()):

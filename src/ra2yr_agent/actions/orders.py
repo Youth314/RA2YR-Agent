@@ -156,11 +156,13 @@ ACTIONS = (
         name="launch_superweapon",
         description=(
             "Fire one superweapon or support power of the current player at a map "
-            "cell: nuclear or lightning strikes, Iron Curtain, Chronosphere, and also "
+            "cell: nuclear or lightning strikes, Iron Curtain, and also "
             "the support powers such as paradrop, spy plane and force shield, which "
             "the engine classifies the same way. The type index comes from "
             "get_game_info's player superweapons; the target is a cell, never a unit "
-            "or building. Whether it can fire is decided by the engine."
+            "or building. Whether it can fire is decided by the engine. A dispatched "
+            "receipt is not effect confirmation. For types 3 and 4 use "
+            "launch_chronosphere with both source and target cells instead."
         ),
         input_schema={
             "type": "object",
@@ -173,5 +175,27 @@ ACTIONS = (
             "additionalProperties": False,
         },
         invoke=lambda port, arguments: port.launch_superweapon(**dict(arguments)),
+    ),
+    Action(
+        name="launch_chronosphere",
+        description=(
+            "Dispatch the Chronosphere source and destination phases in one command. "
+            "All four coordinates are map cell indices. Only local single-player "
+            "matches are supported. Both cells and native stage dependencies are "
+            "validated before selecting the source. The receipt confirms stage "
+            "dispatch, not teleport success; verify units' positions afterward. "
+            "A failure can leave a partial or unknown submission: never retry it "
+            "automatically."
+        ),
+        input_schema={
+            "type": "object",
+            "required": ["source_x", "source_y", "target_x", "target_y"],
+            "properties": {
+                name: {"type": "integer", "minimum": 0, "maximum": 32767}
+                for name in ("source_x", "source_y", "target_x", "target_y")
+            },
+            "additionalProperties": False,
+        },
+        invoke=lambda port, arguments: port.launch_chronosphere(**dict(arguments)),
     ),
 )

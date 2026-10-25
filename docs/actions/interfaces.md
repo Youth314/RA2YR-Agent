@@ -12,9 +12,9 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 
 返回对局阶段、帧号和公开玩家名单。玩家项含 `house_id`、`name`、`country_id`、`alive`、`defeated`、`current_player`、`superweapons`；出生位置、颜色、队伍当前恒为 `null` 并列入 `unavailable_fields`。名单包含中立与特殊 House，不能据此统计参赛人数。
 
-`superweapons` 是每个玩家持有的超级武器与支援技能列表，每项只含 `type`（0–11）和 `id`。引擎在 `SuperWeaponType` 里把「超级武器」和「支援技能」当作同一类东西，伞兵、侦察机、电力护盾都在其中，发射入口也是同一个。
+`superweapons` 是每个玩家持有的超级武器与支援技能列表，每项含 `type`（0–11）和 `id`。本机玩家还返回 `charged`、`on_hold`、`charge_remaining_frames`、`recharge_frames`；其他玩家暂不返回充能详情，避免暴露敌方支援技能的隐藏冷却。引擎在 `SuperWeaponType` 里把「超级武器」和「支援技能」当作同一类东西，伞兵、侦察机、电力护盾都在其中。
 
-**只暴露类型，不暴露充能状态**：每次快照替换各玩家的超武列表，只投影当前已授予的类型，不保留历史条目。就绪通知来自 `superweapon_ready` 事件，实际能否发射由引擎在执行命令时判定。
+每次快照替换各玩家的超武列表，只投影当前已授予的类型，不保留历史条目。剩余时间以模拟帧计，不是固定的墙钟秒数；`on_hold=true` 时可能因低电暂停充能。`charged` 与 `on_hold` 独立，例如已就绪的超时空可以在断电时同时为真。查询描述观测帧的状态，实际能否发射仍由引擎在执行命令时判定。
 
 ### `get_player_state()`
 
@@ -63,7 +63,7 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 | 方法 | `action` | 目标 |
 | --- | --- | --- |
 | `order_units_to_cell(*, unit_ids, action, x, y)` | `move`、`attack_move` | 地图格索引 |
-| `order_units_to_target(*, unit_ids, action, target_id)` | `attack`、`capture`、`repair` | 观测到的单位或建筑 ID |
+| `order_units_to_target(*, unit_ids, action, target_id)` | `attack`、`capture`、`repair`、`enter` | 观测到的单位或建筑 ID |
 | `order_units(*, unit_ids, action)` | `stop`、`deploy`、`unload`、`guard`、`scatter` | 无 |
 
 - `unit_ids` 来自 `query_units`，必须非空、无重复；源必须当前可见、存活、在地图上，且属于本机玩家。
@@ -71,7 +71,7 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 - `submitted=true` 只表示游戏循环完成下令处理，不表示到达、命中和任务成功。
 - 命令是 fire-and-forget：不等待结果、不自动重试。提交结果未知时不要整批重发。
 - `capture` 与 `repair` 都走工程师进入建筑的原生任务，实际效果由引擎判定。驻军一座民房同样属于 `capture`：把目标变为我方与驻军是同一个原生任务，目标类型不同，结果不同。
-- 把步兵装上运输载具目前**没有可用命令**；从载具卸下用 `unload`。
+- `enter` 经原生目标动作计算与界面点击分发进入运输载具或驻军建筑；不是直接设置 `Mission_Enter`。只允许原生进入或占领类动作，目标会被判成攻击等其他动作时直接拒绝。装车成功需重新观测载具的 `passengers`；从载具卸下用 `unload`。
 - `unload` 让运输载具卸下载员，发起方是载具本身；`guard` 是警戒，`scatter` 是散开，三者都不需要目标。
 - 引擎拒绝一次下令时会返回失败，命令因此报错而不是伪装成已受理。
 
@@ -105,11 +105,19 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 
 ### `launch_superweapon(*, superweapon, x, y)`
 
-对一格地图目标发射当前玩家已就绪的超级武器或支援技能，返回 `superweapon`、`cell`、`submitted`、`launched`。
+对一格地图目标派发当前玩家的超级武器或支援技能，返回 `superweapon`、`cell`、`submitted`、`dispatched`。类型 3、4 的超时空两阶段不能通过此方法单独派发，必须用下面的 `launch_chronosphere`。
 
-`superweapon` 是类型序号 0–11，取自 `get_game_info` 的 `superweapons`。Python 层核对玩家持有该类型；引擎层还会检查已授予、未挂起和原生 `CanFire` 判定，再调用发射入口。拒绝时命令报错；成功回执中的 `launched` 是引擎发射调用的返回值，`submitted` 表示游戏循环已完成命令处理，二者都不保证目标上的效果已发生。
+`superweapon` 是类型序号 0–11，取自 `get_game_info` 的 `superweapons`。Python 层核对玩家持有该类型；引擎层还会检查已授予、未挂起和原生 `CanFire` 判定，再调用发射入口。拒绝时命令报错；`submitted` 表示游戏循环已完成命令处理，`dispatched` 表示已调用原生派发入口。原生 `Fire_SW` 的布尔返回值固定为真，不能据此确认就绪、命中或效果成功，因此回执不提供 `launched` 成功标志。
 
 **只能指定格子，不能指定目标物体**：引擎的发射入口只接收格子和技能序号。目标格是否有效、效果是否生效，都要靠后续观察确认。
+
+### `launch_chronosphere(*, source_x, source_y, target_x, target_y)`
+
+在同一个游戏循环命令中，先选择源区域，再派发目标区域。四个参数均为地图格索引；原生层会在第一阶段前核对两处合法坐标、唯一的超时空类型、同一玩家的前后阶段依赖、源超武已授予且可用。隐藏的目标阶段不要求已授予或已充能。此入口直接执行模拟，仅支持本地单人对局，多人对局会拒绝；存在未完成的界面超武选择时也会拒绝。
+
+返回 `source`、`target`、`submitted`、`source_activated`、`destination_dispatched`。`source_activated` 表示源坐标和充能转移已得到原生状态确认，`destination_dispatched` 只说明已调用第二阶段；最终是否传送以及哪些单位被传送，要靠后续位置观测确认。失败、超时可能发生在第一阶段之后，不能自动重发或恢复充能。
+
+超时空的 `superweapon_ready` 事件可能在等待目标选择时再次出现，不代表完成了一轮重新充能；不能用它判断两阶段事务是否已结束。
 
 ## 事件与通知
 
