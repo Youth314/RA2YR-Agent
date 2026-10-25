@@ -42,3 +42,11 @@ message SetPrimaryFactory {
   // Result only: set after the game loop accepted the request.
   bool submitted = 2;
 }
+
+// Sets where a factory sends newly produced units. The engine stores it as a
+// game event rather than building state, so nothing is readable back.
+message SetRallyPoint {
+  uint32 object_address = 1;
+  ra2yrproto.ra2yr.Coordinates coordinates = 2;
+  bool submitted = 3;
+}

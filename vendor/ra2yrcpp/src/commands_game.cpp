@@ -355,6 +355,45 @@ auto set_primary_factory() {
   });
 }
 
+auto set_rally_point() {
+  return get_async_cmd<ra2yrproto::commands::SetRallyPoint>([](auto* Q) {
+    auto args = Q->command_data();
+    auto* command = Q->c;
+
+    get_gameloop_command(Q, [args, command](auto* cb) {
+      auto* ctx = cb->get_state_context();
+      auto* abi = cb->abi();
+      const auto* house = ctx->current_player();
+      if (house == nullptr) {
+        throw std::runtime_error("no local player house");
+      }
+      const auto address = args.object_address();
+      const auto* object = ctx->get_object_entry(address).o;
+      if (object->in_limbo() || !object->on_map() ||
+          object->pointer_house() != house->self()) {
+        throw std::runtime_error(
+            "rally point needs an on-map, locally owned building");
+      }
+      auto* live = reinterpret_cast<AbstractClass*>(
+          static_cast<std::uintptr_t>(address));
+      if (ra2::abi::AbstractClass_WhatAmI::call(abi, live) !=
+          AbstractType::Building) {
+        throw std::runtime_error("rally point applies to buildings only");
+      }
+      CellClass* cell = ra2::get_map_cell(args.coordinates());
+      if (cell == nullptr) {
+        throw std::runtime_error("invalid rally cell");
+      }
+      // play_eva is off: the engine's announcement is for a human click, and a
+      // caller may move the rally repeatedly.
+      abi->SetBuildingRallyPoint(address, &cell->MapCoords, false);
+      auto result = args;
+      result.set_submitted(true);
+      command->command_data()->M.PackFrom(result);
+    });
+  });
+}
+
 std::map<std::string, ra2yrcpp::command::iservice_cmd::handler_t>
 ra2yrcpp::commands_game::get_commands() {
   return {
@@ -362,6 +401,7 @@ ra2yrcpp::commands_game::get_commands() {
       produce_order(),       //
       place_building(),      //
       building_repair(),     //
-      set_primary_factory()  //
+      set_primary_factory(), //
+      set_rally_point()      //
   };
 }

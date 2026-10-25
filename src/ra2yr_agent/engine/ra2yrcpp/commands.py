@@ -70,6 +70,18 @@ class RA2YRCppGameCommands:
                 "primary factory submission is unknown: missing game-loop receipt; "
                 "do not automatically retry")
 
+    def set_rally_point(self, *, pointer: int, cell: tuple[int, int]) -> None:
+        """Ask the engine to move one factory's rally point; nothing reads it back."""
+        request = self.proto.commands_game.SetRallyPoint()
+        request.object_address = pointer
+        request.coordinates.x = cell[0] * CELL_SIZE + CELL_SIZE // 2
+        request.coordinates.y = cell[1] * CELL_SIZE + CELL_SIZE // 2
+        response = self.async_client.execute(request)
+        if not response.submitted:
+            raise RA2YRCppError(
+                "rally point submission is unknown: missing game-loop receipt; "
+                "do not automatically retry")
+
     def production_control(self, *, action: str, line: str | None = None,
                            pointer: int = 0, array_index: int = 0,
                            abstract_type: int = 0, count: int = 1,

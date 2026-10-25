@@ -113,4 +113,24 @@ ACTIONS = (
         },
         invoke=lambda port, arguments: port.set_primary_factory(**dict(arguments)),
     ),
+    Action(
+        name="set_rally_point",
+        description=(
+            "Move where one currently observed, locally owned factory sends newly "
+            "produced units, using an ID from query_buildings and a map cell. The "
+            "engine keeps no readable rally state, so confirm it by watching where "
+            "the next unit goes."
+        ),
+        input_schema={
+            "type": "object",
+            "required": ["building_id", "x", "y"],
+            "properties": {
+                "building_id": {"type": "integer", "minimum": 0},
+                "x": {"type": "integer", "minimum": 0},
+                "y": {"type": "integer", "minimum": 0},
+            },
+            "additionalProperties": False,
+        },
+        invoke=lambda port, arguments: port.set_rally_point(**dict(arguments)),
+    ),
 )

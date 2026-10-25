@@ -479,6 +479,27 @@ class EnginePort:
             self._pool_ready = False
         return {"building_id": building_id, "submitted": True}
 
+    def set_rally_point(self, *, building_id: int, x: int, y: int) -> dict[str, Any]:
+        """Move one factory's rally point; the engine exposes no way to read it back."""
+        if isinstance(building_id, bool) or not isinstance(building_id, int) or building_id < 0:
+            raise ValueError("building_id must be a nonnegative integer")
+        for value, name in ((x, "x"), (y, "y")):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{name} must be a nonnegative integer cell index")
+        self.refresh_state(force=True)
+        if self._game_info["stage"] != GameStage.IN_GAME:
+            raise ValueError("no active match")
+        self._require_in_game()
+        if not (x < self._map_size[0] and y < self._map_size[1]):
+            raise ValueError("rally cell is outside the map")
+        pointer = self._pool.resolve_address(building_id, kind="buildings", owned=True)
+        try:
+            self._game_commands().set_rally_point(pointer=pointer, cell=(x, y))
+        finally:
+            # Dispatch may change state even when its acknowledgement is lost.
+            self._pool_ready = False
+        return {"building_id": building_id, "cell": {"x": x, "y": y}, "submitted": True}
+
     def query_units(
         self, *, id: int | None = None, type_name: str | None = None,
         owner: int | str | None = None, visible: bool | None = True,

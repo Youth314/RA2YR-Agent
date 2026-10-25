@@ -38,6 +38,9 @@ class ABIGameMD {
   // Sets the native repair state from an explicit on/off, never a toggle.
   void SetBuildingRepairState(u32 address, bool on);
 
+  // Sets a factory's rally point; the engine queues it as a game event.
+  void SetBuildingRallyPoint(u32 address, CellStruct* cell, bool play_eva);
+
   bool BuildingTypeClass_CanPlaceHere(std::uintptr_t p_this, CellStruct* cell,
                                       std::uintptr_t house_owner);
 
@@ -259,6 +262,10 @@ using AbstractClass_WhatAmI =
 // than -1 keeps the write idempotent.
 using ObjectClass_SetRepairState =
     Caller<103, void __cdecl (*)(ObjectClass*, int), VirtualCall>;
+
+// BuildingClass::SetRallypoint(CellStruct*, bool); thiscall at a fixed address.
+using BuildingClass_SetRallypoint =
+    Caller<0x443860U, void __cdecl (*)(BuildingClass*, CellStruct*, bool)>;
 
 using FactoryClass_DemandProduction =
     Caller<0x4C9C70,

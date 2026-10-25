@@ -35,6 +35,12 @@ bool ABIGameMD::ClickEvent(u32 address, u8 event) {
   return ra2::abi::ClickEvent::call(this, address, event);
 }
 
+void ABIGameMD::SetBuildingRallyPoint(u32 address, CellStruct* cell,
+                                      bool play_eva) {
+  ra2::abi::BuildingClass_SetRallypoint::call(
+      this, reinterpret_cast<BuildingClass*>(address), cell, play_eva);
+}
+
 void ABIGameMD::SetBuildingRepairState(u32 address, bool on) {
   ra2::abi::ObjectClass_SetRepairState::call(
       this, reinterpret_cast<ObjectClass*>(address), on ? 1 : 0);

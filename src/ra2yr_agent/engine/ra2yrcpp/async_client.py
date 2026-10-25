@@ -24,6 +24,7 @@ ASYNC_COMMAND_TYPES = frozenset(
         "ra2yrproto.commands.PlaceQuery",
         "ra2yrproto.commands.ProductionControl",
         "ra2yrproto.commands.SetPrimaryFactory",
+        "ra2yrproto.commands.SetRallyPoint",
         "ra2yrproto.commands.UnitOrder",
     }
 )

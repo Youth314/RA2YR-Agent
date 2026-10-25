@@ -23,6 +23,7 @@ class Commands:
         self.calls = []
         self.repairs = []
         self.primaries = []
+        self.rallies = []
         self.error = None
 
     def unit_order(self, **kwargs):
@@ -37,6 +38,11 @@ class Commands:
 
     def set_primary_factory(self, **kwargs):
         self.primaries.append(kwargs)
+        if self.error is not None:
+            raise self.error
+
+    def set_rally_point(self, **kwargs):
+        self.rallies.append(kwargs)
         if self.error is not None:
             raise self.error
 
@@ -227,6 +233,22 @@ class UnitOrderTests(unittest.TestCase):
                                 "params": {"name": "set_primary_factory",
                                            "arguments": {"building_id": mine}}})["result"]
         self.assertTrue(result["structuredContent"]["submitted"])
+
+
+    def test_rally_point_needs_an_owned_building_inside_the_map(self):
+        mine = self._own_building()
+        self.assertEqual(self.port.set_rally_point(building_id=mine, x=2, y=3),
+                         {"building_id": mine, "cell": {"x": 2, "y": 3},
+                          "submitted": True})
+        self.assertEqual(self.commands.rallies, [dict(pointer=905, cell=(2, 3))])
+        for kwargs in ({"building_id": self.own, "x": 1, "y": 1},
+                       {"building_id": self.building, "x": 1, "y": 1},
+                       {"building_id": mine, "x": -1, "y": 1},
+                       {"building_id": mine, "x": 1, "y": 4},
+                       {"building_id": True, "x": 1, "y": 1}):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                self.port.set_rally_point(**kwargs)
+        self.assertEqual(len(self.commands.rallies), 1)
 
     def test_mcp_uses_the_same_port_methods_and_rejects_missing_or_extra_fields(self):
         server = MCPServer(self.port)

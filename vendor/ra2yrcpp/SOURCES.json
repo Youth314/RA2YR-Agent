@@ -37524,9 +37524,9 @@
       "reason": "Add the production control command"
     },
     "src/ra2/abi.hpp": {
-      "sha256": "b893664c02fac35f965e9a3b2b2b85217652ec8cf292226a4de8fd53be54d2ae",
+      "sha256": "9d6c7cb84d14b8c6d76e156ba4fc4bb412177186e3e593774bac1ea204b60175",
       "mode": "100644",
-      "reason": "Declare factory, virtual-call and repair-state callers"
+      "reason": "Declare factory, virtual-call, repair and rally callers"
     },
     "src/ra2/production.cpp": {
       "sha256": "931463499344f3443c98cd0894bc910722a750fe7f63c2b660a78d4f06d7cd4f",
@@ -37539,14 +37539,14 @@
       "reason": "Declare the production control commands"
     },
     "src/commands_game.cpp": {
-      "sha256": "f1046ffb7690f1c35f595ae96e1c70cc847bf6842d198cf97d55945e4184d900",
+      "sha256": "2022ef97e080088a56e270bfc18170cbbc515e3e3cee2fd547ed6d70e64f8fc8",
       "mode": "100644",
-      "reason": "Validate orders and receipts, including repair and primary factory"
+      "reason": "Validate orders and receipts, repair, primary factory and rally point"
     },
     "src/protocol/ra2yrproto/ra2yrproto/commands_game.proto": {
-      "sha256": "03fe1a208ae09cc334df6192e48922ad8a63b10d428d26cb216d13bad8eef4aa",
+      "sha256": "5a2436bd09d606aedb09e7851c81446ad8c6a8e15eceaabeb18c7c55351d927e",
       "mode": "100644",
-      "reason": "Add order receipts, the repair-state command and the primary factory command"
+      "reason": "Add order receipts and the repair, primary and rally commands"
     },
     "src/command/command_manager.hpp": {
       "sha256": "a8f6f862529adae24f669317eb0e6541295a95d40fae77be3158947430fc5a28",
@@ -37624,8 +37624,8 @@
       "reason": "Publish guarded local unit-loss, public defeat and scenario lifecycle events with per-match state reset"
     },
     "src/ra2/abi.cpp": {
-      "sha256": "cbca7a82e67ea27f882d8ac73f2fbe51fcc149911da0930db880c5cd8cee0310",
-      "reason": "Forward the native repair-state call"
+      "sha256": "3e9110d717c98fb0a2fb6fad1d8cf07206a8a88744c230f77929e11d18d203c1",
+      "reason": "Forward the native repair and rally calls"
     }
   }
 }
