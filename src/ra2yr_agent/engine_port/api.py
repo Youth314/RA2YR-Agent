@@ -13,6 +13,8 @@ from threading import RLock
 
 from ..engine.buildable import (KINDS, LINE_NAMES, LINES, project_buildable,
                                 readable_entries)
+from ..engine.map import (project_map_cells, validate_map_area,
+                          validate_map_fields)
 from ..engine.object_pool import ObjectPool, validate_query
 from ..engine.observations import UNIT_TYPES, QueryValidationError
 from ..engine.production import (BUILDING_LINES, base_cell, candidate_cells,
@@ -78,6 +80,7 @@ class EnginePort:
         self._objects: dict[int, Any] = {}
         self._catalog: dict[int, dict[str, Any]] = {}
         self._factories: Any = ()
+        self._map_data: Any = None
         self._map_size = (0, 0)
         self._event_handlers: list[Callable[[dict[str, Any]], None]] = []
         self._event_lock = RLock()
@@ -118,6 +121,7 @@ class EnginePort:
         self._factories = ()
         self._house_pointer = 0
         self._house_index = -1
+        self._map_data = None
         self._map_size = (0, 0)
 
     def _keep_state(self, state: Any, type_catalog: Any) -> None:
@@ -190,6 +194,7 @@ class EnginePort:
         self._cache_key = key
         self._pool_ready = True
         self._keep_state(state, type_catalog)
+        self._map_data = map_data
         self._map_size = ((int(map_data.width), int(map_data.height))
                           if map_data is not None else (0, 0))
         return {"stage": game_info["stage"], "frame": self._pool.frame, "refreshed": True}
@@ -648,6 +653,24 @@ class EnginePort:
             if house.get("current_player"):
                 return house
         return {}
+
+    def get_map_cells(self, *, x: int, y: int, width: int = 1, height: int = 1,
+                      fields: Sequence[str] | None = None) -> dict[str, Any]:
+        """Read one map rectangle as the local player sees it now.
+
+        Shrouded cells are terrain the player has not explored, so they carry
+        only their coordinates and the shrouded flag.
+        """
+        x, y, width, height = validate_map_area(x, y, width, height)
+        names = validate_map_fields(fields)
+        self.refresh_state()
+        if self._game_info["stage"] != GameStage.IN_GAME:
+            raise ValueError("no active match")
+        if self._map_data is None:
+            raise QueryValidationError("map snapshot is not available yet")
+        return {"frame": self._frame,
+                **project_map_cells(self._map_data, x=x, y=y, width=width,
+                                    height=height, fields=names)}
 
     def query_units(
         self, *, id: int | None = None, type_name: str | None = None,

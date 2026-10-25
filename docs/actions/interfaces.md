@@ -29,8 +29,17 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 - 建筑多 `garrison` 字段，单位多 `mission`、`veterancy`；投影不适用的字段会报错。
 - 建筑另可点名 `being_repaired`，表示引擎当前的维修状态；它不在默认字段集里，需要 `fields=["being_repaired"]` 或 `fields=["*"]` 才会返回。它表示「正在修」，不是玩家把开关拨到了开：建筑满血后引擎会自行清除这个标记。
 - 建筑还可点名 `is_primary_factory`，表示这栋建筑当前是否是所在产线的主工厂；同样不在默认字段集里。
-- 单位可点名 `passengers`（`current` 载员数与 `maximum` 容量）和 `inside_transport`。载具用它判断还能不能装人；`inside_transport` 说明这个单位自己正待在别的载具里。**已经上车的单位会离开战场投影**，所以查不到它的行，只能从载具的 `passengers.current` 看出装了几个人。
+- 单位可点名 `passengers`（`current` 载员数与 `maximum` 容量）和 `inside_transport`。载具用它判断还能不能装人；`inside_transport` 说明这个单位自己正待在别的载具里。已经上车的单位不再出现在可见列表里，但它的编号仍然保留，会话分组里标记为 `unobserved`；要看装了几个人读载具的 `passengers.current`。
 - 没有分页或数量上限参数，不静默截断。
+
+### `get_map_cells(*, x, y, width=1, height=1, fields=None)`
+
+读一块矩形地图区域，`1×1` 就是单格。默认只给 `land_type` 和 `shrouded`；每行恒带 `x`、`y`、`shrouded`，其余字段按 `fields` 点名，`fields=["*"]` 给全部。
+
+- `width`、`height` 各为 1–64，且一次最多 1024 格；越界或超限直接报错，不截断。
+- `shrouded=true` 是玩家还没探索过的地形，这类格子只返回坐标和标志，其他字段一律 `null`，不会猜地形。
+- `land_type` 用引擎枚举渲染成 `{"value", "name"}`；`passability` 是引擎原始值，不是「单位能否进入」的判定，默认不返回。
+- 地图快照与 `frame` 不是同一次读取，两者最多差一帧。
 
 ## 生产
 

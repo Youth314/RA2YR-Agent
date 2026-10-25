@@ -1,7 +1,7 @@
 # Action 目录
 
 > 本文件由 `scripts/gen_action_docs.py` 从 `src/ra2yr_agent/actions/` 生成，请勿手工编辑。
-> 当前共 35 个 Action：23 个工具、12 个事件处理器。
+> 当前共 36 个 Action：24 个工具、12 个事件处理器。
 
 ## 工具
 
@@ -14,6 +14,7 @@
 | `get_player_state` | Read only the current player's identity, money and power, or player=null outside a game. | 无 |
 | `query_units` | Check current frame and query pooled observations by ID, English type name, owner and visibility. Invisible records are last-seen, possibly destroyed; never hidden real-time data. Omitting fields returns a short default row; fields=['*'] returns every field, and naming fields also adds id/visible/observed_frame. | `id`（integer | null）<br>`type_name`（string | null）<br>`owner`（oneOf）<br>`visible`（boolean | null, 默认 True）<br>`fields`（array | null） |
 | `query_buildings` | Check current frame and query pooled observations by ID, English type name, owner and visibility. Invisible records are last-seen, possibly destroyed; never hidden real-time data. Omitting fields returns a short default row; fields=['*'] returns every field, and naming fields also adds id/visible/observed_frame. | `id`（integer | null）<br>`type_name`（string | null）<br>`owner`（oneOf）<br>`visible`（boolean | null, 默认 True）<br>`fields`（array | null） |
+| `get_map_cells` | Read one map rectangle as the local player sees it: a 1x1 request is a single cell. Defaults to land_type and shrouded; name other fields explicitly. Shrouded cells are unexplored, so they carry only their coordinate and the shrouded flag, never guessed terrain. passability is the engine's raw value, not a verdict about whether a unit can enter. | `x`（integer, 必填）<br>`y`（integer, 必填）<br>`width`（integer, 默认 1）<br>`height`（integer, 默认 1）<br>`fields`（array | null） |
 | `get_production_state` | Report the current player's six production lines in sidebar order. A line only has a factory while it is in use, so has_factory says whether the line is active right now; idle lines still appear with current=null. current is what the line is building, queue holds the items behind it, progress counts up to total, and ready_to_place marks a finished building that waits for place_building. | 无 |
 | `list_buildable` | Ask the engine which types the current player can build right now. Verdicts come from the game's own CanBuild check, not from prerequisites alone; include_unavailable also reports unlocked-but-blocked types. line is the production line: different lines build in parallel, the same line queues one at a time. | `include_unavailable`（boolean, 默认 False）<br>`kind`（oneOf）<br>`line`（oneOf） |
 | `produce` | Queue production of one type for the current player and return once the engine accepted the order, not when the item finishes. Units queue behind whatever the line already builds; buildings are produced one at a time and must be placed before the line starts another. Use get_production_state to follow progress and list_buildable to discover the accepted types. | `type`（string, 必填）<br>`count`（integer, 默认 1） |

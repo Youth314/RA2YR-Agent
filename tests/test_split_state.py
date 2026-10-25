@@ -19,7 +19,7 @@ class SplitStateTests(unittest.TestCase):
         public = {name for name, value in inspect.getmembers(EnginePort)
                   if not name.startswith("_") and callable(value)}
         self.assertEqual(public, {"refresh_state", "get_game_info", "get_player_state",
-                                  "query_units", "query_buildings", "list_buildable",
+                                  "query_units", "query_buildings", "get_map_cells", "list_buildable",
                                   "get_production_state", "produce", "place_building",
                                   "control_production", "order_units_to_cell",
                                   "order_units_to_target", "order_units",

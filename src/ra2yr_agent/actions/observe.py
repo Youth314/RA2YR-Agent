@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from ra2yr_agent.engine.map import (DEFAULT_MAP_FIELDS, MAP_FIELDS,
+                                    validate_map_area, validate_map_fields)
 from ra2yr_agent.engine.object_pool import BUILDING_FIELDS, UNIT_FIELDS, validate_query
 
 from .base import Action, empty_object_schema, require
@@ -55,6 +57,13 @@ def _validate_refresh(arguments: Mapping[str, Any]) -> None:
     require(isinstance(arguments.get("force", False), bool), "force must be a boolean")
 
 
+def _validate_map_query(arguments: Mapping[str, Any]) -> None:
+    """Reject a bad rectangle or field list before the game is touched."""
+    validate_map_area(arguments.get("x"), arguments.get("y"),
+                      arguments.get("width", 1), arguments.get("height", 1))
+    validate_map_fields(arguments.get("fields"))
+
+
 ACTIONS = (
     Action(
         name="refresh_state",
@@ -97,6 +106,33 @@ ACTIONS = (
         input_schema=query_schema("query_buildings", BUILDING_FIELDS),
         invoke=_invoke_query("query_buildings"),
         validate=_validate_query("buildings"),
+    ),
+    Action(
+        name="get_map_cells",
+        description=(
+            "Read one map rectangle as the local player sees it: a 1x1 request is a "
+            "single cell. Defaults to land_type and shrouded; name other fields "
+            "explicitly. Shrouded cells are unexplored, so they carry only their "
+            "coordinate and the shrouded flag, never guessed terrain. passability is "
+            "the engine's raw value, not a verdict about whether a unit can enter."
+        ),
+        input_schema={
+            "type": "object",
+            "required": ["x", "y"],
+            "properties": {
+                "x": {"type": "integer", "minimum": 0},
+                "y": {"type": "integer", "minimum": 0},
+                "width": {"type": "integer", "minimum": 1, "maximum": 64, "default": 1},
+                "height": {"type": "integer", "minimum": 1, "maximum": 64, "default": 1},
+                "fields": {
+                    "type": ["array", "null"], "uniqueItems": True,
+                    "items": {"type": "string", "enum": sorted(MAP_FIELDS) + ["*"]},
+                },
+            },
+            "additionalProperties": False,
+        },
+        validate=_validate_map_query,
+        invoke=lambda port, arguments: port.get_map_cells(**dict(arguments)),
     ),
     Action(
         name="get_production_state",
