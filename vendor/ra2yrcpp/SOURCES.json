@@ -37631,6 +37631,10 @@
     "src/ra2/state_parser.hpp": {
       "sha256": "61ba7cd1b723fec12a14c20196f86e4f00f0af7dc9077ba05f182678582570cf",
       "reason": "Declare the score screen parser"
+    },
+    "src/commands_yr.cpp": {
+      "sha256": "3ff8fa08ecaf1f007048c34162a1920e4965eac400546c6d1ce74f1877cbe7d2",
+      "reason": "parse the score screen totals when the state is requested"
     }
   }
 }

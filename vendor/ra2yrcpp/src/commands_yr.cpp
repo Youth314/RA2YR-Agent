@@ -109,6 +109,9 @@ auto get_game_state() {
       M.lock();
     }
 
+    // The score screen appears after the game loop stops, so its totals must be
+    // read at request time rather than taken from the last per-frame snapshot.
+    ra2::parse_MatchScores(D->sv.mutable_game_state());
     Q->command_data().mutable_state()->CopyFrom(D->sv.game_state());
     if (single_step) {
       D->game_paused.store(false);
