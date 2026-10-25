@@ -430,9 +430,24 @@ class EnginePort:
             raise ValueError("no active match")
         self._require_in_game()
         skipped: list[dict[str, Any]] = []
+        requested = len(ids)
         if name is None:
-            pointers = [self._pool.resolve_address(id, kind="units", owned=True)
-                        for id in ids]
+            # A batch survives individual losses: units that cannot take an order
+            # now are reported and the rest still receive it.
+            pointers, usable = [], []
+            for object_id in ids:
+                try:
+                    pointers.append(
+                        self._pool.resolve_address(object_id, kind="units", owned=True))
+                except QueryValidationError:
+                    skipped.append({"id": object_id,
+                                    "state": self._pool.state(object_id),
+                                    "reason": self._skip_reason(object_id)})
+                    continue
+                usable.append(object_id)
+            if not usable:
+                raise ValueError(self._no_usable_units(skipped))
+            ids = usable
         else:
             members = self._groups.members(name)
             pointers, ids = [], []
@@ -443,7 +458,8 @@ class EnginePort:
                 except QueryValidationError:
                     # Retained IDs survive transports and garrisons, so a member
                     # that cannot receive orders now stays in the group.
-                    skipped.append({"id": member, "state": self._pool.state(member)})
+                    skipped.append({"id": member, "state": self._pool.state(member),
+                                    "reason": self._skip_reason(member)})
                     continue
                 ids.append(member)
             if not ids:
@@ -461,11 +477,28 @@ class EnginePort:
         finally:
             # Dispatch may change state even when its acknowledgement is lost.
             self._pool_ready = False
-        receipt = {"action": action, "unit_ids": ids, "submitted": True}
+        receipt = {"action": action, "unit_ids": ids, "submitted": True,
+                   "requested": requested, "skipped": skipped}
         if name is not None:
             receipt["group"] = name
-            receipt["skipped"] = skipped
         return receipt
+
+    def _skip_reason(self, object_id: int) -> str:
+        """Explain why one unit of a batch cannot take the order."""
+        state = self._pool.state(object_id)
+        if state == "gone":
+            return "destroyed"
+        if state == "unobserved":
+            return "out_of_sight"
+        if self._pool.kind_of(object_id) != "units":
+            return "not_a_unit"
+        if self._pool.owner_of(object_id) != self._pool.player_id:
+            return "not_owned"
+        return "unavailable"
+
+    def _no_usable_units(self, skipped: Sequence[dict[str, Any]]) -> str:
+        details = ", ".join(f"{item['id']}: {item['reason']}" for item in skipped)
+        return f"no unit in this batch can take an order now ({details})"
 
     def set_group(self, *, name: object, unit_ids: Sequence[int]) -> dict[str, Any]:
         """Name a set of local units so later orders can reference it by name."""

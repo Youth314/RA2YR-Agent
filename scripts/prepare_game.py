@@ -461,14 +461,25 @@ def read_record(target):
     return record
 
 
-def verify_existing(target, record):
+#: Roles this script writes itself; `--repair-generated` may rebuild them.
+GENERATED_METHODS = frozenset({"generated"})
+
+
+def verify_existing(target, record, *, repair_generated=False):
     """Refuse to update over files that changed after they were prepared.
 
     Missing files are rebuilt by the update; unrecognized extras are only reported,
     because the game writes its own logs and crash reports into this directory.
+
+    `repair_generated` treats this script's own output as missing so it is written
+    again. Files taken from the user's installation, hardlinks and the managed
+    display settings stay protected: that flag is not a way around them.
     """
     missing, extras = [], []
     known = {entry["file"] for entry in record["files"]} | {RECORD_NAME}
+    if repair_generated:
+        record = {"files": [entry for entry in record["files"]
+                            if entry.get("method") not in GENERATED_METHODS]}
     for entry in record["files"]:
         path = target / entry["file"]
         if not path.is_file() or path.is_symlink():
@@ -512,11 +523,11 @@ def prepare(config):
     print(f"Hardlinked resources: {record['linked_bytes'] / 1024**3:.2f} GiB")
 
 
-def update(config):
+def update(config, *, repair_generated=False):
     ctx = load_context(config, existing=True)
     target = ctx["target"]
     record = read_record(target)
-    missing, extras = verify_existing(target, record)
+    missing, extras = verify_existing(target, record, repair_generated=repair_generated)
     ctx["display_plan"], ctx["display_state"] = game_display.plan(ctx, record)
     ensure_not_running(target)
     writer = TargetWriter(target, replace=True)
@@ -541,9 +552,15 @@ def main():
     parser.add_argument("--config", type=Path, default=ROOT / "config/game-runtime.local.json")
     parser.add_argument("--update", action="store_true",
                         help="Refresh an existing prepared directory instead of creating a new one")
+    parser.add_argument("--repair-generated", action="store_true",
+                        help="With --update, rewrite the files this script generates even if "
+                             "they were edited outside it; user files stay protected")
     args = parser.parse_args()
     try:
-        (update if args.update else prepare)(read_config(args.config))
+        if args.repair_generated and not args.update:
+            parser.error("--repair-generated only applies with --update")
+        (update if args.update else prepare)(read_config(args.config),
+                                            repair_generated=args.repair_generated)
     except (ValueError, KeyError, OSError, subprocess.SubprocessError, zipfile.BadZipFile) as error:
         print(f"{'Update' if args.update else 'Preparation'} failed: {error}", file=sys.stderr)
         return 1

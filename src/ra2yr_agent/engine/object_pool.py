@@ -150,6 +150,24 @@ class ObjectPool:
             return "gone"
         return "active" if record["data"]["visible"] else "unobserved"
 
+    def kind_of(self, id: int) -> str | None:
+        """Report the recorded kind of a live ID, or None when it was retired."""
+        slot = self._by_id.get(id)
+        if slot is None:
+            return None
+        record = self._slots[slot]
+        return record["kind"] if record["alive"] else None
+
+    def owner_of(self, id: int) -> int | None:
+        """Report the recorded owner House of a live ID, or None when retired."""
+        slot = self._by_id.get(id)
+        if slot is None:
+            return None
+        record = self._slots[slot]
+        if not record["alive"]:
+            return None
+        return record["data"]["owner_house_id"]
+
     def rows(self, kind: str, *, visible: bool | None = True) -> list[dict[str, Any]]:
         return [deepcopy(record["data"]) for slot in self._by_id.values()
                 if (record := self._slots[slot])["kind"] == kind

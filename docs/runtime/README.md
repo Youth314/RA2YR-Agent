@@ -126,6 +126,14 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 
 省略整个 `spawn` 节时使用默认值。未知键或越界值会让准备直接失败，不会写出一个引擎无法启动的配置。
 
+如果这些生成文件被手工改过，`--update` 会以 `Modified since preparation` 拒绝继续。确认改动可以丢弃后，用 `--repair-generated` 只重写本脚本自己生成的文件（`spawn.ini`、`ra2yrcpp.json`、启动器）：
+
+```bash
+python3 scripts/prepare_game.py --update --repair-generated
+```
+
+从游戏安装目录复制的文件、硬链接和托管的 `RA2MD.INI` 仍然受保护，这个选项不会覆盖它们。
+
 ## 窗口化与回退
 
 窗口化使用固定版本 [cnc-ddraw v7.1.0.0](https://github.com/FunkyFr3sh/cnc-ddraw/releases/tag/v7.1.0.0)，不改动 spawner、游戏 hook 或 MCP 权限。下载 URL、归档和实际 DLL 的 SHA-256 固定在[显示部署模块](../../scripts/game_display.py)，部署清单记录实际来源与文件哈希；这些哈希是本项目核验下载后计算的指纹，不冒充上游签名。上游 MIT [许可](../../vendor/cnc-ddraw/LICENSE)随 DLL 复制到实验目录，仓库不提交发行二进制。准备脚本只读本地归档，不自动联网。

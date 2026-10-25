@@ -99,6 +99,25 @@ class PrepareSafetyTests(unittest.TestCase):
                         prepare_game.prepare(config)
                 self.assertFalse(target.exists())
 
+    def test_repair_regenerates_only_this_scripts_own_files(self):
+        record = {"files": [
+            {"file": "spawn.ini", "method": "generated", "sha256": "old"},
+            {"file": "gm.dll", "method": "copy", "sha256": "kept"},
+        ]}
+        with tempfile.TemporaryDirectory() as root:
+            target = Path(root)
+            (target / "spawn.ini").write_text("edited by hand\n")
+            (target / "gm.dll").write_text("game file\n")
+            record["files"][1]["sha256"] = prepare_game.sha256(target / "gm.dll")
+            with self.assertRaisesRegex(ValueError, "Modified since preparation: spawn.ini"):
+                prepare_game.verify_existing(target, record)
+            # The edited file no longer blocks the update; build_target rewrites it.
+            missing, extras = prepare_game.verify_existing(target, record, repair_generated=True)
+            self.assertEqual((missing, extras), ([], []))
+            (target / "gm.dll").write_text("tampered\n")
+            with self.assertRaisesRegex(ValueError, "Modified since preparation: gm.dll"):
+                prepare_game.verify_existing(target, record, repair_generated=True)
+
     def test_spawn_defaults_render_every_supported_setting(self):
         text = prepare_game.spawn_config({})
         self.assertTrue(text.startswith("[Settings]\n"))
