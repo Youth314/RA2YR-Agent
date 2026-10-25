@@ -302,6 +302,11 @@ message Object {
   bool being_repaired = 24;
   // Whether this building currently leads its production line.
   bool is_primary_factory = 25;
+  // Transport occupancy: how many passengers this unit carries, its capacity,
+  // and whether this unit is itself riding in another transport.
+  int32 passengers = 26;
+  int32 max_passengers = 27;
+  bool in_transport = 28;
 }
 
 enum LoadStage {

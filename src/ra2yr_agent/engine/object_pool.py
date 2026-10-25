@@ -12,7 +12,8 @@ from .observations import QueryValidationError
 
 UNIT_FIELDS = frozenset({
     "id", "type_name", "type_name_zh", "owner_house_id", "is_mine", "health",
-    "position", "mission", "veterancy", "visible", "observed_frame",
+    "position", "mission", "veterancy", "passengers", "inside_transport",
+    "visible", "observed_frame",
 })
 BUILDING_FIELDS = (UNIT_FIELDS - {"mission", "veterancy"}) | {"garrison", "being_repaired", "is_primary_factory"}
 #: Always returned when the caller names fields, so a row can be referenced later.

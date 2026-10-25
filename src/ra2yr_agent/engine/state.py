@@ -148,6 +148,11 @@ def project_state(
         if key == "units":
             row["mission"] = _enum_or_none(Mission, obj.current_mission)
             row["veterancy"] = _enum_or_none(Veterancy, obj.veterancy)
+            row["passengers"] = {
+                "current": obj.passengers if obj.passengers >= 0 else None,
+                "maximum": obj.max_passengers if obj.max_passengers >= 0 else None,
+            }
+            row["inside_transport"] = bool(obj.in_transport)
         else:
             row["garrison"] = {
                 "current": obj.occupants if obj.occupants >= 0 else None,

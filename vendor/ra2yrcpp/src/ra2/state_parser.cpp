@@ -76,6 +76,8 @@ void ClassParser::Techno() {
   auto* P = reinterpret_cast<TechnoClass*>(c.src);
   T->set_pointer_house(reinterpret_cast<u32>(P->Owner));
   T->set_pointer_initial_owner(reinterpret_cast<u32>(P->InitialOwner));
+  T->set_passengers(P->Passengers.NumPassengers);
+  T->set_in_transport(P->Transporter != nullptr);
   if (P->Veterancy.IsElite()) {
     T->set_veterancy(2);
   } else if (P->Veterancy.IsVeteran()) {
@@ -109,12 +111,18 @@ void ClassParser::Aircraft() {
   Foot();
   auto* P = reinterpret_cast<AircraftClass*>(c.src);
   set_type_class(P->Type, ra2yrproto::ra2yr::ABSTRACT_TYPE_AIRCRAFT);
+  if (P->Type != nullptr) {
+    T->set_max_passengers(P->Type->Passengers);
+  }
 }
 
 void ClassParser::Unit() {
   Foot();
   auto* P = reinterpret_cast<UnitClass*>(c.src);
   set_type_class(P->Type, ra2yrproto::ra2yr::ABSTRACT_TYPE_UNIT);
+  if (P->Type != nullptr) {
+    T->set_max_passengers(P->Type->Passengers);
+  }
   T->set_deployed(P->Deployed);
   T->set_deploying(P->IsDeploying);
 }

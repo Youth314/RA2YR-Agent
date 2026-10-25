@@ -37509,12 +37509,12 @@
       "reason": "Declarations for the read-only query commands"
     },
     "src/protocol/ra2yrproto/ra2yrproto/ra2yr.proto": {
-      "sha256": "6b51fb3d6630cb11695e0b755c45cdb9484bc2ebbc79823a0299c6ee48344c80",
+      "sha256": "30805faf749a917f5f43b253b8c3e4e2814b5bd019bcdb2cc2a9d677264e5cb7",
       "mode": "100644",
       "reason": "Add factory fields, repair state, primary flag, unit actions and superweapon rows"
     },
     "src/ra2/state_parser.cpp": {
-      "sha256": "2cb2d6351d1d70d201469bc224d5fc6f79a139acc228a5448415b6865965bcb6",
+      "sha256": "a42a8582950c4a1ac6ace827f03bd4624df1fca24f0bbf5320fc98b371f12e81",
       "mode": "100644",
       "reason": "Report factory fields, repair state, primary factory and superweapon charge"
     },

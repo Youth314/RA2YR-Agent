@@ -64,6 +64,11 @@ class FakeReader:
             veterancy=-1,
             occupants=-1,
             max_occupants=-1,
+            being_repaired=False,
+            is_primary_factory=False,
+            passengers=0,
+            max_passengers=0,
+            in_transport=False,
             HasField=lambda name: name == "coordinates",
         )
 
