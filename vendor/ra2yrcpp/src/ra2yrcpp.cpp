@@ -129,6 +129,11 @@ static void install_attack_hooks(Main* main) {
           hooks_yr::harvester_under_attack, harvester_bytes);
   install({0x441F60, sizeof(destroyed_bytes), "BuildingAfterDestruction"},
           hooks_yr::building_destroyed, destroyed_bytes);
+  // 0x6CBDD7 mov eax,[eax+0xB4]: absolute, so the trampoline can copy it. It
+  // runs only after the engine's own "our player" gate has passed.
+  constexpr unsigned char ready_bytes[]{0x8B, 0x80, 0xB4, 0x00, 0x00, 0x00};
+  install({0x6CBDD7, sizeof(ready_bytes), "SuperWeaponReady"},
+          hooks_yr::superweapon_ready, ready_bytes);
 }
 
 void Main::create_all_hooks() {

@@ -1,7 +1,7 @@
 # Action 目录
 
 > 本文件由 `scripts/gen_action_docs.py` 从 `src/ra2yr_agent/actions/` 生成，请勿手工编辑。
-> 当前共 26 个 Action：16 个工具、10 个事件处理器。
+> 当前共 27 个 Action：16 个工具、11 个事件处理器。
 
 ## 工具
 
@@ -42,3 +42,4 @@
 | `building_under_attack` | Notify the model when one of its buildings is attacked. | `building_under_attack` |
 | `harvester_under_attack` | Notify the model when one of its harvesters is attacked. | `harvester_under_attack` |
 | `building_destroyed` | Notify the model when one of its buildings is destroyed. | `building_destroyed` |
+| `superweapon_ready` | Notify the model when one of its superweapons or skills is ready. | `superweapon_ready` |

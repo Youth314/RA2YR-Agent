@@ -37584,17 +37584,17 @@
       "reason": "Report a stable service instance id so clients can rebind after a game restart"
     },
     "src/hooks_yr.cpp": {
-      "sha256": "2fac2cc31275ed3de5d7a14ff40dc2ae0b7073196122d7f1278318548c8ee0a1",
+      "sha256": "a2159404418dad1da864d94adb8828370dcc65337fda749c23f59dd23bd3b187",
       "mode": "100644",
-      "reason": "Publish product, economy, attack and destruction events"
+      "reason": "Publish product, economy, attack, destruction and readiness events"
     },
     "src/hooks_yr.hpp": {
-      "sha256": "0aa904260abf39766c57a6dcf8d7985111495c03c24761dc94a30049ca9aa961",
+      "sha256": "450265bca02e3b0ed39613760ac8a60e53d9804c25a7f4037ecde2cd01254699",
       "mode": "100644",
       "reason": "Declare event hooks and per-match transition state"
     },
     "src/ra2yrcpp.cpp": {
-      "sha256": "84e52b918057a66df1fc23c50ef3e2d2ebd408316b55653d58e74250caac1ed6",
+      "sha256": "5b9b5bdbc51d8c2141bdca61d513990069367290db9f6dd4693add31e2fbb7d3",
       "mode": "100644",
       "reason": "Install product, loss and attack hooks by signature"
     },

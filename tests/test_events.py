@@ -213,6 +213,8 @@ class EventActionTests(unittest.TestCase):
             ("building_destroyed", {"house_id": 2.0, "type_id": "GAPOWR",
                                     "type_name": "Allied Power Plant",
                                     "cell_x": 12.0, "cell_y": 30.0}, False),
+            ("superweapon_ready", {"house_id": 2.0, "type": 10.0, "id": "ForceShieldSpecial"},
+             False),
         ]
         for name in ("match_loading", "match_started", "match_ended"):
             cases.append((name, {"match_id": 7.0, "stage": name,
@@ -228,7 +230,7 @@ class EventActionTests(unittest.TestCase):
                 self.assertEqual(notice["frame"], 4321)
                 self.assertEqual(notice["data"], payload)
                 self.assertIs(notice["urgent"], urgent)
-                for key in ("house_id", "match_id", "cell_x", "cell_y"):
+                for key in ("house_id", "match_id", "cell_x", "cell_y", "type"):
                     if key in payload:
                         self.assertIsInstance(notice["data"][key], int)
         self.assertEqual(len(self.sent), len(cases))

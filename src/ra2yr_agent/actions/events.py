@@ -22,7 +22,7 @@ UNIT_READY = "unit_ready"
 NOTICE_FIELDS = ("type_id", "type_name", "line", "house_id")
 #: Fields that are identifiers or counts rather than measurements.
 INTEGER_FIELDS = ("house_id", "match_id", "power_output", "power_drain",
-                  "cell_x", "cell_y")
+                  "cell_x", "cell_y", "type")
 UNIT_LOST_FIELDS = ("house_id", "type_id", "type_name", "kind")
 PLAYER_DEFEATED_FIELDS = ("house_id", "is_local")
 MATCH_FIELDS = ("match_id", "stage", "house_id", "result")
@@ -32,6 +32,8 @@ PRODUCTION_FIELDS = ("house_id", "line", "paused", "type_id", "type_name")
 ATTACK_FIELDS = ("house_id", "type_id", "type_name", "cell_x", "cell_y")
 HARVESTER_FIELDS = (*ATTACK_FIELDS, "kind")
 DESTROYED_FIELDS = ATTACK_FIELDS
+#: An own superweapon or skill that just finished charging.
+SUPERWEAPON_FIELDS = ("house_id", "type", "id")
 
 
 def _plain(value: Any, field: str) -> Any:
@@ -92,6 +94,10 @@ def on_harvester_under_attack(port: Any, event: Mapping[str, Any]) -> None:
 
 def on_building_destroyed(port: Any, event: Mapping[str, Any]) -> None:
     _notify(port, event, DESTROYED_FIELDS)
+
+
+def on_superweapon_ready(port: Any, event: Mapping[str, Any]) -> None:
+    _notify(port, event, SUPERWEAPON_FIELDS)
 
 
 ACTION = Action(
@@ -156,5 +162,11 @@ ACTIONS = (
         description="Notify the model when one of its buildings is destroyed.",
         events=("building_destroyed",),
         on_event=on_building_destroyed,
+    ),
+    Action(
+        name="superweapon_ready",
+        description="Notify the model when one of its superweapons or skills is ready.",
+        events=("superweapon_ready",),
+        on_event=on_superweapon_ready,
     ),
 )

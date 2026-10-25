@@ -744,6 +744,38 @@ u32 __cdecl ra2yrcpp::hooks_yr::harvester_under_attack(X86Regs* regs) noexcept {
   return 0U;
 }
 
+u32 __cdecl ra2yrcpp::hooks_yr::superweapon_ready(X86Regs* regs) noexcept {
+  // 0x6CBDD7 runs after the engine's own "is this our player" gate and before
+  // the per-type announcement dispatch. ESI is the SuperClass and EAX holds the
+  // superweapon type, so the readiness transition is already decided here.
+  try {
+    if (regs == nullptr) {
+      return 0U;
+    }
+    auto* data = MainData::get().data();
+    const auto* super = reinterpret_cast<const SuperClass*>(regs->esi);
+    const auto type_index = static_cast<int>(regs->eax);
+    if (super == nullptr || type_index < 0 || type_index > 11 ||
+        !publishable(data, super->Owner)) {
+      return 0U;
+    }
+    ra2yrproto::GameEvent event;
+    event.set_event("superweapon_ready");
+    event.set_frame(Unsorted::CurrentFrame);
+    auto* fields = event.mutable_data()->mutable_fields();
+    (*fields)["house_id"].set_number_value(super->Owner->ArrayIndex);
+    (*fields)["type"].set_number_value(type_index);
+    if (const auto* type = super->Type) {
+      (*fields)["id"].set_string_value(
+          std::string(type->ID, strnlen(type->ID, sizeof(type->ID))));
+    }
+    publish_game_event(event);
+  } catch (...) {
+    OutputDebugStringA("ra2yrcpp: superweapon_ready callback failed\n");
+  }
+  return 0U;
+}
+
 u32 __cdecl ra2yrcpp::hooks_yr::building_destroyed(X86Regs* regs) noexcept {
   // 0x441F60 is BuildingClass::AfterDestruction, whose only caller chain runs
   // after a building is removed. Selling and capture keep positive health, so
