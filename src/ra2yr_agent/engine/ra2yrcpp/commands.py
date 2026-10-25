@@ -33,13 +33,11 @@ class RA2YRCppGameCommands:
 
     def unit_order(self, *, pointers: Sequence[int], action: str,
                    target_pointer: int | None = None,
-                   cell: tuple[int, int] | None = None,
-                   omit_cell: bool = False) -> None:
+                   cell: tuple[int, int] | None = None) -> None:
         """Wait for the game-loop dispatch receipt, not the mission outcome."""
         request = self.proto.commands_game.UnitOrder()
         request.object_addresses.extend(pointers)
         request.action = getattr(self.proto.ra2yr, f"UNIT_ACTION_{action.upper()}")
-        request.omit_target_cell = bool(omit_cell)
         if target_pointer is not None:
             request.target_object = target_pointer
         if cell is not None:

@@ -625,9 +625,6 @@ enum UnitAction {
   UNIT_ACTION_STOP = 10;
   UNIT_ACTION_SELL_CELL = 11;
   UNIT_ACTION_ATTACK_MOVE = 12;
-  // Enters a transport, garrisons a building, or infiltrates/sabotages an
-  // enemy building; the engine picks the behaviour from the target type.
-  UNIT_ACTION_ENTER = 13;
   // Leaves a transport.
   UNIT_ACTION_UNLOAD = 14;
   UNIT_ACTION_GUARD = 15;

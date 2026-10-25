@@ -33,9 +33,8 @@ def unit_order_description(actions: list[str], target_fields: dict[str, Any]) ->
         f"Issue {', '.join(actions)} orders to currently observed, locally owned units "
         f"using IDs from query_units. {target}"
         + ("capture and repair both use the engineer enter/capture mission; the game "
-           "decides whether the target is repaired or captured. enter covers boarding a "
-           "transport, garrisoning a building and infiltrating an enemy one; the target "
-           "type decides which, and an impossible combination is refused."
+           "decides whether the target is repaired or captured. Garrisoning a building and "
+           "taking it over are the same mission: the target type decides the effect."
            if "capture" in actions else "")
     )
 
@@ -52,9 +51,9 @@ ACTIONS = (
     ),
     Action(
         name="order_units_to_target",
-        description=unit_order_description(["attack", "capture", "repair", "enter"],
+        description=unit_order_description(["attack", "capture", "repair"],
                                            {"target_id": {}}),
-        input_schema=unit_order_schema(["attack", "capture", "repair", "enter"], {
+        input_schema=unit_order_schema(["attack", "capture", "repair"], {
             "target_id": {"type": "integer", "minimum": 0},
         }),
         invoke=lambda port, arguments: port.order_units_to_target(**dict(arguments)),

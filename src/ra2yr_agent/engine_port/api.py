@@ -392,8 +392,8 @@ class EnginePort:
     def order_units_to_target(self, *, unit_ids: Sequence[int], action: str,
                               target_id: int) -> dict[str, Any]:
         """Dispatch an object-targeted order; the game decides its effect."""
-        if action not in ("attack", "capture", "repair", "enter"):
-            raise ValueError("action must be attack, capture, repair or enter")
+        if action not in ("attack", "capture", "repair"):
+            raise ValueError("action must be attack, capture or repair")
         if isinstance(target_id, bool) or not isinstance(target_id, int) or target_id < 0:
             raise ValueError("target_id must be a nonnegative integer")
         return self._order_units(unit_ids, action, target_id=target_id)
@@ -422,8 +422,7 @@ class EnginePort:
             raise ValueError("destination cell is outside the map")
         try:
             self._game_commands().unit_order(pointers=pointers, action=action,
-                                             target_pointer=target, cell=cell,
-                                             omit_cell=action == "enter")
+                                             target_pointer=target, cell=cell)
         finally:
             # Dispatch may change state even when its acknowledgement is lost.
             self._pool_ready = False

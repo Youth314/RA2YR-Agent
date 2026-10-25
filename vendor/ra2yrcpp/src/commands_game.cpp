@@ -59,8 +59,6 @@ struct UnitOrderCtx {
       case r2p::UnitAction::UNIT_ACTION_ATTACK:
       case r2p::UnitAction::UNIT_ACTION_CAPTURE:
       case r2p::UnitAction::UNIT_ACTION_REPAIR:
-      case r2p::UnitAction::UNIT_ACTION_ENTER:
-        return true;
       default:
         return false;
     }
@@ -91,7 +89,7 @@ struct UnitOrderCtx {
       p_target = uo().target_object();
     }
     // TODO(shmocz): figure out events where the cell should be null
-    if (requires_target_cell() && !uo().omit_target_cell()) {
+    if (requires_target_cell()) {
       auto c = uo().coordinates();
       if (p_target != 0U && !uo().has_coordinates()) {
         c = ctx_->get_object_entry(p_target).o->coordinates();
@@ -144,9 +142,6 @@ struct UnitOrderCtx {
       case UnitAction::UNIT_ACTION_STOP:
         require_accepted(click_mission(r2p::Mission_Stop), "stop");
         break;
-      case UnitAction::UNIT_ACTION_ENTER:
-        require_accepted(click_mission(r2p::Mission_Enter), "enter");
-        break;
       case UnitAction::UNIT_ACTION_UNLOAD:
         require_accepted(click_mission(r2p::Mission_Unload), "unload");
         break;
@@ -168,7 +163,7 @@ struct UnitOrderCtx {
         UnitAction::UNIT_ACTION_MOVE, UnitAction::UNIT_ACTION_CAPTURE,
         UnitAction::UNIT_ACTION_ATTACK, UnitAction::UNIT_ACTION_ATTACK_MOVE,
         UnitAction::UNIT_ACTION_REPAIR, UnitAction::UNIT_ACTION_STOP,
-        UnitAction::UNIT_ACTION_ENTER, UnitAction::UNIT_ACTION_UNLOAD,
+        UnitAction::UNIT_ACTION_UNLOAD,
         UnitAction::UNIT_ACTION_GUARD, UnitAction::UNIT_ACTION_SCATTER};
     if (allowed.count(uo().action()) == 0) {
       throw std::runtime_error("invalid unit action");

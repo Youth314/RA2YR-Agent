@@ -37509,9 +37509,9 @@
       "reason": "Declarations for the read-only query commands"
     },
     "src/protocol/ra2yrproto/ra2yrproto/ra2yr.proto": {
-      "sha256": "0085f37eac5387e31c6b9bfc856c944f3f03ce116a001c69a61037d389e0d0a0",
+      "sha256": "34db5d2b25847be552c7a12b04fe386db0180a1f447180febcce1f3f890b4bec",
       "mode": "100644",
-      "reason": "Add unit actions for enter, unload, guard and scatter"
+      "reason": "Add factory fields, repair state, primary flag and unit actions"
     },
     "src/ra2/state_parser.cpp": {
       "sha256": "d86ae7caeb6236a1049f9303d18205abe6dc151e56ee0a2bee75325eed66346e",
@@ -37539,14 +37539,14 @@
       "reason": "Declare the production control commands"
     },
     "src/commands_game.cpp": {
-      "sha256": "8ab102e0c748f8774abd142126116c117710a1d6156422dcecc7bdde803bbe46",
+      "sha256": "5555fcd2487aed1c35b7bdade8473f7916555d574f8aa90705a862542f020e08",
       "mode": "100644",
-      "reason": "Validate orders, surface engine verdicts, add enter/unload/guard/scatter and a cell switch"
+      "reason": "Validate orders and surface engine verdicts"
     },
     "src/protocol/ra2yrproto/ra2yrproto/commands_game.proto": {
-      "sha256": "02b605d03c4d64b9118497c0001bce77e7d6b4ae8eef657a6bdb026d9995cb22",
+      "sha256": "5a2436bd09d606aedb09e7851c81446ad8c6a8e15eceaabeb18c7c55351d927e",
       "mode": "100644",
-      "reason": "Add the unit-order cell switch"
+      "reason": "Add order receipts and the repair, primary and rally commands"
     },
     "src/command/command_manager.hpp": {
       "sha256": "a8f6f862529adae24f669317eb0e6541295a95d40fae77be3158947430fc5a28",
@@ -37584,19 +37584,19 @@
       "reason": "Report a stable service instance id so clients can rebind after a game restart"
     },
     "src/hooks_yr.cpp": {
-      "sha256": "b7ce893c8e9adadae4d067b610c7cb4bba83d5f6164b0e4db27d45a277a297ce",
+      "sha256": "898ad2c4b2e4802d18315d93080f24619d383d6650a6616c160e1a6debeb1275",
       "mode": "100644",
-      "reason": "Publish product, economy, attack, destruction and readiness events"
+      "reason": "Publish product, economy, attack, destruction and superweapon events"
     },
     "src/hooks_yr.hpp": {
-      "sha256": "8a8b0a5896f908c9587000209d35856b3884a407d9025196990c3ec9a48d2b5e",
+      "sha256": "c83c0ef843d2db131f680b237201393665fc4bc17847f4ed3be00f2c7c84f7f6",
       "mode": "100644",
       "reason": "Declare event hooks and per-match transition state"
     },
     "src/ra2yrcpp.cpp": {
-      "sha256": "29cc94171d30a73dd35a1a0edede070978aeaa75c77337e07e912b7c42dc747a",
+      "sha256": "02a47db088504a555a02a2c5d12912dab7babd6f97bc9f8b7a96cd2a9ee5418c",
       "mode": "100644",
-      "reason": "Install product, loss and attack hooks by signature"
+      "reason": "Install product, loss, attack and superweapon hooks by signature"
     },
     "src/ra2yrcpp.hpp": {
       "sha256": "da2cdfc62aa735a0207065b88aa1856adb684da75fa258f29bae3b69c62cc784",
