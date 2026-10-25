@@ -37509,13 +37509,13 @@
       "reason": "Declarations for the read-only query commands"
     },
     "src/protocol/ra2yrproto/ra2yrproto/ra2yr.proto": {
-      "sha256": "61eb4e6e59ccf3a893e7a163dd03bf8469088a93688cd9de8cc9ee99eea356da",
-      "reason": "Add unit attack target, passenger details, current weapon index, type weapon tables, attack-ground, guard-target and redeploy unit actions"
+      "sha256": "56c22c9f66210354e31f101075488b7a90cf904e726dbe0c568e767e06dc62fa",
+      "reason": "Add unit attack target, passenger details, weapon data, extra unit actions, and match score rows"
     },
     "src/ra2/state_parser.cpp": {
-      "sha256": "7f195d8a740beb700255bcf21d3f1f8cf4e58a68c8e23817ffec37862340f809",
+      "sha256": "feb5c815cfb6522ccbcd6dc1d494f762902e3583512b7984f36f832f90e935fc",
       "mode": "100644",
-      "reason": "Parse the local player unit attack target, passenger composition, and weapon slot index; publish type weapon tables and clear reused messages every frame"
+      "reason": "Parse the local player unit attack target, passenger composition, weapon slot index, and the score screen totals; clear reused messages every frame"
     },
     "src/protocol/ra2yrproto/ra2yrproto/production.proto": {
       "sha256": "e3c8711dd07b957a7a2bdb0ef0b533e8f26ca1c6b405d3e9952a44666289579a",
@@ -37581,9 +37581,9 @@
       "reason": "Report a stable service instance id so clients can rebind after a game restart"
     },
     "src/hooks_yr.cpp": {
-      "sha256": "83c7ee56f8e50acca79cb1aaddb0666a623335d10aca8574cdd0110a5da0c09a",
+      "sha256": "d14322eb6231f8554586ef0c1f5d32f5ccaccb7955f126d2f4600d8d65e8dbd6",
       "mode": "100644",
-      "reason": "Latch the match outcome every frame so match_ended can report won/lost, and publish the score screen totals once the game fills them"
+      "reason": "Latch the match outcome every frame so match_ended can report won/lost, and expose the score screen totals with the state snapshot"
     },
     "src/hooks_yr.hpp": {
       "sha256": "c83c0ef843d2db131f680b237201393665fc4bc17847f4ed3be00f2c7c84f7f6",
@@ -37591,9 +37591,9 @@
       "reason": "Declare event hooks and per-match transition state"
     },
     "src/ra2yrcpp.cpp": {
-      "sha256": "47a10e90b08c132ccb2d1e8730920b7e21b2088ca98ba59c7bbb545fe5be0860",
+      "sha256": "02a47db088504a555a02a2c5d12912dab7babd6f97bc9f8b7a96cd2a9ee5418c",
       "mode": "100644",
-      "reason": "Preserve floating point state for the score screen event hook"
+      "reason": "Keep the hook list in step with the hooks that exist"
     },
     "src/ra2yrcpp.hpp": {
       "sha256": "da2cdfc62aa735a0207065b88aa1856adb684da75fa258f29bae3b69c62cc784",
@@ -37627,6 +37627,10 @@
     "src/chronosphere.hpp": {
       "sha256": "74aa45d4efb026971e77192b232ce05973cf0ed8242a08f846c0610c0bc6bcd3",
       "reason": "Validate native Chronosphere pair and stage ordering without interpreting dispatch as effect success"
+    },
+    "src/ra2/state_parser.hpp": {
+      "sha256": "61ba7cd1b723fec12a14c20196f86e4f00f0af7dc9077ba05f182678582570cf",
+      "reason": "Declare the score screen parser"
     }
   }
 }

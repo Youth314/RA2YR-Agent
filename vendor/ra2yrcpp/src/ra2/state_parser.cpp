@@ -27,6 +27,63 @@ using namespace ra2;
 
 namespace {
 
+//: Score screen table, filled by the game when a match ends and shown in its
+//: dialog. The game loop is stopped by then, so it is read on demand instead.
+constexpr std::uintptr_t SCORE_TABLE = 0xA8D1FC;
+constexpr std::uintptr_t SCORE_COUNT = 0xA8D580;
+constexpr std::uintptr_t SCORE_WINNER = 0xA8D584;
+constexpr std::size_t SCORE_ENTRY_SIZE = 0x70;
+constexpr int SCORE_MAX_ENTRIES = 8;
+constexpr std::size_t SCORE_NAME_CHARS = 0x28 / sizeof(wchar_t);
+
+template <typename T>
+T score_value(std::uintptr_t address) {
+  return *reinterpret_cast<const T*>(address);
+}
+
+std::string score_name(const wchar_t* text, std::size_t capacity) {
+  std::string out;
+  for (std::size_t i = 0; i < capacity && text[i] != L'\0'; ++i) {
+    const auto unit = static_cast<std::uint32_t>(text[i]);
+    if (unit < 0x80) {
+      out.push_back(static_cast<char>(unit));
+    } else if (unit < 0x800) {
+      out.push_back(static_cast<char>(0xC0 | (unit >> 6)));
+      out.push_back(static_cast<char>(0x80 | (unit & 0x3F)));
+    } else {
+      out.push_back(static_cast<char>(0xE0 | (unit >> 12)));
+      out.push_back(static_cast<char>(0x80 | ((unit >> 6) & 0x3F)));
+      out.push_back(static_cast<char>(0x80 | (unit & 0x3F)));
+    }
+  }
+  return out;
+}
+
+}  // namespace
+
+void ra2::parse_MatchScores(ra2yrproto::ra2yr::GameState* dst) {
+  dst->clear_match_scores();
+  dst->set_match_scores_winner(-1);
+  const int count = score_value<int>(SCORE_COUNT);
+  if (count <= 0 || count > SCORE_MAX_ENTRIES) {
+    return;
+  }
+  dst->set_match_scores_winner(score_value<int>(SCORE_WINNER));
+  for (int i = 0; i < count; ++i) {
+    const auto base = SCORE_TABLE + static_cast<std::uintptr_t>(i) * SCORE_ENTRY_SIZE;
+    auto* row = dst->add_match_scores();
+    row->set_name(score_name(reinterpret_cast<const wchar_t*>(base), SCORE_NAME_CHARS));
+    row->set_color_scheme(score_value<int>(base + 0x28));
+    row->set_alive(score_value<int>(base + 0x2C) != 0);
+    row->set_kills(score_value<int>(base + 0x40));
+    row->set_lost(score_value<int>(base + 0x30));
+    row->set_built(score_value<int>(base + 0x50));
+    row->set_score(score_value<int>(base + 0x60));
+  }
+}
+
+namespace {
+
 //: Passenger chains are bounded by the transport's own slot count; a longer
 //: chain in a mod is reported as unavailable rather than truncated.
 constexpr int MAX_PASSENGER_DETAIL = 32;

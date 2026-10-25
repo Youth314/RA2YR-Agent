@@ -649,6 +649,19 @@ message GameState {
   int32 tech_level = 14;
   repeated Cell cells_difference = 15;
   uint32 crc = 16;
+  // Score screen totals; empty until the game builds them after a match.
+  repeated MatchScore match_scores = 17;
+  int32 match_scores_winner = 18;
+}
+
+message MatchScore {
+  string name = 1;
+  int32 color_scheme = 2;
+  bool alive = 3;
+  int32 kills = 4;
+  int32 lost = 5;
+  int32 built = 6;
+  int32 score = 7;
 }
 
 message StorageValue {

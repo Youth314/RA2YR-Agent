@@ -233,6 +233,19 @@ class SplitStateTests(unittest.TestCase):
                 self.assertEqual(current["recharge_frames"], 6300)
         self.assertEqual(own["charge_remaining_frames"], 6101)
 
+    def test_match_scores_appear_only_once_the_game_builds_them(self):
+        reader = Reader()
+        port = EnginePort(reader)
+        self.assertIsNone(port.get_game_info()["match_scores"])
+        reader.state.match_scores = [SimpleNamespace(
+            name="Agent", color_scheme=6, alive=True, kills=3, lost=1, built=5, score=99)]
+        reader.state.match_scores_winner = 0
+        reader.state.current_frame += 1
+        self.assertEqual(port.get_game_info()["match_scores"],
+                         {"winner_index": 0,
+                          "players": [{"name": "Agent", "color_scheme": 6, "alive": True,
+                                       "kills": 3, "lost": 1, "built": 5, "score": 99}]})
+
     def test_metadata_privacy_and_deepcopy(self):
         reader = Reader()
         reader.state.houses[1].defeated = True
@@ -244,7 +257,8 @@ class SplitStateTests(unittest.TestCase):
             player.team = 2
         engine = EnginePort(reader)
         info = engine.get_game_info()
-        self.assertEqual(set(info), {"stage", "frame", "players", "unavailable_fields"})
+        self.assertEqual(set(info), {"stage", "frame", "players", "unavailable_fields",
+                                     "match_scores"})
         self.assertIs(info["stage"], GameStage.IN_GAME)
         keys = {"house_id", "name", "country_id", "alive", "defeated", "current_player",
                 "start_position", "start_cell", "color", "team", "superweapons"}

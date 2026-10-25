@@ -16,6 +16,8 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 
 每次快照替换各玩家的超武列表，只投影当前已授予的类型，不保留历史条目。剩余时间以模拟帧计，不是固定的墙钟秒数；`on_hold=true` 时可能因低电暂停充能。`charged` 与 `on_hold` 独立，例如已就绪的超时空可以在断电时同时为真。查询描述观测帧的状态，实际能否发射仍由引擎在执行命令时判定。
 
+`match_scores` 是结算画面的统计：`winner_index` 与 `players` 列表，每项含 `name`、`color_scheme`、`alive`、`kills`、`lost`、`built`、`score`。它由引擎在对局结束后生成，因此对局进行中恒为 `null`；跳过结算画面（`spawn.ini` 的 `SkipScoreScreen`，默认关闭）或不等结算直接退出时同样为 `null`。列表按引擎的结算表顺序排列，没有 `house_id`。分数由引擎计算，重算会改变它的随机序列，所以这里只读不重建。
+
 ### `get_player_state()`
 
 只返回本机玩家的身份与经济：`house_id`、`name`、`country_id`、`money`、`power.output`、`power.drain`、`defeated`。未进入对局时 `player` 为 `null`，不是错误。

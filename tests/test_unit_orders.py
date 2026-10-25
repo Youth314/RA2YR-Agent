@@ -86,7 +86,8 @@ class UnitOrderTests(unittest.TestCase):
     def test_cell_actions_share_a_signature_and_return_only_a_receipt(self):
         for action in ("move", "attack_move"):
             receipt = self.port.order_units_to_cell(unit_ids=[self.own], action=action, x=2, y=3)
-            self.assertEqual(receipt, {"action": action, "unit_ids": [self.own], "submitted": True})
+            self.assertEqual(receipt, {"action": action, "unit_ids": [self.own],
+                                       "submitted": True, "requested": 1, "skipped": []})
             self.assertEqual(self.commands.calls[-1], dict(pointers=[900], action=action,
                                                            target_pointer=None, cell=(2, 3)))
 
@@ -115,9 +116,23 @@ class UnitOrderTests(unittest.TestCase):
         self.port.order_units(unit_ids=ids, action="stop")
         self.assertEqual(self.commands.calls[-1]["pointers"], [900, 903])
         count = len(self.commands.calls)
-        with self.assertRaises(ValueError):
-            self.port.order_units(unit_ids=[self.own, self.enemy], action="stop")
-        self.assertEqual(len(self.commands.calls), count)
+        receipt = self.port.order_units(unit_ids=[self.own, self.enemy], action="stop")
+        self.assertEqual(len(self.commands.calls), count + 1)
+        self.assertEqual(receipt["unit_ids"], [self.own])
+        self.assertEqual(receipt["requested"], 2)
+        self.assertEqual(receipt["skipped"],
+                         [{"id": self.enemy, "state": "active", "reason": "not_owned"}])
+
+    def test_a_batch_skips_lost_units_and_reports_why(self):
+        receipt = self.port.order_units(unit_ids=[self.own, 999999, self.building],
+                                        action="stop")
+        self.assertEqual(receipt["unit_ids"], [self.own])
+        self.assertEqual(receipt["requested"], 3)
+        self.assertEqual([item["reason"] for item in receipt["skipped"]],
+                         ["destroyed", "not_a_unit"])
+        self.assertEqual(len(self.commands.calls), 1)
+        with self.assertRaisesRegex(ValueError, "no unit in this batch"):
+            self.port.order_units(unit_ids=[999999, self.building], action="stop")
 
     def test_rejects_invalid_ids_and_buildings_as_sources(self):
         for ids in ([], "12", [True], [-1], [1.5], [self.own, self.own],

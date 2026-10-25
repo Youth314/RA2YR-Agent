@@ -26,7 +26,6 @@ INTEGER_FIELDS = ("house_id", "match_id", "power_output", "power_drain",
 UNIT_LOST_FIELDS = ("house_id", "type_id", "type_name", "kind")
 PLAYER_DEFEATED_FIELDS = ("house_id", "is_local")
 MATCH_FIELDS = ("match_id", "stage", "house_id", "result")
-SCORE_FIELDS = ("winner_index", "players")
 POWER_FIELDS = ("house_id", "low_power", "power_output", "power_drain")
 PRODUCTION_FIELDS = ("house_id", "line", "paused", "type_id", "type_name")
 #: An own object under attack; the game never tells us who attacked it.
@@ -70,11 +69,6 @@ def on_player_defeated(port: Any, event: Mapping[str, Any]) -> None:
 
 def on_match_lifecycle(port: Any, event: Mapping[str, Any]) -> None:
     _notify(port, event, MATCH_FIELDS, urgent=event["event"] == "match_ended")
-
-
-def on_match_scores(port: Any, event: Mapping[str, Any]) -> None:
-    """Report the score screen, which only exists when the game shows one."""
-    _notify(port, event, SCORE_FIELDS)
 
 
 def on_unit_ready(port: Any, event: Mapping[str, Any]) -> None:
@@ -136,14 +130,6 @@ ACTIONS = (
         description="Notify the model when a match loads, starts or ends; urgent on ending.",
         events=("match_loading", "match_started", "match_ended"),
         on_event=on_match_lifecycle,
-    ),
-    Action(
-        name="match_scores",
-        description=(
-            "Notify the model with the score screen totals once the game builds it. "
-            "It appears after the match ends; a skipped or aborted exit has none."),
-        events=("match_scores",),
-        on_event=on_match_scores,
     ),
     Action(
         name="unit_ready",

@@ -98,6 +98,7 @@ def project_state(
     player_state: dict[str, Any] = {"stage": stage, "frame": state.current_frame, "player": None}
     observed: list[tuple[int, str, dict[str, Any]]] = []
     if stage != GameStage.IN_GAME:
+        game_info["match_scores"] = _match_scores(state)
         return game_info, player_state, observed
     game_info["players"] = [{
         "house_id": house.array_index,
@@ -175,6 +176,7 @@ def project_state(
             row["being_repaired"] = bool(obj.being_repaired)
             row["is_primary_factory"] = bool(obj.is_primary_factory)
         observed.append((obj.pointer_self, key, row))
+    game_info["match_scores"] = _match_scores(state)
     return game_info, player_state, observed
 
 
@@ -196,6 +198,18 @@ _CIVILIANS = frozenset({
     "Civilian Snow Thin Male",
 })
 _CIVILIAN_BUILDINGS = frozenset({"Building", "ZZZ Building"})
+
+
+def _match_scores(state: Any) -> dict[str, Any] | None:
+    """Score screen totals, which the game only builds after a match ends."""
+    rows = list(getattr(state, "match_scores", ()))
+    if not rows:
+        return None
+    return {"winner_index": state.match_scores_winner,
+            "players": [{"name": row.name, "color_scheme": row.color_scheme,
+                         "alive": bool(row.alive), "kills": row.kills,
+                         "lost": row.lost, "built": row.built,
+                         "score": row.score} for row in rows]}
 
 
 def target_of(obj: Any) -> dict[str, Any] | None:

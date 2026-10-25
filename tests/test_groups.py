@@ -51,7 +51,9 @@ class GroupTests(TestCase):
         self.assertEqual(groups[0]["active_count"], 2)
         receipt = self.port.order_units(group="tanks", action="guard")
         self.assertEqual(receipt["unit_ids"], self.ids[:2])
-        self.assertEqual(receipt["skipped"], [{"id": self.ids[2], "state": "unobserved"}])
+        self.assertEqual(receipt["skipped"],
+                         [{"id": self.ids[2], "state": "unobserved",
+                           "reason": "out_of_sight"}])
         # The member keeps its place, so it returns to the group once it unloads.
         self.reader.state.objects[2].on_map = True
         self.advance()
@@ -64,7 +66,8 @@ class GroupTests(TestCase):
         rows = self.port.query_groups()["groups"][0]["members"]
         self.assertEqual(rows[1]["state"], "gone")
         receipt = self.port.order_units(group="tanks", action="stop")
-        self.assertEqual(receipt["skipped"], [{"id": self.ids[1], "state": "gone"}])
+        self.assertEqual(receipt["skipped"],
+                         [{"id": self.ids[1], "state": "gone", "reason": "destroyed"}])
         self.assertEqual(len(self.commands.calls[0]["pointers"]), 2)
 
     def test_a_group_without_usable_units_cannot_be_ordered(self):
