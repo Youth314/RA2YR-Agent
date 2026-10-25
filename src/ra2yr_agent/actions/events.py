@@ -100,6 +100,10 @@ def on_superweapon_ready(port: Any, event: Mapping[str, Any]) -> None:
     _notify(port, event, SUPERWEAPON_FIELDS)
 
 
+def on_superweapon_launched(port: Any, event: Mapping[str, Any]) -> None:
+    _notify(port, event, SUPERWEAPON_FIELDS)
+
+
 ACTION = Action(
     name="building_ready",
     description="Notify the model when one of its buildings is ready to place.",
@@ -168,5 +172,11 @@ ACTIONS = (
         description="Notify the model when one of its superweapons or skills is ready.",
         events=("superweapon_ready",),
         on_event=on_superweapon_ready,
+    ),
+    Action(
+        name="superweapon_launched",
+        description="Notify the model when any player fires a superweapon; the target is not known yet.",
+        events=("superweapon_launched",),
+        on_event=on_superweapon_launched,
     ),
 )

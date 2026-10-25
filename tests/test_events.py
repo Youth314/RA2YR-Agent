@@ -215,6 +215,8 @@ class EventActionTests(unittest.TestCase):
                                     "cell_x": 12.0, "cell_y": 30.0}, False),
             ("superweapon_ready", {"house_id": 2.0, "type": 10.0, "id": "ForceShieldSpecial"},
              False),
+            ("superweapon_launched", {"house_id": 3.0, "type": 0.0, "id": "NukeSpecial"},
+             False),
         ]
         for name in ("match_loading", "match_started", "match_ended"):
             cases.append((name, {"match_id": 7.0, "stage": name,

@@ -144,6 +144,10 @@ static void install_attack_hooks(Main* main) {
   constexpr unsigned char ready_bytes[]{0x8B, 0x80, 0xB4, 0x00, 0x00, 0x00};
   install({0x6CBDD7, sizeof(ready_bytes), "SuperWeaponReady"},
           hooks_yr::superweapon_ready, ready_bytes);
+  // 0x6CC390 SuperClass::Launch, where every launch arrives; ECX is the super.
+  constexpr unsigned char launch_bytes[]{0x81, 0xEC, 0xD4, 0x01, 0x00, 0x00};
+  install({0x6CC390, sizeof(launch_bytes), "SuperWeaponLaunched"},
+          hooks_yr::superweapon_launched, launch_bytes);
 }
 
 void Main::create_all_hooks() {

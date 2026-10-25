@@ -744,6 +744,46 @@ u32 __cdecl ra2yrcpp::hooks_yr::harvester_under_attack(X86Regs* regs) noexcept {
   return 0U;
 }
 
+u32 __cdecl ra2yrcpp::hooks_yr::superweapon_launched(
+    X86Regs* regs) noexcept {
+  // 0x6CC390 is SuperClass::Launch, the per-type effect dispatcher every launch
+  // goes through. ECX is the SuperClass. The target cell is deliberately not
+  // published: a player only learns where a super landed once it takes effect.
+  try {
+    if (regs == nullptr) {
+      return 0U;
+    }
+    auto* data = MainData::get().data();
+    const auto* super = reinterpret_cast<const SuperClass*>(regs->ecx);
+    if (super == nullptr || data == nullptr ||
+        Unsorted::CurrentFrame < 0 ||
+        data->match_events.stage != MatchEvents::Stage::ingame) {
+      return 0U;
+    }
+    const auto* owner = super->Owner;
+    if (!valid_house(owner)) {
+      return 0U;
+    }
+    const auto* type = super->Type;
+    if (type == nullptr) {
+      return 0U;
+    }
+    ra2yrproto::GameEvent event;
+    event.set_event("superweapon_launched");
+    event.set_frame(Unsorted::CurrentFrame);
+    auto* fields = event.mutable_data()->mutable_fields();
+    (*fields)["house_id"].set_number_value(owner->ArrayIndex);
+    (*fields)["type"].set_number_value(
+        static_cast<int>(type->Type));
+    (*fields)["id"].set_string_value(
+        std::string(type->ID, strnlen(type->ID, sizeof(type->ID))));
+    publish_game_event(event);
+  } catch (...) {
+    OutputDebugStringA("ra2yrcpp: superweapon_launched callback failed\n");
+  }
+  return 0U;
+}
+
 u32 __cdecl ra2yrcpp::hooks_yr::superweapon_ready(X86Regs* regs) noexcept {
   // 0x6CBDD7 runs after the engine's own "is this our player" gate and before
   // the per-type announcement dispatch. ESI is the SuperClass and EAX holds the
