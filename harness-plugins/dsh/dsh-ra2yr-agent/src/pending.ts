@@ -31,6 +31,23 @@ export const MAX_SAMPLES = 8
 /** Result of offering one notice to the queue. */
 export type PushOutcome = 'merged' | 'queued' | 'overflow'
 
+/**
+ * Whether an arriving notice must be delivered at once instead of queued.
+ *
+ * Urgent news cuts the turn, an idle target has nothing to interrupt, and a
+ * full queue is the documented moment to deliver rather than drop. With no
+ * target there is nobody to deliver to, so the caller must bound the queue.
+ */
+export function deliversImmediately(
+  urgent: boolean,
+  status: string | undefined,
+  queued: number,
+  limit: number,
+): boolean {
+  if (status === undefined) return false
+  return urgent || status === 'idle' || queued >= limit
+}
+
 export class PendingQueue {
   private readonly entries: PendingEntry[] = []
 
@@ -53,6 +70,11 @@ export class PendingQueue {
     }
     this.entries.push(entry)
     return this.entries.length > this.limit ? 'overflow' : 'queued'
+  }
+
+  /** Remove and return the oldest entry, or undefined when empty. */
+  dropOldest(): PendingEntry | undefined {
+    return this.entries.shift()
   }
 
   /** Remove and return every queued entry, oldest first. */

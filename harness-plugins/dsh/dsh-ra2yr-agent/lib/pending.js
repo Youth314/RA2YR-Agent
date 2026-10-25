@@ -9,6 +9,18 @@
  */
 /** How many payload samples one merged entry keeps. */
 export const MAX_SAMPLES = 8;
+/**
+ * Whether an arriving notice must be delivered at once instead of queued.
+ *
+ * Urgent news cuts the turn, an idle target has nothing to interrupt, and a
+ * full queue is the documented moment to deliver rather than drop. With no
+ * target there is nobody to deliver to, so the caller must bound the queue.
+ */
+export function deliversImmediately(urgent, status, queued, limit) {
+    if (status === undefined)
+        return false;
+    return urgent || status === 'idle' || queued >= limit;
+}
 export class PendingQueue {
     limit;
     entries = [];
@@ -32,6 +44,10 @@ export class PendingQueue {
         }
         this.entries.push(entry);
         return this.entries.length > this.limit ? 'overflow' : 'queued';
+    }
+    /** Remove and return the oldest entry, or undefined when empty. */
+    dropOldest() {
+        return this.entries.shift();
     }
     /** Remove and return every queued entry, oldest first. */
     drain() {

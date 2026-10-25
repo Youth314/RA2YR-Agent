@@ -11,7 +11,7 @@
  */
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
 import { SessionId } from '@deepseek-ai/dsh-session';
-import { PendingQueue } from './pending.js';
+import { PendingQueue, deliversImmediately } from './pending.js';
 /** Narrow an untrusted notification payload to an envelope. */
 export function readEnvelope(params) {
     const data = params?.data;
@@ -98,21 +98,15 @@ export function createBridge(ctx, config) {
             return;
         const agent = target();
         const entry = { notice: envelope.notice, count: 1, samples: [envelope] };
-        // Urgent news is the only thing allowed to cut a running turn short.
-        if (agent !== undefined && envelope.urgent === true) {
-            void flushNow(agent, true, entry);
-            return;
-        }
-        // An idle owner has nothing to interrupt, so a queued batch would wait for
-        // a turn that may never start. Wake it once with whatever has accumulated.
-        if (agent !== undefined && agent.status === 'idle') {
+        const urgent = envelope.urgent === true;
+        // Urgent news cuts the turn, an idle target must be woken, and a full queue
+        // is the documented moment to deliver instead of dropping.
+        if (agent !== undefined
+            && deliversImmediately(urgent, agent.status, pending.size, config.maxPending)) {
             pending.push(entry);
-            void flushNow(agent, false);
+            void flushNow(agent, urgent);
             return;
         }
-        // Reaching the cap is the documented moment to deliver instead of growing
-        // without bound; with no owner there is nobody to deliver to, so the oldest
-        // entry is dropped and the loss is reported rather than hidden.
         const outcome = pending.push(entry);
         if (outcome !== 'overflow')
             return;
@@ -120,9 +114,11 @@ export function createBridge(ctx, config) {
             void flushNow(agent, false);
             return;
         }
-        const dropped = pending.drain();
+        // No target session exists, so there is nobody to deliver to; keep the
+        // newest notices and report the loss instead of hiding it.
+        const dropped = pending.dropOldest();
         ctx.logger.warn(`dsh-ra2yr-agent(${config.serverName}): no target session; dropped `
-            + `${String(dropped.reduce((total, item) => total + item.count, 0))} queued event(s)`);
+            + `${String(dropped?.count ?? 0)} queued event(s)`);
     };
     // A turn can end without another step, so the pre-step hook alone would strand
     // a tail of notices until the user speaks again. Flush once on the transition.

@@ -26,12 +26,22 @@ export interface PendingEntry {
 export declare const MAX_SAMPLES = 8;
 /** Result of offering one notice to the queue. */
 export type PushOutcome = 'merged' | 'queued' | 'overflow';
+/**
+ * Whether an arriving notice must be delivered at once instead of queued.
+ *
+ * Urgent news cuts the turn, an idle target has nothing to interrupt, and a
+ * full queue is the documented moment to deliver rather than drop. With no
+ * target there is nobody to deliver to, so the caller must bound the queue.
+ */
+export declare function deliversImmediately(urgent: boolean, status: string | undefined, queued: number, limit: number): boolean;
 export declare class PendingQueue {
     private readonly limit;
     private readonly entries;
     constructor(limit: number);
     /** Offer one notice; overflow means the caller must deliver now. */
     push(entry: PendingEntry): PushOutcome;
+    /** Remove and return the oldest entry, or undefined when empty. */
+    dropOldest(): PendingEntry | undefined;
     /** Remove and return every queued entry, oldest first. */
     drain(): PendingEntry[];
     /** Total notices represented, counting merges. */

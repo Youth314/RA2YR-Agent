@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { MAX_SAMPLES, PendingQueue } from '../lib/pending.js'
+import { MAX_SAMPLES, PendingQueue, deliversImmediately } from '../lib/pending.js'
 
 const envelope = (notice, frame = 0) => ({ notice, frame })
 
@@ -51,4 +51,29 @@ test('the limit must be a positive integer', () => {
   for (const limit of [0, -1, 1.5, Number.NaN]) {
     assert.throws(() => new PendingQueue(limit), /positive integer/)
   }
+})
+
+test('an idle target, urgent news, or a full queue delivers at once', () => {
+  assert.equal(deliversImmediately(false, 'idle', 0, 32), true)
+  assert.equal(deliversImmediately(true, 'running', 0, 32), true)
+  assert.equal(deliversImmediately(false, 'running', 32, 32), true)
+})
+
+test('a running target with room queues instead of interrupting', () => {
+  assert.equal(deliversImmediately(false, 'running', 31, 32), false)
+  assert.equal(deliversImmediately(false, 'running', 0, 32), false)
+})
+
+test('without a target nothing is delivered, whatever the urgency', () => {
+  assert.equal(deliversImmediately(true, undefined, 0, 32), false)
+  assert.equal(deliversImmediately(false, undefined, 99, 32), false)
+})
+
+test('the oldest entry can be dropped to bound an unattended queue', () => {
+  const queue = new PendingQueue(1)
+  queue.push(entry('first'))
+  queue.push(entry('second'))
+  assert.equal(queue.dropOldest().notice, 'first')
+  assert.deepEqual(queue.drain().map(item => item.notice), ['second'])
+  assert.equal(queue.dropOldest(), undefined)
 })
