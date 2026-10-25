@@ -35,6 +35,9 @@ class ABIGameMD {
 
   bool ClickEvent(u32 address, u8 event);
 
+  // Sets the native repair state from an explicit on/off, never a toggle.
+  void SetBuildingRepairState(u32 address, bool on);
+
   bool BuildingTypeClass_CanPlaceHere(std::uintptr_t p_this, CellStruct* cell,
                                       std::uintptr_t house_owner);
 
@@ -181,7 +184,9 @@ struct Caller {
     auto p_virtual_function = vaddr(object);
     auto* C = A->find_codegen(p_virtual_function);
     if (C == nullptr) {
-      C = A->add_virtual<VirtualCall>(addr(), p_virtual_function);
+      // The generated stub must copy the stack arguments; without stack_size the
+      // callee reads the object pointer as its first argument.
+      C = A->add_virtual<VirtualCall>(addr(), p_virtual_function, stack_size);
     }
     return C->template getCode<CallT>()(object, args...);
   }
@@ -248,6 +253,12 @@ using CellClass_GetContainedTiberiumValue =
 
 using AbstractClass_WhatAmI =
     Caller<11, AbstractType __cdecl (*)(AbstractClass*), VirtualCall>;
+
+// ObjectClass vtable slot 103; YRpp declares SetRepairState but the header body
+// is an empty stub, so only a slot call reaches the game. Explicit 0/1 rather
+// than -1 keeps the write idempotent.
+using ObjectClass_SetRepairState =
+    Caller<103, void __cdecl (*)(ObjectClass*, int), VirtualCall>;
 
 using FactoryClass_DemandProduction =
     Caller<0x4C9C70,

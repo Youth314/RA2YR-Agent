@@ -49,8 +49,8 @@ void Main::create_all_hooks(char* hooks_section, std::size_t section_size,
 }
 
 // Not a .syhks00 entry: only our self-loader can enforce this pre-patch guard.
-static void install_building_ready_hook(Main* main) {
-  constexpr hook::HookEntry entry{0x4C9C34, 7, "FactoryBuildingReadyToPlace"};
+static void install_product_completed_hook(Main* main) {
+  constexpr hook::HookEntry entry{0x4C9C34, 7, "FactoryProductCompleted"};
   constexpr unsigned char expected[]{0xC7, 0x46, 0x60, 0, 0, 0, 0};
   unsigned char original[sizeof(expected)]{};
   if (windows_utils::read_memory(process::get_current_process_handle(), original,
@@ -58,17 +58,17 @@ static void install_building_ready_hook(Main* main) {
                                 sizeof(original)) == 0 ||
       std::memcmp(original, expected, sizeof(expected)) != 0) {
     eprintf("Skipping {} at {:#x}: original 7-byte signature unreadable or "
-            "mismatched; building_ready_to_place is disabled", entry.name,
+            "mismatched; product completion events are disabled", entry.name,
             entry.address);
     return;
   }
   // OS-enabled SSE implies FXSAVE/FXRSTOR support for this x86 trampoline.
   if (!IsProcessorFeaturePresent(PF_XMMI_INSTRUCTIONS_AVAILABLE)) {
-    eprintf("Skipping {}: SSE/FXSAVE unavailable; building_ready_to_place is "
-            "disabled", entry.name);
+    eprintf("Skipping {}: SSE/FXSAVE unavailable; product completion events "
+            "are disabled", entry.name);
     return;
   }
-  main->create_hook(entry, hooks_yr::factory_building_ready_to_place, true);
+  main->create_hook(entry, hooks_yr::factory_product_completed, true);
 }
 
 static void install_loss_hooks(Main* main) {
@@ -111,7 +111,7 @@ void Main::create_all_hooks() {
   }
 
   create_all_hooks(reinterpret_cast<char*>(section.data), section.length, dll);
-  install_building_ready_hook(this);
+  install_product_completed_hook(this);
   install_loss_hooks(this);
 }
 

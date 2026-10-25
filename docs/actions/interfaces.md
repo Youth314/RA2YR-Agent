@@ -23,6 +23,7 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 - `id` 是本实例分配的不透明观测 ID，单位与建筑共用同一编号空间。
 - `visible=false` 的行是最后可见状态，可能已被摧毁，不能当作实时数据。
 - 建筑多 `garrison` 字段，单位多 `mission`、`veterancy`；投影不适用的字段会报错。
+- 建筑另可点名 `being_repaired`，表示引擎当前的维修状态；它不在默认字段集里，需要 `fields=["being_repaired"]` 或 `fields=["*"]` 才会返回。
 - 没有分页或数量上限参数，不静默截断。
 
 ## 生产
@@ -70,6 +71,10 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 ### `sell_buildings(*, building_ids)`
 
 出售本机当前观测到的建筑，返回 `action`、`building_ids`、`submitted`。`building_ids` 来自 `query_buildings`，形状、可见性、在地图上与本机归属的校验同单位命令；引擎决定每座建筑能否出售，哪些建筑可卖是静态规则，不在字段中表达。扣款、退款和建筑消失都在回执之后发生，需要另行观测确认。
+
+### `set_building_repair(*, building_ids, on)`
+
+设置本机建筑的维修状态，`on` 必须是布尔值，返回 `on`、`building_ids`、`submitted`。这是原生维修开关：开启后建筑持续消耗资金并逐步恢复生命值，关闭后停止，两者都不立即改变血量，因此结果要靠后续观测确认。状态是显式的，重复发送同一状态不会把维修反转；`building_ids` 的校验同 `sell_buildings`。
 
 ## 事件与通知
 

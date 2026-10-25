@@ -23,3 +23,13 @@ message PlaceBuilding {
   ra2yrproto.ra2yr.Object building = 1;
   ra2yrproto.ra2yr.Coordinates coordinates = 2;
 }
+
+// Sets the native repair state of local buildings. The desired state is
+// explicit so repeating the request cannot toggle it back.
+message BuildingRepair {
+  repeated uint32 object_addresses = 1;
+  bool on = 2;
+  // Result only: set after the game-loop handler applied every request. Repair
+  // still costs credits and heals over time afterwards.
+  bool submitted = 3;
+}

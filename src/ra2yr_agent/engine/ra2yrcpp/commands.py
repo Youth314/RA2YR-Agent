@@ -49,6 +49,17 @@ class RA2YRCppGameCommands:
                 "unit order submission is unknown: missing game-loop receipt; "
                 "do not automatically retry")
 
+    def set_building_repair(self, *, pointers: Sequence[int], on: bool) -> None:
+        """Apply an explicit repair state; healing and billing continue afterwards."""
+        request = self.proto.commands_game.BuildingRepair()
+        request.object_addresses.extend(pointers)
+        request.on = bool(on)
+        response = self.async_client.execute(request)
+        if not response.submitted:
+            raise RA2YRCppError(
+                "repair state submission is unknown: missing game-loop receipt; "
+                "do not automatically retry")
+
     def production_control(self, *, action: str, line: str | None = None,
                            pointer: int = 0, array_index: int = 0,
                            abstract_type: int = 0, count: int = 1,

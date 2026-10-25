@@ -22,7 +22,7 @@ class SplitStateTests(unittest.TestCase):
                                   "get_production_state", "produce", "place_building",
                                   "control_production", "order_units_to_cell",
                                   "order_units_to_target", "order_units",
-                                  "sell_buildings",
+                                  "sell_buildings", "set_building_repair",
                                   "notify_agent", "set_notice_sink", "subscribe_events",
                                   "start_events", "close",
                                   "attach_game"})
@@ -217,7 +217,8 @@ class SplitStateTests(unittest.TestCase):
                                          "health", "position", "garrison"})
         full = engine.query_buildings(fields=["*"])["buildings"][0]
         self.assertEqual(set(full), {"id", "visible", "observed_frame", "type_name", "type_name_zh",
-                                     "owner_house_id", "is_mine", "health", "position", "garrison"})
+                                     "owner_house_id", "is_mine", "health", "position", "garrison",
+                                     "being_repaired"})
         self.assertEqual(engine.query_buildings(owner="self")["returned"], 1)
         self.assertEqual(engine.query_buildings(owner=1)["returned"], 0)
         self.assertEqual(engine.query_buildings(type_name="GI")["returned"], 1)

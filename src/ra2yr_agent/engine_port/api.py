@@ -444,6 +444,25 @@ class EnginePort:
             self._pool_ready = False
         return {"action": "sell", "building_ids": ids, "submitted": True}
 
+    def set_building_repair(self, *, building_ids: Sequence[int],
+                            on: bool) -> dict[str, Any]:
+        """Set local buildings' repair state; healing and billing continue after it."""
+        if not isinstance(on, bool):
+            raise ValueError("on must be a boolean")
+        ids = _id_batch(building_ids, "building_ids", "building")
+        self.refresh_state(force=True)
+        if self._game_info["stage"] != GameStage.IN_GAME:
+            raise ValueError("no active match")
+        self._require_in_game()
+        pointers = [self._pool.resolve_address(id, kind="buildings", owned=True)
+                    for id in ids]
+        try:
+            self._game_commands().set_building_repair(pointers=pointers, on=on)
+        finally:
+            # Dispatch may change state even when its acknowledgement is lost.
+            self._pool_ready = False
+        return {"on": on, "building_ids": ids, "submitted": True}
+
     def query_units(
         self, *, id: int | None = None, type_name: str | None = None,
         owner: int | str | None = None, visible: bool | None = True,

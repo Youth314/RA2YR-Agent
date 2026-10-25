@@ -394,6 +394,139 @@ void publish_match_event(const char* name, const char* stage,
   publish_game_event(event);
 }
 
+// Names the sidebar line a factory belongs to, or nullptr when it is not one of
+// the owner's primary factories. Buildings keep their own BuildCat fallback in
+// the completion hook, so this is only used for unit products.
+const char* production_line(const HouseClass* owner, const FactoryClass* factory) {
+  if (owner == nullptr || factory == nullptr) {
+    return nullptr;
+  }
+  if (factory == owner->Primary_ForInfantry) {
+    return "infantry";
+  }
+  if (factory == owner->Primary_ForVehicles) {
+    return "vehicles";
+  }
+  if (factory == owner->Primary_ForShips) {
+    return "naval";
+  }
+  if (factory == owner->Primary_ForAircraft) {
+    return "aircraft";
+  }
+  return nullptr;
+}
+
+/// Copies a product's rule ID and name. WhatAmI is vtable slot 11 in this build,
+/// so the shared ABI call is used instead of the YRpp virtual shorthand.
+bool product_type(const TechnoClass* product, ra2::abi::ABIGameMD* abi,
+                  std::string* id, std::string* name) {
+  if (product == nullptr) {
+    return false;
+  }
+  const AbstractTypeClass* type = nullptr;
+  switch (ra2::abi::AbstractClass_WhatAmI::call(
+      abi, reinterpret_cast<AbstractClass*>(const_cast<TechnoClass*>(product)))) {
+    case AbstractType::Building:
+      type = static_cast<const BuildingClass*>(product)->Type;
+      break;
+    case AbstractType::Infantry:
+      type = static_cast<const InfantryClass*>(product)->Type;
+      break;
+    case AbstractType::Unit:
+      type = static_cast<const UnitClass*>(product)->Type;
+      break;
+    case AbstractType::Aircraft:
+      type = static_cast<const AircraftClass*>(product)->Type;
+      break;
+    default:
+      return false;
+  }
+  if (type == nullptr) {
+    return false;
+  }
+  *id = std::string(type->ID, strnlen(type->ID, sizeof(type->ID)));
+  *name = std::string(type->Name, strnlen(type->Name, sizeof(type->Name)));
+  return true;
+}
+
+/// Publishes power and production-funds changes of the local player.
+///
+/// Runs once per game-loop iteration from the existing GameLoopBegin hook: the
+/// comparison costs two integers, and only transitions reach the event queue.
+void publish_economy_transitions(GameDataYR* data, const HouseClass* player) {
+  if (data == nullptr || !valid_house(player) || Unsorted::CurrentFrame < 0) {
+    return;
+  }
+  // Same rule as HouseClass::HasLowPower: demand without enough output.
+  const bool low = player->PowerDrain != 0 && player->PowerOutput < player->PowerDrain;
+  if (!data->economy_known) {
+    data->economy_known = true;
+    data->low_power = low;
+  } else if (low != data->low_power) {
+    data->low_power = low;
+    ra2yrproto::GameEvent event;
+    event.set_event(low ? "low_power" : "power_restored");
+    event.set_frame(Unsorted::CurrentFrame);
+    auto* fields = event.mutable_data()->mutable_fields();
+    (*fields)["house_id"].set_number_value(player->ArrayIndex);
+    (*fields)["power_output"].set_number_value(player->PowerOutput);
+    (*fields)["power_drain"].set_number_value(player->PowerDrain);
+    (*fields)["low_power"].set_bool_value(low);
+    publish_game_event(event);
+  }
+
+  auto* abi = &data->abi;
+  auto* factories = FactoryClass::Array.get();
+  if (factories == nullptr) {
+    return;
+  }
+  for (int index = 0; index < factories->Count; ++index) {
+    const auto* factory = factories->Items[index];
+    if (factory == nullptr || factory->Owner != player) {
+      continue;
+    }
+    const int key = static_cast<int>(reinterpret_cast<uintptr_t>(factory));
+    const bool held = factory->OnHold;
+    auto previous = data->production_on_hold.find(key);
+    if (previous == data->production_on_hold.end()) {
+      // First sighting is a baseline, never a transition.
+      data->production_on_hold[key] = held;
+      continue;
+    }
+    if (previous->second == held) {
+      continue;
+    }
+    previous->second = held;
+    ra2yrproto::GameEvent event;
+    event.set_event(held ? "production_paused" : "production_resumed");
+    event.set_frame(Unsorted::CurrentFrame);
+    auto* fields = event.mutable_data()->mutable_fields();
+    (*fields)["house_id"].set_number_value(player->ArrayIndex);
+    (*fields)["paused"].set_bool_value(held);
+    if (const char* line = production_line(player, factory)) {
+      (*fields)["line"].set_string_value(line);
+    }
+    std::string type_id;
+    std::string type_name;
+    if (product_type(factory->Object, abi, &type_id, &type_name)) {
+      (*fields)["type_id"].set_string_value(type_id);
+      (*fields)["type_name"].set_string_value(type_name);
+    } else {
+      // The held item may already be gone; the line is still the useful fact.
+      const auto* queued = factory->QueuedObjects.Count > 0
+                               ? factory->QueuedObjects.Items[0]
+                               : nullptr;
+      if (queued != nullptr) {
+        (*fields)["type_id"].set_string_value(
+            std::string(queued->ID, strnlen(queued->ID, sizeof(queued->ID))));
+        (*fields)["type_name"].set_string_value(
+            std::string(queued->Name, strnlen(queued->Name, sizeof(queued->Name))));
+      }
+    }
+    publish_game_event(event);
+  }
+}
+
 void prepare_match(MainData* main) {
   auto* data = main->data();
   // The command queue and recording sinks live for the entire service lifetime.
@@ -405,6 +538,9 @@ void prepare_match(MainData* main) {
   data->sv.Clear();
   data->ctx = std::make_unique<ra2::StateContext>(&data->abi, &data->sv);
   data->defeated_houses.clear();
+  data->economy_known = false;
+  data->low_power = false;
+  data->production_on_hold.clear();
 }
 
 }  // namespace
@@ -492,7 +628,7 @@ u32 __cdecl ra2yrcpp::hooks_yr::player_defeated(X86Regs* regs) noexcept {
   return 0U;
 }
 
-u32 __cdecl ra2yrcpp::hooks_yr::factory_building_ready_to_place(
+u32 __cdecl ra2yrcpp::hooks_yr::factory_product_completed(
     X86Regs* regs) noexcept {
   // 0x4C9C34 is the normal tick's one-shot completion branch. Our trampoline
   // executes its seven-byte Balance=0 store first, then resumes at 0x4C9C3B.
@@ -515,45 +651,56 @@ u32 __cdecl ra2yrcpp::hooks_yr::factory_building_ready_to_place(
     if (product == nullptr || product->Owner != owner) {
       return 0U;
     }
-    // WhatAmI is vtable slot 11 in this build; the YRpp virtual shorthand
-    // reads slot 0 and returns a wrong value, so use the shared ABI call.
-    auto* abi = &MainData::get().data()->abi;
-    if (ra2::abi::AbstractClass_WhatAmI::call(
-            abi, reinterpret_cast<AbstractClass*>(
-                     const_cast<TechnoClass*>(product))) !=
-        AbstractType::Building) {
-      return 0U;
-    }
-    const auto* type = static_cast<const BuildingClass*>(product)->Type;
     const auto house_id = owner->ArrayIndex;
-    if (type == nullptr || house_id < 0 ||
-        house_id >= HouseClass::Array->Count ||
+    if (house_id < 0 || house_id >= HouseClass::Array->Count ||
         (*HouseClass::Array)[house_id] != owner) {
       return 0U;
     }
-    const char* line;
-    if (factory == owner->Primary_ForBuildings) {
-      line = "structures";
-    } else if (factory == owner->Primary_ForDefenses) {
-      line = "defense";
-    } else {
-      // Match list_buildable's sidebar categorization, not IsBaseDefense.
-      line = type->BuildCat == BuildCat::Combat ? "defense" : "structures";
+    // WhatAmI is vtable slot 11 in this build; the YRpp virtual shorthand
+    // reads slot 0 and returns a wrong value, so use the shared ABI call.
+    auto* abi = &MainData::get().data()->abi;
+    const auto abstract_type = ra2::abi::AbstractClass_WhatAmI::call(
+        abi, reinterpret_cast<AbstractClass*>(const_cast<TechnoClass*>(product)));
+    std::string type_id;
+    std::string type_name;
+    if (!product_type(product, abi, &type_id, &type_name)) {
+      return 0U;
+    }
+    // A building waits for placement; a unit product is a finished item in the
+    // factory. Neither event claims the object is spawned or on the map.
+    const char* event_name = "unit_ready";
+    const char* line = production_line(owner, factory);
+    if (abstract_type == AbstractType::Building) {
+      event_name = "building_ready_to_place";
+      const auto* type = static_cast<const BuildingClass*>(product)->Type;
+      if (factory == owner->Primary_ForBuildings) {
+        line = "structures";
+      } else if (factory == owner->Primary_ForDefenses) {
+        line = "defense";
+      } else {
+        // Match list_buildable's sidebar categorization, not IsBaseDefense.
+        line = type->BuildCat == BuildCat::Combat ? "defense" : "structures";
+      }
+    } else if (abstract_type != AbstractType::Infantry &&
+               abstract_type != AbstractType::Unit &&
+               abstract_type != AbstractType::Aircraft) {
+      return 0U;
+    }
+    if (line == nullptr) {
+      return 0U;
     }
     auto* service = ra2yrcpp::Main::get()->service_;
     if (service == nullptr) {
       return 0U;
     }
     ra2yrproto::GameEvent event;
-    event.set_event("building_ready_to_place");
+    event.set_event(event_name);
     event.set_frame(Unsorted::CurrentFrame);
     event.set_interrupt(false);
     auto* fields = event.mutable_data()->mutable_fields();
     // Bounded copies: no game pointers or operable object IDs leave this hook.
-    (*fields)["type_id"].set_string_value(
-        std::string(type->ID, strnlen(type->ID, sizeof(type->ID))));
-    (*fields)["type_name"].set_string_value(
-        std::string(type->Name, strnlen(type->Name, sizeof(type->Name))));
+    (*fields)["type_id"].set_string_value(type_id);
+    (*fields)["type_name"].set_string_value(type_name);
     (*fields)["line"].set_string_value(line);
     (*fields)["house_id"].set_number_value(house_id);
     // Only copies scalar data into the bounded event queue; no network I/O.
@@ -561,7 +708,7 @@ u32 __cdecl ra2yrcpp::hooks_yr::factory_building_ready_to_place(
     (void)service->publish_event(event);
   } catch (...) {
     // Logging here must not allocate/throw while unwinding across game frames.
-    OutputDebugStringA("ra2yrcpp: building_ready_to_place callback failed\n");
+    OutputDebugStringA("ra2yrcpp: product completed callback failed\n");
   }
   return 0U;
 }
@@ -683,6 +830,14 @@ DEFINE_HOOK(0x55de4f, GameLoopBegin, 0x7) {
     } catch (...) {
       OutputDebugStringA("ra2yrcpp: match_started publication failed\n");
     }
+  }
+  try {
+    auto* data = M->data();
+    if (data->match_events.stage == MatchEvents::Stage::ingame) {
+      publish_economy_transitions(data, HouseClass::CurrentPlayer.get());
+    }
+  } catch (...) {
+    OutputDebugStringA("ra2yrcpp: economy event callback failed\n");
   }
 
   // If in single-step mode, release storage lock and wait for game to be

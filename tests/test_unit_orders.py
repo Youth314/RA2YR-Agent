@@ -21,10 +21,16 @@ from ra2yr_agent.engine.ra2yrcpp.async_client import RA2YRCppAsyncClient
 class Commands:
     def __init__(self):
         self.calls = []
+        self.repairs = []
         self.error = None
 
     def unit_order(self, **kwargs):
         self.calls.append(kwargs)
+        if self.error is not None:
+            raise self.error
+
+    def set_building_repair(self, **kwargs):
+        self.repairs.append(kwargs)
         if self.error is not None:
             raise self.error
 
@@ -165,6 +171,25 @@ class UnitOrderTests(unittest.TestCase):
         self.assertTrue(result["result"]["structuredContent"]["submitted"])
         self.assertEqual(result["result"]["structuredContent"]["action"], "sell")
 
+    def test_repair_state_is_explicit_never_a_toggle(self):
+        mine = self._own_building()
+        for on in (True, False, True):
+            self.assertEqual(self.port.set_building_repair(building_ids=[mine], on=on),
+                             {"on": on, "building_ids": [mine], "submitted": True})
+        self.assertEqual(self.commands.repairs,
+                         [dict(pointers=[905], on=True), dict(pointers=[905], on=False),
+                          dict(pointers=[905], on=True)])
+        for bad in ("true", 1, None, -1):
+            with self.subTest(on=bad), self.assertRaises(ValueError):
+                self.port.set_building_repair(building_ids=[mine], on=bad)
+
+    def test_repair_rejects_units_and_enemy_buildings(self):
+        mine = self._own_building()
+        for ids in ([], [self.own], [self.building], [999999], [mine, mine]):
+            with self.subTest(ids=ids), self.assertRaises(ValueError):
+                self.port.set_building_repair(building_ids=ids, on=True)
+        self.assertEqual(self.commands.repairs, [])
+
     def test_mcp_uses_the_same_port_methods_and_rejects_missing_or_extra_fields(self):
         server = MCPServer(self.port)
         def call(name, **args):
@@ -210,6 +235,26 @@ class WireTests(unittest.TestCase):
         commands = RA2YRCppGameCommands(NS(_proto=PROTO), Async())
         with self.assertRaisesRegex(RA2YRCppError, "missing game-loop receipt"):
             commands.unit_order(pointers=[123], action="stop")
+
+    def test_repair_wire_carries_an_explicit_state_and_requires_a_receipt(self):
+        class Async:
+            def execute(self, request):
+                self.request = request
+                return PROTO.commands_game.BuildingRepair(submitted=True)
+
+        async_client = Async()
+        commands = RA2YRCppGameCommands(NS(_proto=PROTO), async_client)
+        commands.set_building_repair(pointers=[123, 456], on=False)
+        self.assertEqual(list(async_client.request.object_addresses), [123, 456])
+        self.assertFalse(async_client.request.on)
+
+        class NoReceipt:
+            def execute(self, request):
+                return PROTO.commands_game.BuildingRepair()
+
+        with self.assertRaisesRegex(RA2YRCppError, "missing game-loop receipt"):
+            RA2YRCppGameCommands(NS(_proto=PROTO), NoReceipt()).set_building_repair(
+                pointers=[123], on=True)
 
     def test_target_and_targetless_wire_shapes(self):
         class Async:

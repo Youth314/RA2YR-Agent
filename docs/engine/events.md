@@ -4,7 +4,7 @@
 
 RA2YRCpp 通过同一监听端口的独立 WebSocket 路径 `/events` 主动推送事件；原命令连接与 HTTP 请求协议不变。此路径只接收服务端推送，不创建命令结果队列，客户端发送应用消息会被关闭，普通 HTTP 请求返回 426。Python 使用独立接收线程，不轮询状态、不与命令 socket 竞争读取；EnginePort 和 MCP 的使用方式见[事件发送](../actions/interfaces.md#事件与通知)。
 
-游戏事件只交给 Action：接收器把记录分发给登记在 `actions/` 里的处理器，是否通知模型由该 Action 决定。当前游戏侧接入[建筑完成待放置](#建筑完成待放置)、[己方单位损失](#己方单位损失)、[玩家失败](#玩家失败)和[对局生命周期](#对局生命周期)。C++ Action/hook 调用 `InstrumentationService::publish_event(const ra2yrproto::GameEvent&)`；发布者负责正确的帧号、所属玩家过滤、业务去重和可 JSON 表达的有限数据。不得把内部全图情报不加过滤地公开给模型。`publish_event` 返回 `true` 只表示进入本地队列，不表示任何订阅者已经收到。
+游戏事件只交给 Action：接收器把记录分发给登记在 `actions/` 里的处理器，是否通知模型由该 Action 决定。当前游戏侧接入[工厂产物完成](#工厂产物完成)、[低电力与资金暂停](#低电力与资金暂停)、[己方单位损失](#己方单位损失)、[玩家失败](#玩家失败)和[对局生命周期](#对局生命周期)。C++ Action/hook 调用 `InstrumentationService::publish_event(const ra2yrproto::GameEvent&)`；发布者负责正确的帧号、所属玩家过滤、业务去重和可 JSON 表达的有限数据。不得把内部全图情报不加过滤地公开给模型。`publish_event` 返回 `true` 只表示进入本地队列，不表示任何订阅者已经收到。
 
 ```cpp
 ra2yrproto::GameEvent event;
@@ -39,26 +39,43 @@ service->publish_event(event);
 
 游戏线程只复制记录到共享队列，不序列化或等待网络发送。网络线程每 10 ms 批量取走待发送记录；队列锁并非无锁或硬实时保证。单订阅连接的用户态发送缓存超过 256 KiB 时关闭该连接，不能让慢客户端造成无限积压。无订阅者时记录也会被消费，不保留为历史。
 
-## 建筑完成待放置
+## 工厂产物完成
 
-`building_ready_to_place` 表示本机当前玩家的建筑在工厂正常生产更新分支中完成、等待放置。`actions/events.py` 里的 `building_ready` 处理器收到后调用 `notify_agent`，只把 `type_id`、`type_name`、`line`、`house_id` 交给模型。这层映射是唯一的通知来源：删掉该 Action 或把它配置为禁用，就不会再产生建筑完成通知。它不代表建筑已经落地，也不保证消费者处理时该建筑仍待放置；行动必须再次经过现有放置工具的状态和归属校验。接收器按[EnginePort 通知模型](../actions/interfaces.md#事件与通知)把事件交给 Action，不自行通知模型，也不自动放置。
+`building_ready_to_place` 与 `unit_ready` 出自同一个工厂完成分支：进度到达 54、工厂挂起时发出。前者表示建筑完成并等待放置，后者表示单位作为完成品留在工厂里；两者都**不**表示产物已经落地、出厂或能接受地图命令，行动前仍需重新观测。
 
-| `data` 字段 | 含义 |
+| 事件 | `data` 字段 |
 | --- | --- |
-| `type_id` | 建筑规则 ID，可传给放置工具 |
-| `type_name` | 引擎中的建筑名称 |
-| `line` | `structures` 或 `defense`，优先以当前玩家主工厂指针判定，回退到类型 `BuildCat` |
-| `house_id` | 当前所属 House 的数组编号，不是内存地址 |
+| `building_ready_to_place` | `type_id`、`type_name`、`line`、`house_id` |
+| `unit_ready` | `type_id`、`type_name`、`line`、`house_id` |
 
-事件只包含自有数据副本，不暴露工厂或产物指针。正常完成分支本身只执行一次，不因建筑继续等待、查询状态或放置失败而重复发出；没有跨读档的全局去重表，也不保证补报通过 `SetObject`、存档恢复或订阅前已经完成的建筑。连接或队列丢失沿用通用流的缺口提示，不自动重放这类业务事件。
+`line` 优先以当前玩家该产线的主工厂指针判定，建筑在指针不匹配时回退到类型 `BuildCat`；建筑取 `structures` 或 `defense`，单位取 `infantry`、`vehicles`、`naval` 或 `aircraft`。`house_id` 是当前所属 House 的数组编号，不是内存地址。
+
+这层映射是唯一的通知来源：`actions/events.py` 的 `building_ready` 处理器收到 `building_ready_to_place` 后调用 `notify_agent`；删掉该 Action 或把它配置为禁用，就不会再产生建筑完成通知。`unit_ready` 只发布事实，是否通知模型取决于订阅它的 Action。
+
+事件只包含自有数据副本，不暴露工厂或产物指针，也不提供可操作对象 ID。正常完成分支本身只执行一次，不因产物继续等待、查询状态或放置失败而重复发出；没有跨读档的全局去重表，也不保证补报通过 `SetObject`、存档恢复或订阅前已经完成的产物。连接或队列丢失沿用通用流的缺口提示，不自动重放这类业务事件。
 
 ### 安装边界
 
-受检自加载游戏程序 SHA-256 为 `ca9f00105bbb014a41154e201e40d536fcba905f6b65e3f5b804129260ba5a61`。工厂更新函数 `0x4C9B20` 在进度达到 54、挂起并停止计时、结清尾款后，执行 `0x4C9C34` 的七字节指令 `C7 46 60 00 00 00 00`（`mov dword ptr [esi+0x60], 0`），随后继续到 `0x4C9C3B`。hook 在原指令执行后从 `ESI` 取工厂，筛选当前玩家、非空建筑产物及一致归属，复制源帧号和字段后入队。
+受检自加载游戏程序 SHA-256 为 `ca9f00105bbb014a41154e201e40d536fcba905f6b65e3f5b804129260ba5a61`。工厂更新函数 `0x4C9B20` 在进度达到 54、挂起并停止计时、结清尾款后，执行 `0x4C9C34` 的七字节指令 `C7 46 60 00 00 00 00`（`mov dword ptr [esi+0x60], 0`），随后继续到 `0x4C9C3B`。hook 在原指令执行后从 `ESI` 取工厂，筛选当前玩家、非空且归属一致的产物，按产物类别决定事件名与 `line`，复制源帧号和字段后入队。
 
 该 hook 仅由本项目自加载安装器显式注册，不放入可被外部 Syringe 无条件安装的 `.syhks00` 列表。安装前读取并严格校验七字节原指令，检查操作系统启用的 SSE 支持；不匹配或不支持时记录告警并跳过该事件源，其他 hook 和通信服务仍按原流程启动。此签名保护不是任意版本兼容保证。新 hook 的 trampoline 单独保存、恢复 x87/MMX、XMM、MXCSR 以及通用寄存器和 flags，避免事件封装代码改变原游戏执行状态；原有 hook 的默认路径不变。
 
 `0x4CA1A0` 会清空完成产品并复位进度，不是进入待放置的转换点。本事件不钩取该函数、EVA 播报或雷达提醒。
+
+## 低电力与资金暂停
+
+这四个事件由已有的游戏循环 hook 每帧比较一次状态产生，只在状态变化时入队；进入对局后的第一帧只建立基线，不补报既有状态。
+
+| 事件 | 触发 | `data` |
+| --- | --- | --- |
+| `low_power` | 本机供电低于耗电 | `house_id`、`power_output`、`power_drain`、`low_power=true` |
+| `power_restored` | 由低电力恢复正常 | 同上，`low_power=false` |
+| `production_paused` | 本机某条产线因资金不足暂停 | `house_id`、`line`、`paused=true`，产品已知时附 `type_id`、`type_name` |
+| `production_resumed` | 该产线恢复生产 | 同上，`paused=false` |
+
+低电力判定与 `get_player_state` 的 `power` 字段同源（`PowerOutput < PowerDrain` 且耗电非零），描述供需不足，不等于所有断电特效。`production_paused` 对应工厂 `OnHold`，即引擎在资金不足时自动暂停、资金恢复后继续，与 `get_production_state` 的 `on_hold` 同源；它不是余额阈值判断，阈值与提醒方式由订阅事件的 Action 决定。
+
+每帧只做常数次整数比较与一次工厂数组遍历；只有真正变化时才构造 protobuf 记录进入有界队列。
 
 ## 己方单位损失
 

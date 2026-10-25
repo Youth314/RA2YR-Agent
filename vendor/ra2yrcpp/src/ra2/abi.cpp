@@ -35,6 +35,11 @@ bool ABIGameMD::ClickEvent(u32 address, u8 event) {
   return ra2::abi::ClickEvent::call(this, address, event);
 }
 
+void ABIGameMD::SetBuildingRepairState(u32 address, bool on) {
+  ra2::abi::ObjectClass_SetRepairState::call(
+      this, reinterpret_cast<ObjectClass*>(address), on ? 1 : 0);
+}
+
 u32 ABIGameMD::timeGetTime() {
   return reinterpret_cast<u32 __stdcall (*)()>(
       serialize::read_obj_le<std::uintptr_t>(0x7E1530))();

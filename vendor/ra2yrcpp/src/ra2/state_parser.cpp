@@ -124,6 +124,7 @@ void ClassParser::Building() {
   auto* P = reinterpret_cast<BuildingClass*>(c.src);
   set_type_class(P->Type, ra2yrproto::ra2yr::ABSTRACT_TYPE_BUILDING);
   T->set_occupants(static_cast<i32>(P->Occupants.Count));
+  T->set_being_repaired(P->IsBeingRepaired);
   if (P->Type != nullptr) {
     T->set_max_occupants(P->Type->MaxNumberOccupants);
   }

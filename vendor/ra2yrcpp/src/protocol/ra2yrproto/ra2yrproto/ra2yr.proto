@@ -282,6 +282,8 @@ message Object {
   // Current occupants and the type's capacity; -1 when unknown.
   int32 occupants = 22;
   int32 max_occupants = 23;
+  // Building repair state as the game shows it, not a capability verdict.
+  bool being_repaired = 24;
 }
 
 enum LoadStage {

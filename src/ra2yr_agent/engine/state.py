@@ -145,6 +145,7 @@ def project_state(
                 "current": obj.occupants if obj.occupants >= 0 else None,
                 "maximum": obj.max_occupants if obj.max_occupants >= 0 else None,
             }
+            row["being_repaired"] = bool(obj.being_repaired)
         observed.append((obj.pointer_self, key, row))
     return game_info, player_state, observed
 

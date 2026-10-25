@@ -32,7 +32,7 @@ using gpb::RepeatedPtrField;
 
 // Self-loader only: installed explicitly after validating the original bytes.
 // Do not expose this as Syringe metadata; Syringe cannot apply that guard.
-u32 __cdecl factory_building_ready_to_place(X86Regs* regs) noexcept;
+u32 __cdecl factory_product_completed(X86Regs* regs) noexcept;
 u32 __cdecl unit_lost(X86Regs* regs) noexcept;
 u32 __cdecl player_defeated(X86Regs* regs) noexcept;
 
@@ -60,6 +60,12 @@ struct GameDataYR {
   MatchEvents match_events;
   // AcceptDefeat may be called more than once for the same house.
   std::vector<int> defeated_houses;
+  // Economy transitions. The first in-game frame only records a baseline, so a
+  // match that already starts short of power is not reported as a change.
+  bool economy_known{false};
+  bool low_power{false};
+  // Factory address -> production held for lack of funds, as last published.
+  std::map<int, bool> production_on_hold;
 };
 
 /// Singleton

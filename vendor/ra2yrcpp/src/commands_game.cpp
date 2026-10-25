@@ -266,11 +266,63 @@ auto place_building() {
   });
 }
 
+auto building_repair() {
+  return get_async_cmd<ra2yrproto::commands::BuildingRepair>([](auto* Q) {
+    auto args = Q->command_data();
+    auto* command = Q->c;
+
+    get_gameloop_command(Q, [args, command](auto* cb) {
+      auto* ctx = cb->get_state_context();
+      auto* abi = cb->abi();
+      const auto* house = ctx->current_player();
+      if (house == nullptr) {
+        throw std::runtime_error("no local player house");
+      }
+      if (args.object_addresses().empty()) {
+        throw std::runtime_error("source objects must not be empty");
+      }
+      // Resolve the whole batch first. SetRepairState is slot 103 of ObjectClass,
+      // so a non-building would reach an unrelated vtable entry.
+      std::vector<u32> sources;
+      std::set<u32> seen;
+      for (const auto address : args.object_addresses()) {
+        const auto* object = ctx->get_object_entry(address).o;
+        if (!seen.insert(address).second || object->in_limbo() ||
+            !object->on_map() || object->pointer_house() != house->self()) {
+          throw std::runtime_error("source must be unique, on-map and locally owned");
+        }
+        auto* live = reinterpret_cast<AbstractClass*>(
+            static_cast<std::uintptr_t>(address));
+        if (ra2::abi::AbstractClass_WhatAmI::call(abi, live) !=
+            AbstractType::Building) {
+          throw std::runtime_error("repair state applies to buildings only");
+        }
+        sources.push_back(address);
+      }
+      std::size_t issued = 0;
+      try {
+        for (const auto address : sources) {
+          abi->SetBuildingRepairState(address, args.on());
+          ++issued;
+        }
+      } catch (const std::exception& error) {
+        throw std::runtime_error(fmt::format(
+            "repair state interrupted after {} dispatches; submission may be "
+            "partial; do not automatically retry: {}", issued, error.what()));
+      }
+      auto result = args;
+      result.set_submitted(true);
+      command->command_data()->M.PackFrom(result);
+    });
+  });
+}
+
 std::map<std::string, ra2yrcpp::command::iservice_cmd::handler_t>
 ra2yrcpp::commands_game::get_commands() {
   return {
       unit_order(),     //
       produce_order(),  //
-      place_building()  //
+      place_building(),  //
+      building_repair()  //
   };
 }

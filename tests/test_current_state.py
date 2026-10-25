@@ -35,7 +35,7 @@ def unit(**kwargs):
     values = dict(pointer_self=next(_POINTERS), pointer_house=100, pointer_technotypeclass=700,
                   object_type=15, on_map=True, in_limbo=False, health=75,
                   coordinates=NS(x=257, y=257, z=12), current_mission=2,
-                  veterancy=-1, occupants=-1, max_occupants=-1,
+                  veterancy=-1, occupants=-1, max_occupants=-1, being_repaired=False,
                   HasField=lambda field: field == "coordinates")
     values.update(kwargs)
     return NS(**values)
@@ -141,6 +141,17 @@ class CurrentStateTests(unittest.TestCase):
                           "position", "garrison"})
         self.assertEqual(building["garrison"], {"current": 2, "maximum": 5})
         self.assertFalse(building["is_mine"])
+
+    def test_repair_state_is_opt_in_and_absent_from_the_default_row(self):
+        reader = Reader()
+        reader.state.objects = [unit(object_type=6, being_repaired=True, pointer_house=200)]
+        engine = EnginePort(reader)
+        self.assertNotIn("being_repaired", engine.query_buildings()["buildings"][0])
+        selected = engine.query_buildings(fields=["being_repaired"])["buildings"][0]
+        self.assertEqual(set(selected),
+                         {"id", "visible", "observed_frame", "being_repaired"})
+        self.assertIs(selected["being_repaired"], True)
+        self.assertIn("being_repaired", engine.query_buildings(fields=["*"])["buildings"][0])
 
     def test_veterancy_rank_comes_from_the_engine_value(self):
         for raw, expected in ((0, Veterancy.RECRUIT), (1, Veterancy.VETERAN),
