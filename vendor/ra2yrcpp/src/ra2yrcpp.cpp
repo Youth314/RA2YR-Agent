@@ -97,6 +97,40 @@ static void install_loss_hooks(Main* main) {
           hooks_yr::player_defeated, defeat_bytes);
 }
 
+static void install_attack_hooks(Main* main) {
+  if (!IsProcessorFeaturePresent(PF_XMMI_INSTRUCTIONS_AVAILABLE)) {
+    eprintf("Skipping attack hooks: SSE/FXSAVE unavailable");
+    return;
+  }
+  const auto install = [main](hook::HookEntry entry, hook::hook_fn callback,
+                              const unsigned char* expected) {
+    unsigned char original[8]{};
+    if (windows_utils::read_memory(process::get_current_process_handle(), original,
+                                  reinterpret_cast<const void*>(entry.address),
+                                  entry.size) == 0 ||
+        std::memcmp(original, expected, entry.size) != 0) {
+      eprintf("Skipping {} at {:#x}: original signature unreadable or mismatched",
+              entry.name, entry.address);
+      return;
+    }
+    main->create_hook(entry, callback, true);
+  };
+  // 0x4F93E0 HouseClass::BuildingUnderAttack: sub esp,0xc; push esi;
+  // mov esi,[esp+0x14]. After these the building is in ESI and the house in ECX.
+  constexpr unsigned char building_bytes[]{0x83, 0xEC, 0x0C, 0x56, 0x8B,
+                                           0x74, 0x24, 0x14};
+  // 0x7384DC sits after the engine's harvester and owner checks; ESI is the unit.
+  constexpr unsigned char harvester_bytes[]{0x8B, 0x06};
+  // 0x441F60 BuildingClass::AfterDestruction: sub esp,0x40; this stays in ECX.
+  constexpr unsigned char destroyed_bytes[]{0x83, 0xEC, 0x40};
+  install({0x4F93E0, sizeof(building_bytes), "BuildingUnderAttack"},
+          hooks_yr::building_under_attack, building_bytes);
+  install({0x7384DC, sizeof(harvester_bytes), "HarvesterUnderAttack"},
+          hooks_yr::harvester_under_attack, harvester_bytes);
+  install({0x441F60, sizeof(destroyed_bytes), "BuildingAfterDestruction"},
+          hooks_yr::building_destroyed, destroyed_bytes);
+}
+
 void Main::create_all_hooks() {
   auto P = process::get_current_process();
   void* dll = windows_utils::find_dll(cfg::DLL_NAME);
@@ -113,6 +147,7 @@ void Main::create_all_hooks() {
   create_all_hooks(reinterpret_cast<char*>(section.data), section.length, dll);
   install_product_completed_hook(this);
   install_loss_hooks(this);
+  install_attack_hooks(this);
 }
 
 Main* Main::get() {

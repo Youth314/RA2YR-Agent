@@ -21,12 +21,17 @@ UNIT_READY = "unit_ready"
 #: Fields worth showing the model; anything else stays in the log only.
 NOTICE_FIELDS = ("type_id", "type_name", "line", "house_id")
 #: Fields that are identifiers or counts rather than measurements.
-INTEGER_FIELDS = ("house_id", "match_id", "power_output", "power_drain")
+INTEGER_FIELDS = ("house_id", "match_id", "power_output", "power_drain",
+                  "cell_x", "cell_y")
 UNIT_LOST_FIELDS = ("house_id", "type_id", "type_name", "kind")
 PLAYER_DEFEATED_FIELDS = ("house_id", "is_local")
 MATCH_FIELDS = ("match_id", "stage", "house_id", "result")
 POWER_FIELDS = ("house_id", "low_power", "power_output", "power_drain")
 PRODUCTION_FIELDS = ("house_id", "line", "paused", "type_id", "type_name")
+#: An own object under attack; the game never tells us who attacked it.
+ATTACK_FIELDS = ("house_id", "type_id", "type_name", "cell_x", "cell_y")
+HARVESTER_FIELDS = (*ATTACK_FIELDS, "kind")
+DESTROYED_FIELDS = ATTACK_FIELDS
 
 
 def _plain(value: Any, field: str) -> Any:
@@ -77,6 +82,18 @@ def on_production_out_of_funds(port: Any, event: Mapping[str, Any]) -> None:
     _notify(port, event, PRODUCTION_FIELDS)
 
 
+def on_building_under_attack(port: Any, event: Mapping[str, Any]) -> None:
+    _notify(port, event, ATTACK_FIELDS)
+
+
+def on_harvester_under_attack(port: Any, event: Mapping[str, Any]) -> None:
+    _notify(port, event, HARVESTER_FIELDS)
+
+
+def on_building_destroyed(port: Any, event: Mapping[str, Any]) -> None:
+    _notify(port, event, DESTROYED_FIELDS)
+
+
 ACTION = Action(
     name="building_ready",
     description="Notify the model when one of its buildings is ready to place.",
@@ -121,5 +138,23 @@ ACTIONS = (
         description="Notify the model when a production line stops for lack of funds or resumes.",
         events=("production_out_of_funds", "production_funds_restored"),
         on_event=on_production_out_of_funds,
+    ),
+    Action(
+        name="building_under_attack",
+        description="Notify the model when one of its buildings is attacked.",
+        events=("building_under_attack",),
+        on_event=on_building_under_attack,
+    ),
+    Action(
+        name="harvester_under_attack",
+        description="Notify the model when one of its harvesters is attacked.",
+        events=("harvester_under_attack",),
+        on_event=on_harvester_under_attack,
+    ),
+    Action(
+        name="building_destroyed",
+        description="Notify the model when one of its buildings is destroyed.",
+        events=("building_destroyed",),
+        on_event=on_building_destroyed,
     ),
 )

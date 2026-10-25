@@ -35,6 +35,9 @@ using gpb::RepeatedPtrField;
 u32 __cdecl factory_product_completed(X86Regs* regs) noexcept;
 u32 __cdecl unit_lost(X86Regs* regs) noexcept;
 u32 __cdecl player_defeated(X86Regs* regs) noexcept;
+u32 __cdecl building_under_attack(X86Regs* regs) noexcept;
+u32 __cdecl harvester_under_attack(X86Regs* regs) noexcept;
+u32 __cdecl building_destroyed(X86Regs* regs) noexcept;
 
 // Service-lifetime resources; scenario-specific state is reset at boundaries.
 class ServiceData {
@@ -66,6 +69,12 @@ struct GameDataYR {
   bool low_power{false};
   // Factory address -> production held for lack of funds, as last published.
   std::map<int, bool> production_on_hold;
+  // Object address -> last frame an attack event was published for it. Attack
+  // notifications repeat every hit, so each object gets a quiet window.
+  std::map<int, int> building_attacked_at;
+  std::map<int, int> harvester_attacked_at;
+  // Buildings already reported as destroyed; one event per object per match.
+  std::map<int, bool> buildings_destroyed;
 };
 
 /// Singleton

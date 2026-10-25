@@ -204,6 +204,15 @@ class EventActionTests(unittest.TestCase):
                                    "type_id": "MTNK", "type_name": "Grizzly Tank"}, False),
             ("production_funds_restored", {"house_id": 2.0, "line": "vehicles", "paused": False,
                                     "type_id": "MTNK", "type_name": "Grizzly Tank"}, False),
+            ("building_under_attack", {"house_id": 2.0, "type_id": "GAPOWR",
+                                       "type_name": "Allied Power Plant",
+                                       "cell_x": 12.0, "cell_y": 30.0}, False),
+            ("harvester_under_attack", {"house_id": 2.0, "type_id": "CMIN",
+                                        "type_name": "War Miner", "kind": "vehicle",
+                                        "cell_x": 4.0, "cell_y": 9.0}, False),
+            ("building_destroyed", {"house_id": 2.0, "type_id": "GAPOWR",
+                                    "type_name": "Allied Power Plant",
+                                    "cell_x": 12.0, "cell_y": 30.0}, False),
         ]
         for name in ("match_loading", "match_started", "match_ended"):
             cases.append((name, {"match_id": 7.0, "stage": name,
@@ -219,7 +228,7 @@ class EventActionTests(unittest.TestCase):
                 self.assertEqual(notice["frame"], 4321)
                 self.assertEqual(notice["data"], payload)
                 self.assertIs(notice["urgent"], urgent)
-                for key in ("house_id", "match_id"):
+                for key in ("house_id", "match_id", "cell_x", "cell_y"):
                     if key in payload:
                         self.assertIsInstance(notice["data"][key], int)
         self.assertEqual(len(self.sent), len(cases))

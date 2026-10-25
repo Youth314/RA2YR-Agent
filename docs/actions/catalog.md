@@ -1,7 +1,7 @@
 # Action 目录
 
 > 本文件由 `scripts/gen_action_docs.py` 从 `src/ra2yr_agent/actions/` 生成，请勿手工编辑。
-> 当前共 23 个 Action：16 个工具、7 个事件处理器。
+> 当前共 26 个 Action：16 个工具、10 个事件处理器。
 
 ## 工具
 
@@ -39,3 +39,6 @@
 | `unit_ready` | Notify the model when a unit finishes production in its factory. | `unit_ready` |
 | `low_power` | Notify the model when local power runs short or recovers. | `low_power`<br>`power_restored` |
 | `production_out_of_funds` | Notify the model when a production line stops for lack of funds or resumes. | `production_out_of_funds`<br>`production_funds_restored` |
+| `building_under_attack` | Notify the model when one of its buildings is attacked. | `building_under_attack` |
+| `harvester_under_attack` | Notify the model when one of its harvesters is attacked. | `harvester_under_attack` |
+| `building_destroyed` | Notify the model when one of its buildings is destroyed. | `building_destroyed` |

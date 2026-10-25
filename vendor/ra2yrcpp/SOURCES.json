@@ -37584,19 +37584,19 @@
       "reason": "Report a stable service instance id so clients can rebind after a game restart"
     },
     "src/hooks_yr.cpp": {
-      "sha256": "3e4aaea3a8e6eddf8ebf3d1689714e3788d57b9a3471c44064f0fe4ff2c810e4",
+      "sha256": "2fac2cc31275ed3de5d7a14ff40dc2ae0b7073196122d7f1278318548c8ee0a1",
       "mode": "100644",
-      "reason": "Publish product completion for units, plus low power and funds-hold transitions"
+      "reason": "Publish product, economy, attack and destruction events"
     },
     "src/hooks_yr.hpp": {
-      "sha256": "5f10ac70e8ef25da773f934af03d2537f8eba5a6ed7780877ea6123d50e20f3a",
+      "sha256": "0aa904260abf39766c57a6dcf8d7985111495c03c24761dc94a30049ca9aa961",
       "mode": "100644",
-      "reason": "Declare the product completion hook and economy transition state"
+      "reason": "Declare event hooks and per-match transition state"
     },
     "src/ra2yrcpp.cpp": {
-      "sha256": "3d7c7bcc68f156b919030dc8b0db8a4de0b71def94449c43769094a6df6d6106",
+      "sha256": "84e52b918057a66df1fc23c50ef3e2d2ebd408316b55653d58e74250caac1ed6",
       "mode": "100644",
-      "reason": "Register the product completion hook under its new name"
+      "reason": "Install product, loss and attack hooks by signature"
     },
     "src/ra2yrcpp.hpp": {
       "sha256": "da2cdfc62aa735a0207065b88aa1856adb684da75fa258f29bae3b69c62cc784",

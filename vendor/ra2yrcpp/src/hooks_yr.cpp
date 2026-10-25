@@ -541,6 +541,9 @@ void prepare_match(MainData* main) {
   data->economy_known = false;
   data->low_power = false;
   data->production_on_hold.clear();
+  data->building_attacked_at.clear();
+  data->harvester_attacked_at.clear();
+  data->buildings_destroyed.clear();
 }
 
 }  // namespace
@@ -624,6 +627,160 @@ u32 __cdecl ra2yrcpp::hooks_yr::player_defeated(X86Regs* regs) noexcept {
     publish_game_event(event);
   } catch (...) {
     OutputDebugStringA("ra2yrcpp: player_defeated callback failed\n");
+  }
+  return 0U;
+}
+
+namespace {
+
+//: Attack notifications repeat on every hit, so each object keeps a quiet window.
+constexpr int BUILDING_ATTACK_QUIET_FRAMES = 45;
+constexpr int HARVESTER_ATTACK_QUIET_FRAMES = 90;
+
+/// Leptons to a cell index, rounding toward negative infinity.
+int to_cell(int leptons) {
+  return leptons >= 0 ? leptons / 256 : -((-leptons + 255) / 256);
+}
+
+/// Records one publication; false while the object is still inside its window.
+bool publish_window(std::map<int, int>* seen, int key, int window) {
+  const int frame = static_cast<int>(Unsorted::CurrentFrame);
+  const auto found = seen->find(key);
+  if (found != seen->end() && frame - found->second < window) {
+    return false;
+  }
+  (*seen)[key] = frame;
+  return true;
+}
+
+/// Own objects only, and only while a match is running.
+bool publishable(GameDataYR* data, const HouseClass* house) {
+  return data != nullptr && valid_house(house) &&
+         house == HouseClass::CurrentPlayer.get() &&
+         Unsorted::CurrentFrame >= 0 &&
+         data->match_events.stage == MatchEvents::Stage::ingame;
+}
+
+}  // namespace
+
+u32 __cdecl ra2yrcpp::hooks_yr::building_under_attack(X86Regs* regs) noexcept {
+  // 0x4F93E0 is HouseClass::BuildingUnderAttack. Its eight-byte prologue loads
+  // the building argument into ESI; ECX still holds the notified house. No
+  // attacker argument exists, so nothing about the enemy can leak here.
+  try {
+    if (regs == nullptr) {
+      return 0U;
+    }
+    auto* data = MainData::get().data();
+    const auto* house = reinterpret_cast<const HouseClass*>(regs->ecx);
+    const auto* building = reinterpret_cast<const BuildingClass*>(regs->esi);
+    if (building == nullptr || !publishable(data, house)) {
+      return 0U;
+    }
+    const auto* type = building->Type;
+    if (type == nullptr) {
+      return 0U;
+    }
+    const int key = static_cast<int>(reinterpret_cast<uintptr_t>(building));
+    if (!publish_window(&data->building_attacked_at, key,
+                        BUILDING_ATTACK_QUIET_FRAMES)) {
+      return 0U;
+    }
+    ra2yrproto::GameEvent event;
+    event.set_event("building_under_attack");
+    event.set_frame(Unsorted::CurrentFrame);
+    auto* fields = event.mutable_data()->mutable_fields();
+    (*fields)["house_id"].set_number_value(house->ArrayIndex);
+    (*fields)["type_id"].set_string_value(
+        std::string(type->ID, strnlen(type->ID, sizeof(type->ID))));
+    (*fields)["type_name"].set_string_value(
+        std::string(type->Name, strnlen(type->Name, sizeof(type->Name))));
+    (*fields)["cell_x"].set_number_value(to_cell(building->Location.X));
+    (*fields)["cell_y"].set_number_value(to_cell(building->Location.Y));
+    publish_game_event(event);
+  } catch (...) {
+    OutputDebugStringA("ra2yrcpp: building_under_attack callback failed\n");
+  }
+  return 0U;
+}
+
+u32 __cdecl ra2yrcpp::hooks_yr::harvester_under_attack(X86Regs* regs) noexcept {
+  // 0x7384DC sits inside the damage path after the engine's own checks: the
+  // object is a harvester and its owner is the current player. ESI is that unit.
+  try {
+    if (regs == nullptr) {
+      return 0U;
+    }
+    auto* data = MainData::get().data();
+    const auto* unit = reinterpret_cast<const UnitClass*>(regs->esi);
+    if (unit == nullptr || !publishable(data, unit->Owner)) {
+      return 0U;
+    }
+    const auto* type = unit->Type;
+    if (type == nullptr) {
+      return 0U;
+    }
+    const int key = static_cast<int>(reinterpret_cast<uintptr_t>(unit));
+    if (!publish_window(&data->harvester_attacked_at, key,
+                        HARVESTER_ATTACK_QUIET_FRAMES)) {
+      return 0U;
+    }
+    ra2yrproto::GameEvent event;
+    event.set_event("harvester_under_attack");
+    event.set_frame(Unsorted::CurrentFrame);
+    auto* fields = event.mutable_data()->mutable_fields();
+    (*fields)["house_id"].set_number_value(unit->Owner->ArrayIndex);
+    (*fields)["type_id"].set_string_value(
+        std::string(type->ID, strnlen(type->ID, sizeof(type->ID))));
+    (*fields)["type_name"].set_string_value(
+        std::string(type->Name, strnlen(type->Name, sizeof(type->Name))));
+    (*fields)["kind"].set_string_value("vehicle");
+    (*fields)["cell_x"].set_number_value(to_cell(unit->Location.X));
+    (*fields)["cell_y"].set_number_value(to_cell(unit->Location.Y));
+    publish_game_event(event);
+  } catch (...) {
+    OutputDebugStringA("ra2yrcpp: harvester_under_attack callback failed\n");
+  }
+  return 0U;
+}
+
+u32 __cdecl ra2yrcpp::hooks_yr::building_destroyed(X86Regs* regs) noexcept {
+  // 0x441F60 is BuildingClass::AfterDestruction, whose only caller chain runs
+  // after a building is removed. Selling and capture keep positive health, so
+  // the health test below is what separates destruction from removal.
+  try {
+    if (regs == nullptr) {
+      return 0U;
+    }
+    auto* data = MainData::get().data();
+    const auto* building = reinterpret_cast<const BuildingClass*>(regs->ecx);
+    if (building == nullptr || building->Health > 0 ||
+        !publishable(data, building->Owner)) {
+      return 0U;
+    }
+    const auto* type = building->Type;
+    if (type == nullptr) {
+      return 0U;
+    }
+    const int key = static_cast<int>(reinterpret_cast<uintptr_t>(building));
+    if (data->buildings_destroyed.find(key) != data->buildings_destroyed.end()) {
+      return 0U;
+    }
+    data->buildings_destroyed[key] = true;
+    ra2yrproto::GameEvent event;
+    event.set_event("building_destroyed");
+    event.set_frame(Unsorted::CurrentFrame);
+    auto* fields = event.mutable_data()->mutable_fields();
+    (*fields)["house_id"].set_number_value(building->Owner->ArrayIndex);
+    (*fields)["type_id"].set_string_value(
+        std::string(type->ID, strnlen(type->ID, sizeof(type->ID))));
+    (*fields)["type_name"].set_string_value(
+        std::string(type->Name, strnlen(type->Name, sizeof(type->Name))));
+    (*fields)["cell_x"].set_number_value(to_cell(building->Location.X));
+    (*fields)["cell_y"].set_number_value(to_cell(building->Location.Y));
+    publish_game_event(event);
+  } catch (...) {
+    OutputDebugStringA("ra2yrcpp: building_destroyed callback failed\n");
   }
   return 0U;
 }

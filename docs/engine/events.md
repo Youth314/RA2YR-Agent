@@ -79,6 +79,32 @@ service->publish_event(event);
 
 每帧只做常数次整数比较与一次工厂数组遍历；只有真正变化时才构造 protobuf 记录进入有界队列。
 
+## 己方遭袭与建筑损失
+
+这三个事件都只描述**本机玩家自己的**对象。攻击者信息在钩子处拿不到，也不发送：`building_under_attack` 的原生函数根本没有攻击者参数，`harvester_under_attack` 虽然有，但属于敌方情报，主动丢弃。
+
+| 事件 | 触发 | `data` |
+| --- | --- | --- |
+| `building_under_attack` | 本机建筑收到原生遭袭通知 | `house_id`、`type_id`、`type_name`、`cell_x`、`cell_y` |
+| `harvester_under_attack` | 本机矿车在伤害路径中触发原生提醒 | 同上，另加 `kind="vehicle"` |
+| `building_destroyed` | 本机建筑被摧毁 | 同上 |
+
+`cell_x`、`cell_y` 是该对象自己的格子，不是攻击来源。
+
+**遭袭是高频事件**，同一对象有抑制窗口：建筑 45 帧、矿车 90 帧。窗口内只发一条，不累计伤害次数。收到事件表示「游戏认为它正在挨打」，不是「造成了多少伤害」。
+
+`building_destroyed` 与出售、被占领共用移除路径，因此以**血量 ≤ 0** 作为区分：卖掉和被占领的建筑血量是正的。同一栋楼每局最多报一次。
+
+### 安装边界
+
+| 事件 | 地址 | 原指令 | 取值 |
+| --- | --- | --- | --- |
+| `building_under_attack` | `0x4F93E0` | `83 EC 0C 56 8B 74 24 14`（8 字节） | `ESI` 为建筑、`ECX` 为 House |
+| `harvester_under_attack` | `0x7384DC` | `8B 06`（2 字节） | `ESI` 为单位；位于原生「是矿车且属本机」判断之后 |
+| `building_destroyed` | `0x441F60` | `83 EC 40`（3 字节） | `ECX` 为建筑 |
+
+三个钩子与其他钩子一样，只由自加载安装器在严格校验原指令后注册；字节不匹配或 SSE 不可用时跳过并记录，其他功能不受影响。
+
 ## 己方单位损失
 
 `unit_lost` 接入原生本地 `UnitLost` 雷达/EVA 提醒分支，额外要求单位的 Owner 严格等于当前玩家。只复制 `house_id`、`type_id`、`type_name`、`kind`（`infantry`、`vehicle`、`aircraft`，其中舰船归为 `vehicle`）；不发送指针、可操作对象 ID、攻击者或敌方位置。对应 `unit_lost` Action 以非紧急通知投递这些字段。
