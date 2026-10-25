@@ -6,13 +6,15 @@ stdio MCP 服务把 Action 发布成工具，并额外提供四个进程与连�
 
 ## 工具来源
 
-| 来源 | 数量 | 说明 |
-| --- | --- | --- |
-| Action | 13 | 见 [catalog.md](../actions/catalog.md)，可被配置关闭 |
-| 事件处理器 | 4 | 不进 `tools/list`，调用返回 unknown tool |
-| 进程与连接工具 | 4 | `start_game`、`get_game_status`、`connect_game`、`stop_game`，始终可用 |
+工具清单以 [catalog.md](../actions/catalog.md) 为准，由代码生成，不在本文重复。
 
-默认注册 17 个工具（13 + 4）。启用配置只作用于 Action，见 [actions/README](../actions/README.md#配置开关)。
+| 来源 | 说明 |
+| --- | --- |
+| Action（工具） | 出现在 `tools/list`，可被配置关闭 |
+| Action（事件处理器） | 不进 `tools/list`，调用返回 unknown tool |
+| 进程与连接工具 | `start_game`、`get_game_status`、`connect_game`、`stop_game`，始终可用 |
+
+启用配置只作用于 Action，见 [actions/README](../actions/README.md#配置开关)。
 
 ## 传输约定
 

@@ -1,30 +1,47 @@
 ---
 name: ra2yr-action
-description: 在 src/ra2yr_agent/actions/ 下编写或修改 Action。规定唯一允许改动的文件范围、必须参考的接口文档，以及越界时的处理方式。
+description: 在 src/ra2yr_agent/actions/ 下编写或修改 Action。规定可改动的文件白名单、禁止改动的上游接口、必须参考的文档，以及越界时的处理方式。
 ---
 
 # 编写 Action
 
-## 强制规则
-
-**只允许修改下面这个目录里的 Python 文件：**
+## 允许改动
 
 ```
-src/ra2yr_agent/actions/
+src/ra2yr_agent/actions/     # 除 base.py 外的所有文件，含 __init__.py
+tests/                       # 补充或调整测试
+config/actions.example.json  # 配置示例
+config/actions.local.json    # 本地启用开关（个人文件，内容不进 Git）
+docs/actions/catalog.md      # 只允许由生成脚本写入
 ```
 
-排除以下两个文件，它们不可修改：
+`base.py` 定义 `Action` 契约，改它会改变所有 Action 的行为，不在白名单内。
 
-| 禁止修改 | 原因 |
+允许执行：
+
+```bash
+python3 scripts/gen_action_docs.py     # 重新生成 catalog.md
+python3 -m unittest discover -s tests -v
+CI_DIFF_BASE=main ./scripts/check-ci.sh
+```
+
+## 禁止改动
+
+| 路径 | 原因 |
 | --- | --- |
-| `src/ra2yr_agent/actions/base.py` | `Action` 定义本身，改它等于改变所有 Action 的契约 |
-| `src/ra2yr_agent/actions/__init__.py` | 注册表与模块装配，由维护者管理 |
+| `src/ra2yr_agent/engine_port/` | 上游接口：Action 只能调用，不能修改 |
+| `src/ra2yr_agent/engine/` | 上游接口与实现 |
+| `src/ra2yr_agent/mcp/` | 工具注册与传输层，由 catalog 自动生成 |
+| `scripts/` | 构建、准备、生成脚本 |
+| `vendor/`、`harness-plugins/` | 第三方快照与插件，与本任务无关 |
+| `docs/` 下除 `actions/catalog.md` 以外的文件 | 手写文档由维护者维护 |
+| `src/ra2yr_agent/actions/base.py` | Action 契约本身 |
 
-目录内其余文件可改：`observe.py`、`build.py`、`orders.py`、`events.py`。
+**不得修改上游接口。** Action 只能用 `docs/actions/interfaces.md` 里已经存在的 EnginePort 方法；缺少所需能力时，停下并说明缺什么，不要自己去 `engine_port/` 或 `engine/` 里加方法，也不要绕到 `mcp/` 里接。
 
-**除上述目录外，不得写入任何文件。** 包括 `src/ra2yr_agent/engine_port/`、`src/ra2yr_agent/mcp/`、`tests/`、`docs/`、`config/`、`scripts/`、`vendor/`、`harness-plugins/`。
+**越界时的处理：** 如果完成任务必须改动白名单外的文件，立即停下，说明需要改哪个文件、为什么，把决定交给维护者。不要先改再解释。
 
-**必须依据这些文档，不得凭记忆或推测：**
+## 必须依据
 
 | 文档 | 用途 |
 | --- | --- |
@@ -32,9 +49,7 @@ src/ra2yr_agent/actions/
 | [docs/actions/conventions.md](../../../docs/actions/conventions.md) | 返回形态、枚举、对象 ID、错误类型、刷新语义 |
 | [docs/actions/catalog.md](../../../docs/actions/catalog.md) | 现有 Action 的名称、形态与参数，避免重名与重复实现 |
 
-文档里没有的接口就是不存在。需要接口文档未覆盖的能力时，停止修改并说明缺什么，不要绕到 `engine_port` 或 `mcp` 里自己接。
-
-**越界时的处理：** 如果完成任务必须改动白名单外的文件，立即停下，说明需要改哪个文件、为什么，把决定交给维护者。不要先改再解释。
+文档里没有的接口就是不存在。
 
 ## 前置条件
 
@@ -105,30 +120,32 @@ def on_event(port, event):
 ACTION = Action(name="unit_lost", description="...", events=("unit_lost",), on_event=on_event)
 ```
 
-结果加入所在模块的 `ACTIONS` 元组。新建模块需要改 `__init__.py`，因此不在允许范围内——要新增模块请交给维护者。
+结果加入所在模块的 `ACTIONS` 元组。新建模块时，在 `src/ra2yr_agent/actions/__init__.py` 里 import 并拼进 `ACTIONS`。
+
+## 配置开关
+
+新增 Action 自动可配置，不需要改解析逻辑。想在示例里展示开关，可加到 `config/actions.example.json`；本地启用状态写在 `config/actions.local.json`，该文件不进 Git。规则见 [docs/actions/README.md](../../../docs/actions/README.md#配置开关)。
 
 ## 验证
 
-只读检查，不写文件：
-
 ```bash
-python3 scripts/gen_action_docs.py --check
+python3 scripts/gen_action_docs.py
 python3 -m unittest discover -s tests -v
+CI_DIFF_BASE=main ./scripts/check-ci.sh
 ```
 
 人工确认：
 
 - 新工具使 `tools/list` 条目加一；处理器不增加条目，调用返回 unknown tool。
 - 非法参数在触达游戏前被拒绝。
-- 名字与 [catalog.md](../../../docs/actions/catalog.md) 中已有 Action 不重复。
-
-`catalog.md` 的重新生成、测试补充和配置示例更新由维护者完成；如果本次改动使其过期，在结论里提醒。
+- 在配置里关闭该名字后，工具消失或通知停止。
+- `catalog.md` 已重新生成，内容与代码一致。
 
 ## 失败处理
 
 | 现象 | 原因与处理 |
 | --- | --- |
-| `gen_action_docs.py --check` 报过期 | 改动影响目录，提醒维护者重新生成，不要自己写 `docs/` |
+| CI 报 catalog 过期 | 运行 `python3 scripts/gen_action_docs.py` 后重跑 |
 | 启动报 `unknown tool name(s)` | 配置写了不存在的名字；名字必须是 Action 名 |
 | 调用报 unsupported argument | schema 的 `properties` 漏了该参数 |
 | 调用返回 unknown tool | 这是处理器，或该名字被配置关闭 |
