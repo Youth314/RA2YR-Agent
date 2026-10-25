@@ -30,7 +30,7 @@ class ProjectionTests(TestCase):
         return self.port.query_units(fields=fields)["units"]
 
     def test_own_transport_reports_passenger_types(self):
-        self.reader.state.objects = [unit(pointer_self=800, passengers=2,
+        self.reader.state.objects = [unit(pointer_self=800, passengers=2, max_passengers=2,
                                           passenger_details=[passenger("GI"),
                                                              passenger("Engineer", 15)])]
         row = self.port.query_units(fields=["passenger_types"])["units"][0]
@@ -39,6 +39,7 @@ class ProjectionTests(TestCase):
 
     def test_an_enemy_transport_never_reports_its_contents(self):
         self.reader.state.objects = [unit(pointer_self=800, pointer_house=200, passengers=2,
+                                          max_passengers=2,
                                           passenger_details=[passenger("GI"),
                                                              passenger("Engineer", 15)])]
         self.reader.state.houses[1].current_player = False
@@ -46,15 +47,20 @@ class ProjectionTests(TestCase):
         self.assertIsNone(row["passenger_types"])
 
     def test_a_partial_list_is_withheld_rather_than_truncated(self):
-        self.reader.state.objects = [unit(pointer_self=800, passengers=3,
+        self.reader.state.objects = [unit(pointer_self=800, passengers=3, max_passengers=5,
                                           passenger_details=[passenger("GI")])]
         row = self.port.query_units(fields=["passenger_types"])["units"][0]
         self.assertIsNone(row["passenger_types"])
 
     def test_an_empty_own_transport_reports_an_empty_list(self):
-        self.reader.state.objects = [unit(pointer_self=800, passengers=0)]
+        self.reader.state.objects = [unit(pointer_self=800, passengers=0, max_passengers=5)]
         row = self.port.query_units(fields=["passenger_types"])["units"][0]
         self.assertEqual(row["passenger_types"], [])
+
+    def test_a_unit_that_cannot_carry_passengers_has_no_composition(self):
+        self.reader.state.objects = [unit(pointer_self=800, passengers=0, max_passengers=0)]
+        row = self.port.query_units(fields=["passenger_types"])["units"][0]
+        self.assertIsNone(row["passenger_types"])
 
     def test_buildings_do_not_offer_the_passenger_field(self):
         with self.assertRaises(ValueError):

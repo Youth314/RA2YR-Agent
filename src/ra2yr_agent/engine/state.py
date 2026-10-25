@@ -203,7 +203,7 @@ def _passenger_types(obj: Any, is_mine: bool | None) -> list[dict[str, Any]] | N
     A list that does not match the reported count is withheld: a partial list
     would misstate what the transport carries.
     """
-    if is_mine is not True:
+    if is_mine is not True or getattr(obj, "max_passengers", 0) <= 0:
         return None
     details = getattr(obj, "passenger_details", ())
     if len(details) != getattr(obj, "passengers", 0):
