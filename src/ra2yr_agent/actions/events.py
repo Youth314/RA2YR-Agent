@@ -15,14 +15,18 @@ from .base import Action
 #: Game event published when the local player's building finishes and waits for
 #: placement. The engine emits one record per completed building.
 BUILDING_READY = "building_ready_to_place"
+#: Game event published when a unit product finishes in its factory.
+UNIT_READY = "unit_ready"
 
 #: Fields worth showing the model; anything else stays in the log only.
 NOTICE_FIELDS = ("type_id", "type_name", "line", "house_id")
-#: Fields that are identifiers rather than measurements.
-INTEGER_FIELDS = ("house_id", "match_id")
+#: Fields that are identifiers or counts rather than measurements.
+INTEGER_FIELDS = ("house_id", "match_id", "power_output", "power_drain")
 UNIT_LOST_FIELDS = ("house_id", "type_id", "type_name", "kind")
 PLAYER_DEFEATED_FIELDS = ("house_id", "is_local")
 MATCH_FIELDS = ("match_id", "stage", "house_id", "result")
+POWER_FIELDS = ("house_id", "low_power", "power_output", "power_drain")
+PRODUCTION_FIELDS = ("house_id", "line", "paused", "type_id", "type_name")
 
 
 def _plain(value: Any, field: str) -> Any:
@@ -60,6 +64,19 @@ def on_match_lifecycle(port: Any, event: Mapping[str, Any]) -> None:
     _notify(port, event, MATCH_FIELDS, urgent=event["event"] == "match_ended")
 
 
+def on_unit_ready(port: Any, event: Mapping[str, Any]) -> None:
+    """Tell the model a unit product finished; it is not on the map yet."""
+    _notify(port, event, NOTICE_FIELDS)
+
+
+def on_low_power(port: Any, event: Mapping[str, Any]) -> None:
+    _notify(port, event, POWER_FIELDS)
+
+
+def on_production_hold(port: Any, event: Mapping[str, Any]) -> None:
+    _notify(port, event, PRODUCTION_FIELDS)
+
+
 ACTION = Action(
     name="building_ready",
     description="Notify the model when one of its buildings is ready to place.",
@@ -86,5 +103,23 @@ ACTIONS = (
         description="Notify the model when a match loads, starts or ends; urgent on ending.",
         events=("match_loading", "match_started", "match_ended"),
         on_event=on_match_lifecycle,
+    ),
+    Action(
+        name="unit_ready",
+        description="Notify the model when a unit finishes production in its factory.",
+        events=(UNIT_READY,),
+        on_event=on_unit_ready,
+    ),
+    Action(
+        name="low_power",
+        description="Notify the model when local power runs short or recovers.",
+        events=("low_power", "power_restored"),
+        on_event=on_low_power,
+    ),
+    Action(
+        name="production_hold",
+        description="Notify the model when a production line pauses for funds or resumes.",
+        events=("production_paused", "production_resumed"),
+        on_event=on_production_hold,
     ),
 )

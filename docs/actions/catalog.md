@@ -1,7 +1,7 @@
 # Action 目录
 
 > 本文件由 `scripts/gen_action_docs.py` 从 `src/ra2yr_agent/actions/` 生成，请勿手工编辑。
-> 当前共 18 个 Action：14 个工具、4 个事件处理器。
+> 当前共 22 个 Action：15 个工具、7 个事件处理器。
 
 ## 工具
 
@@ -23,6 +23,7 @@
 | `order_units_to_target` | Issue attack, capture, repair orders to currently observed, locally owned units using IDs from query_units. target_id identifies a currently observed unit or building. capture and repair both use the engineer enter/capture mission; the game decides whether the target is repaired or captured. | `unit_ids`（array, 必填）<br>`action`（enum, 必填）<br>`target_id`（integer, 必填） |
 | `order_units` | Issue stop, deploy orders to currently observed, locally owned units using IDs from query_units. No target or destination is required. deploy uses the unit's native deployment action. | `unit_ids`（array, 必填）<br>`action`（enum, 必填） |
 | `sell_buildings` | Sell currently observed, locally owned buildings using IDs from query_buildings. The game decides whether each sale happens; the building disappears and credits arrive later. | `building_ids`（array, 必填） |
+| `set_building_repair` | Set the repair state of currently observed, locally owned buildings using IDs from query_buildings. Repair drains credits and heals over time. | `building_ids`（array, 必填）<br>`on`（boolean, 必填） |
 
 ## 事件处理器
 
@@ -34,3 +35,6 @@
 | `unit_lost` | Notify the model when a unit is lost. | `unit_lost` |
 | `player_defeated` | Notify the model when a player is defeated; urgent for the local player. | `player_defeated` |
 | `match_lifecycle` | Notify the model when a match loads, starts or ends; urgent on ending. | `match_loading`<br>`match_started`<br>`match_ended` |
+| `unit_ready` | Notify the model when a unit finishes production in its factory. | `unit_ready` |
+| `low_power` | Notify the model when local power runs short or recovers. | `low_power`<br>`power_restored` |
+| `production_hold` | Notify the model when a production line pauses for funds or resumes. | `production_paused`<br>`production_resumed` |

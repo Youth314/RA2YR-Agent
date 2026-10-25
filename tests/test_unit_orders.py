@@ -190,6 +190,19 @@ class UnitOrderTests(unittest.TestCase):
                 self.port.set_building_repair(building_ids=ids, on=True)
         self.assertEqual(self.commands.repairs, [])
 
+    def test_mcp_exposes_repair_with_an_explicit_state(self):
+        mine = self._own_building()
+        server = MCPServer(self.port)
+        def call(**arguments):
+            return server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                  "params": {"name": "set_building_repair",
+                                             "arguments": arguments}})["result"]
+        result = call(building_ids=[mine], on=True)
+        self.assertEqual(result["structuredContent"],
+                         {"on": True, "building_ids": [mine], "submitted": True})
+        self.assertTrue(call(building_ids=[mine])["isError"])
+        self.assertTrue(call(building_ids=[mine], on=True, action="toggle")["isError"])
+
     def test_mcp_uses_the_same_port_methods_and_rejects_missing_or_extra_fields(self):
         server = MCPServer(self.port)
         def call(name, **args):

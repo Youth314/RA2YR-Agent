@@ -194,6 +194,16 @@ class EventActionTests(unittest.TestCase):
             ("player_defeated", {"house_id": 3.0}, False),
             ("player_defeated", {"is_local": "true"}, False),
             ("player_defeated", {"is_local": 1}, False),
+            ("unit_ready", {"house_id": 2.0, "type_id": "MTNK",
+                            "type_name": "Grizzly Tank", "line": "vehicles"}, False),
+            ("low_power", {"house_id": 2.0, "low_power": True,
+                           "power_output": 100.0, "power_drain": 150.0}, False),
+            ("power_restored", {"house_id": 2.0, "low_power": False,
+                                "power_output": 300.0, "power_drain": 150.0}, False),
+            ("production_paused", {"house_id": 2.0, "line": "vehicles", "paused": True,
+                                   "type_id": "MTNK", "type_name": "Grizzly Tank"}, False),
+            ("production_resumed", {"house_id": 2.0, "line": "vehicles", "paused": False,
+                                    "type_id": "MTNK", "type_name": "Grizzly Tank"}, False),
         ]
         for name in ("match_loading", "match_started", "match_ended"):
             cases.append((name, {"match_id": 7.0, "stage": name,

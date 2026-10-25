@@ -50,7 +50,7 @@ service->publish_event(event);
 
 `line` 优先以当前玩家该产线的主工厂指针判定，建筑在指针不匹配时回退到类型 `BuildCat`；建筑取 `structures` 或 `defense`，单位取 `infantry`、`vehicles`、`naval` 或 `aircraft`。`house_id` 是当前所属 House 的数组编号，不是内存地址。
 
-这层映射是唯一的通知来源：`actions/events.py` 的 `building_ready` 处理器收到 `building_ready_to_place` 后调用 `notify_agent`；删掉该 Action 或把它配置为禁用，就不会再产生建筑完成通知。`unit_ready` 只发布事实，是否通知模型取决于订阅它的 Action。
+这层映射是唯一的通知来源：`actions/events.py` 的 `building_ready` 处理器收到 `building_ready_to_place` 后调用 `notify_agent`，`unit_ready` 处理器做同样的转换；禁用对应的 Action 即不再产生该类通知。
 
 事件只包含自有数据副本，不暴露工厂或产物指针，也不提供可操作对象 ID。正常完成分支本身只执行一次，不因产物继续等待、查询状态或放置失败而重复发出；没有跨读档的全局去重表，也不保证补报通过 `SetObject`、存档恢复或订阅前已经完成的产物。连接或队列丢失沿用通用流的缺口提示，不自动重放这类业务事件。
 
@@ -74,6 +74,8 @@ service->publish_event(event);
 | `production_resumed` | 该产线恢复生产 | 同上，`paused=false` |
 
 低电力判定与 `get_player_state` 的 `power` 字段同源（`PowerOutput < PowerDrain` 且耗电非零），描述供需不足，不等于所有断电特效。`production_paused` 对应工厂 `OnHold`，即引擎在资金不足时自动暂停、资金恢复后继续，与 `get_production_state` 的 `on_hold` 同源；它不是余额阈值判断，阈值与提醒方式由订阅事件的 Action 决定。
+
+两个方向的通知分别由 `low_power` 与 `production_hold` 处理器产生，都按非紧急投递；禁用对应 Action 即不再通知模型。
 
 每帧只做常数次整数比较与一次工厂数组遍历；只有真正变化时才构造 protobuf 记录进入有界队列。
 

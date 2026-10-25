@@ -79,4 +79,22 @@ ACTIONS = (
         },
         invoke=lambda port, arguments: port.sell_buildings(**dict(arguments)),
     ),
+    Action(
+        name="set_building_repair",
+        description=(
+            "Set the repair state of currently observed, locally owned buildings using "
+            "IDs from query_buildings. Repair drains credits and heals over time."
+        ),
+        input_schema={
+            "type": "object",
+            "required": ["building_ids", "on"],
+            "properties": {
+                "building_ids": {"type": "array", "minItems": 1, "uniqueItems": True,
+                                 "items": {"type": "integer", "minimum": 0}},
+                "on": {"type": "boolean"},
+            },
+            "additionalProperties": False,
+        },
+        invoke=lambda port, arguments: port.set_building_repair(**dict(arguments)),
+    ),
 )
