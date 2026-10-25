@@ -249,7 +249,7 @@ def load_context(config, *, existing=False):
 SPAWN_DEFAULTS = {
     "ai_players": (1, 0, 7),
     "credits": (10000, 0, 100000),
-    "game_speed": (1, 1, 6),
+    "game_speed": (1, 0, 6),
     "unit_count": (10, 0, 100),
     "tech_level": (10, 0, 10),
 }

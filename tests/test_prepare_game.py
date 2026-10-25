@@ -523,7 +523,7 @@ class SpawnSettingsTests(unittest.TestCase):
         self.assertEqual(settings["game_speed"], 1)
 
     def test_invalid_settings_are_rejected(self):
-        for block in ({"ai_players": 9}, {"credits": -1}, {"game_speed": 0},
+        for block in ({"ai_players": 9}, {"credits": -1}, {"game_speed": -1},
                       {"ai_players": True}, {"ai_players": "0"}, {"extra": 1}):
             with self.subTest(block=block), self.assertRaises(ValueError):
                 prepare_game.spawn_settings({"spawn": block})

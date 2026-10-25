@@ -102,7 +102,7 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 | --- | --- | --- | --- |
 | `ai_players` | 0–7 | 1 | 电脑对手数量；0 表示只有本机玩家，适合安静地验证操作 |
 | `credits` | 0–100000 | 10000 | 起始资金 |
-| `game_speed` | 1–6 | 1 | 游戏速度档位 |
+| `game_speed` | 0–6 | 1 | 游戏速度档位，**数值越大越慢**；0 最快 |
 | `unit_count` | 0–100 | 10 | 起始单位数量 |
 | `tech_level` | 0–10 | 10 | 科技等级上限 |
 
