@@ -498,7 +498,7 @@ void publish_economy_transitions(GameDataYR* data, const HouseClass* player) {
     }
     previous->second = held;
     ra2yrproto::GameEvent event;
-    event.set_event(held ? "production_paused" : "production_resumed");
+    event.set_event(held ? "production_out_of_funds" : "production_funds_restored");
     event.set_frame(Unsorted::CurrentFrame);
     auto* fields = event.mutable_data()->mutable_fields();
     (*fields)["house_id"].set_number_value(player->ArrayIndex);

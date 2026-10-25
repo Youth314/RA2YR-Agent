@@ -8,6 +8,6 @@
     "match_lifecycle": true,
     "unit_ready": true,
     "low_power": true,
-    "production_hold": true
+    "production_out_of_funds": true
   }
 }

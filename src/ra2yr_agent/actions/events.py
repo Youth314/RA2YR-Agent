@@ -73,7 +73,7 @@ def on_low_power(port: Any, event: Mapping[str, Any]) -> None:
     _notify(port, event, POWER_FIELDS)
 
 
-def on_production_hold(port: Any, event: Mapping[str, Any]) -> None:
+def on_production_out_of_funds(port: Any, event: Mapping[str, Any]) -> None:
     _notify(port, event, PRODUCTION_FIELDS)
 
 
@@ -117,9 +117,9 @@ ACTIONS = (
         on_event=on_low_power,
     ),
     Action(
-        name="production_hold",
-        description="Notify the model when a production line pauses for funds or resumes.",
-        events=("production_paused", "production_resumed"),
-        on_event=on_production_hold,
+        name="production_out_of_funds",
+        description="Notify the model when a production line stops for lack of funds or resumes.",
+        events=("production_out_of_funds", "production_funds_restored"),
+        on_event=on_production_out_of_funds,
     ),
 )

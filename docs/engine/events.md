@@ -70,12 +70,12 @@ service->publish_event(event);
 | --- | --- | --- |
 | `low_power` | 本机供电低于耗电 | `house_id`、`power_output`、`power_drain`、`low_power=true` |
 | `power_restored` | 由低电力恢复正常 | 同上，`low_power=false` |
-| `production_paused` | 本机某条产线因资金不足暂停 | `house_id`、`line`、`paused=true`，产品已知时附 `type_id`、`type_name` |
-| `production_resumed` | 该产线恢复生产 | 同上，`paused=false` |
+| `production_out_of_funds` | 本机某条产线因资金不足暂停 | `house_id`、`line`、`paused=true`，产品已知时附 `type_id`、`type_name` |
+| `production_funds_restored` | 该产线恢复生产 | 同上，`paused=false` |
 
-低电力判定与 `get_player_state` 的 `power` 字段同源（`PowerOutput < PowerDrain` 且耗电非零），描述供需不足，不等于所有断电特效。`production_paused` 对应工厂 `OnHold`，即引擎在资金不足时自动暂停、资金恢复后继续，与 `get_production_state` 的 `on_hold` 同源；它不是余额阈值判断，阈值与提醒方式由订阅事件的 Action 决定。
+低电力判定与 `get_player_state` 的 `power` 字段同源（`PowerOutput < PowerDrain` 且耗电非零），描述供需不足，不等于所有断电特效。`production_out_of_funds` 对应工厂 `OnHold`，即引擎在资金不足时自动暂停、资金恢复后继续，与 `get_production_state` 的 `on_hold` 同源；它不是余额阈值判断，阈值与提醒方式由订阅事件的 Action 决定。
 
-两个方向的通知分别由 `low_power` 与 `production_hold` 处理器产生，都按非紧急投递；禁用对应 Action 即不再通知模型。
+两个方向的通知分别由 `low_power` 与 `production_out_of_funds` 处理器产生，都按非紧急投递；禁用对应 Action 即不再通知模型。
 
 每帧只做常数次整数比较与一次工厂数组遍历；只有真正变化时才构造 protobuf 记录进入有界队列。
 

@@ -37584,7 +37584,7 @@
       "reason": "Report a stable service instance id so clients can rebind after a game restart"
     },
     "src/hooks_yr.cpp": {
-      "sha256": "4dcd68a495670817ec379e092b962d4e005ca4ac237a5b6cce341e822da3f405",
+      "sha256": "3e4aaea3a8e6eddf8ebf3d1689714e3788d57b9a3471c44064f0fe4ff2c810e4",
       "mode": "100644",
       "reason": "Publish product completion for units, plus low power and funds-hold transitions"
     },

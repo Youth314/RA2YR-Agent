@@ -37,4 +37,4 @@
 | `match_lifecycle` | Notify the model when a match loads, starts or ends; urgent on ending. | `match_loading`<br>`match_started`<br>`match_ended` |
 | `unit_ready` | Notify the model when a unit finishes production in its factory. | `unit_ready` |
 | `low_power` | Notify the model when local power runs short or recovers. | `low_power`<br>`power_restored` |
-| `production_hold` | Notify the model when a production line pauses for funds or resumes. | `production_paused`<br>`production_resumed` |
+| `production_out_of_funds` | Notify the model when a production line stops for lack of funds or resumes. | `production_out_of_funds`<br>`production_funds_restored` |

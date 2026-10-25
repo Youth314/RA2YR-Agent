@@ -200,9 +200,9 @@ class EventActionTests(unittest.TestCase):
                            "power_output": 100.0, "power_drain": 150.0}, False),
             ("power_restored", {"house_id": 2.0, "low_power": False,
                                 "power_output": 300.0, "power_drain": 150.0}, False),
-            ("production_paused", {"house_id": 2.0, "line": "vehicles", "paused": True,
+            ("production_out_of_funds", {"house_id": 2.0, "line": "vehicles", "paused": True,
                                    "type_id": "MTNK", "type_name": "Grizzly Tank"}, False),
-            ("production_resumed", {"house_id": 2.0, "line": "vehicles", "paused": False,
+            ("production_funds_restored", {"house_id": 2.0, "line": "vehicles", "paused": False,
                                     "type_id": "MTNK", "type_name": "Grizzly Tank"}, False),
         ]
         for name in ("match_loading", "match_started", "match_ended"):
