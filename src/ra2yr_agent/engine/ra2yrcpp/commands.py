@@ -1,0 +1,98 @@
+"""Write-side RA2YRCpp game commands.
+
+Every command here drives the local player's own units and structures, so all
+of them run inside the game loop through the persistent connection. The HTTP
+transport is request/response only and drops asynchronous results.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Sequence
+
+from .async_client import RA2YRCppAsyncClient
+from .client import RA2YRCppClient, RA2YRCppError
+
+#: Bytes per logical map cell.
+CELL_SIZE = 256
+
+
+class RA2YRCppGameCommands:
+    def __init__(self, client: RA2YRCppClient | None = None,
+                 async_client: RA2YRCppAsyncClient | None = None) -> None:
+        self.client = client or RA2YRCppClient()
+        self.proto = self.client._proto
+        self._async_client = async_client
+
+    @property
+    def async_client(self) -> RA2YRCppAsyncClient:
+        if self._async_client is None:
+            self._async_client = RA2YRCppAsyncClient(
+                host=self.client.host, port=self.client.port,
+                timeout=max(self.client._timeout, 30.0))
+        return self._async_client
+
+    def unit_order(self, *, pointers: Sequence[int], action: str,
+                   target_pointer: int | None = None,
+                   cell: tuple[int, int] | None = None) -> None:
+        """Wait for the game-loop dispatch receipt, not the mission outcome."""
+        request = self.proto.commands_game.UnitOrder()
+        request.object_addresses.extend(pointers)
+        request.action = getattr(self.proto.ra2yr, f"UNIT_ACTION_{action.upper()}")
+        if target_pointer is not None:
+            request.target_object = target_pointer
+        if cell is not None:
+            request.coordinates.x = cell[0] * CELL_SIZE + CELL_SIZE // 2
+            request.coordinates.y = cell[1] * CELL_SIZE + CELL_SIZE // 2
+        response = self.async_client.execute(request)
+        if not response.submitted:
+            raise RA2YRCppError(
+                "unit order submission is unknown: missing game-loop receipt; "
+                "do not automatically retry")
+
+    def production_control(self, *, action: str, line: str | None = None,
+                           pointer: int = 0, array_index: int = 0,
+                           abstract_type: int = 0, count: int = 1,
+                           queue: bool = True) -> Any:
+        """Submit one production action and return the engine's verdict."""
+        message = self.proto.production.ProductionControl
+        try:
+            message_action = getattr(message, f"ACTION_{action.upper()}")
+        except AttributeError as exc:
+            raise ValueError(f"unknown production action: {action}") from exc
+        request = message(action=message_action, count=count, queue=queue)
+        if line is not None:
+            try:
+                request.line = getattr(message, f"LINE_{line.upper()}")
+            except AttributeError as exc:
+                raise ValueError(f"unknown production line: {line}") from exc
+        if pointer:
+            request.object_type.pointer_self = pointer
+            request.object_type.array_index = array_index
+            request.object_type.type = abstract_type
+        return self.async_client.execute(request)
+
+    def place_query(self, *, house_pointer: int, type_pointer: int,
+                    cells: Sequence[tuple[int, int]]) -> list[tuple[int, int]]:
+        """Ask the engine which of the candidate cells accept the building."""
+        request = self.proto.commands_yr.PlaceQuery()
+        request.house_class = house_pointer
+        request.type_class = type_pointer
+        for cell_x, cell_y in cells:
+            corner = request.coordinates.add()
+            corner.x = cell_x * CELL_SIZE + CELL_SIZE // 2
+            corner.y = cell_y * CELL_SIZE + CELL_SIZE // 2
+            corner.z = 0
+        response = self.async_client.execute(request)
+        return [(int(c.x) // CELL_SIZE, int(c.y) // CELL_SIZE)
+                for c in response.coordinates]
+
+    def place_building(self, *, building: Any, pointer: int,
+                       cell: tuple[int, int]) -> Any:
+        """Place one completed building at the given cell."""
+        request = self.proto.commands_game.PlaceBuilding()
+        request.building.CopyFrom(building)
+        request.building.pointer_self = pointer
+        request.coordinates.x = cell[0] * CELL_SIZE + CELL_SIZE // 2
+        request.coordinates.y = cell[1] * CELL_SIZE + CELL_SIZE // 2
+        request.coordinates.z = 0
+        return self.async_client.execute(request)

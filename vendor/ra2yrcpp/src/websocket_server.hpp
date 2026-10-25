@@ -7,6 +7,10 @@
 #include <memory>
 #include <string>
 
+namespace ra2yrproto {
+class GameEvent;
+}
+
 namespace ra2yrcpp {
 namespace asio_utils {
 class IOService;
@@ -55,6 +59,13 @@ class WebsocketServer {
   WebsocketServer(WebsocketServer::Options o,
                   ra2yrcpp::asio_utils::IOService* service, Callbacks cb);
   ~WebsocketServer();
+
+  /// Copies a valid event into a bounded queue; false means invalid, stopped,
+  /// or dropped on overflow. Never waits for network or queue capacity.
+  bool publish_event(const ra2yrproto::GameEvent& event);
+
+  /// Identity of this service instance; changes when the game process restarts.
+  const std::string& instance_id() const;
 
   void start();
   /// Shutdown all active connections and stop accepting new connections.

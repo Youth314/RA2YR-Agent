@@ -1,0 +1,255 @@
+"""Readable state checks without a running game or generated protobuf modules."""
+
+from __future__ import annotations
+
+import json
+from itertools import count
+from pathlib import Path
+import sys
+from types import SimpleNamespace as NS
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from ra2yr_agent.engine.observations import QueryValidationError
+from ra2yr_agent.engine.object_pool import UNIT_FIELDS
+from ra2yr_agent.engine.state import type_name, type_name_zh
+from ra2yr_agent.mcp.presentation import readable_value
+from ra2yr_agent.engine.unit_names import UNIT_NAMES_ZH
+from ra2yr_agent.engine_port import EnginePort, GameStage, Mission, Veterancy
+from ra2yr_agent.mcp.server import MCPServer
+
+
+def house(pointer=100, index=0, current=True, **kwargs):
+    values = dict(self=pointer, array_index=index, current_player=current,
+                  name="Player", faction="Americans", money=5000,
+                  power_output=300, power_drain=100, defeated=False)
+    values.update(kwargs)
+    return NS(**values)
+
+
+_POINTERS = count(900)
+
+
+def unit(**kwargs):
+    values = dict(pointer_self=next(_POINTERS), pointer_house=100, pointer_technotypeclass=700,
+                  object_type=15, on_map=True, in_limbo=False, health=75,
+                  coordinates=NS(x=257, y=257, z=12), current_mission=2,
+                  veterancy=-1, occupants=-1, max_occupants=-1,
+                  HasField=lambda field: field == "coordinates")
+    values.update(kwargs)
+    return NS(**values)
+
+
+class Reader:
+    def __init__(self):
+        self.calls = []
+        self.state = NS(stage=2, current_frame=42, houses=[house(), house(200, 1, False, money=987654)],
+                        object_types=[NS(pointer_self=700, name="GI", strength=125)],
+                        objects=[unit()])
+        self.map = NS(width=4, height=4, cells=[NS(shrouded=False) for _ in range(16)])
+        self.initial = NS(current_frame=1, houses=list(self.state.houses),
+                          object_types=list(self.state.object_types))
+
+    def read_value(self, field):
+        self.calls.append(field)
+        data = {"game_state": self.state, "map_data": self.map, "initial_game_state": self.initial}
+        return NS(data=NS(**{field: data[field]}))
+
+
+class CurrentStateTests(unittest.TestCase):
+    def test_readable_units_buildings_and_own_economy(self):
+        reader = Reader()
+        reader.state.objects += [unit(object_type=6, pointer_house=200)]
+        engine = EnginePort(reader)
+        result = engine.get_player_state()
+        self.assertEqual(reader.calls, ["game_state", "map_data"])
+        self.assertIs(result["stage"], GameStage.IN_GAME)
+        self.assertEqual(result["player"]["money"], 5000)
+        self.assertEqual(result["player"]["power"], {"output": 300, "drain": 100})
+        row = engine.query_units(fields=["*"])["units"][0]
+        self.assertEqual(row["type_name"], "GI")
+        self.assertEqual(row["type_name_zh"], "美国大兵")
+        self.assertIs(row["mission"], Mission.MOVE)
+        self.assertEqual(row["health"], {"current": 75, "maximum": 125})
+        self.assertEqual(row["position"], {"x": 257, "y": 257, "z": 12, "cell_x": 1, "cell_y": 1})
+        self.assertTrue(row["is_mine"])
+        self.assertIsNone(row["veterancy"])
+        building = engine.query_buildings(fields=["*"])["buildings"][0]
+        self.assertEqual(building["owner_house_id"], 1)
+        self.assertFalse(building["is_mine"])
+        self.assertEqual(building["garrison"], {"current": None, "maximum": None})
+        text = json.dumps(readable_value(result))
+        self.assertNotIn("987654", text)
+        self.assertNotIn("pointer", text)
+        self.assertNotIn("900", text)
+        self.assertNotIn("faction", text)
+        self.assertEqual(Veterancy.ELITE.value, 2)
+
+    def test_visibility_applies_without_independent_response_caps(self):
+        reader = Reader()
+        reader.map.cells[6].shrouded = True
+        reader.state.objects = [
+            unit(coordinates=NS(x=513, y=257, z=0)),
+            unit(object_type=6, coordinates=NS(x=513, y=257, z=0)),
+            unit(in_limbo=True), unit(on_map=False),
+            unit(HasField=lambda _: False),
+            unit(coordinates=NS(x=2000, y=2000, z=0)), unit(object_type=36),
+            unit(), unit(), unit(object_type=6), unit(object_type=6),
+        ]
+        engine = EnginePort(reader)
+        self.assertEqual(engine.query_units()["returned"], 2)
+        self.assertEqual(engine.query_buildings()["returned"], 2)
+
+    def test_first_snapshot_type_catalog_fallback_without_caching(self):
+        reader = Reader()
+        reader.state.object_types = []
+        engine = EnginePort(reader)
+        row = engine.query_units()["units"][0]
+        self.assertEqual(reader.calls, ["game_state", "map_data", "initial_game_state"])
+        self.assertEqual(row["health"]["maximum"], 125)
+        self.assertEqual(row["type_name"], "GI")
+        reader.initial.object_types[0].name = "IFV"
+        reader.state.current_frame += 1
+        self.assertEqual(engine.query_units()["units"][0]["type_name"],
+                         "IFV")
+
+    def test_mismatched_initial_catalog_not_used(self):
+        reader = Reader()
+        reader.state.object_types = []
+        for change in ("houses", "frame"):
+            with self.subTest(change=change):
+                reader.initial.houses = [house(300, 0)] if change == "houses" else reader.state.houses
+                reader.initial.current_frame = 1 if change == "houses" else 99
+                row = EnginePort(reader).query_units()["units"][0]
+                self.assertIsNone(row["type_name"])
+                self.assertIsNone(row["type_name_zh"])
+                self.assertIsNone(row["health"]["maximum"])
+
+    def test_default_view_is_brief_and_asterisk_returns_every_field(self):
+        reader = Reader()
+        reader.state.objects = [unit(),
+                                unit(object_type=6, occupants=2, max_occupants=5,
+                                     pointer_house=200)]
+        engine = EnginePort(reader)
+        self.assertEqual(set(engine.query_units()["units"][0]),
+                         {"id", "type_name", "type_name_zh", "is_mine", "health", "position"})
+        self.assertEqual(set(engine.query_units(fields=["*"])["units"][0]), set(UNIT_FIELDS))
+        building = engine.query_buildings()["buildings"][0]
+        self.assertEqual(set(building),
+                         {"id", "type_name", "type_name_zh", "is_mine", "health",
+                          "position", "garrison"})
+        self.assertEqual(building["garrison"], {"current": 2, "maximum": 5})
+        self.assertFalse(building["is_mine"])
+
+    def test_veterancy_rank_comes_from_the_engine_value(self):
+        for raw, expected in ((0, Veterancy.RECRUIT), (1, Veterancy.VETERAN),
+                              (2, Veterancy.ELITE), (-1, None), (9, None)):
+            with self.subTest(raw=raw):
+                reader = Reader()
+                reader.state.objects = [unit(veterancy=raw)]
+                row = EnginePort(reader).query_units(fields=["veterancy"])["units"][0]
+                self.assertIs(row["veterancy"], expected)
+
+    def test_unknown_values_are_not_zero_or_fabricated(self):
+        reader = Reader()
+        reader.state.objects = [unit(current_mission=999, pointer_house=777)]
+        reader.state.object_types[0].strength = 0
+        result = EnginePort(reader).query_units(fields=["*"])
+        row = result["units"][0]
+        self.assertIsNone(row["mission"])
+        self.assertIsNone(row["owner_house_id"])
+        self.assertIsNone(row["is_mine"])
+        self.assertIsNone(row["health"]["maximum"])
+
+    def test_non_game_stages_do_not_read_map_or_expose_stale_state(self):
+        for stage in (GameStage.NONE, GameStage.LOADING, GameStage.EXIT_GAME):
+            with self.subTest(stage=stage):
+                reader = Reader()
+                reader.state.stage = stage
+                engine = EnginePort(reader)
+                self.assertIsNone(engine.get_player_state()["player"])
+                self.assertEqual(engine.query_units(visible=None)["units"], [])
+                self.assertEqual(engine.query_buildings(visible=None)["buildings"], [])
+                self.assertEqual(reader.calls, ["game_state"] * 3)
+
+    def test_not_ready_fails_explicitly(self):
+        reader = Reader()
+        for players in ([], [house(), house(200, 1, True)]):
+            reader.state.houses = players
+            with self.assertRaisesRegex(QueryValidationError, "current player"):
+                EnginePort(reader).refresh_state()
+        reader.state.houses = [house()]
+        reader.map.cells = []
+        with self.assertRaisesRegex(QueryValidationError, "map observation"):
+            EnginePort(reader).refresh_state()
+        reader.state.stage = 99
+        with self.assertRaisesRegex(QueryValidationError, "unknown game stage"):
+            EnginePort(reader).refresh_state()
+
+    def test_names_are_descriptions_not_id_prefix_heuristics(self):
+        self.assertEqual(type_name("Civilian Texan A", 15), "Civilian")
+        self.assertEqual(type_name("Civilian Texan A", 6), "Civilian Texan A")
+        self.assertEqual(type_name("ZZZ Building", 6), "Civilian Building")
+        self.assertEqual(type_name("Allied Construction Vehicle", 1), "Allied Construction Vehicle")
+        self.assertEqual(type_name("Desolater", 15), "Desolater")
+        for name in ("Chaos Drone", "Chrono Ivan", "Tech Oil Derrick", "Mod Tank", "CIVAN"):
+            self.assertEqual(type_name(name, 1), name)
+        self.assertIsNone(type_name(" ", 15))
+
+    def test_confirmed_unit_names_preserve_english_and_add_chinese(self):
+        self.assertEqual(len(UNIT_NAMES_ZH), 73)
+        self.assertEqual(UNIT_NAMES_ZH["IFV"], "多功能步兵战车")
+        self.assertEqual(UNIT_NAMES_ZH["Shock Trooper"], "磁爆步兵")
+        self.assertEqual(UNIT_NAMES_ZH["Desolater"], "辐射工兵")
+        self.assertEqual(UNIT_NAMES_ZH["Attack Dog (Yuri version)"], "尤里军犬")
+        self.assertEqual(UNIT_NAMES_ZH["Armored Transport"], UNIT_NAMES_ZH["Hover Transport Yuri"])
+        reader = Reader()
+        for english, chinese in UNIT_NAMES_ZH.items():
+            with self.subTest(name=english):
+                reader.state.object_types[0].name = english
+                row = EnginePort(reader).query_units()["units"][0]
+                self.assertEqual(row["type_name"], english)
+                self.assertEqual(row["type_name_zh"], chinese)
+        for category in (1, 2, 15):
+            self.assertEqual(type_name_zh("IFV", category), "多功能步兵战车")
+        self.assertEqual(type_name_zh("Civilian", 15), "平民")
+        self.assertEqual(type_name_zh("Civilian Building", 6), "民用建筑")
+        for name, category in (("GI", 6), ("Civilian", 1), ("E1", 15),
+                               ("FV", 1), ("Mod Tank", 1), (None, 15)):
+            with self.subTest(name=name, category=category):
+                self.assertIsNone(type_name_zh(name, category))
+        reader.state.object_types[0].name = "Mod Tank"
+        row = EnginePort(reader).query_units()["units"][0]
+        self.assertEqual(row["type_name"], "Mod Tank")
+        self.assertIsNone(row["type_name_zh"])
+
+    def test_mcp_readable_enums_and_errors(self):
+        reader = Reader()
+        server = MCPServer(EnginePort(reader))
+
+        def call(name, arguments):
+            return server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                  "params": {"name": name, "arguments": arguments}})["result"]
+
+        result = call("get_player_state", {})
+        self.assertFalse(result["isError"])
+        self.assertEqual(result["structuredContent"]["stage"], {"value": 2, "name": "IN_GAME"})
+        result = call("query_units", {"fields": ["*"]})
+        content = result["structuredContent"]
+        self.assertEqual(content["units"][0]["mission"], {"value": 2, "name": "MOVE"})
+        self.assertEqual(content["units"][0]["type_name"], "GI")
+        self.assertEqual(content["units"][0]["type_name_zh"], "美国大兵")
+        self.assertEqual(json.loads(result["content"][0]["text"]), content)
+        for name, arguments in (("refresh_state", {"force": 1}),
+                                ("get_game_info", {"limit": 1}),
+                                ("get_player_state", {"owner_id": 0}),
+                                ("query_units", []), ("get_current_state", {})):
+            with self.subTest(name=name, arguments=arguments):
+                self.assertTrue(call(name, arguments)["isError"])
+        reader.state.houses = []
+        self.assertTrue(call("get_player_state", {})["isError"])
+
+
+if __name__ == "__main__":
+    unittest.main()

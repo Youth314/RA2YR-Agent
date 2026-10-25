@@ -1,0 +1,41 @@
+syntax = "proto3";
+package ra2yrproto.commands;
+
+import "ra2yrproto/ra2yr.proto";
+
+// Write command: drive the local player's production lines.
+//
+// One call carries one action. Actions other than PRODUCE need a line, which
+// selects the player's primary factory for that line. PRODUCE validates the
+// type with the engine's own CanBuild check and then submits one production
+// request per item, so it behaves like clicking the cameo `count` times.
+message ProductionControl {
+  enum Line {
+    LINE_UNSPECIFIED = 0;
+    LINE_STRUCTURES = 1;
+    LINE_DEFENSE = 2;
+    LINE_INFANTRY = 3;
+    LINE_VEHICLES = 4;
+    LINE_NAVAL = 5;
+    LINE_AIRCRAFT = 6;
+  }
+  enum Action {
+    ACTION_PRODUCE = 0;
+    ACTION_SUSPEND = 1;
+    ACTION_RESUME = 2;
+    ACTION_CANCEL_CURRENT = 3;
+    ACTION_REMOVE_QUEUED = 4;
+  }
+  Action action = 1;
+  Line line = 2;
+  // PRODUCE and REMOVE_QUEUED address the type; REMOVE_QUEUED needs its pointer.
+  ra2yrproto.ra2yr.ObjectTypeClass object_type = 3;
+  int32 count = 4;
+  // PRODUCE only: queue behind the current item instead of replacing it.
+  bool queue = 5;
+
+  // How many items the engine accepted.
+  int32 accepted = 6;
+  // Whether a control action changed the factory state.
+  bool changed = 7;
+}

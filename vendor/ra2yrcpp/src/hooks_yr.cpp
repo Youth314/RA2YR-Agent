@@ -97,15 +97,22 @@ struct StateSave : public GameDataInterface {
   utility::worker_util<std::shared_ptr<ra2yrproto::ra2yr::GameState>> work;
   ra2yrproto::ra2yr::GameState* initial_state;
   std::vector<ra2::Cell> cells;
+  std::string record_path;
 
   static constexpr auto id = ServiceDataId::STATE_SAVE;
 
-  explicit StateSave(std::shared_ptr<std::ostream> record_stream)
+  StateSave(std::shared_ptr<std::ostream> record_stream, std::string path)
       : out(record_stream, true),
         work([this](const auto& w) { this->serialize_state(*w.get()); }, 10U),
-        initial_state(nullptr) {}
+        initial_state(nullptr), record_path(std::move(path)) {}
 
   void serialize_state(const ra2yrproto::ra2yr::GameState& G) {
+    if (out.os == nullptr && !record_path.empty()) {
+      // Completed scenarios form concatenated gzip members, supported by the
+      // protocol reader; a later match must not truncate the earlier recording.
+      out = ra2yrcpp::protocol::MessageOstream(std::make_shared<std::ofstream>(
+          record_path, std::ios_base::out | std::ios_base::binary | std::ios_base::app), true);
+    }
     if (out.os != nullptr) {
       if (!out.write(G)) {
         throw std::runtime_error("write_message");
@@ -190,7 +197,21 @@ struct StateSave : public GameDataInterface {
       record_out = std::make_shared<std::ofstream>(
           record_path, std::ios_base::out | std::ios_base::binary);
     }
-    return std::make_unique<StateSave>(record_out);
+    return std::make_unique<StateSave>(record_out, std::move(record_path));
+  }
+
+  void finish_recording() {
+    // Run after all queued snapshots on the recording worker, never race it.
+    work.push(nullptr, [this](auto&) {
+      out.s_g.reset();
+      out.s_o.reset();
+      out.os.reset();
+    });
+  }
+
+  void reset_scenario() {
+    initial_state = nullptr;
+    cells.clear();
   }
 
   void execute() {
@@ -205,6 +226,8 @@ struct SaveTrafficData : ServiceData {
   static constexpr ServiceDataId id = ServiceDataId::RECORD_TRAFFIC;
   using writer_t = std::shared_ptr<ra2yrcpp::protocol::MessageOstream>;
   writer_t out;
+  std::string record_path;
+  bool recording_active{true};
 
   struct packet_buffer {
     void* data;
@@ -215,7 +238,14 @@ struct SaveTrafficData : ServiceData {
     u32 destination;
   };
 
-  explicit SaveTrafficData(writer_t out) : out(out) {}
+  SaveTrafficData(writer_t out, std::string path)
+      : out(out), record_path(std::move(path)) {}
+
+  void start_recording() { recording_active = true; }
+  void finish_recording() {
+    recording_active = false;
+    out.reset();
+  }
 
   packet_buffer recv_buffer(const X86Regs* cpu_state) {
     return {reinterpret_cast<void*>(cpu_state->ebp + 0x3f074),
@@ -229,6 +259,14 @@ struct SaveTrafficData : ServiceData {
 
   void write_packet(u32 source, u32 dest, const void* buf, std::size_t len) {
     // dprintf("source={} dest={}, buf={}, len={}", source, dest, buf, len);
+    if (!recording_active || record_path.empty()) {
+      return;
+    }
+    if (out == nullptr) {
+      out = std::make_shared<ra2yrcpp::protocol::MessageOstream>(
+          std::make_shared<std::ofstream>(record_path,
+              std::ios_base::out | std::ios_base::binary | std::ios_base::app), true);
+    }
     ra2yrproto::ra2yr::TunnelPacket P;
     P.set_source(source);
     P.set_destination(dest);
@@ -239,7 +277,7 @@ struct SaveTrafficData : ServiceData {
   }
 
   void write_packet(packet_buffer b) {
-    if (out != nullptr && b.size > 0) {
+    if (b.size > 0) {
       write_packet(b.source, b.destination, b.data, b.size);
     }
   }
@@ -254,7 +292,7 @@ struct SaveTrafficData : ServiceData {
       iprintf("record traffic to {}", traffic_out);
     }
 
-    return std::make_unique<SaveTrafficData>(out);
+    return std::make_unique<SaveTrafficData>(out, std::move(traffic_out));
   }
 
   static SaveTrafficData* get() { return get_service_data<SaveTrafficData>(); }
@@ -270,18 +308,15 @@ void MainData::initialize_service_datas() {
                              SaveTrafficData::create(C.traffic_filename));
 }
 
-void MainData::deinitialize_service_datas() { service_datas_.clear(); }
-
 GameCommandData::GameCommandData() = default;
 
-void GameCommandData::put_work(work_t fn) { work.push(fn); }
+void GameCommandData::put_work(work_t fn) { work.push(std::move(fn)); }
 
-void GameCommandData::consume_work() {
-  auto items = work.pop(0, 0.0s);
-  for (const auto& it : items) {
-    it();
-  }
-}
+void GameCommandData::consume_work() { work.consume(); }
+
+void GameCommandData::start_work() { work.start(); }
+
+void GameCommandData::stop_work() { work.stop(); }
 
 GameCommandData* GameCommandData::get() {
   return get_service_data<GameCommandData>();
@@ -318,6 +353,219 @@ util::acquire_t<MainData, std::recursive_mutex> MainData::acquire() {
   return util::acquire(&get(), &lock_);
 }
 
+namespace {
+
+bool valid_house(const HouseClass* house) {
+  if (house == nullptr) {
+    return false;
+  }
+  // Loading/cleanup can leave CurrentPlayer pointing at a retired house. Check
+  // membership before dereferencing that pointer, not only its stored index.
+  for (int index = 0; index < HouseClass::Array->Count; ++index) {
+    if ((*HouseClass::Array)[index] == house) {
+      return house->ArrayIndex == index;
+    }
+  }
+  return false;
+}
+
+void publish_game_event(const ra2yrproto::GameEvent& event) {
+  auto* service = ra2yrcpp::Main::get()->service_;
+  if (service != nullptr) {
+    (void)service->publish_event(event);
+  }
+}
+
+void publish_match_event(const char* name, const char* stage,
+                         const char* result = nullptr) {
+  auto* data = MainData::get().data();
+  ra2yrproto::GameEvent event;
+  event.set_event(name);
+  event.set_frame(std::max(0, static_cast<int>(Unsorted::CurrentFrame)));
+  auto* fields = event.mutable_data()->mutable_fields();
+  (*fields)["match_id"].set_number_value(data->match_events.match_id);
+  (*fields)["stage"].set_string_value(stage);
+  if (valid_house(HouseClass::CurrentPlayer.get())) {
+    (*fields)["house_id"].set_number_value(HouseClass::CurrentPlayer->ArrayIndex);
+  }
+  if (result != nullptr) {
+    (*fields)["result"].set_string_value(result);
+  }
+  publish_game_event(event);
+}
+
+void prepare_match(MainData* main) {
+  auto* data = main->data();
+  // The command queue and recording sinks live for the entire service lifetime.
+  // Cancel callbacks before invalidating their scenario data; never run them in
+  // the next match and never truncate the existing recording streams.
+  GameCommandData::get()->stop_work();
+  StateSave::get()->reset_scenario();
+  SaveTrafficData::get()->start_recording();
+  data->sv.Clear();
+  data->ctx = std::make_unique<ra2::StateContext>(&data->abi, &data->sv);
+  data->defeated_houses.clear();
+}
+
+}  // namespace
+
+u32 __cdecl ra2yrcpp::hooks_yr::unit_lost(X86Regs* regs) noexcept {
+  // The native local UnitLost branch, immediately before RadarEvent::Create.
+  // Original push ecx / mov ecx,7 have executed; ESI retains the dying techno.
+  try {
+    if (regs == nullptr) {
+      return 0U;
+    }
+    const auto* object = reinterpret_cast<const TechnoClass*>(regs->esi);
+    const auto* owner = HouseClass::CurrentPlayer.get();
+    if (object == nullptr || !valid_house(owner) || object->Owner != owner ||
+        Unsorted::CurrentFrame < 0) {
+      return 0U;
+    }
+    const TechnoTypeClass* type = nullptr;
+    const char* kind = nullptr;
+    auto* abi = &MainData::get().data()->abi;
+    switch (ra2::abi::AbstractClass_WhatAmI::call(
+        abi, reinterpret_cast<AbstractClass*>(const_cast<TechnoClass*>(object)))) {
+      case AbstractType::Unit:
+        type = static_cast<const UnitClass*>(object)->Type;
+        kind = "vehicle";
+        break;
+      case AbstractType::Infantry:
+        type = static_cast<const InfantryClass*>(object)->Type;
+        kind = "infantry";
+        break;
+      case AbstractType::Aircraft:
+        type = static_cast<const AircraftClass*>(object)->Type;
+        kind = "aircraft";
+        break;
+      default:
+        return 0U;
+    }
+    if (type == nullptr) {
+      return 0U;
+    }
+    ra2yrproto::GameEvent event;
+    event.set_event("unit_lost");
+    event.set_frame(Unsorted::CurrentFrame);
+    auto* fields = event.mutable_data()->mutable_fields();
+    (*fields)["house_id"].set_number_value(owner->ArrayIndex);
+    (*fields)["type_id"].set_string_value(
+        std::string(type->ID, strnlen(type->ID, sizeof(type->ID))));
+    (*fields)["type_name"].set_string_value(
+        std::string(type->Name, strnlen(type->Name, sizeof(type->Name))));
+    (*fields)["kind"].set_string_value(kind);
+    publish_game_event(event);
+  } catch (...) {
+    OutputDebugStringA("ra2yrcpp: unit_lost callback failed\n");
+  }
+  return 0U;
+}
+
+u32 __cdecl ra2yrcpp::hooks_yr::player_defeated(X86Regs* regs) noexcept {
+  // AcceptDefeat has just stored Defeated=true at [ESI+0x1F5].
+  try {
+    if (regs == nullptr) {
+      return 0U;
+    }
+    const auto* house = reinterpret_cast<const HouseClass*>(regs->esi);
+    auto* data = MainData::get().data();
+    if (!valid_house(house) || !house->Defeated || Unsorted::CurrentFrame < 0 ||
+        data->match_events.stage != MatchEvents::Stage::ingame) {
+      return 0U;
+    }
+    auto& seen = data->defeated_houses;
+    if (std::find(seen.begin(), seen.end(), house->ArrayIndex) != seen.end()) {
+      return 0U;
+    }
+    seen.push_back(house->ArrayIndex);
+    ra2yrproto::GameEvent event;
+    event.set_event("player_defeated");
+    event.set_frame(Unsorted::CurrentFrame);
+    auto* fields = event.mutable_data()->mutable_fields();
+    (*fields)["house_id"].set_number_value(house->ArrayIndex);
+    (*fields)["is_local"].set_bool_value(house == HouseClass::CurrentPlayer.get());
+    publish_game_event(event);
+  } catch (...) {
+    OutputDebugStringA("ra2yrcpp: player_defeated callback failed\n");
+  }
+  return 0U;
+}
+
+u32 __cdecl ra2yrcpp::hooks_yr::factory_building_ready_to_place(
+    X86Regs* regs) noexcept {
+  // 0x4C9C34 is the normal tick's one-shot completion branch. Our trampoline
+  // executes its seven-byte Balance=0 store first, then resumes at 0x4C9C3B.
+  // ESI (not ECX) still identifies the factory, which retains its product.
+  // Loading a save or SetObject does not pass this branch: resnapshot on attach.
+  try {
+    if (regs == nullptr) {
+      return 0U;
+    }
+
+    const auto* factory = reinterpret_cast<const FactoryClass*>(regs->esi);
+    const auto* owner = HouseClass::CurrentPlayer.get();
+    if (factory == nullptr || owner == nullptr || factory->Owner != owner ||
+        !factory->IsSuspended ||
+        factory->Production.Value != cfg::PRODUCTION_STEPS ||
+        Unsorted::CurrentFrame < 0) {
+      return 0U;
+    }
+    const auto* product = factory->Object;
+    if (product == nullptr || product->Owner != owner) {
+      return 0U;
+    }
+    // WhatAmI is vtable slot 11 in this build; the YRpp virtual shorthand
+    // reads slot 0 and returns a wrong value, so use the shared ABI call.
+    auto* abi = &MainData::get().data()->abi;
+    if (ra2::abi::AbstractClass_WhatAmI::call(
+            abi, reinterpret_cast<AbstractClass*>(
+                     const_cast<TechnoClass*>(product))) !=
+        AbstractType::Building) {
+      return 0U;
+    }
+    const auto* type = static_cast<const BuildingClass*>(product)->Type;
+    const auto house_id = owner->ArrayIndex;
+    if (type == nullptr || house_id < 0 ||
+        house_id >= HouseClass::Array->Count ||
+        (*HouseClass::Array)[house_id] != owner) {
+      return 0U;
+    }
+    const char* line;
+    if (factory == owner->Primary_ForBuildings) {
+      line = "structures";
+    } else if (factory == owner->Primary_ForDefenses) {
+      line = "defense";
+    } else {
+      // Match list_buildable's sidebar categorization, not IsBaseDefense.
+      line = type->BuildCat == BuildCat::Combat ? "defense" : "structures";
+    }
+    auto* service = ra2yrcpp::Main::get()->service_;
+    if (service == nullptr) {
+      return 0U;
+    }
+    ra2yrproto::GameEvent event;
+    event.set_event("building_ready_to_place");
+    event.set_frame(Unsorted::CurrentFrame);
+    event.set_interrupt(false);
+    auto* fields = event.mutable_data()->mutable_fields();
+    // Bounded copies: no game pointers or operable object IDs leave this hook.
+    (*fields)["type_id"].set_string_value(
+        std::string(type->ID, strnlen(type->ID, sizeof(type->ID))));
+    (*fields)["type_name"].set_string_value(
+        std::string(type->Name, strnlen(type->Name, sizeof(type->Name))));
+    (*fields)["line"].set_string_value(line);
+    (*fields)["house_id"].set_number_value(house_id);
+    // Only copies scalar data into the bounded event queue; no network I/O.
+    // The installer enables full FP preservation, including protobuf doubles.
+    (void)service->publish_event(event);
+  } catch (...) {
+    // Logging here must not allocate/throw while unwinding across game frames.
+    OutputDebugStringA("ra2yrcpp: building_ready_to_place callback failed\n");
+  }
+  return 0U;
+}
+
 DEFINE_HOOK(0x7b3d6f, TunnelSendTo, 0x6) {
   auto [mut, M] = MainData::acquire();
 
@@ -346,6 +594,15 @@ DEFINE_HOOK(0x643c62, UpdateLoadProgress, 0x6) {
   (void)R;
   auto [mut, M] = MainData::acquire();
 
+  try {
+    if (M->data()->match_events.loading()) {
+      prepare_match(M);
+      publish_match_event("match_loading", "loading");
+    }
+  } catch (...) {
+    OutputDebugStringA("ra2yrcpp: match_loading callback failed\n");
+  }
+
   auto* B = ProgressScreenClass::Instance().PlayerProgresses;
 
   auto* data = M->data();
@@ -368,10 +625,32 @@ DEFINE_HOOK(0x72dfb0, ExitGameLoop, 0x6) {
   (void)R;
   auto [mut, M] = MainData::acquire();
 
-  GameCommandData::get()->game_state()->set_stage(
-      ra2yrproto::ra2yr::STAGE_EXIT_GAME);
-  // FIXME: Do this later, as tunnel hooks are still reached.
-  M->deinitialize_service_datas();
+  try {
+    auto* data = M->data();
+    GameCommandData::get()->stop_work();
+    const auto was_loading = data->match_events.stage == MatchEvents::Stage::loading;
+    if (data->match_events.ended()) {
+      const auto* player = HouseClass::CurrentPlayer.get();
+      const char* result = "unknown";
+      if (was_loading) {
+        result = "aborted";
+      } else if (valid_house(player)) {
+        if (player->IsWinner) {
+          result = "won";
+        } else if (player->IsLoser || player->Defeated) {
+          result = "lost";
+        }
+      }
+      publish_match_event("match_ended", "exited", result);
+      StateSave::get()->finish_recording();
+      SaveTrafficData::get()->finish_recording();
+    }
+    data->sv.mutable_game_state()->set_stage(ra2yrproto::ra2yr::STAGE_EXIT_GAME);
+  } catch (...) {
+    OutputDebugStringA("ra2yrcpp: match_ended callback failed\n");
+  }
+  // Service data remains stable for command threads and cleanup tunnel hooks;
+  // prepare_match resets only scenario-specific storage at the next boundary.
 
   return 0U;
 }
@@ -379,9 +658,32 @@ DEFINE_HOOK(0x72dfb0, ExitGameLoop, 0x6) {
 DEFINE_HOOK(0x55de4f, GameLoopBegin, 0x7) {
   (void)R;
   auto [mut, M] = MainData::acquire();
+  bool started = false;
+
+  try {
+    auto* data = M->data();
+    const auto needs_prepare = data->match_events.stage == MatchEvents::Stage::idle;
+    if (data->match_events.started()) {
+      // Some load paths do not visit the progress screen (for example saves).
+      if (needs_prepare) {
+        prepare_match(M);
+      }
+      started = true;
+    }
+  } catch (...) {
+    OutputDebugStringA("ra2yrcpp: match_started callback failed\n");
+  }
 
   // Save state
   StateSave::get()->execute();
+  GameCommandData::get()->start_work();
+  if (started) {
+    try {
+      publish_match_event("match_started", "ingame");
+    } catch (...) {
+      OutputDebugStringA("ra2yrcpp: match_started publication failed\n");
+    }
+  }
 
   // If in single-step mode, release storage lock and wait for game to be
   // unlocked.

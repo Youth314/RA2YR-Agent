@@ -1,0 +1,84 @@
+# DSH 接入本地 MCP
+
+本项目提供一个 DSH 插件包，用它启动 Python stdio MCP 服务并接收服务端事件，不需要增加 Web 服务或修改 DSH 源码。插件以 bundle 方式装入 profile；MCP 服务本身与接入方式相互独立，其他 MCP 客户端也可直接使用同一服务。
+
+## 前提
+
+- DSH 安装中可解析 `@deepseek-ai/dsh-mcp-client`；已能使用其他 MCP 服务的部署通常具备该插件。
+- 本仓库可由 Python 3.11 及以上解释器运行；Python 包路径由[启动脚本](../../scripts/run_mcp.py)设置，不要求先安装本项目为包。
+- 读取真实游戏数据前，按[游戏侧运行环境](../runtime/README.md)完成构建和准备，使 RA2YRCpp 服务可用。工具发现不要求游戏运行，也不会启动游戏；游戏未就绪时，状态工具会明确报错。
+
+## 配置内容
+
+插件包的 [cordis.patch.yml](../../harness-plugins/dsh/dsh-ra2yr-agent/cordis.patch.yml) 是 Cordis **补丁列表**，其中 `insert` 添加一条 MCP 客户端配置；`package.json` 的 `dsh.bundle.patch` 指向该文件，因此安装 bundle 后由 Host 在启动或重载时自动套用，不需要再从别处手工合并同一条配置。对同一服务重复插入配置会让 MCP 服务建立第二条连接，事件也会被投递两次。
+
+| 设置 | 作用 |
+| --- | --- |
+| `id: ra2yr-mcp` | 配置项标识；同一 profile 中不要重复 |
+| `name` | 指向插件构建产物 `lib/index.js` 的绝对路径 |
+| `serverName: ra2yr` | 模型可见工具的命名空间，区别于配置项 ID |
+| `transport: stdio` | Host 管理 Python 子进程，通过 stdin/stdout 交换 MCP 消息 |
+| `command` / `args` / `cwd` | 解释器、[启动脚本](../../scripts/run_mcp.py)与工作目录，均为本机绝对路径 |
+| `maxPending: 32` | 事件队列上限，达到即立即投递 |
+| `targetSession` | 事件投递目标；空值按挂载工具发现 |
+
+补丁按当前 checkout 写死路径；把仓库移到别处或改用虚拟环境解释器时，需要同步修改 profile 中这条配置。`command`、`args` 不是 shell 命令行，不执行 `source`、变量展开或 shell 管道。
+
+游戏连接默认使用 `127.0.0.1:14521`；可在启动 DSH 前设置 `RA2YR_HOST`、`RA2YR_PORT`、`RA2YR_TIMEOUT`，或在配置项的 `env` 中显式指定字符串值。绑定路径等细节见 [EnginePort 运行前提](../engine/README.md#运行前提)。本服务不需要 GitHub token 或模型 API key，配置中不要复制其他 MCP 的凭据。
+
+## 新启动一个 DSH Host
+
+以下步骤用于有意新启动 Host，**不会更新已运行的 GUI**；已有 GUI 的原地接入见下一节。先把插件装进目标 profile：
+
+```bash
+dsh plugin add /home/youthz/ra2yr-agent/harness-plugins/dsh/dsh-ra2yr-agent --profile web
+```
+
+`dsh plugin` 把参数原样转发给该 profile 目录下的 pnpm，本地目录会以 `link:` 依赖记录；上面的路径按当前 checkout 填写。安装后按平时方式启动该 profile 的 Host。运行前确保不会与另一个 Host 的监听端口冲突；不要为了给现有 GUI 加工具而重复启动 Web 服务。
+
+## 接入已运行的 GUI
+
+先确认该 Host 实际使用的 profile，不能仅凭浏览器 URL 推断。profile 位于 `$DSH_HOME/profiles/<name>/`，其 `package.json` 记录已安装的插件；把插件装进该 profile 后，bundle 补丁会自动插入 MCP 配置，不需要手工合并 `insert` 项。
+
+补丁使用绝对路径，不依赖 Host 进程的环境变量。若解释器或仓库位置与补丁不符，先修改 profile 配置里的 `command`、`cwd`；这些机器值不写回仓库。
+
+启用配置 HMR 时，profile 补丁可原地加载；HMR 未启用时需要有意重启 Host。不要把“保存成功”或浏览器刷新当作激活证据；必须检查配置项实际激活，并确认模型能看到 `mcp__ra2yr__...` 工具。修改插件源码后要重新构建 `lib/` 并在 Host 中重载该配置项，Host 不监视仓库源码。
+
+该配置作为 profile 级 MCP 实例加载，会影响其可见作用域内的会话；不是每个会话各有一个独立游戏或 Python 对象池。当前以单 Agent、单局游戏为使用范围。
+
+## 验证
+
+### 离线 stdio 冒烟
+
+从本仓库根目录执行：
+
+```bash
+python3 -m unittest discover -s tests -p 'test_ra2yr_observation_smoke.py' -v
+```
+
+检查包含真实 Python 子进程的 stdio 握手、工具发现和退出；可在未构建游戏绑定、未运行游戏时执行。它不启动 DSH，不代表已在某个 profile 中完成工具挂载或模型调用验收。
+
+### DSH 内发现与实机读取
+
+连接成功后，工具带有 `mcp__ra2yr__` 前缀，例如 `mcp__ra2yr__query_units`、`mcp__ra2yr__order_units_to_cell`。`ra2yr` 来自配置的 `serverName`，不是远端服务自报名称。工具语义与参数以 [EnginePort 游戏接口](../engine/README.md)和[游戏进程生命周期接口](../runtime/game-process.md)为准；服务源码变更后需重启 MCP 子进程并重新发现工具，已有进程不会自动获得新接口。
+
+在游戏服务就绪后，让模型执行：
+
+> 调用 ra2yr 的游戏信息、己方状态、己方单位和建筑查询，只读取信息。告诉我对局阶段、国家、资金、电力及己方单位和建筑摘要，注明各次观测帧号。
+
+确认实际发生工具调用，返回没有错误，再与游戏画面对照。连续调用可能跨帧；同帧只复用完整转换及对象池更新，仍需读取游戏状态探测帧号。接口字段、未知值和可见性限制以 [EnginePort 说明](../engine/README.md)为准。
+
+## 生命周期与排错
+
+- DSH 管理 stdio 子进程的启动和关闭；不必另外在终端常驻运行同一个 MCP 服务。关闭或重载 MCP 实例不会替你启停游戏。
+- 当前 DSH SDK 会进行协议探测，必要时使用 legacy `initialize`；探测可能启动一次临时子进程。因此服务启动本身不能自动操作游戏，本项目在工具调用前不创建游戏连接。
+- `!!js` 表达式由 Host 求值：补丁用环境变量覆盖默认值，缺少变量时退回写死的路径；路径不对会在子进程启动时失败，先核对 profile 中的 `command` 与 `cwd`。
+- `python3` 或脚本找不到：检查 `command`、`cwd`；解释器路径含空格时仍是一个 YAML 字符串，不要额外拼接 shell 引号。
+- 配置项存在但工具不出现：检查插件是否可解析、激活是否失败、命名空间是否重复、当前 Agent 是否有工具可见性限制。初次握手与发现错误看 DSH 的该配置项日志。
+- 工具出现但状态读取连接被拒绝：检查 RA2YRCpp 服务和端口；这是游戏连接失败，不是 MCP 工具未注册。
+- stdout 必须只包含 MCP JSON-RPC；调试信息使用 stderr。不要在启动命令前后加入会向 stdout 打印提示的 shell 包装。
+- DSH 默认可重连失去连接的 MCP 服务。Python 进程重启会重建对象池，之前记录的对象 ID 不可跨进程沿用，应重新查询。
+
+该接入方式暴露 MCP 服务的全部工具，生产、放置、产线控制和三组单位命令会改变当前对局；是否允许模型调用由使用方决定。它不执行模型提交的 Python Action。
+
+服务端事件由 [dsh-ra2yr-agent](../../harness-plugins/dsh/dsh-ra2yr-agent/README.md) 接收：它取代官方 mcp-client 连到同一个服务，把 `notifications/message` 按队列策略投递给游戏会话。投递策略与配置项见该包的 README 与 `cordis.patch.yml`。

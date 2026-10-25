@@ -9,6 +9,9 @@ message UnitOrder {
   ra2yrproto.ra2yr.UnitAction action = 2;
   uint32 target_object = 3;
   ra2yrproto.ra2yr.Coordinates coordinates = 4;
+  // Result only: set after the game-loop handler has issued all orders.
+  // This acknowledges submission, not arrival, damage or task completion.
+  bool submitted = 5;
 }
 
 message ProduceOrder {

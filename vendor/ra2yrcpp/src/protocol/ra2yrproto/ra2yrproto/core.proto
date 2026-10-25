@@ -3,6 +3,34 @@ syntax = "proto3";
 package ra2yrproto;
 
 import "google/protobuf/any.proto";
+import "google/protobuf/struct.proto";
+
+message GameEvent {
+  string event = 1;
+  uint64 frame = 2;
+  google.protobuf.Struct data = 3;
+  bool interrupt = 4;
+}
+
+message EventStreamHello {
+  uint32 protocol_version = 1;
+}
+
+message EventStreamGap {
+  uint64 dropped = 1;
+}
+
+// Binary /events frames are not wrapped in Response. There is no replay;
+// consumers must obtain a fresh snapshot after a gap or reconnect.
+message EventStreamMessage {
+  string stream_id = 1;
+  uint64 sequence = 2;
+  oneof body {
+    EventStreamHello hello = 3;
+    GameEvent event = 4;
+    EventStreamGap gap = 5;
+  }
+}
 
 enum ResponseCode {
   OK = 0;
@@ -76,6 +104,8 @@ message SystemState {
   repeated Connection connections = 1;
   repeated CommandQueue queues = 2;
   string directory = 3;
+  // Identifies one service instance; a new game process reports a new value.
+  string instance_id = 4;
 }
 
 message HookEntry {

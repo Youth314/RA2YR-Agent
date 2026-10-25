@@ -1,0 +1,59 @@
+"""Declarative Actions: the only source of model-facing game tools.
+
+An Action owns its name, description, JSON schema, argument validation and
+implementation together, so a tool cannot drift away from what it executes.
+`EnginePort` stays a game API that Actions call; it knows nothing about tools.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+
+@dataclass(frozen=True)
+class Action:
+    """One unit of gameplay: a model-facing tool, an event handler, or both.
+
+    A tool declares `input_schema` and `invoke`; an event handler declares the
+    game events it cares about and `on_event`. The catalog owns the wiring, so a
+    handler never subscribes or unsubscribes by itself.
+    """
+
+    name: str
+    description: str = ""
+    input_schema: dict[str, Any] | None = None
+    #: Runs against the EnginePort instance that the host provides.
+    invoke: Callable[[Any, Mapping[str, Any]], Any] | None = None
+    #: Rejects bad arguments before anything reaches the game.
+    validate: Callable[[Mapping[str, Any]], None] | None = None
+    #: Game event names this Action reacts to; empty means it is not a handler.
+    events: tuple[str, ...] = ()
+    #: Called as on_event(port, event) when one of `events` arrives.
+    on_event: Callable[[Any, Mapping[str, Any]], None] | None = None
+
+    @property
+    def exposes_tool(self) -> bool:
+        """Only Actions with a schema and an implementation become tools."""
+        return self.input_schema is not None and self.invoke is not None
+
+    @property
+    def handles_events(self) -> bool:
+        return self.on_event is not None and bool(self.events)
+
+    def tool_definition(self) -> dict[str, Any]:
+        """Describe this Action the way MCP `tools/list` expects."""
+        if not self.exposes_tool:
+            raise ValueError(f"action {self.name!r} is not exposed as a tool")
+        return {"name": self.name, "description": self.description,
+                "inputSchema": self.input_schema}
+
+
+def empty_object_schema() -> dict[str, Any]:
+    return {"type": "object", "properties": {}, "additionalProperties": False}
+
+
+def require(condition: bool, message: str) -> None:
+    if not condition:
+        raise ValueError(message)

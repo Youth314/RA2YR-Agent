@@ -4,5 +4,11 @@
   "spawner_archive": "",
   "map_file": "",
   "artifacts_dir": "",
-  "windows_python": ""
+  "windows_python": "",
+  "display": {
+    "backend": "cnc-ddraw",
+    "archive": "",
+    "width": 1280,
+    "height": 720
+  }
 }

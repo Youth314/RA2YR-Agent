@@ -1,0 +1,57 @@
+# 整体架构
+
+本项目让一个 Agent 通过 MCP 操作本地 RA2YR 游戏进程。游戏、引擎接入、MCP 服务、Harness 插件四层各自独立，任何一层都可以单独替换或调试。
+
+## 运行时数据流
+
+```mermaid
+flowchart LR
+  Game["游戏进程<br/>gamemd + libra2yrcpp.dll"]
+  Engine["engine_port<br/>观测与命令"]
+  Actions["actions<br/>工具与事件处理器"]
+  MCP["MCP 服务<br/>stdio JSON-RPC"]
+  Plugin["DSH 插件"]
+  Model["模型"]
+
+  Game -->|"HTTP 读取 / WebSocket 命令"| Engine
+  Game -->|"/events 推送"| Engine
+  Engine --> Actions
+  Actions --> MCP
+  MCP -->|"tools/list, tools/call"| Plugin
+  MCP -->|"notifications/message"| Plugin
+  Plugin --> Model
+  Model -->|"工具调用"| Plugin
+```
+
+读与写走不同通道：观测是请求/响应，命令走常驻 WebSocket 并等待游戏循环回执，事件由独立只读流推送。三者互不影响。
+
+## 子系统
+
+| 文档 | 职责 | 代码 |
+| --- | --- | --- |
+| [actions/](actions/README.md) | 面向模型的唯一入口：工具与事件处理器 | `src/ra2yr_agent/actions/` |
+| [engine/](engine/README.md) | 与游戏进程的连接、观测刷新、事件接收 | `src/ra2yr_agent/engine_port/`、`src/ra2yr_agent/engine/` |
+| [mcp/](mcp/README.md) | 传输、工具注册与分发、配置开关 | `src/ra2yr_agent/mcp/` |
+| [plugin/](plugin/README.md) | 把 MCP 服务接入 Harness，投递事件 | `harness-plugins/dsh/` |
+| [runtime/](runtime/README.md) | 构建、准备、启动、窗口化、进程清理 | `scripts/`、`src/ra2yr_agent/runtime/` |
+| — | 游戏内原生 hook 与事件源 | `vendor/ra2yrcpp/`（固定快照，本地改动登记在 `SOURCES.json`） |
+
+## 关键约束
+
+- **Action 是工具的唯一来源。** `EnginePort` 只提供游戏能力，不知道工具的存在；`mcp/server.py` 不手工维护工具清单。
+- **游戏事件只交给 Action。** 接收层把事件分发给声明了对应事件名的处理器，是否通知模型由 Action 决定。事件本身不会唤醒模型。
+- **配置只能收窄。** 部署可以关闭 Action，但不能新增；四个进程与连接工具不是 Action，始终可用。
+- **连接与游戏生命周期解耦。** 游戏可以重启或替换，命令通道按实例重建，观测缓存随之失效。
+- **依赖方向单向。** runtime → engine → actions → mcp → plugin，反向依赖只在测试里出现。
+
+## 目录
+
+| 路径 | 内容 |
+| --- | --- |
+| `src/ra2yr_agent/` | Python 包：engine、engine_port、actions、mcp、runtime |
+| `harness-plugins/dsh/` | DSH 插件包，独立安装 |
+| `scripts/` | 构建、准备、启动、文档生成等入口 |
+| `vendor/ra2yrcpp/` | 固定版本的引擎源码快照与本地改动登记 |
+| `tests/` | 全部离线测试，不需要游戏进程 |
+| `docs/` | 本文档目录 |
+| `.agents/` | 计划、Skills、临时工作区 |

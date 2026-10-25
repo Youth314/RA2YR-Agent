@@ -1,0 +1,191 @@
+"""Unit commands acknowledge dispatch, without simulating mission outcomes."""
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+from types import SimpleNamespace as NS
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from test_current_state import Reader, unit
+from ra2yr_agent.engine_port import EnginePort
+from ra2yr_agent.engine.ra2yrcpp.client import RA2YRCppError
+from ra2yr_agent.engine.ra2yrcpp.commands import RA2YRCppGameCommands
+from ra2yr_agent.mcp.catalog import build_catalog
+from ra2yr_agent.mcp.server import MCPServer
+from test_async_client import PROTO, requires_proto, FakeConnection, ack, poll
+from ra2yr_agent.engine.ra2yrcpp.async_client import RA2YRCppAsyncClient
+
+
+class Commands:
+    def __init__(self):
+        self.calls = []
+        self.error = None
+
+    def unit_order(self, **kwargs):
+        self.calls.append(kwargs)
+        if self.error is not None:
+            raise self.error
+
+
+class UnitOrderTests(unittest.TestCase):
+    def setUp(self):
+        self.reader = Reader()
+        self.reader.state.objects = [
+            unit(pointer_self=900),
+            unit(pointer_self=901, pointer_house=200, coordinates=NS(x=513, y=513, z=0)),
+            unit(pointer_self=902, object_type=6, pointer_house=200),
+        ]
+        self.commands = Commands()
+        self.port = EnginePort(self.reader, self.commands)
+        rows = self.port.query_units()["units"]
+        self.own, self.enemy = [r["id"] for r in rows]
+        self.building = self.port.query_buildings()["buildings"][0]["id"]
+
+    def test_cell_actions_share_a_signature_and_return_only_a_receipt(self):
+        for action in ("move", "attack_move"):
+            receipt = self.port.order_units_to_cell(unit_ids=[self.own], action=action, x=2, y=3)
+            self.assertEqual(receipt, {"action": action, "unit_ids": [self.own], "submitted": True})
+            self.assertEqual(self.commands.calls[-1], dict(pointers=[900], action=action,
+                                                           target_pointer=None, cell=(2, 3)))
+
+    def test_target_may_be_a_unit_or_a_building(self):
+        for action in ("attack", "capture", "repair"):
+            for target, pointer in ((self.enemy, 901), (self.building, 902)):
+                self.port.order_units_to_target(unit_ids=[self.own], action=action, target_id=target)
+                self.assertEqual(self.commands.calls[-1]["target_pointer"], pointer)
+                self.assertEqual(self.commands.calls[-1]["action"], action)
+
+    def test_targetless_actions_have_no_target(self):
+        for action in ("stop", "deploy"):
+            self.port.order_units(unit_ids=[self.own], action=action)
+            self.assertEqual(self.commands.calls[-1], dict(pointers=[900], action=action,
+                                                           target_pointer=None, cell=None))
+
+    def test_does_not_enforce_unit_capabilities_or_current_mission(self):
+        self.reader.state.objects[0].current_mission = -1
+        self.assertTrue(self.port.order_units(unit_ids=[self.own], action="deploy")["submitted"])
+
+    def test_batch_resolves_every_id_before_sending_once(self):
+        other = unit(pointer_self=903)
+        self.reader.state.objects.append(other)
+        self.port.refresh_state(force=True)
+        ids = [r["id"] for r in self.port.query_units(owner="self")["units"]]
+        self.port.order_units(unit_ids=ids, action="stop")
+        self.assertEqual(self.commands.calls[-1]["pointers"], [900, 903])
+        count = len(self.commands.calls)
+        with self.assertRaises(ValueError):
+            self.port.order_units(unit_ids=[self.own, self.enemy], action="stop")
+        self.assertEqual(len(self.commands.calls), count)
+
+    def test_rejects_invalid_ids_and_buildings_as_sources(self):
+        for ids in ([], "12", [True], [-1], [1.5], [self.own, self.own],
+                    [self.enemy], [self.building], [999999]):
+            with self.subTest(ids=ids), self.assertRaises(ValueError):
+                self.port.order_units(unit_ids=ids, action="stop")
+        self.assertEqual(self.commands.calls, [])
+
+    def test_death_limbo_off_map_and_owner_change_in_same_frame_are_revalidated(self):
+        for change in ("removed", "in_limbo", "on_map", "pointer_house"):
+            with self.subTest(change=change):
+                self.setUp()
+                source = self.reader.state.objects[0]
+                if change == "removed":
+                    self.reader.state.objects.remove(source)
+                else:
+                    setattr(source, change, {"in_limbo": True, "on_map": False,
+                                             "pointer_house": 200}[change])
+                with self.assertRaises(ValueError):
+                    self.port.order_units(unit_ids=[self.own], action="stop")
+                self.assertEqual(self.commands.calls, [])
+
+    def test_hidden_historical_target_is_not_used_for_live_targeting(self):
+        self.reader.map.cells[2 * 4 + 2].shrouded = True
+        with self.assertRaisesRegex(ValueError, "not currently observed"):
+            self.port.order_units_to_target(unit_ids=[self.own], action="attack", target_id=self.enemy)
+        self.assertEqual(self.commands.calls, [])
+
+    def test_map_bounds_and_argument_shapes(self):
+        for x, y in ((-1, 1), (True, 1), (1, 1.2), (4, 1), (1, 4)):
+            with self.subTest(cell=(x, y)), self.assertRaises(ValueError):
+                self.port.order_units_to_cell(unit_ids=[self.own], action="move", x=x, y=y)
+        with self.assertRaises(ValueError):
+            self.port.order_units_to_target(unit_ids=[self.own], action="attack", target_id=True)
+        for name, kwargs in (("order_units", {}), ("order_units_to_cell", dict(x=1, y=1)),
+                             ("order_units_to_target", dict(target_id=self.enemy))):
+            with self.assertRaises(ValueError):
+                getattr(self.port, name)(unit_ids=[self.own], action="not_an_action", **kwargs)
+        self.assertEqual(self.commands.calls, [])
+
+    def test_outside_match_rejects_stale_ids(self):
+        self.reader.state.stage = 0
+        with self.assertRaisesRegex(ValueError, "no active match"):
+            self.port.order_units(unit_ids=[self.own], action="stop")
+        self.assertEqual(self.commands.calls, [])
+
+    def test_transport_uncertainty_is_propagated_without_retry(self):
+        self.commands.error = RA2YRCppError("submission unknown")
+        with self.assertRaisesRegex(RA2YRCppError, "unknown"):
+            self.port.order_units(unit_ids=[self.own], action="stop")
+        self.assertEqual(len(self.commands.calls), 1)
+
+    def test_mcp_uses_the_same_port_methods_and_rejects_missing_or_extra_fields(self):
+        server = MCPServer(self.port)
+        def call(name, **args):
+            return server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                  "params": {"name": name, "arguments": args}})["result"]
+        result = call("order_units", unit_ids=[self.own], action="stop")
+        self.assertTrue(result["structuredContent"]["submitted"])
+        self.assertTrue(call("order_units", unit_ids=[self.own])["isError"])
+        self.assertTrue(call("order_units", unit_ids=[self.own], action="stop", x=1)["isError"])
+        self.assertTrue(call("order_units", unit_ids=[self.enemy], action="stop")["isError"])
+        for name in ("order_units", "order_units_to_target", "order_units_to_cell"):
+            tool = next(t for t in build_catalog().tools if t["name"] == name)
+            self.assertFalse(tool["inputSchema"]["additionalProperties"])
+            self.assertIn("NOT", tool["description"])
+
+
+@requires_proto
+class WireTests(unittest.TestCase):
+    def test_ack_and_empty_polls_do_not_acknowledge_game_loop_dispatch(self):
+        answer = PROTO.commands_game.UnitOrder(submitted=True)
+        connection = FakeConnection([ack(), poll([]), poll([(7, answer)])])
+        async_client = RA2YRCppAsyncClient(connection=connection)
+        commands = RA2YRCppGameCommands(NS(_proto=PROTO), async_client)
+        commands.unit_order(pointers=[123, 456], action="move", cell=(2, 3))
+        self.assertEqual(len(connection.sent), 3)
+        envelope = PROTO.core.Command()
+        envelope.ParseFromString(connection.sent[0])
+        request = PROTO.commands_game.UnitOrder()
+        self.assertTrue(envelope.command.Unpack(request))
+        self.assertEqual(list(request.object_addresses), [123, 456])
+        self.assertEqual(request.action, PROTO.ra2yr.UNIT_ACTION_MOVE)
+        self.assertEqual((request.coordinates.x, request.coordinates.y), (640, 896))
+        self.assertFalse(request.submitted)
+
+    def test_old_echo_without_dispatch_flag_cannot_report_success(self):
+        class Async:
+            def execute(self, request):
+                return request
+        commands = RA2YRCppGameCommands(NS(_proto=PROTO), Async())
+        with self.assertRaisesRegex(RA2YRCppError, "missing game-loop receipt"):
+            commands.unit_order(pointers=[123], action="stop")
+
+    def test_target_and_targetless_wire_shapes(self):
+        class Async:
+            def execute(self, request):
+                self.request = request
+                return PROTO.commands_game.UnitOrder(submitted=True)
+        async_client = Async()
+        commands = RA2YRCppGameCommands(NS(_proto=PROTO), async_client)
+        commands.unit_order(pointers=[123], action="attack", target_pointer=456)
+        self.assertEqual(async_client.request.target_object, 456)
+        self.assertFalse(async_client.request.HasField("coordinates"))
+        commands.unit_order(pointers=[123], action="deploy")
+        self.assertEqual(async_client.request.target_object, 0)
+        self.assertFalse(async_client.request.HasField("coordinates"))
+
+
+if __name__ == "__main__":
+    unittest.main()

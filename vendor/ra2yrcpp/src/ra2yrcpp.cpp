@@ -1,22 +1,26 @@
 #include "ra2yrcpp.hpp"
 
+#include "hooks_yr.hpp"
 #include "instrumentation_service.hpp"
 #include "is_context.hpp"
 #include "win32/windows_utils.hpp"
 
+#include <windows.h>
+
+#include <cstring>
 #include <memory>
 #include <string>
 
 using namespace ra2yrcpp;
 
-void Main::create_hook(hook::HookEntry h, hook::hook_fn f) {
+void Main::create_hook(hook::HookEntry h, hook::hook_fn f, bool preserve_fp) {
   iprintf("name={},target={:#x},size_bytes={}", h.name, h.address, h.size);
   if (hooks_.find(h.address) != hooks_.end()) {
     throw std::runtime_error(
         fmt::format("Can't overwrite existing hook (name={} address={})",
                     h.name, reinterpret_cast<void*>(h.address)));
   }
-  hooks_.try_emplace(h.address, h, f);
+  hooks_.try_emplace(h.address, h, f, preserve_fp);
 }
 
 void Main::create_all_hooks(char* hooks_section, std::size_t section_size,
@@ -35,8 +39,62 @@ void Main::create_all_hooks(char* hooks_section, std::size_t section_size,
           fmt::format("couldn't find hook function: {}", fn_name));
     }
     // Patch target code
-    create_hook(*H, proc_address);
+    const bool event_hook = fn_name == "UpdateLoadProgress" ||
+                            fn_name == "GameLoopBegin" || fn_name == "ExitGameLoop";
+    if (event_hook && !IsProcessorFeaturePresent(PF_XMMI_INSTRUCTIONS_AVAILABLE)) {
+      throw std::runtime_error("Lifecycle hooks require SSE/FXSAVE support");
+    }
+    create_hook(*H, proc_address, event_hook);
   }
+}
+
+// Not a .syhks00 entry: only our self-loader can enforce this pre-patch guard.
+static void install_building_ready_hook(Main* main) {
+  constexpr hook::HookEntry entry{0x4C9C34, 7, "FactoryBuildingReadyToPlace"};
+  constexpr unsigned char expected[]{0xC7, 0x46, 0x60, 0, 0, 0, 0};
+  unsigned char original[sizeof(expected)]{};
+  if (windows_utils::read_memory(process::get_current_process_handle(), original,
+                                reinterpret_cast<const void*>(entry.address),
+                                sizeof(original)) == 0 ||
+      std::memcmp(original, expected, sizeof(expected)) != 0) {
+    eprintf("Skipping {} at {:#x}: original 7-byte signature unreadable or "
+            "mismatched; building_ready_to_place is disabled", entry.name,
+            entry.address);
+    return;
+  }
+  // OS-enabled SSE implies FXSAVE/FXRSTOR support for this x86 trampoline.
+  if (!IsProcessorFeaturePresent(PF_XMMI_INSTRUCTIONS_AVAILABLE)) {
+    eprintf("Skipping {}: SSE/FXSAVE unavailable; building_ready_to_place is "
+            "disabled", entry.name);
+    return;
+  }
+  main->create_hook(entry, hooks_yr::factory_building_ready_to_place, true);
+}
+
+static void install_loss_hooks(Main* main) {
+  if (!IsProcessorFeaturePresent(PF_XMMI_INSTRUCTIONS_AVAILABLE)) {
+    eprintf("Skipping loss hooks: SSE/FXSAVE unavailable");
+    return;
+  }
+  const auto install = [main](hook::HookEntry entry, hook::hook_fn callback,
+                              const unsigned char* expected) {
+    unsigned char original[7]{};
+    if (windows_utils::read_memory(process::get_current_process_handle(), original,
+                                  reinterpret_cast<const void*>(entry.address),
+                                  entry.size) == 0 ||
+        std::memcmp(original, expected, entry.size) != 0) {
+      eprintf("Skipping {} at {:#x}: original signature unreadable or mismatched",
+              entry.name, entry.address);
+      return;
+    }
+    main->create_hook(entry, callback, true);
+  };
+  // Only position-independent whole instructions may be copied by Hook.
+  constexpr unsigned char unit_bytes[]{0x51, 0xB9, 0x07, 0, 0, 0};
+  constexpr unsigned char defeat_bytes[]{0xC6, 0x86, 0xF5, 0x01, 0, 0, 0x01};
+  install({0x4D98F8, sizeof(unit_bytes), "UnitLost"}, hooks_yr::unit_lost, unit_bytes);
+  install({0x4FC0C2, sizeof(defeat_bytes), "PlayerDefeated"},
+          hooks_yr::player_defeated, defeat_bytes);
 }
 
 void Main::create_all_hooks() {
@@ -53,6 +111,8 @@ void Main::create_all_hooks() {
   }
 
   create_all_hooks(reinterpret_cast<char*>(section.data), section.length, dll);
+  install_building_ready_hook(this);
+  install_loss_hooks(this);
 }
 
 Main* Main::get() {

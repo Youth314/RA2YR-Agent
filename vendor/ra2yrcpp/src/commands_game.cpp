@@ -20,6 +20,8 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
+#include <set>
 
 using namespace ra2yrcpp::commands_game;
 
@@ -43,18 +45,15 @@ struct UnitOrderCtx {
     ctx_->abi_->ClickEvent(p_obj(), e);
   }
 
-  bool requires_source_object() {
-    return !(uo().action() == r2p::UnitAction::UNIT_ACTION_SELL_CELL);
-  }
-
   bool requires_target_object() {
     switch (uo().action()) {
-      case r2p::UnitAction::UNIT_ACTION_STOP:
-        return false;
-      default:
+      case r2p::UnitAction::UNIT_ACTION_ATTACK:
+      case r2p::UnitAction::UNIT_ACTION_CAPTURE:
+      case r2p::UnitAction::UNIT_ACTION_REPAIR:
         return true;
+      default:
+        return false;
     }
-    return true;
   }
 
   bool requires_target_cell() {
@@ -69,13 +68,6 @@ struct UnitOrderCtx {
         return true;
     }
     return true;
-  }
-
-  // Return true if source object's current mission is invalid for execution of
-  // the UnitAction.
-  bool is_illegal_mission(ra2yrproto::ra2yr::Mission m) {
-    return (m == r2p::Mission::Mission_None ||
-            m == r2p::Mission::Mission_Construction);
   }
 
   bool click_mission(ra2yrproto::ra2yr::Mission m) {
@@ -101,12 +93,6 @@ struct UnitOrderCtx {
   // Apply action to single object
   void unit_action() {
     using r2p::UnitAction;
-    if (requires_source_object() &&
-        is_illegal_mission(src_object_->current_mission())) {
-      throw std::runtime_error(
-          fmt::format("Object has illegal mission: {}",
-                      static_cast<int>(src_object_->current_mission())));
-    }
     switch (uo().action()) {
       case UnitAction::UNIT_ACTION_DEPLOY:
         click_event(r2p::NETWORK_EVENT_Deploy);
@@ -149,16 +135,65 @@ struct UnitOrderCtx {
   }
 
   void perform() {
-    if (uo().action() == r2p::UnitAction::UNIT_ACTION_SELL_CELL) {
-      unit_action();
-    } else {
-      for (const auto k : uo().object_addresses()) {
-        src_object_ = ctx_->get_object_entry([&](const auto& v) {
-                            return v.o->pointer_self() == k && !v.o->in_limbo();
-                          })
-                          .o;
-        unit_action();
+    using r2p::UnitAction;
+    const std::set<UnitAction> allowed = {
+        UnitAction::UNIT_ACTION_DEPLOY, UnitAction::UNIT_ACTION_SELL,
+        UnitAction::UNIT_ACTION_SELL_CELL, UnitAction::UNIT_ACTION_SELECT,
+        UnitAction::UNIT_ACTION_MOVE, UnitAction::UNIT_ACTION_CAPTURE,
+        UnitAction::UNIT_ACTION_ATTACK, UnitAction::UNIT_ACTION_ATTACK_MOVE,
+        UnitAction::UNIT_ACTION_REPAIR, UnitAction::UNIT_ACTION_STOP};
+    if (allowed.count(uo().action()) == 0) {
+      throw std::runtime_error("invalid unit action");
+    }
+    const auto* house = ctx_->current_player();
+    if (house == nullptr) {
+      throw std::runtime_error("no local player house");
+    }
+    if (requires_target_object()) {
+      const auto* target = ctx_->get_object_entry(uo().target_object()).o;
+      if (target->in_limbo() || !target->on_map()) {
+        throw std::runtime_error("target is no longer on the map");
       }
+    }
+    if (uo().action() == UnitAction::UNIT_ACTION_MOVE ||
+        uo().action() == UnitAction::UNIT_ACTION_ATTACK_MOVE ||
+        uo().action() == UnitAction::UNIT_ACTION_SELL_CELL) {
+      if (!uo().has_coordinates() ||
+          uo().coordinates().x() < 0 || uo().coordinates().y() < 0 ||
+          ra2::get_map_cell(uo().coordinates()) == nullptr) {
+        throw std::runtime_error("invalid destination cell");
+      }
+    }
+    if (uo().action() == UnitAction::UNIT_ACTION_SELL_CELL) {
+      unit_action();
+      return;
+    }
+    if (uo().object_addresses().empty()) {
+      throw std::runtime_error("source objects must not be empty");
+    }
+    // Resolve the entire batch before issuing anything. Capabilities and task
+    // outcomes are left to the game, not inferred from the current mission.
+    std::vector<const r2p::Object*> sources;
+    std::set<u32> seen;
+    for (const auto address : uo().object_addresses()) {
+      const auto* object = ctx_->get_object_entry(address).o;
+      if (!seen.insert(address).second || object->in_limbo() ||
+          !object->on_map() || object->pointer_house() != house->self()) {
+        throw std::runtime_error("source must be unique, on-map and locally owned");
+      }
+      sources.push_back(object);
+    }
+    std::size_t issued = 0;
+    try {
+      for (const auto* source : sources) {
+        src_object_ = source;
+        unit_action();
+        ++issued;
+      }
+    } catch (const std::exception& error) {
+      throw std::runtime_error(fmt::format(
+          "unit order interrupted after {} dispatches; submission may be partial; "
+          "do not automatically retry: {}", issued, error.what()));
     }
   }
 
@@ -167,15 +202,16 @@ struct UnitOrderCtx {
   const ra2yrproto::ra2yr::Object* src_object_{nullptr};
 };
 
-// TODO(shmocz): copy args automagically in async cmds
 auto unit_order() {
-  return get_cmd<ra2yrproto::commands::UnitOrder>([](auto* Q) {
+  return get_async_cmd<ra2yrproto::commands::UnitOrder>([](auto* Q) {
     auto args = Q->command_data();
-
-    get_gameloop_command(Q, [args](auto* cb) {
-      auto* S = cb->get_state_context();
-      UnitOrderCtx ctx(S, &args);
+    auto* command = Q->c;
+    get_gameloop_command(Q, [args, command](auto* cb) {
+      UnitOrderCtx ctx(cb->get_state_context(), &args);
       ctx.perform();
+      auto result = args;
+      result.set_submitted(true);
+      command->command_data()->M.PackFrom(result);
     });
   });
 }

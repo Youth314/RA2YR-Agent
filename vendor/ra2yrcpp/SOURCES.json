@@ -37473,6 +37473,155 @@
     "src/ra2yrcppcli/main.cpp": {
       "sha256": "74a500fc08c6320288dcc315a7547cb83d561bf63ef17ea0e1642bf73efa5026",
       "reason": "Start client connections before sending commands and exit non-zero on failure"
+    },
+    "src/CMakeLists.txt": {
+      "sha256": "aba0098afddd786dfe0194a5509c6f2ed0d45d7c16af0dbec31b8d9f3530f216",
+      "mode": "100644",
+      "reason": "Build the production control source"
+    },
+    "src/is_context.cpp": {
+      "sha256": "a6fa5fdc1d81bba0f08f0ba37c2e291c72557a1f08ec13e2514001db605a8caf",
+      "mode": "100644",
+      "reason": "Register the production control command"
+    },
+    "src/protocol/ra2yrproto/ra2yrproto/experimental_house.proto": {
+      "sha256": "3730b8e24c07a273104eab6d64eb734a7c8fd23ecbb426b41c00c7f6d8d9b53c",
+      "reason": "Local opt-in experiment protocol for one computer House"
+    },
+    "src/ra2/experimental_house.cpp": {
+      "sha256": "5f2ab70fdd66939a7f9bbdca5c1335c9a94725ece2c02939e90fcf762d21e4ff",
+      "reason": "Local opt-in experiment: inspect, lease, unit release and restore for one computer House"
+    },
+    "src/ra2/experimental_house.hpp": {
+      "sha256": "c62465f3ab96d14925c7111f74e2778c40e5cc2bfcbb82ad7ef2eb185b6d2673",
+      "reason": "Local opt-in experiment command declarations"
+    },
+    "src/protocol/ra2yrproto/ra2yrproto/list_buildable.proto": {
+      "sha256": "b9a9dafbe6c9998fc360a4f1f34ebc070498fa586de4a9fbcc62c44dae47479b",
+      "reason": "Read-only query protocol for the types a house can build"
+    },
+    "src/ra2/list_buildable.cpp": {
+      "sha256": "7b4a2f7ad6e0608847ea9cc16b2b7989967e32cd8466d021112ac13acd0df18c",
+      "reason": "Read-only ListBuildable command backed by HouseClass::CanBuild"
+    },
+    "src/ra2/list_buildable.hpp": {
+      "sha256": "d8a48e385712aeea37d8db1766037a65b9b2e45b4b19d6ef51c138b41d787d01",
+      "reason": "Declarations for the read-only query commands"
+    },
+    "src/protocol/ra2yrproto/ra2yrproto/ra2yr.proto": {
+      "sha256": "35f0579f95cbdb6d12f5bec61d41aea2b9fe7870793f892e117c3fbcdee93e0c",
+      "mode": "100644",
+      "reason": "Add factory line, suspension and type identifier fields"
+    },
+    "src/ra2/state_parser.cpp": {
+      "sha256": "cdd1bfab2697b141d08f97d4701b91340dc3e4f986b51b765288f6d0a3458148",
+      "mode": "100644",
+      "reason": "Report factory line, suspension flags and type identifiers"
+    },
+    "src/protocol/ra2yrproto/ra2yrproto/production.proto": {
+      "sha256": "e3c8711dd07b957a7a2bdb0ef0b533e8f26ca1c6b405d3e9952a44666289579a",
+      "mode": "100644",
+      "reason": "Add the production control command"
+    },
+    "src/ra2/abi.hpp": {
+      "sha256": "659e48737981c09959f5c9f6e3cf5c1572ea1561aceb595f5655a97029e95bc4",
+      "mode": "100644",
+      "reason": "Declare factory suspend, unsuspend, abandon and queue removal callers"
+    },
+    "src/ra2/production.cpp": {
+      "sha256": "931463499344f3443c98cd0894bc910722a750fe7f63c2b660a78d4f06d7cd4f",
+      "mode": "100644",
+      "reason": "Drive the local player's production lines"
+    },
+    "src/ra2/production.hpp": {
+      "sha256": "134135f648a43bfbea40080aaf45fd56f1302a035d7b92913e363bdaf1474910",
+      "mode": "100644",
+      "reason": "Declare the production control commands"
+    },
+    "src/commands_game.cpp": {
+      "sha256": "76479f30cf758aec8cd30bf68f0cc4d6ba0b45a475868958810001f0f7c47f38",
+      "mode": "100644",
+      "reason": "Validate unit-order boundaries and return game-loop dispatch receipts"
+    },
+    "src/protocol/ra2yrproto/ra2yrproto/commands_game.proto": {
+      "sha256": "984b485a857a24229bb1f87a13812a1c57be7993f9efa34ab3bbcbab5bf90bdb",
+      "mode": "100644",
+      "reason": "Add unit-order game-loop submission receipt"
+    },
+    "src/command/command_manager.hpp": {
+      "sha256": "a8f6f862529adae24f669317eb0e6541295a95d40fae77be3158947430fc5a28",
+      "mode": "100644",
+      "reason": "Serialize initial and asynchronous handlers before publishing results"
+    },
+    "tests/test_instrumentation_service.cpp": {
+      "sha256": "ec6e6753e6faa5ae1b30ea2da08352e26dce1294153d2486db5dcab56a2d20b9",
+      "mode": "100644",
+      "reason": "Regress asynchronous receipt and error handoff races"
+    },
+    "src/websocket_server.hpp": {
+      "sha256": "c4b512946ea9e080ada496c983f291219d294a7534860395de2b3826dd3a6eb3",
+      "mode": "100644",
+      "reason": "Report a stable service instance id so clients can rebind after a game restart"
+    },
+    "src/websocket_server.cpp": {
+      "sha256": "11e2e3a290a9e4ea32b8931a4a2e6aa422cdde2b2734d30d63ffbde6cfbcd57e",
+      "mode": "100644",
+      "reason": "Report a stable service instance id so clients can rebind after a game restart"
+    },
+    "src/instrumentation_service.hpp": {
+      "sha256": "25bb4a89290eb1a9c522686426e305d888740c1abc23e391086279e19541422c",
+      "mode": "100644",
+      "reason": "Add bounded receive-only WebSocket event streaming without changing command responses"
+    },
+    "src/instrumentation_service.cpp": {
+      "sha256": "2cc9cd16ff29ead13dfba80a93f6c151ff3b535388a5733d4c1793c3a2f5fb36",
+      "mode": "100644",
+      "reason": "Add bounded receive-only WebSocket event streaming without changing command responses"
+    },
+    "src/protocol/ra2yrproto/ra2yrproto/core.proto": {
+      "sha256": "e3262af1da47dba6666621420a606198dea6620ce481864b12482c00eeee5007",
+      "mode": "100644",
+      "reason": "Report a stable service instance id so clients can rebind after a game restart"
+    },
+    "src/hooks_yr.cpp": {
+      "sha256": "98f800d258184f63d6671ede7ec2e38db585511c9fea0c5e65b60d587b822d86",
+      "mode": "100644",
+      "reason": "Publish guarded local unit-loss, public defeat and scenario lifecycle events with per-match state reset"
+    },
+    "src/hooks_yr.hpp": {
+      "sha256": "5e397c559aa80cc0c0c9beae387bb02a1eeed25cab4d515c0c705ac49eadda7a",
+      "mode": "100644",
+      "reason": "Publish guarded local unit-loss, public defeat and scenario lifecycle events with per-match state reset"
+    },
+    "src/ra2yrcpp.cpp": {
+      "sha256": "8d7adc3f5c9b8a9cf08038445f35aae4f477e175edcbb534416aae37b3ef46b9",
+      "mode": "100644",
+      "reason": "Publish guarded local unit-loss, public defeat and scenario lifecycle events with per-match state reset"
+    },
+    "src/ra2yrcpp.hpp": {
+      "sha256": "da2cdfc62aa735a0207065b88aa1856adb684da75fa258f29bae3b69c62cc784",
+      "mode": "100644",
+      "reason": "Publish local building-ready events from a guarded completion hook with preserved floating-point context"
+    },
+    "src/hook.cpp": {
+      "sha256": "64535c714651f7966a34387a47bf478107f62b818a05b2aa461ee0743c7576c9",
+      "mode": "100644",
+      "reason": "Publish local building-ready events from a guarded completion hook with preserved floating-point context"
+    },
+    "src/hook.hpp": {
+      "sha256": "2af0376381d75ca1eb1429829738b594ea7af647d8c1ae9b489b058df4c276f2",
+      "mode": "100644",
+      "reason": "Publish local building-ready events from a guarded completion hook with preserved floating-point context"
+    },
+    "src/commands_builtin.cpp": {
+      "mode": "100644",
+      "sha256": "3f7cb6a2012bae1c653884b5c115202c85bd33e44a140a832c200260a9a27248",
+      "reason": "Report a stable service instance id so clients can rebind after a game restart"
+    },
+    "src/match_events.hpp": {
+      "sha256": "0c0ed40a5c589a7dc1609ee427ce1873bae18ea0de5e32e71da7501d8523a226",
+      "mode": "100644",
+      "reason": "Publish guarded local unit-loss, public defeat and scenario lifecycle events with per-match state reset"
     }
   }
 }

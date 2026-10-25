@@ -22,6 +22,10 @@
 
 using namespace ra2yrcpp;
 
+bool InstrumentationService::publish_event(const ra2yrproto::GameEvent& event) {
+  return ws_server_ && ws_server_->publish_event(event);
+}
+
 cmd_manager_t& InstrumentationService::cmd_manager() { return cmd_manager_; }
 
 static ra2yrproto::TextResponse text_response(std::string message) {
@@ -218,6 +222,10 @@ InstrumentationService::aq_storage() {
 InstrumentationService::~InstrumentationService() {
   ws_server_->shutdown();
   cmd_manager_.shutdown();
+  // Drain cancelled timers, connection handlers and worker replies while the
+  // server and its callbacks are still alive. IOService joins its IO thread.
+  io_service_.reset();
+  ws_server_.reset();
 }
 
 const InstrumentationService::Options& InstrumentationService::opts() const {

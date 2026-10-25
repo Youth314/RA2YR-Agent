@@ -1,0 +1,200 @@
+"""Readable current-state projection; transport addresses stay internal."""
+
+from __future__ import annotations
+
+from enum import IntEnum
+from typing import Any
+
+from .observations import QueryValidationError, UNIT_TYPES, _visible_cell
+from .unit_names import UNIT_NAMES_ZH
+
+
+class GameStage(IntEnum):
+    NONE = 0
+    LOADING = 1
+    IN_GAME = 2
+    EXIT_GAME = 3
+
+
+class Veterancy(IntEnum):
+    """Semantic ranks, not a conversion of the engine's raw experience value."""
+
+    RECRUIT = 0
+    VETERAN = 1
+    ELITE = 2
+
+
+class Mission(IntEnum):
+    NONE = -1
+    SLEEP = 0
+    ATTACK = 1
+    MOVE = 2
+    QUEUED_MOVE = 3
+    RETREAT = 4
+    GUARD = 5
+    STICKY = 6
+    ENTER = 7
+    CAPTURE = 8
+    EATEN = 9
+    HARVEST = 10
+    AREA_GUARD = 11
+    RETURN = 12
+    STOP = 13
+    AMBUSH = 14
+    HUNT = 15
+    UNLOAD = 16
+    SABOTAGE = 17
+    CONSTRUCTION = 18
+    SELLING = 19
+    REPAIR = 20
+    RESCUE = 21
+    MISSILE = 22
+    HARMLESS = 23
+    OPEN = 24
+    PATROL = 25
+    PARADROP_APPROACH = 26
+    PARADROP_OVERFLY = 27
+    WAIT = 28
+    ATTACK_MOVE = 29
+    SPYPLANE_APPROACH = 30
+    SPYPLANE_OVERFLY = 31
+
+
+def _enum_or_none(enum: type[IntEnum], value: int) -> IntEnum | None:
+    try:
+        return enum(value)
+    except ValueError:
+        return None
+
+
+def project_state(
+    state: Any, map_data: Any | None, *, type_catalog: Any = (),
+) -> tuple[dict[str, Any], dict[str, Any], list[tuple[int, str, dict[str, Any]]]]:
+    """Project global/player metadata and visible object rows for one refresh."""
+    stage = _enum_or_none(GameStage, state.stage)
+    if stage is None:
+        raise QueryValidationError(f"unknown game stage: {state.stage}")
+    game_info: dict[str, Any] = {
+        "stage": stage, "frame": state.current_frame, "players": [],
+        "unavailable_fields": ["players.start_position", "players.start_cell", "players.color", "players.team"],
+    }
+    player_state: dict[str, Any] = {"stage": stage, "frame": state.current_frame, "player": None}
+    observed: list[tuple[int, str, dict[str, Any]]] = []
+    if stage != GameStage.IN_GAME:
+        return game_info, player_state, observed
+    game_info["players"] = [{
+        "house_id": house.array_index,
+        "name": house.name or None,
+        "country_id": house.faction or None,
+        "alive": not house.defeated,
+        "defeated": house.defeated,
+        "current_player": house.current_player,
+        "start_position": None, "start_cell": None, "color": None, "team": None,
+    } for house in state.houses]
+    players = [house for house in state.houses if house.current_player]
+    if len(players) != 1 or not players[0].self:
+        raise QueryValidationError("current player house is not uniquely identified")
+    if map_data is None or map_data.width <= 0 or map_data.height <= 0 or not map_data.cells:
+        raise QueryValidationError("map observation data are not ready")
+    player = players[0]
+    player_state["player"] = {
+        "house_id": player.array_index,
+        "name": player.name or None,
+        "country_id": player.faction or None,
+        "money": player.money,
+        "power": {"output": player.power_output, "drain": player.power_drain},
+        "defeated": player.defeated,
+    }
+    houses = {house.self: house.array_index for house in state.houses if house.self}
+    types = {item.pointer_self: item for item in type_catalog if item.pointer_self}
+    types.update({item.pointer_self: item for item in state.object_types if item.pointer_self})
+    for obj in state.objects:
+        if obj.object_type not in UNIT_TYPES and obj.object_type != 6:
+            continue
+        if not obj.on_map or obj.in_limbo or not obj.HasField("coordinates"):
+            continue
+        cell = _visible_cell(map_data, obj.coordinates.x, obj.coordinates.y)
+        if cell is None:
+            continue
+        key = "buildings" if obj.object_type == 6 else "units"
+        type_info = types.get(obj.pointer_technotypeclass)
+        owner = houses.get(obj.pointer_house)
+        name = type_name(type_info.name if type_info is not None else "", obj.object_type)
+        row = {
+            "type_name": name,
+            "type_name_zh": type_name_zh(name, obj.object_type),
+            "owner_house_id": owner,
+            "is_mine": owner == player.array_index if owner is not None else None,
+            "health": {
+                "current": obj.health,
+                "maximum": type_info.strength if type_info is not None and type_info.strength > 0 else None,
+            },
+            "position": {
+                "x": obj.coordinates.x,
+                "y": obj.coordinates.y,
+                "z": obj.coordinates.z,
+                "cell_x": cell[0],
+                "cell_y": cell[1],
+            },
+        }
+        if key == "units":
+            row["mission"] = _enum_or_none(Mission, obj.current_mission)
+            row["veterancy"] = _enum_or_none(Veterancy, obj.veterancy)
+        else:
+            row["garrison"] = {
+                "current": obj.occupants if obj.occupants >= 0 else None,
+                "maximum": obj.max_occupants if obj.max_occupants >= 0 else None,
+            }
+        observed.append((obj.pointer_self, key, row))
+    return game_info, player_state, observed
+
+
+# Keys are vanilla Rules Name descriptions, not INI IDs or localization keys.
+_BUILDING_ENGLISH_NAMES = {
+    "Allied Prism Cannon": "Allied Prism Tower",
+    "Allied Pill Box": "Allied Pillbox",
+    "Allied Patriot Missile": "Allied Patriot Missile System",
+    "Allied Chrono Sphere": "Allied Chronosphere",
+    "Allied Weather Controller": "Allied Weather Control Device",
+    "Allied SpySat Uplink": "Allied Spy Satellite Uplink",
+    "Yuri Puppet Master": "Yuri Psychic Dominator",
+    "Yuri Bio Reactor": "Yuri Bio-Reactor",
+}
+_CIVILIANS = frozenset({
+    "Civilian", "Civilian Texan A", "Civilian Texan B", "Civilian Texan C",
+    "Civilian Baseball Player", "Civilian Beach Fat Male", "Civilian Beach Female",
+    "Civilian Beach Thin Male", "Civilian Snow Fat Male", "Civilian Snow Female",
+    "Civilian Snow Thin Male",
+})
+_CIVILIAN_BUILDINGS = frozenset({"Building", "ZZZ Building"})
+
+
+def type_name(raw_name: str, object_type: int) -> str | None:
+    """Normalize known English descriptions; unknown names remain unchanged.
+
+    Upstream exports AbstractTypeClass.Name, not ID or the localized UIName.
+    Display-name merging never determines ownership or action eligibility.
+    """
+    name = raw_name.strip()
+    if not name:
+        return None
+    if object_type == 15 and name in _CIVILIANS:
+        return "Civilian"
+    if object_type == 6 and name in _CIVILIAN_BUILDINGS:
+        return "Civilian Building"
+    if object_type == 6:
+        return _BUILDING_ENGLISH_NAMES.get(name, name)
+    return name
+
+
+def type_name_zh(name: str | None, object_type: int) -> str | None:
+    """Translate known unit labels; never infer identity from an INI-like code."""
+    if name is None:
+        return None
+    if object_type == 15 and name == "Civilian":
+        return "平民"
+    if object_type in UNIT_TYPES:
+        return UNIT_NAMES_ZH.get(name)
+    if object_type == 6 and name == "Civilian Building":
+        return "民用建筑"
+    return None

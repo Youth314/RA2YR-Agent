@@ -2,11 +2,22 @@
 
 本目录记录仓库当前事实，面向项目使用者和贡献者。项目目标与范围见 [项目 README](../README.md)。
 
-## 阅读入口
+## 先读这个
+
+- [整体架构](architecture.md)：仓库职责划分、子系统目录与运行时数据流。
+
+## 子系统
+
+- [actions/](actions/README.md)：Action 清单（由代码生成）、可调用的接口、返回与错误约定、配置开关。
+- [engine/](engine/README.md)：EnginePort 接入边界、连接与刷新语义、事件接收。
+- [mcp/](mcp/README.md)：工具参考、传输约定与错误语义。
+- [plugin/](plugin/README.md)：DSH 插件与接入方式。
+- [runtime/](runtime/README.md)：构建、准备、启动、窗口化，以及进程生命周期工具。
+
+## 协作与开发
 
 - [贡献指南](../CONTRIBUTING.md)：问题反馈、分支、提交、PR 与合并流程。
-- [开发说明](development.md)：当前开发条件、工作入口与可用检查。
-- [游戏侧运行环境](game-runtime.md)：vendor 源码与许可边界、固定引擎构建、独立游戏副本和文件来源。
+- [开发说明](development.md)：开发条件、工作入口与可用检查。
 - [文档指引](AGENTS.md)：Agent 编写和维护文档的规则。
 
 未完成任务使用 [计划目录](../.agents/plans/)，可复用的 Agent 工作流程放在 [Skills](../.agents/skills/README.md)，不在本目录维护计划或工作日志。
