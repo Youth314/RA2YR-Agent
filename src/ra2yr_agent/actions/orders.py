@@ -66,9 +66,11 @@ ACTIONS = (
     ),
     Action(
         name="order_units_to_target",
-        description=unit_order_description(["attack", "capture", "repair", "enter"],
-                                           {"target_id": {}}),
-        input_schema=unit_order_schema(["attack", "capture", "repair", "enter"], {
+        description=(unit_order_description(["attack", "capture", "repair", "enter"],
+                                            {"target_id": {}})
+                     + " action=guard protects a friendly target, matching the "
+                       "protect cursor in the game."),
+        input_schema=unit_order_schema(["attack", "capture", "repair", "enter", "guard"], {
             "target_id": {"type": "integer", "minimum": 0},
         }),
         validate=validate_unit_selection,

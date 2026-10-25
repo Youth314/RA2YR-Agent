@@ -56,12 +56,15 @@ struct UnitOrderCtx {
     }
   }
 
+  // Actions whose order carries the target object instead of a map cell.
   bool requires_target_object() {
     switch (uo().action()) {
       case r2p::UnitAction::UNIT_ACTION_ATTACK:
       case r2p::UnitAction::UNIT_ACTION_CAPTURE:
       case r2p::UnitAction::UNIT_ACTION_REPAIR:
       case r2p::UnitAction::UNIT_ACTION_ENTER:
+      case r2p::UnitAction::UNIT_ACTION_GUARD_TARGET:
+        return true;
       default:
         return false;
     }
@@ -70,14 +73,12 @@ struct UnitOrderCtx {
   bool requires_target_cell() {
     switch (uo().action()) {
       case r2p::UnitAction::UNIT_ACTION_STOP:
-        return false;
       case r2p::UnitAction::UNIT_ACTION_CAPTURE:
-        return false;
       case r2p::UnitAction::UNIT_ACTION_REPAIR:
-        return false;
       case r2p::UnitAction::UNIT_ACTION_GUARD:
-        return false;
       case r2p::UnitAction::UNIT_ACTION_UNLOAD:
+      case r2p::UnitAction::UNIT_ACTION_ATTACK:
+      case r2p::UnitAction::UNIT_ACTION_GUARD_TARGET:
         return false;
       default:
         return true;
@@ -190,6 +191,21 @@ struct UnitOrderCtx {
             "attack ground");
         break;
       }
+      case UnitAction::UNIT_ACTION_GUARD_TARGET: {
+        // The protect cursor sends Area_Guard with the hovered friendly object
+        // in the third argument slot; mirroring it keeps the engine's own call.
+        auto* target = reinterpret_cast<ObjectClass*>(uo().target_object());
+        if (target == nullptr) {
+          throw std::runtime_error("protect needs a target object");
+        }
+        require_accepted(
+            ra2::abi::ClickMission::call(
+                ctx_->abi_, p_obj(), static_cast<Mission>(r2p::Mission_Area_Guard), 0,
+                reinterpret_cast<CellClass*>(target),
+                static_cast<CellClass*>(nullptr)),
+            "protect");
+        break;
+      }
       case UnitAction::UNIT_ACTION_GUARD:
         // Guard(5) and the guard command differ: the command sends
         // Area_Guard(11), whose handler also resumes harvesting.
@@ -212,7 +228,8 @@ struct UnitOrderCtx {
         UnitAction::UNIT_ACTION_REPAIR, UnitAction::UNIT_ACTION_STOP,
         UnitAction::UNIT_ACTION_ENTER, UnitAction::UNIT_ACTION_UNLOAD,
         UnitAction::UNIT_ACTION_GUARD, UnitAction::UNIT_ACTION_SCATTER,
-        UnitAction::UNIT_ACTION_ATTACK_GROUND};
+        UnitAction::UNIT_ACTION_ATTACK_GROUND,
+        UnitAction::UNIT_ACTION_GUARD_TARGET};
     if (allowed.count(uo().action()) == 0) {
       throw std::runtime_error("invalid unit action");
     }

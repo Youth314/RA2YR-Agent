@@ -13,10 +13,10 @@ from .observations import QueryValidationError
 UNIT_FIELDS = frozenset({
     "id", "type_name", "type_name_zh", "owner_house_id", "is_mine", "health",
     "position", "mission", "veterancy", "passengers", "passenger_types",
-    "inside_transport", "weapon", "visible", "observed_frame",
+    "inside_transport", "weapon", "target", "visible", "observed_frame",
 })
 BUILDING_FIELDS = ((UNIT_FIELDS - {"mission", "veterancy", "passengers", "passenger_types",
-                                   "inside_transport"})
+                                   "inside_transport", "target"})
                    | {"garrison", "being_repaired", "is_primary_factory"})
 #: Always returned when the caller names fields, so a row can be referenced later.
 IDENTITY_FIELDS = ("id", "visible", "observed_frame")
@@ -155,6 +155,24 @@ class ObjectPool:
                 if (record := self._slots[slot])["kind"] == kind
                 and (visible is None or record["data"]["visible"] == visible)]
 
+    def _resolve_target(self, target: Any) -> Any:
+        """Turn the engine's target pointer into a pooled ID when it is observed.
+
+        A target that is not currently observed keeps its kind but no ID: saying
+        which unseen object a unit is attacking would leak hidden information.
+        """
+        if not isinstance(target, dict) or target.get("kind") != "object":
+            return target
+        pointer = target.get("pointer") or 0
+        slot = self._by_address.get(pointer)
+        if slot is None:
+            return {"kind": "object", "id": None, "resolved": False}
+        record = self._slots[slot]
+        if not record["alive"] or not record["data"]["visible"]:
+            return {"kind": "object", "id": None, "resolved": False}
+        return {"kind": "object", "id": record["data"]["id"],
+                "type_name": record["data"]["type_name"], "resolved": True}
+
     def query_units(
         self, *, id: int | None = None, type_name: str | None = None,
         owner: int | str | None = None, visible: bool | None = True,
@@ -188,6 +206,9 @@ class ObjectPool:
                 continue
             if type_name is not None and row["type_name"] != type_name:
                 continue
-            matches.append(deepcopy(row if selected is None else {field: row[field] for field in selected}))
+            data = deepcopy(row if selected is None else {field: row[field] for field in selected})
+            if kind == "units" and "target" in data:
+                data["target"] = self._resolve_target(data["target"])
+            matches.append(data)
         return {"frame": self.frame, "current_player_house_id": self.player_id,
                 kind: matches, "returned": len(matches)}

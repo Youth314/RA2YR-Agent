@@ -146,6 +146,23 @@ void ClassParser::Techno() {
   T->set_current_weapon_index(static_cast<i32>(P->CurrentWeaponNumber));
   // The message is reused across frames, so an empty list must be written every
   // frame; otherwise a sold or unloaded transport keeps reporting old passengers.
+  T->clear_target();
+  T->set_pointer_target(0);
+  if (P->Owner != nullptr && P->Owner->IsInPlayerControl && P->Target != nullptr) {
+    // The engine keeps this as a bare pointer; only its kind and identity leave
+    // this process, never the address itself.
+    const auto kind = ra2::abi::AbstractClass_WhatAmI::call(c.abi, P->Target);
+    auto* target = T->mutable_target();
+    T->set_pointer_target(reinterpret_cast<std::uintptr_t>(P->Target));
+    if (kind == AbstractType::Cell) {
+      const auto& cell = reinterpret_cast<CellClass*>(P->Target)->MapCoords;
+      target->set_m_rtti(static_cast<int>(AbstractType::Cell));
+      target->set_m_id(static_cast<int>(cell.X) + 1000 * static_cast<int>(cell.Y));
+    } else {
+      target->set_m_rtti(static_cast<int>(AbstractType::Abstract));
+      target->set_m_id(static_cast<int>(P->Target->UniqueID));
+    }
+  }
   T->clear_passenger_details();
   if (P->Owner != nullptr && P->Owner->IsInPlayerControl &&
       P->Passengers.NumPassengers > 0) {

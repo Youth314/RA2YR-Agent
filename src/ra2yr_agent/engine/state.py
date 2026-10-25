@@ -166,6 +166,7 @@ def project_state(
             row["inside_transport"] = bool(obj.in_transport)
             row["passenger_types"] = _passenger_types(obj, row["is_mine"])
             row["weapon"] = current_weapon(obj, type_info)
+            row["target"] = target_of(obj)
         else:
             row["garrison"] = {
                 "current": obj.occupants if obj.occupants >= 0 else None,
@@ -195,6 +196,26 @@ _CIVILIANS = frozenset({
     "Civilian Snow Thin Male",
 })
 _CIVILIAN_BUILDINGS = frozenset({"Building", "ZZZ Building"})
+
+
+def target_of(obj: Any) -> dict[str, Any] | None:
+    """What this unit is attacking, as the engine records it.
+
+    The engine keeps a bare pointer: a map cell for ground attacks, otherwise an
+    object. Only the kind and identity travel further; the pointer is resolved
+    against the observation pool by the caller.
+    """
+    pointer = int(getattr(obj, "pointer_target", 0) or 0)
+    if not pointer:
+        return None
+    target = getattr(obj, "target", None)
+    if target is None:
+        return None
+    rtti = int(getattr(target, "m_rtti", 0) or 0)
+    identifier = int(getattr(target, "m_id", 0) or 0)
+    if rtti == 11:
+        return {"kind": "cell", "x": identifier % 1000, "y": identifier // 1000}
+    return {"kind": "object", "pointer": pointer}
 
 
 def _passenger_types(obj: Any, is_mine: bool | None) -> list[dict[str, Any]] | None:

@@ -319,6 +319,11 @@ message Object {
   // Engine weapon slot this unit is using, for units that carry several
   // turrets or an IFV-style gunner. Raw index: the mapping stays in Python.
   int32 current_weapon_index = 30;
+  // Current attack target of a unit owned by the local player. m_rtti selects
+  // the kind: 11 = map cell (m_id is X+1000*Y), 52 = object (m_id is UniqueID).
+  TargetClass target = 31;
+  // Raw target pointer, used to map the target onto a pooled observation.
+  uint32 pointer_target = 32;
 }
 
 message Passenger {
@@ -680,6 +685,9 @@ enum UnitAction {
   // Attack a map cell rather than an object, as the UI does when the cell holds
   // nothing to target.
   UNIT_ACTION_ATTACK_GROUND = 17;
+  // Protect one friendly object, the order the UI issues when the protect
+  // cursor is used on a friendly unit.
+  UNIT_ACTION_GUARD_TARGET = 18;
 }
 
 enum ProduceAction {

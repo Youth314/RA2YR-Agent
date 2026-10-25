@@ -19,6 +19,46 @@ def weapon_slot(index, identifier, name):
     return NS(index=index, id=identifier, name=name)
 
 
+class TargetTests(TestCase):
+    def setUp(self):
+        self.reader = Reader()
+        self.port = EnginePort(self.reader)
+
+    def row(self, **kwargs):
+        self.reader.state.objects = [unit(pointer_self=800, **kwargs)]
+        self.reader.state.current_frame += 1
+        return self.port.query_units(fields=["target"])["units"][0]
+
+    def test_a_unit_without_a_target_reports_none(self):
+        self.assertIsNone(self.row()["target"])
+
+    def test_an_object_target_resolves_to_its_observation_id(self):
+        self.reader.state.objects = [
+            unit(pointer_self=800, pointer_target=901,
+                 target=NS(m_rtti=52, m_id=7)),
+            unit(pointer_self=901),
+        ]
+        rows = self.port.query_units(fields=["type_name"])["units"]
+        victim = next(row for row in rows if row["type_name"] == "GI" and row["id"] != rows[0]["id"])
+        target = self.port.query_units(fields=["target"])["units"][0]["target"]
+        self.assertEqual(target["kind"], "object")
+        self.assertTrue(target["resolved"])
+        self.assertEqual(target["id"], victim["id"])
+
+    def test_a_target_outside_the_observed_pool_keeps_no_id(self):
+        target = self.row(pointer_target=4242, target=NS(m_rtti=52, m_id=9))["target"]
+        self.assertEqual(target, {"kind": "object", "id": None, "resolved": False})
+
+    def test_a_cell_target_reports_its_coordinates(self):
+        target = self.row(pointer_target=5150,
+                          target=NS(m_rtti=11, m_id=42 + 1000 * 61))["target"]
+        self.assertEqual(target, {"kind": "cell", "x": 42, "y": 61})
+
+    def test_buildings_do_not_offer_the_target_field(self):
+        with self.assertRaises(ValueError):
+            self.port.query_buildings(fields=["target"])
+
+
 class ProjectionTests(TestCase):
     def setUp(self):
         self.reader = Reader()

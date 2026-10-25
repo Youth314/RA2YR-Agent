@@ -401,8 +401,8 @@ class EnginePort:
                               group: object = None, action: str,
                               target_id: int) -> dict[str, Any]:
         """Dispatch an object-targeted order; the game decides its effect."""
-        if action not in ("attack", "capture", "repair", "enter"):
-            raise ValueError("action must be attack, capture, repair or enter")
+        if action not in ("attack", "capture", "repair", "enter", "guard"):
+            raise ValueError("action must be attack, capture, repair, enter or guard")
         if isinstance(target_id, bool) or not isinstance(target_id, int) or target_id < 0:
             raise ValueError("target_id must be a nonnegative integer")
         return self._order_units(unit_ids, action, group=group, target_id=target_id)
