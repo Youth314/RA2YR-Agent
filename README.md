@@ -1,48 +1,37 @@
 # RA2YR-Agent
-## 项目总览
-一个能通过 MCP 连接并操作本地 RA2YR 游戏进程的 Agent。
 
-## 设计与技术方案
+通过 MCP 把本地「红色警戒 2：尤里的复仇」游戏进程接入 AI Agent：读取战场信息、下达生产与作战命令，并在游戏事件发生时被唤醒。
 
-### 设计目标
-Harness 通过 MCP 服务与本地游戏进程交互，MCP 服务端主要提供以下两个能力：游戏相关 tools、游戏事件通知，其余能力交给 Harness 接线（比如如何挂载tools，如何唤醒模型），并提供一个基于 Deepseek-Harness（dsh）的完整示例。
+## 组成
 
-### 项目构成
-* MCP 服务器：MCP 服务定义及基础设施，包括底层与游戏交互的引擎
+| 组件 | 作用 |
+| --- | --- |
+| MCP 服务 | 提供游戏工具与事件通知，可脱离 Harness 独立运行 |
+| 引擎接入 | 通过仓库内的 ra2yrcpp 快照与游戏进程通信 |
+| DSH 插件 | 把 MCP 服务接入 DeepSeek Harness 的完整示例 |
 
-* dsh 插件：一个 dsh 插件作为完整的 Harness 接入本 MCP 的示例
+## 能做什么
 
-### 技术栈
-底层使用 ra2yrcpp 与游戏交互，并随时完善其内容，同时设计构建基础设施，如游戏本体检查和准备，dll 注入等；
+- 观测：对局信息、己方经济、单位与建筑、可建造类型、产线状态
+- 操作：生产、放置建筑、产线控制，以及单位移动、攻击、停止与部署
+- 事件：建筑完成待放置、己方单位损失、玩家失败、对局生命周期
+- 运行时：构建并准备独立游戏副本、启停进程、可选的窗口化与后台运行
 
-使用 python 与 ra2yrcpp 的 websocket 通信，封装其原始信息并定义一个 MCP 服务器。
+## 快速开始
 
-### 总体架构
-游戏进程 -> 引擎层 -> MCP 服务器 -> Harness 插件 -> LLM
+```bash
+python3 scripts/build_engine.py --jobs 4
+python3 scripts/prepare_game.py --config config/game-runtime.local.json
+python3 scripts/run_mcp.py
+```
 
-## MVP 定义
+前置条件与目录准备见[游戏侧运行环境](docs/runtime/README.md)，接入 Harness 见 [DSH 接入](docs/plugin/README.md)。
 
-首版支持 Steam 版本的 RA2YR（1.001）游戏资源，使用仓库内的 [ra2yrcpp 源码快照](vendor/ra2yrcpp/)。构建、来源与许可边界见[游戏侧运行环境](docs/runtime/README.md)。根 MIT 许可仅适用于本项目自有部分，不覆盖第三方源码；
+## 文档
 
-MCP 服务端提供以下几种 tools：
-* 获取当前游戏状态
-* 建造并放置建筑
-* 生产单位
-* 控制单位移动
-* 控制单位攻击
+- [文档入口](docs/README.md)
+- [整体架构](docs/architecture.md)
 
-以及以下事件通知：
-* 建筑完成待放置
-* 己方单位损失
-* 玩家失败
-* 对局生命周期事件
+## 许可
 
-dsh 插件与 MCP 服务端完全解耦，MCP 服务端可以独立运行；
-
-一套比较完备且被持久化在仓库内的开发-测试-验收流程；
-
-一套比较完备的文档系统，包括接口设计文档、子系统介绍、流程图、架构图、代码和 Git 规范、使用说明、README.md等。
-
-一套 AI Agents 开发测试规范，如 AGENTS.md，.agents/，skills等
-
-一套基础的 CI 流程规范
+本仓库自有部分使用 MIT 许可；`vendor/` 下的第三方源码各自遵循其许可，边界见[来源清单](vendor/ra2yrcpp/SOURCES.json)。
