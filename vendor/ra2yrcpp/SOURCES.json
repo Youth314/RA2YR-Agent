@@ -37633,7 +37633,7 @@
       "reason": "Declare the score screen parser"
     },
     "src/commands_yr.cpp": {
-      "sha256": "3ff8fa08ecaf1f007048c34162a1920e4965eac400546c6d1ce74f1877cbe7d2",
+      "sha256": "ec70c561ecdd71502c1a20d4c1ad7f25f3bab6aba85cd12c2eda7f04b2a980b3",
       "reason": "parse the score screen totals when the state is requested"
     }
   }

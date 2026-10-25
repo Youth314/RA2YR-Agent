@@ -278,6 +278,11 @@ auto read_value() {
     auto* fld = sf[0];
     auto* D = A.mutable_data();
 
+    if (fld->name() == "game_state") {
+      // The score screen appears after the game loop stops, so read its totals
+      // now instead of serving the snapshot captured on the last frame.
+      ra2::parse_MatchScores(M->data()->sv.mutable_game_state());
+    }
     if (fld->name() == "map_data_soa") {
       convert_map_data(D->mutable_map_data_soa(),
                        M->data()->sv.mutable_map_data());
