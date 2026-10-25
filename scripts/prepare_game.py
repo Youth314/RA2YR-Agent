@@ -243,22 +243,53 @@ def load_context(config, *, existing=False):
             "game_inputs": game_inputs, "display": display, "display_dll": display_dll}
 
 
-def spawn_config():
-    return """[Settings]
+#: Spawn settings the runtime config may override, with their defaults and bounds.
+SPAWN_DEFAULTS = {
+    "ai_players": (1, 0, 7),
+    "credits": (10000, 0, 100000),
+    "game_speed": (1, 1, 6),
+    "unit_count": (10, 0, 100),
+    "tech_level": (10, 0, 10),
+}
+
+
+def spawn_settings(config):
+    """Resolve and validate the optional `spawn` block of a runtime config."""
+    raw = config.get("spawn", {})
+    if not isinstance(raw, dict):
+        raise ValueError("spawn must be an object")
+    unknown = set(raw) - set(SPAWN_DEFAULTS)
+    if unknown:
+        raise ValueError(f"unknown spawn setting(s): {', '.join(sorted(unknown))}")
+    settings = {}
+    for name, (default, low, high) in SPAWN_DEFAULTS.items():
+        value = raw.get(name, default)
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError(f"spawn.{name} must be an integer")
+        if not low <= value <= high:
+            raise ValueError(f"spawn.{name} must be between {low} and {high}")
+        settings[name] = value
+    return settings
+
+
+def spawn_config(config):
+    """Render spawn.ini; only the settings a test may need are configurable."""
+    settings = spawn_settings(config)
+    return f"""[Settings]
 Name=Agent
 Scenario=spawnmap.ini
 Side=1
 Color=6
-AIPlayers=1
+AIPlayers={settings["ai_players"]}
 Seed=1
 ShortGame=True
 MCVRedeploy=True
 BuildOffAlly=True
 Crates=False
-UnitCount=10
-GameSpeed=1
-Credits=10000
-TechLevel=10
+UnitCount={settings["unit_count"]}
+GameSpeed={settings["game_speed"]}
+Credits={settings["credits"]}
+TechLevel={settings["tech_level"]}
 FogOfWar=No
 MultiEngineer=Yes
 [HouseHandicaps]
@@ -351,7 +382,7 @@ def build_target(ctx, writer, previous=None):
     writer.bytes("spawnmap.ini", ctx["map_data"])
     entries.append({"file": "spawnmap.ini", "role": "test-map", "method": "copy",
                     "source": str(ctx["map_file"]), "sha256": sha256(target / "spawnmap.ini")})
-    writer.bytes("spawn.ini", spawn_config().replace("\n", "\r\n").encode())
+    writer.bytes("spawn.ini", spawn_config(ctx["config"]).replace("\n", "\r\n").encode())
     writer.bytes("ra2yrcpp.json", probe_config().encode())
     for name in ("spawn.ini", "ra2yrcpp.json"):
         entries.append({"file": name, "role": "runtime-config", "method": "generated",

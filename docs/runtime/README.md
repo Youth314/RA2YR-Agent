@@ -77,12 +77,36 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 | `gamemd-spawn-ra2yrcpp.exe` | 上游 patch 工具生成的启动程序 |
 | `libra2yrcpp.dll` | 游戏进程内的 hooks、状态读取与 WebSocket 服务 |
 | `ra2yrcppcli.exe`、`addscn.exe` | 官方 CLI 与 loader 制备工具 |
-| `spawnmap.ini`、`spawn.ini` | 测试地图及单玩家对内置 AI 的固定对局配置 |
+| `spawnmap.ini`、`spawn.ini` | 测试地图及对局配置；玩家数、资金等可由配置文件指定 |
 | `ra2yrcpp.json` | 探针配置，仅允许本机连接，端口 14521 |
 | `_setup/` | 所用上游 patch 脚本、补丁输入与执行日志 |
 | `game-runtime-manifest.json` | 文件角色、链接/复制/生成方式、来源与哈希清单 |
 
 硬链接共享底层内容，修改实验目录中的 MIX 也会修改原安装。准备入口只链接并读取这些资源；编辑资源时应先用独立复制件替代。程序、配置、地图和日志均与原安装分离。MIX 链接要求源目标位于同一文件系统。
+
+### 对局配置
+
+`spawn.ini` 由准备脚本生成，**不要手工修改**：手改会让下次 `--update` 判定文件被外部改动。要调整对局条件，在运行配置里加 `spawn` 节，然后重新执行 `--update`：
+
+```json
+"spawn": {
+  "ai_players": 0,
+  "credits": 20000,
+  "game_speed": 2,
+  "unit_count": 10,
+  "tech_level": 10
+}
+```
+
+| 键 | 范围 | 默认 | 用途 |
+| --- | --- | --- | --- |
+| `ai_players` | 0–7 | 1 | 电脑对手数量；0 表示只有本机玩家，适合安静地验证操作 |
+| `credits` | 0–100000 | 10000 | 起始资金 |
+| `game_speed` | 1–6 | 1 | 游戏速度档位 |
+| `unit_count` | 0–100 | 10 | 起始单位数量 |
+| `tech_level` | 0–10 | 10 | 科技等级上限 |
+
+省略整个 `spawn` 节时使用默认值。未知键或越界值会让准备直接失败，不会写出一个引擎无法启动的配置。
 
 ## 窗口化与回退
 

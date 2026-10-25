@@ -10,5 +10,12 @@
     "archive": "",
     "width": 1280,
     "height": 720
+  },
+  "spawn": {
+    "ai_players": 1,
+    "credits": 10000,
+    "game_speed": 1,
+    "unit_count": 10,
+    "tech_level": 10
   }
 }

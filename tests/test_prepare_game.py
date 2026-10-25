@@ -512,3 +512,25 @@ class PrepareSafetyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SpawnSettingsTests(unittest.TestCase):
+    def test_defaults_and_overrides(self):
+        self.assertEqual(prepare_game.spawn_settings({})["ai_players"], 1)
+        settings = prepare_game.spawn_settings({"spawn": {"ai_players": 0, "credits": 20000}})
+        self.assertEqual(settings["ai_players"], 0)
+        self.assertEqual(settings["credits"], 20000)
+        self.assertEqual(settings["game_speed"], 1)
+
+    def test_invalid_settings_are_rejected(self):
+        for block in ({"ai_players": 9}, {"credits": -1}, {"game_speed": 0},
+                      {"ai_players": True}, {"ai_players": "0"}, {"extra": 1}):
+            with self.subTest(block=block), self.assertRaises(ValueError):
+                prepare_game.spawn_settings({"spawn": block})
+        with self.assertRaises(ValueError):
+            prepare_game.spawn_settings({"spawn": []})
+
+    def test_rendered_ini_reflects_the_settings(self):
+        ini = prepare_game.spawn_config({"spawn": {"ai_players": 0, "game_speed": 2}})
+        self.assertIn("AIPlayers=0", ini)
+        self.assertIn("GameSpeed=2", ini)
