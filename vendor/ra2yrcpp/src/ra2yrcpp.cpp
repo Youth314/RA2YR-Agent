@@ -40,7 +40,8 @@ void Main::create_all_hooks(char* hooks_section, std::size_t section_size,
     }
     // Patch target code
     const bool event_hook = fn_name == "UpdateLoadProgress" ||
-                            fn_name == "GameLoopBegin" || fn_name == "ExitGameLoop";
+                            fn_name == "GameLoopBegin" || fn_name == "ExitGameLoop" ||
+                            fn_name == "ScoreScreenFilled";
     if (event_hook && !IsProcessorFeaturePresent(PF_XMMI_INSTRUCTIONS_AVAILABLE)) {
       throw std::runtime_error("Lifecycle hooks require SSE/FXSAVE support");
     }

@@ -1,7 +1,7 @@
 # Action 目录
 
 > 本文件由 `scripts/gen_action_docs.py` 从 `src/ra2yr_agent/actions/` 生成，请勿手工编辑。
-> 当前共 37 个 Action：25 个工具、12 个事件处理器。
+> 当前共 38 个 Action：25 个工具、13 个事件处理器。
 
 ## 工具
 
@@ -45,6 +45,7 @@
 | `unit_lost` | Notify the model when a unit is lost. | `unit_lost` |
 | `player_defeated` | Notify the model when a player is defeated; urgent for the local player. | `player_defeated` |
 | `match_lifecycle` | Notify the model when a match loads, starts or ends; urgent on ending. | `match_loading`<br>`match_started`<br>`match_ended` |
+| `match_scores` | Notify the model with the score screen totals once the game builds it. It appears after the match ends; a skipped or aborted exit has none. | `match_scores` |
 | `unit_ready` | Notify the model when a unit finishes production in its factory. | `unit_ready` |
 | `low_power` | Notify the model when local power runs short or recovers. | `low_power`<br>`power_restored` |
 | `production_out_of_funds` | Notify the model when a production line stops for lack of funds or resumes. | `production_out_of_funds`<br>`production_funds_restored` |

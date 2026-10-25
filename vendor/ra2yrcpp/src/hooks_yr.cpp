@@ -544,7 +544,44 @@ namespace {
 enum class MatchOutcome { pending, won, lost };
 MatchOutcome g_match_outcome = MatchOutcome::pending;
 
-void reset_match_outcome() { g_match_outcome = MatchOutcome::pending; }
+//: Score screen table, filled by the dialog before this hook is reached.
+constexpr std::uintptr_t SCORE_TABLE_ADDRESS = 0xA8D1FC;
+constexpr std::uintptr_t SCORE_COUNT_ADDRESS = 0xA8D580;
+constexpr std::uintptr_t SCORE_WINNER_ADDRESS = 0xA8D584;
+constexpr std::size_t SCORE_ENTRY_SIZE = 0x70;
+constexpr int SCORE_MAX_ENTRIES = 8;
+constexpr std::size_t SCORE_NAME_CHARS = 0x28 / sizeof(wchar_t);
+bool g_scores_published = false;
+
+template <typename T>
+T read_game_value(std::uintptr_t address) {
+  return *reinterpret_cast<const T*>(address);
+}
+
+//: Score names are wide strings with a fixed capacity and no guaranteed
+//: terminator beyond it, so the copy stops at either bound.
+std::string utf16_to_utf8(const wchar_t* text, std::size_t capacity) {
+  std::string out;
+  for (std::size_t i = 0; i < capacity && text[i] != L'\0'; ++i) {
+    const auto unit = static_cast<std::uint32_t>(text[i]);
+    if (unit < 0x80) {
+      out.push_back(static_cast<char>(unit));
+    } else if (unit < 0x800) {
+      out.push_back(static_cast<char>(0xC0 | (unit >> 6)));
+      out.push_back(static_cast<char>(0x80 | (unit & 0x3F)));
+    } else {
+      out.push_back(static_cast<char>(0xE0 | (unit >> 12)));
+      out.push_back(static_cast<char>(0x80 | ((unit >> 6) & 0x3F)));
+      out.push_back(static_cast<char>(0x80 | (unit & 0x3F)));
+    }
+  }
+  return out;
+}
+
+void reset_match_outcome() {
+  g_match_outcome = MatchOutcome::pending;
+  g_scores_published = false;
+}
 
 void sample_match_outcome(HouseClass* player) {
   if (!valid_house(player) || g_match_outcome != MatchOutcome::pending) {
@@ -1074,6 +1111,50 @@ DEFINE_HOOK(0x72dfb0, ExitGameLoop, 0x6) {
   // Service data remains stable for command threads and cleanup tunnel hooks;
   // prepare_match resets only scenario-specific storage at the next boundary.
 
+  return 0U;
+}
+
+DEFINE_HOOK(0x5c9d47, ScoreScreenFilled, 0x6) {
+  (void)R;
+
+  try {
+    if (g_scores_published) {
+      return 0U;
+    }
+    const int count = read_game_value<int>(SCORE_COUNT_ADDRESS);
+    if (count <= 0 || count > SCORE_MAX_ENTRIES) {
+      return 0U;
+    }
+    auto* service = ra2yrcpp::Main::get()->service_;
+    if (service == nullptr) {
+      return 0U;
+    }
+    ra2yrproto::GameEvent event;
+    event.set_event("match_scores");
+    event.set_frame(Unsorted::CurrentFrame);
+    event.set_interrupt(false);
+    auto* fields = event.mutable_data()->mutable_fields();
+    (*fields)["winner_index"].set_number_value(
+        read_game_value<int>(SCORE_WINNER_ADDRESS));
+    auto* players = (*fields)["players"].mutable_list_value();
+    for (int i = 0; i < count; ++i) {
+      const auto base = SCORE_TABLE_ADDRESS +
+                        static_cast<std::uintptr_t>(i) * SCORE_ENTRY_SIZE;
+      auto* entry = players->add_values()->mutable_struct_value()->mutable_fields();
+      (*entry)["name"].set_string_value(utf16_to_utf8(
+          reinterpret_cast<const wchar_t*>(base), SCORE_NAME_CHARS));
+      (*entry)["color_scheme"].set_number_value(read_game_value<int>(base + 0x28));
+      (*entry)["alive"].set_bool_value(read_game_value<int>(base + 0x2C) != 0);
+      (*entry)["lost"].set_number_value(read_game_value<int>(base + 0x30));
+      (*entry)["kills"].set_number_value(read_game_value<int>(base + 0x40));
+      (*entry)["built"].set_number_value(read_game_value<int>(base + 0x50));
+      (*entry)["score"].set_number_value(read_game_value<int>(base + 0x60));
+    }
+    g_scores_published = true;
+    (void)service->publish_event(event);
+  } catch (...) {
+    OutputDebugStringA("ra2yrcpp: score screen callback failed\n");
+  }
   return 0U;
 }
 

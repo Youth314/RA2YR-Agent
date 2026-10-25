@@ -37581,9 +37581,9 @@
       "reason": "Report a stable service instance id so clients can rebind after a game restart"
     },
     "src/hooks_yr.cpp": {
-      "sha256": "91bfe468a5034a401c49d646b144cb1dce314e479c9d8fa11fa6c0266b13edc4",
+      "sha256": "83c7ee56f8e50acca79cb1aaddb0666a623335d10aca8574cdd0110a5da0c09a",
       "mode": "100644",
-      "reason": "Publish product, economy, attack, destruction and superweapon events; latch the match outcome every frame so match_ended can report won/lost after the engine clears IsWinner"
+      "reason": "Latch the match outcome every frame so match_ended can report won/lost, and publish the score screen totals once the game fills them"
     },
     "src/hooks_yr.hpp": {
       "sha256": "c83c0ef843d2db131f680b237201393665fc4bc17847f4ed3be00f2c7c84f7f6",
@@ -37591,9 +37591,9 @@
       "reason": "Declare event hooks and per-match transition state"
     },
     "src/ra2yrcpp.cpp": {
-      "sha256": "02a47db088504a555a02a2c5d12912dab7babd6f97bc9f8b7a96cd2a9ee5418c",
+      "sha256": "47a10e90b08c132ccb2d1e8730920b7e21b2088ca98ba59c7bbb545fe5be0860",
       "mode": "100644",
-      "reason": "Install product, loss, attack and superweapon hooks by signature"
+      "reason": "Preserve floating point state for the score screen event hook"
     },
     "src/ra2yrcpp.hpp": {
       "sha256": "da2cdfc62aa735a0207065b88aa1856adb684da75fa258f29bae3b69c62cc784",
