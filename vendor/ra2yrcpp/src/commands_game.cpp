@@ -59,6 +59,7 @@ struct UnitOrderCtx {
       case r2p::UnitAction::UNIT_ACTION_ATTACK:
       case r2p::UnitAction::UNIT_ACTION_CAPTURE:
       case r2p::UnitAction::UNIT_ACTION_REPAIR:
+      case r2p::UnitAction::UNIT_ACTION_ENTER:
       default:
         return false;
     }
@@ -139,6 +140,32 @@ struct UnitOrderCtx {
       case UnitAction::UNIT_ACTION_REPAIR:
         require_accepted(click_mission(r2p::Mission_Capture), "repair");
         break;
+      case UnitAction::UNIT_ACTION_ENTER: {
+        auto* target =
+            reinterpret_cast<ObjectClass*>(uo().target_object());
+        if (target == nullptr) {
+          throw std::runtime_error("enter needs a target object");
+        }
+        // The UI recomputes the action from the hovered object instead of
+        // trusting the click, so do the same and refuse anything that is not an
+        // enter-family order.
+        auto* unit = reinterpret_cast<TechnoClass*>(p_obj());
+        const int action = ra2::abi::TechnoClass_GetActionForTarget::call(
+            ctx_->abi_, unit, target, false);
+        constexpr int ACTION_ENTER = 3;
+        constexpr int ACTION_CAPTURE = 9;
+        if (action != ACTION_ENTER && action != ACTION_CAPTURE) {
+          throw std::runtime_error(
+              "the engine would not enter this target (action " +
+              std::to_string(action) + ")");
+        }
+        const bool handled = ra2::abi::TechnoClass_ObjectClickedAction::call(
+            ctx_->abi_, unit, action, target, false);
+        if (!handled) {
+          throw std::runtime_error("the engine refused to enter this target");
+        }
+        break;
+      }
       case UnitAction::UNIT_ACTION_STOP:
         require_accepted(click_mission(r2p::Mission_Stop), "stop");
         break;
@@ -163,7 +190,7 @@ struct UnitOrderCtx {
         UnitAction::UNIT_ACTION_MOVE, UnitAction::UNIT_ACTION_CAPTURE,
         UnitAction::UNIT_ACTION_ATTACK, UnitAction::UNIT_ACTION_ATTACK_MOVE,
         UnitAction::UNIT_ACTION_REPAIR, UnitAction::UNIT_ACTION_STOP,
-        UnitAction::UNIT_ACTION_UNLOAD,
+        UnitAction::UNIT_ACTION_ENTER, UnitAction::UNIT_ACTION_UNLOAD,
         UnitAction::UNIT_ACTION_GUARD, UnitAction::UNIT_ACTION_SCATTER};
     if (allowed.count(uo().action()) == 0) {
       throw std::runtime_error("invalid unit action");

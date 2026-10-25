@@ -647,6 +647,9 @@ enum UnitAction {
   UNIT_ACTION_SELL_CELL = 11;
   UNIT_ACTION_ATTACK_MOVE = 12;
   // Leaves a transport.
+  // Enters the target through the UI's own dispatch: boarding a transport or
+  // garrisoning a building, decided by the action the engine computes.
+  UNIT_ACTION_ENTER = 13;
   UNIT_ACTION_UNLOAD = 14;
   UNIT_ACTION_GUARD = 15;
   // Scatter is a click event, not a mission, but shares this command.

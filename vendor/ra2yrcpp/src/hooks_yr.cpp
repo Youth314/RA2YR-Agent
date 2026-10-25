@@ -745,6 +745,7 @@ u32 __cdecl ra2yrcpp::hooks_yr::harvester_under_attack(X86Regs* regs) noexcept {
 }
 
 
+
 u32 __cdecl ra2yrcpp::hooks_yr::superweapon_launched(
     X86Regs* regs) noexcept {
   // 0x6CC390 is SuperClass::Launch, the per-type effect dispatcher every launch

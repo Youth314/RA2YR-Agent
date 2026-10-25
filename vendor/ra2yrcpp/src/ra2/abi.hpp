@@ -263,6 +263,14 @@ using AbstractClass_WhatAmI =
 using ObjectClass_SetRepairState =
     Caller<103, void __cdecl (*)(ObjectClass*, int), VirtualCall>;
 
+// UI order dispatch: the action the cursor would show for a target, and the
+// per-object handler that turns it into an order. Slots are vtable indices.
+using TechnoClass_GetActionForTarget =
+    Caller<29, int __cdecl (*)(TechnoClass*, ObjectClass*, bool), VirtualCall>;
+using TechnoClass_ObjectClickedAction =
+    Caller<81, bool __cdecl (*)(TechnoClass*, int, ObjectClass*, bool),
+           VirtualCall>;
+
 // SuperClass::CanFire() and HouseClass::Fire_SW(idx, cell).
 using SuperClass_CanFire = Caller<0x6CC360U, char __cdecl (*)(SuperClass*)>;
 using HouseClass_Fire_SW =

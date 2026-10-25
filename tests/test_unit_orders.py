@@ -69,7 +69,7 @@ class UnitOrderTests(unittest.TestCase):
                                                            target_pointer=None, cell=(2, 3)))
 
     def test_target_may_be_a_unit_or_a_building(self):
-        for action in ("attack", "capture", "repair"):
+        for action in ("attack", "capture", "repair", "enter"):
             for target, pointer in ((self.enemy, 901), (self.building, 902)):
                 self.port.order_units_to_target(unit_ids=[self.own], action=action, target_id=target)
                 self.assertEqual(self.commands.calls[-1]["target_pointer"], pointer)
