@@ -32,6 +32,19 @@ MAX_COUNT = 64
 MAX_NOTICE_NAME = 64
 
 
+def _id_batch(ids: Any, field: str, noun: str) -> list[int]:
+    """Check a batch's shape before the game sees it; ownership is resolved later."""
+    if not isinstance(ids, Sequence) or isinstance(ids, (str, bytes)) or not ids:
+        raise ValueError(f"{field} must be a nonempty sequence of unique {noun} IDs")
+    values = list(ids)
+    if any(isinstance(value, bool) or not isinstance(value, int) or value < 0
+           for value in values):
+        raise ValueError(f"{field} must contain nonnegative integers")
+    if len(set(values)) != len(values):
+        raise ValueError(f"{field} must be unique")
+    return values
+
+
 class EnginePort:
     """Expose readable observations and player commands; raw protocol stays below."""
 
@@ -394,13 +407,7 @@ class EnginePort:
     def _order_units(self, unit_ids: Sequence[int], action: str, *,
                      cell: tuple[int, int] | None = None,
                      target_id: int | None = None) -> dict[str, Any]:
-        if not isinstance(unit_ids, Sequence) or isinstance(unit_ids, (str, bytes)) or not unit_ids:
-            raise ValueError("unit_ids must be a nonempty sequence of unique unit IDs")
-        ids = list(unit_ids)
-        if any(isinstance(id, bool) or not isinstance(id, int) or id < 0 for id in ids):
-            raise ValueError("unit_ids must contain nonnegative integers")
-        if len(set(ids)) != len(ids):
-            raise ValueError("unit_ids must be unique")
+        ids = _id_batch(unit_ids, "unit_ids", "unit")
         # Commands revalidate even in the same frame; cached historical rows
         # must never authorize an order or supply a hidden target's position.
         self.refresh_state(force=True)
@@ -419,6 +426,23 @@ class EnginePort:
             # Dispatch may change state even when its acknowledgement is lost.
             self._pool_ready = False
         return {"action": action, "unit_ids": ids, "submitted": True}
+
+    def sell_buildings(self, *, building_ids: Sequence[int]) -> dict[str, Any]:
+        """Dispatch one sell order; removal and refund are not awaited."""
+        ids = _id_batch(building_ids, "building_ids", "building")
+        # A cached row never authorizes a sale; resolve against a fresh snapshot.
+        self.refresh_state(force=True)
+        if self._game_info["stage"] != GameStage.IN_GAME:
+            raise ValueError("no active match")
+        self._require_in_game()
+        pointers = [self._pool.resolve_address(id, kind="buildings", owned=True)
+                    for id in ids]
+        try:
+            self._game_commands().unit_order(pointers=pointers, action="sell")
+        finally:
+            # Dispatch may change state even when its acknowledgement is lost.
+            self._pool_ready = False
+        return {"action": "sell", "building_ids": ids, "submitted": True}
 
     def query_units(
         self, *, id: int | None = None, type_name: str | None = None,

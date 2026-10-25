@@ -130,6 +130,41 @@ class UnitOrderTests(unittest.TestCase):
             self.port.order_units(unit_ids=[self.own], action="stop")
         self.assertEqual(len(self.commands.calls), 1)
 
+    def _own_building(self) -> int:
+        self.reader.state.objects.append(unit(pointer_self=905, object_type=6))
+        self.port.refresh_state(force=True)
+        return self.port.query_buildings(owner="self")["buildings"][0]["id"]
+
+    def test_sell_dispatches_owned_buildings_and_returns_only_a_receipt(self):
+        mine = self._own_building()
+        self.assertEqual(self.port.sell_buildings(building_ids=[mine]),
+                         {"action": "sell", "building_ids": [mine], "submitted": True})
+        self.assertEqual(self.commands.calls[-1], dict(pointers=[905], action="sell"))
+
+    def test_sell_rejects_units_and_enemy_buildings(self):
+        mine = self._own_building()
+        for ids in ([], "905", [True], [-1], [1.5], [mine, mine],
+                    [self.own], [self.building], [999999]):
+            with self.subTest(ids=ids), self.assertRaises(ValueError):
+                self.port.sell_buildings(building_ids=ids)
+        self.assertEqual(self.commands.calls, [])
+
+    def test_sell_revalidates_ownership_in_the_same_frame(self):
+        mine = self._own_building()
+        next(o for o in self.reader.state.objects if o.pointer_self == 905).pointer_house = 200
+        with self.assertRaises(ValueError):
+            self.port.sell_buildings(building_ids=[mine])
+        self.assertEqual(self.commands.calls, [])
+
+    def test_mcp_exposes_sell_buildings_as_its_own_tool(self):
+        mine = self._own_building()
+        server = MCPServer(self.port)
+        result = server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                "params": {"name": "sell_buildings",
+                                           "arguments": {"building_ids": [mine]}}})
+        self.assertTrue(result["result"]["structuredContent"]["submitted"])
+        self.assertEqual(result["result"]["structuredContent"]["action"], "sell")
+
     def test_mcp_uses_the_same_port_methods_and_rejects_missing_or_extra_fields(self):
         server = MCPServer(self.port)
         def call(name, **args):
@@ -140,10 +175,14 @@ class UnitOrderTests(unittest.TestCase):
         self.assertTrue(call("order_units", unit_ids=[self.own])["isError"])
         self.assertTrue(call("order_units", unit_ids=[self.own], action="stop", x=1)["isError"])
         self.assertTrue(call("order_units", unit_ids=[self.enemy], action="stop")["isError"])
+        # Receipt semantics live once in the server instructions, not per tool.
+        instruction = server.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                                     "params": {"protocolVersion": "2025-06-18"}})
+        self.assertIn("dispatch only", instruction["result"]["instructions"])
         for name in ("order_units", "order_units_to_target", "order_units_to_cell"):
             tool = next(t for t in build_catalog().tools if t["name"] == name)
             self.assertFalse(tool["inputSchema"]["additionalProperties"])
-            self.assertIn("NOT", tool["description"])
+            self.assertNotIn("fire-and-forget", tool["description"])
 
 
 @requires_proto

@@ -1,4 +1,4 @@
-"""Unit-order Actions: they dispatch to the game loop and never await outcomes."""
+"""Order Actions: they dispatch to the game loop and never await outcomes."""
 
 from __future__ import annotations
 
@@ -29,11 +29,8 @@ def unit_order_description(actions: list[str], target_fields: dict[str, Any]) ->
     )
     return (
         f"Issue {', '.join(actions)} orders to currently observed, locally owned units "
-        "using IDs from query_units. "
-        f"{target}submitted=true acknowledges game-loop dispatch, NOT arrival, damage or "
-        "task success. This is fire-and-forget: inspect subsequent observations yourself. "
-        "Unknown or partial submission must not be automatically retried."
-        + (" capture and repair both use the engineer enter/capture mission; the game "
+        f"using IDs from query_units. {target}"
+        + ("capture and repair both use the engineer enter/capture mission; the game "
            "decides whether the target is repaired or captured."
            if "capture" in actions else "")
     )
@@ -63,5 +60,23 @@ ACTIONS = (
         description=unit_order_description(["stop", "deploy"], {}),
         input_schema=unit_order_schema(["stop", "deploy"], {}),
         invoke=lambda port, arguments: port.order_units(**dict(arguments)),
+    ),
+    Action(
+        name="sell_buildings",
+        description=(
+            "Sell currently observed, locally owned buildings using IDs from "
+            "query_buildings. The game decides whether each sale happens; the building "
+            "disappears and credits arrive later."
+        ),
+        input_schema={
+            "type": "object",
+            "required": ["building_ids"],
+            "properties": {
+                "building_ids": {"type": "array", "minItems": 1, "uniqueItems": True,
+                                 "items": {"type": "integer", "minimum": 0}},
+            },
+            "additionalProperties": False,
+        },
+        invoke=lambda port, arguments: port.sell_buildings(**dict(arguments)),
     ),
 )

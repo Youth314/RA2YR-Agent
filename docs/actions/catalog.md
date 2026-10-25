@@ -1,7 +1,7 @@
 # Action 目录
 
 > 本文件由 `scripts/gen_action_docs.py` 从 `src/ra2yr_agent/actions/` 生成，请勿手工编辑。
-> 当前共 17 个 Action：13 个工具、4 个事件处理器。
+> 当前共 18 个 Action：14 个工具、4 个事件处理器。
 
 ## 工具
 
@@ -19,9 +19,10 @@
 | `produce` | Queue production of one type for the current player and return once the engine accepted the order, not when the item finishes. Units queue behind whatever the line already builds; buildings are produced one at a time and must be placed before the line starts another. Use get_production_state to follow progress and list_buildable to discover the accepted types. | `type`（string, 必填）<br>`count`（integer, 默认 1） |
 | `place_building` | Place a completed building on a legal cell. Without x and y the server searches outward from the centre of the player's base and lets the engine pick the first legal cell; with x and y it places at that cell index if the engine allows it. Only buildings waiting in get_production_state can be placed. | `type`（string, 必填）<br>`x`（integer | null）<br>`y`（integer | null） |
 | `control_production` | Change one production line of the current player. suspend and resume pause and unpause the line, cancel_current abandons the item being built, remove_queued drops count items of the given type from the queue. Returns the updated line. | `action`（enum, 必填）<br>`line`（enum, 必填）<br>`type`（string | null）<br>`count`（integer, 默认 1） |
-| `order_units_to_cell` | Issue move, attack_move orders to currently observed, locally owned units using IDs from query_units. x/y are map cell indices, not engine coordinates. submitted=true acknowledges game-loop dispatch, NOT arrival, damage or task success. This is fire-and-forget: inspect subsequent observations yourself. Unknown or partial submission must not be automatically retried. | `unit_ids`（array, 必填）<br>`action`（enum, 必填）<br>`x`（integer, 必填）<br>`y`（integer, 必填） |
-| `order_units_to_target` | Issue attack, capture, repair orders to currently observed, locally owned units using IDs from query_units. target_id identifies a currently observed unit or building. submitted=true acknowledges game-loop dispatch, NOT arrival, damage or task success. This is fire-and-forget: inspect subsequent observations yourself. Unknown or partial submission must not be automatically retried. capture and repair both use the engineer enter/capture mission; the game decides whether the target is repaired or captured. | `unit_ids`（array, 必填）<br>`action`（enum, 必填）<br>`target_id`（integer, 必填） |
-| `order_units` | Issue stop, deploy orders to currently observed, locally owned units using IDs from query_units. No target or destination is required. deploy uses the unit's native deployment action. submitted=true acknowledges game-loop dispatch, NOT arrival, damage or task success. This is fire-and-forget: inspect subsequent observations yourself. Unknown or partial submission must not be automatically retried. | `unit_ids`（array, 必填）<br>`action`（enum, 必填） |
+| `order_units_to_cell` | Issue move, attack_move orders to currently observed, locally owned units using IDs from query_units. x/y are map cell indices, not engine coordinates. | `unit_ids`（array, 必填）<br>`action`（enum, 必填）<br>`x`（integer, 必填）<br>`y`（integer, 必填） |
+| `order_units_to_target` | Issue attack, capture, repair orders to currently observed, locally owned units using IDs from query_units. target_id identifies a currently observed unit or building. capture and repair both use the engineer enter/capture mission; the game decides whether the target is repaired or captured. | `unit_ids`（array, 必填）<br>`action`（enum, 必填）<br>`target_id`（integer, 必填） |
+| `order_units` | Issue stop, deploy orders to currently observed, locally owned units using IDs from query_units. No target or destination is required. deploy uses the unit's native deployment action. | `unit_ids`（array, 必填）<br>`action`（enum, 必填） |
+| `sell_buildings` | Sell currently observed, locally owned buildings using IDs from query_buildings. The game decides whether each sale happens; the building disappears and credits arrive later. | `building_ids`（array, 必填） |
 
 ## 事件处理器
 

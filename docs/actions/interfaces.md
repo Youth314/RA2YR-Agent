@@ -65,6 +65,12 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 - 命令是 fire-and-forget：不等待结果、不自动重试。提交结果未知时不要整批重发。
 - `capture` 与 `repair` 都走工程师进入建筑的原生任务，实际效果由引擎判定。
 
+## 建筑命令
+
+### `sell_buildings(*, building_ids)`
+
+出售本机当前观测到的建筑，返回 `action`、`building_ids`、`submitted`。`building_ids` 来自 `query_buildings`，形状、可见性、在地图上与本机归属的校验同单位命令；引擎决定每座建筑能否出售，哪些建筑可卖是静态规则，不在字段中表达。扣款、退款和建筑消失都在回执之后发生，需要另行观测确认。
+
 ## 事件与通知
 
 | 方向 | 方法 |
