@@ -37509,14 +37509,14 @@
       "reason": "Declarations for the read-only query commands"
     },
     "src/protocol/ra2yrproto/ra2yrproto/ra2yr.proto": {
-      "sha256": "c2749c881645e452439f9f844400d0c8c245291098286c348dc56aaee83dc366",
+      "sha256": "79c7de78c3e6b273e72676306b7baad492c7cd98cbf39e609ea009ff296dd60a",
       "mode": "100644",
-      "reason": "Add factory fields, repair state, primary flag, unit actions and superweapon rows"
+      "reason": "Add passenger details, current weapon index, and type weapon tables"
     },
     "src/ra2/state_parser.cpp": {
-      "sha256": "e0598c140cefabc4ff9c37851523493fa49571536e4c57104c967ab8f72f1ad1",
+      "sha256": "d8f23e192ff8bf1a5f47e7cb239cb29dd7462b170d0dfa23c8041d2b219da8b5",
       "mode": "100644",
-      "reason": "Report factory fields, repair state, primary factory and superweapon charge"
+      "reason": "Parse passenger composition for the local player only, expose the engine weapon slot index, and publish the type weapon tables; keep clears so reused messages cannot carry stale rows"
     },
     "src/protocol/ra2yrproto/ra2yrproto/production.proto": {
       "sha256": "e3c8711dd07b957a7a2bdb0ef0b533e8f26ca1c6b405d3e9952a44666289579a",

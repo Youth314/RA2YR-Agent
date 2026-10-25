@@ -164,6 +164,8 @@ def project_state(
                 "maximum": obj.max_passengers if obj.max_passengers >= 0 else None,
             }
             row["inside_transport"] = bool(obj.in_transport)
+            row["passenger_types"] = _passenger_types(obj, row["is_mine"])
+            row["weapon"] = current_weapon(obj, type_info)
         else:
             row["garrison"] = {
                 "current": obj.occupants if obj.occupants >= 0 else None,
@@ -193,6 +195,46 @@ _CIVILIANS = frozenset({
     "Civilian Snow Thin Male",
 })
 _CIVILIAN_BUILDINGS = frozenset({"Building", "ZZZ Building"})
+
+
+def _passenger_types(obj: Any, is_mine: bool | None) -> list[dict[str, Any]] | None:
+    """Passenger composition, only when it is the local player's transport.
+
+    A list that does not match the reported count is withheld: a partial list
+    would misstate what the transport carries.
+    """
+    if is_mine is not True:
+        return None
+    details = getattr(obj, "passenger_details", ())
+    if len(details) != getattr(obj, "passengers", 0):
+        return None
+    return [{"type_name": type_name(row.type_name, row.object_type),
+             "type_name_zh": type_name_zh(type_name(row.type_name, row.object_type),
+                                          row.object_type)} for row in details]
+
+
+def current_weapon(obj: Any, type_info: Any) -> dict[str, Any] | None:
+    """Read the engine's weapon slot for units that really switch weapons.
+
+    Plain units select a weapon per target, so their slot number is not a state
+    worth publishing; only turreted and gattling units keep a stable index.
+    """
+    if type_info is None:
+        return None
+    if not (getattr(type_info, "turret_count", 0) > 0
+            or getattr(type_info, "is_gattling", False)):
+        return None
+    slots = getattr(type_info, "weapons", ())
+    if getattr(obj, "veterancy", -1) == 2:
+        elite = getattr(type_info, "elite_weapons", ())
+        slots = elite if elite else slots
+    index = getattr(obj, "current_weapon_index", -1)
+    if index == -1:
+        index = 0
+    match = next((slot for slot in slots if slot.index == index), None)
+    if match is None:
+        return None
+    return {"index": index, "id": match.id, "name": match.name}
 
 
 def type_name(raw_name: str, object_type: int) -> str | None:

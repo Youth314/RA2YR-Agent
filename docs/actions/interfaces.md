@@ -30,6 +30,8 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 - 建筑另可点名 `being_repaired`，表示引擎当前的维修状态；它不在默认字段集里，需要 `fields=["being_repaired"]` 或 `fields=["*"]` 才会返回。它表示「正在修」，不是玩家把开关拨到了开：建筑满血后引擎会自行清除这个标记。
 - 建筑还可点名 `is_primary_factory`，表示这栋建筑当前是否是所在产线的主工厂；同样不在默认字段集里。
 - 单位可点名 `passengers`（`current` 载员数与 `maximum` 容量）和 `inside_transport`。载具用它判断还能不能装人；`inside_transport` 说明这个单位自己正待在别的载具里。已经上车的单位不再出现在可见列表里，但它的编号仍然保留，会话分组里标记为 `unobserved`；要看装了几个人读载具的 `passengers.current`。
+- 单位还可点名 `passenger_types`：载具里载员的类型列表，按装车顺序。只对本机载具返回；敌方一律 `null`。列表长度必须与 `passengers.current` 一致，否则也返回 `null` 而不是截断列表；空载具返回 `[]`。
+- 单位可点名 `weapon`：引擎当前武器槽 `{"index", "id", "name"}`。只有带炮塔（`turret_count>0`）或盖特机炮的单位才有稳定的当前槽；普通单位按目标临时切换武器，返回 `null`。精英单位优先取精英武器表。这是外形可见的信息，敌方单位同样返回。
 - 没有分页或数量上限参数，不静默截断。
 
 ### `get_map_cells(*, x, y, width=1, height=1, fields=None)`

@@ -25,6 +25,71 @@
 
 using namespace ra2;
 
+namespace {
+
+//: Passenger chains are bounded by the transport's own slot count; a longer
+//: chain in a mod is reported as unavailable rather than truncated.
+constexpr int MAX_PASSENGER_DETAIL = 32;
+
+struct PassengerRow {
+  std::string name;
+  ra2yrproto::ra2yr::AbstractType kind;
+};
+
+// The engine's own classifier is used instead of a C++ virtual call so the
+// dispatch does not depend on this header's idea of the vtable layout.
+const char* passenger_type_name(ra2::abi::ABIGameMD* abi, AbstractClass* node,
+                                ra2yrproto::ra2yr::AbstractType* kind) {
+  switch (ra2::abi::AbstractClass_WhatAmI::call(abi, node)) {
+    case AbstractType::Unit: {
+      *kind = ra2yrproto::ra2yr::ABSTRACT_TYPE_UNIT;
+      auto* unit = reinterpret_cast<UnitClass*>(node);
+      return unit->Type == nullptr ? nullptr : unit->Type->Name;
+    }
+    case AbstractType::Infantry: {
+      *kind = ra2yrproto::ra2yr::ABSTRACT_TYPE_INFANTRY;
+      auto* infantry = reinterpret_cast<InfantryClass*>(node);
+      return infantry->Type == nullptr ? nullptr : infantry->Type->Name;
+    }
+    case AbstractType::Aircraft: {
+      *kind = ra2yrproto::ra2yr::ABSTRACT_TYPE_AIRCRAFT;
+      auto* aircraft = reinterpret_cast<AircraftClass*>(node);
+      return aircraft->Type == nullptr ? nullptr : aircraft->Type->Name;
+    }
+    default:
+      return nullptr;
+  }
+}
+
+// Passenger chains link through ObjectClass::NextObject, not a dedicated
+// passenger pointer. Anything unexpected ends the walk, and an incomplete walk
+// publishes nothing: a partial list would misstate the transport's contents.
+std::vector<PassengerRow> read_passengers(ra2::abi::ABIGameMD* abi, TechnoClass* P) {
+  std::vector<PassengerRow> rows;
+  ObjectClass* node = P->Passengers.FirstPassenger;
+  std::array<AbstractClass*, MAX_PASSENGER_DETAIL> seen{};
+  for (int count = 0; node != nullptr; ++count) {
+    if (count >= P->Passengers.NumPassengers || count >= MAX_PASSENGER_DETAIL) {
+      return {};
+    }
+    if (std::find(seen.begin(), seen.begin() + count, node) != seen.begin() + count) {
+      return {};
+    }
+    seen[count] = node;
+    PassengerRow row{};
+    const char* name = passenger_type_name(abi, node, &row.kind);
+    if (name == nullptr) {
+      return {};
+    }
+    row.name = name;
+    rows.push_back(row);
+    node = node->NextObject;
+  }
+  return rows;
+}
+
+}  // namespace
+
 ClassParser::ClassParser(Cookie c, ra2yrproto::ra2yr::Object* T) : c(c), T(T) {}
 
 void Cell::copy_to(ra2yrproto::ra2yr::Cell* dst, const Cell* src) {
@@ -78,6 +143,19 @@ void ClassParser::Techno() {
   T->set_pointer_initial_owner(reinterpret_cast<u32>(P->InitialOwner));
   T->set_passengers(P->Passengers.NumPassengers);
   T->set_in_transport(P->Transporter != nullptr);
+  T->set_current_weapon_index(static_cast<i32>(P->CurrentWeaponNumber));
+  // The message is reused across frames, so an empty list must be written every
+  // frame; otherwise a sold or unloaded transport keeps reporting old passengers.
+  T->clear_passenger_details();
+  if (P->Owner != nullptr && P->Owner->IsInPlayerControl &&
+      P->Passengers.NumPassengers > 0) {
+    const auto rows = read_passengers(c.abi, P);
+    for (const auto& row : rows) {
+      auto* detail = T->add_passenger_details();
+      detail->set_type_name(row.name);
+      detail->set_object_type(row.kind);
+    }
+  }
   if (P->Veterancy.IsElite()) {
     T->set_veterancy(2);
   } else if (P->Veterancy.IsVeteran()) {
@@ -206,6 +284,27 @@ void TypeClassParser::TechnoType() {
   T->set_requires_stolen_soviet_tech(P->RequiresStolenSovietTech);
   T->set_requires_stolen_third_tech(P->RequiresStolenThirdTech);
   T->set_strength(P->Strength);
+  T->set_gunner(P->Gunner);
+  T->set_is_gattling(P->IsGattling);
+  T->set_turret_count(P->TurretCount);
+  T->clear_weapons();
+  T->clear_elite_weapons();
+  // Only filled slots are reported; WeaponCount is not trusted because the
+  // arrays always hold MaxWeapons entries and empty ones stay null.
+  for (int index = 0; index < TechnoTypeClass::MaxWeapons; ++index) {
+    if (P->Weapon[index].WeaponType != nullptr) {
+      auto* slot = T->add_weapons();
+      slot->set_index(index);
+      slot->set_id(P->Weapon[index].WeaponType->ID);
+      slot->set_name(P->Weapon[index].WeaponType->Name);
+    }
+    if (P->EliteWeapon[index].WeaponType != nullptr) {
+      auto* slot = T->add_elite_weapons();
+      slot->set_index(index);
+      slot->set_id(P->EliteWeapon[index].WeaponType->ID);
+      slot->set_name(P->EliteWeapon[index].WeaponType->Name);
+    }
+  }
 }
 
 void TypeClassParser::UnitType() {

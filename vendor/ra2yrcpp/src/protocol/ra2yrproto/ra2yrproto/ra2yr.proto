@@ -270,6 +270,12 @@ message ObjectTypeClass {
   int32 strength = 25;
   // INI identifier such as GAPOWR; name is the localised display name.
   string id = 26;
+  // Multi-turret and gunner units switch weapon slots at runtime.
+  bool gunner = 27;
+  bool is_gattling = 28;
+  int32 turret_count = 29;
+  repeated WeaponSlot weapons = 30;
+  repeated WeaponSlot elite_weapons = 31;
 }
 
 message Object {
@@ -307,6 +313,23 @@ message Object {
   int32 passengers = 26;
   int32 max_passengers = 27;
   bool in_transport = 28;
+  // Passenger composition of a transport owned by the local player, in load
+  // order. Emitted only when every passenger was read; otherwise it stays empty.
+  repeated Passenger passenger_details = 29;
+  // Engine weapon slot this unit is using, for units that carry several
+  // turrets or an IFV-style gunner. Raw index: the mapping stays in Python.
+  int32 current_weapon_index = 30;
+}
+
+message Passenger {
+  string type_name = 1;
+  AbstractType object_type = 2;
+}
+
+message WeaponSlot {
+  int32 index = 1;
+  string id = 2;
+  string name = 3;
 }
 
 enum LoadStage {
