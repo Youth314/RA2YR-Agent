@@ -1,0 +1,35 @@
+# Action 目录
+
+> 本文件由 `scripts/gen_action_docs.py` 从 `src/ra2yr_agent/actions/` 生成，请勿手工编辑。
+> 当前共 17 个 Action：13 个工具、4 个事件处理器。
+
+## 工具
+
+出现在 `tools/list`，可经 `tools/call` 调用。
+
+| 名称 | 说明 | 参数 |
+| --- | --- | --- |
+| `refresh_state` | Probe game frame; refresh shared observations once per frame/roster, or force a refresh. | `force`（boolean, 默认 False） |
+| `get_game_info` | Read game stage/frame and public player roster, countries and defeat status. Unknown start positions are null. | 无 |
+| `get_player_state` | Read only the current player's identity, money and power, or player=null outside a game. | 无 |
+| `query_units` | Check current frame and query pooled observations by ID, English type name, owner and visibility. Invisible records are last-seen, possibly destroyed; never hidden real-time data. Omitting fields returns a short default row; fields=['*'] returns every field, and naming fields also adds id/visible/observed_frame. | `id`（integer | null）<br>`type_name`（string | null）<br>`owner`（oneOf）<br>`visible`（boolean | null, 默认 True）<br>`fields`（array | null） |
+| `query_buildings` | Check current frame and query pooled observations by ID, English type name, owner and visibility. Invisible records are last-seen, possibly destroyed; never hidden real-time data. Omitting fields returns a short default row; fields=['*'] returns every field, and naming fields also adds id/visible/observed_frame. | `id`（integer | null）<br>`type_name`（string | null）<br>`owner`（oneOf）<br>`visible`（boolean | null, 默认 True）<br>`fields`（array | null） |
+| `get_production_state` | Report the current player's six production lines in sidebar order. A line only has a factory while it is in use, so has_factory says whether the line is active right now; idle lines still appear with current=null. current is what the line is building, queue holds the items behind it, progress counts up to total, and ready_to_place marks a finished building that waits for place_building. | 无 |
+| `list_buildable` | Ask the engine which types the current player can build right now. Verdicts come from the game's own CanBuild check, not from prerequisites alone; include_unavailable also reports unlocked-but-blocked types. line is the production line: different lines build in parallel, the same line queues one at a time. | `include_unavailable`（boolean, 默认 False）<br>`kind`（oneOf）<br>`line`（oneOf） |
+| `produce` | Queue production of one type for the current player and return once the engine accepted the order, not when the item finishes. Units queue behind whatever the line already builds; buildings are produced one at a time and must be placed before the line starts another. Use get_production_state to follow progress and list_buildable to discover the accepted types. | `type`（string, 必填）<br>`count`（integer, 默认 1） |
+| `place_building` | Place a completed building on a legal cell. Without x and y the server searches outward from the centre of the player's base and lets the engine pick the first legal cell; with x and y it places at that cell index if the engine allows it. Only buildings waiting in get_production_state can be placed. | `type`（string, 必填）<br>`x`（integer | null）<br>`y`（integer | null） |
+| `control_production` | Change one production line of the current player. suspend and resume pause and unpause the line, cancel_current abandons the item being built, remove_queued drops count items of the given type from the queue. Returns the updated line. | `action`（enum, 必填）<br>`line`（enum, 必填）<br>`type`（string | null）<br>`count`（integer, 默认 1） |
+| `order_units_to_cell` | Issue move, attack_move orders to currently observed, locally owned units using IDs from query_units. x/y are map cell indices, not engine coordinates. submitted=true acknowledges game-loop dispatch, NOT arrival, damage or task success. This is fire-and-forget: inspect subsequent observations yourself. Unknown or partial submission must not be automatically retried. | `unit_ids`（array, 必填）<br>`action`（enum, 必填）<br>`x`（integer, 必填）<br>`y`（integer, 必填） |
+| `order_units_to_target` | Issue attack, capture, repair orders to currently observed, locally owned units using IDs from query_units. target_id identifies a currently observed unit or building. submitted=true acknowledges game-loop dispatch, NOT arrival, damage or task success. This is fire-and-forget: inspect subsequent observations yourself. Unknown or partial submission must not be automatically retried. capture and repair both use the engineer enter/capture mission; the game decides whether the target is repaired or captured. | `unit_ids`（array, 必填）<br>`action`（enum, 必填）<br>`target_id`（integer, 必填） |
+| `order_units` | Issue stop, deploy orders to currently observed, locally owned units using IDs from query_units. No target or destination is required. deploy uses the unit's native deployment action. submitted=true acknowledges game-loop dispatch, NOT arrival, damage or task success. This is fire-and-forget: inspect subsequent observations yourself. Unknown or partial submission must not be automatically retried. | `unit_ids`（array, 必填）<br>`action`（enum, 必填） |
+
+## 事件处理器
+
+不进入 `tools/list`，也经 `tools/call` 调用时会返回 unknown tool。
+
+| 名称 | 说明 | 订阅的事件 |
+| --- | --- | --- |
+| `building_ready` | Notify the model when one of its buildings is ready to place. | `building_ready_to_place` |
+| `unit_lost` | Notify the model when a unit is lost. | `unit_lost` |
+| `player_defeated` | Notify the model when a player is defeated; urgent for the local player. | `player_defeated` |
+| `match_lifecycle` | Notify the model when a match loads, starts or ends; urgent on ending. | `match_loading`<br>`match_started`<br>`match_ended` |

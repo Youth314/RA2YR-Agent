@@ -5,12 +5,12 @@
 ## 前提
 
 - DSH 安装中可解析 `@deepseek-ai/dsh-mcp-client`；已能使用其他 MCP 服务的部署通常具备该插件。
-- 本仓库可由 Python 3.11 及以上解释器运行；Python 包路径由[启动脚本](../scripts/run_mcp.py)设置，不要求先安装本项目为包。
-- 读取真实游戏数据前，按[游戏侧运行环境](game-runtime.md)完成构建和准备，使 RA2YRCpp 服务可用。工具发现不要求游戏运行，也不会启动游戏；游戏未就绪时，状态工具会明确报错。
+- 本仓库可由 Python 3.11 及以上解释器运行；Python 包路径由[启动脚本](../../scripts/run_mcp.py)设置，不要求先安装本项目为包。
+- 读取真实游戏数据前，按[游戏侧运行环境](../runtime/README.md)完成构建和准备，使 RA2YRCpp 服务可用。工具发现不要求游戏运行，也不会启动游戏；游戏未就绪时，状态工具会明确报错。
 
 ## 配置内容
 
-插件包的 [cordis.patch.yml](../harness-plugins/dsh/dsh-ra2yr-agent/cordis.patch.yml) 是 Cordis **补丁列表**，其中 `insert` 添加一条 MCP 客户端配置；`package.json` 的 `dsh.bundle.patch` 指向该文件，因此安装 bundle 后由 Host 在启动或重载时自动套用，不需要再从别处手工合并同一条配置。对同一服务重复插入配置会让 MCP 服务建立第二条连接，事件也会被投递两次。
+插件包的 [cordis.patch.yml](../../harness-plugins/dsh/dsh-ra2yr-agent/cordis.patch.yml) 是 Cordis **补丁列表**，其中 `insert` 添加一条 MCP 客户端配置；`package.json` 的 `dsh.bundle.patch` 指向该文件，因此安装 bundle 后由 Host 在启动或重载时自动套用，不需要再从别处手工合并同一条配置。对同一服务重复插入配置会让 MCP 服务建立第二条连接，事件也会被投递两次。
 
 | 设置 | 作用 |
 | --- | --- |
@@ -18,13 +18,13 @@
 | `name` | 指向插件构建产物 `lib/index.js` 的绝对路径 |
 | `serverName: ra2yr` | 模型可见工具的命名空间，区别于配置项 ID |
 | `transport: stdio` | Host 管理 Python 子进程，通过 stdin/stdout 交换 MCP 消息 |
-| `command` / `args` / `cwd` | 解释器、[启动脚本](../scripts/run_mcp.py)与工作目录，均为本机绝对路径 |
+| `command` / `args` / `cwd` | 解释器、[启动脚本](../../scripts/run_mcp.py)与工作目录，均为本机绝对路径 |
 | `maxPending: 32` | 事件队列上限，达到即立即投递 |
 | `targetSession` | 事件投递目标；空值按挂载工具发现 |
 
 补丁按当前 checkout 写死路径；把仓库移到别处或改用虚拟环境解释器时，需要同步修改 profile 中这条配置。`command`、`args` 不是 shell 命令行，不执行 `source`、变量展开或 shell 管道。
 
-游戏连接默认使用 `127.0.0.1:14521`；可在启动 DSH 前设置 `RA2YR_HOST`、`RA2YR_PORT`、`RA2YR_TIMEOUT`，或在配置项的 `env` 中显式指定字符串值。绑定路径等细节见 [EnginePort 运行前提](interfaces/engineport.md#运行前提)。本服务不需要 GitHub token 或模型 API key，配置中不要复制其他 MCP 的凭据。
+游戏连接默认使用 `127.0.0.1:14521`；可在启动 DSH 前设置 `RA2YR_HOST`、`RA2YR_PORT`、`RA2YR_TIMEOUT`，或在配置项的 `env` 中显式指定字符串值。绑定路径等细节见 [EnginePort 运行前提](../engine/README.md#运行前提)。本服务不需要 GitHub token 或模型 API key，配置中不要复制其他 MCP 的凭据。
 
 ## 新启动一个 DSH Host
 
@@ -60,13 +60,13 @@ python3 -m unittest discover -s tests -p 'test_ra2yr_observation_smoke.py' -v
 
 ### DSH 内发现与实机读取
 
-连接成功后，工具带有 `mcp__ra2yr__` 前缀，例如 `mcp__ra2yr__query_units`、`mcp__ra2yr__order_units_to_cell`。`ra2yr` 来自配置的 `serverName`，不是远端服务自报名称。工具语义与参数以 [EnginePort 游戏接口](interfaces/engineport.md)和[游戏进程生命周期接口](interfaces/game-process.md)为准；服务源码变更后需重启 MCP 子进程并重新发现工具，已有进程不会自动获得新接口。
+连接成功后，工具带有 `mcp__ra2yr__` 前缀，例如 `mcp__ra2yr__query_units`、`mcp__ra2yr__order_units_to_cell`。`ra2yr` 来自配置的 `serverName`，不是远端服务自报名称。工具语义与参数以 [EnginePort 游戏接口](../engine/README.md)和[游戏进程生命周期接口](../runtime/game-process.md)为准；服务源码变更后需重启 MCP 子进程并重新发现工具，已有进程不会自动获得新接口。
 
 在游戏服务就绪后，让模型执行：
 
 > 调用 ra2yr 的游戏信息、己方状态、己方单位和建筑查询，只读取信息。告诉我对局阶段、国家、资金、电力及己方单位和建筑摘要，注明各次观测帧号。
 
-确认实际发生工具调用，返回没有错误，再与游戏画面对照。连续调用可能跨帧；同帧只复用完整转换及对象池更新，仍需读取游戏状态探测帧号。接口字段、未知值和可见性限制以 [EnginePort 说明](interfaces/engineport.md)为准。
+确认实际发生工具调用，返回没有错误，再与游戏画面对照。连续调用可能跨帧；同帧只复用完整转换及对象池更新，仍需读取游戏状态探测帧号。接口字段、未知值和可见性限制以 [EnginePort 说明](../engine/README.md)为准。
 
 ## 生命周期与排错
 
@@ -81,4 +81,4 @@ python3 -m unittest discover -s tests -p 'test_ra2yr_observation_smoke.py' -v
 
 该接入方式暴露 MCP 服务的全部工具，生产、放置、产线控制和三组单位命令会改变当前对局；是否允许模型调用由使用方决定。它不执行模型提交的 Python Action。
 
-服务端事件由 [dsh-ra2yr-agent](../harness-plugins/dsh/dsh-ra2yr-agent/README.md) 接收：它取代官方 mcp-client 连到同一个服务，把 `notifications/message` 按队列策略投递给游戏会话。投递策略与配置项见该包的 README 与 `cordis.patch.yml`。
+服务端事件由 [dsh-ra2yr-agent](../../harness-plugins/dsh/dsh-ra2yr-agent/README.md) 接收：它取代官方 mcp-client 连到同一个服务，把 `notifications/message` 按队列策略投递给游戏会话。投递策略与配置项见该包的 README 与 `cordis.patch.yml`。

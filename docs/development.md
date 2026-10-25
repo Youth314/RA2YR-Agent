@@ -1,6 +1,6 @@
 # 开发说明
 
-仓库提供游戏侧构建、准备脚本及标准库离线测试，运行条件见[游戏侧运行环境](game-runtime.md)。GitHub Actions 工作流运行计划收尾、vendor 完整性、离线测试和 PR 差异空白检查，详情见[贡献指南](../CONTRIBUTING.md#合并条件)。
+仓库提供游戏侧构建、准备脚本及标准库离线测试，运行条件见[游戏侧运行环境](runtime/README.md)。GitHub Actions 工作流运行计划收尾、vendor 完整性、离线测试和 PR 差异空白检查，详情见[贡献指南](../CONTRIBUTING.md#合并条件)。
 
 ## 工作入口
 
@@ -10,7 +10,7 @@
 
 ## 第三方源码
 
-构建使用仓库内的 vendor 快照，不要求递归初始化 submodule。来源、许可边界与构建联网条件见[游戏侧运行环境](game-runtime.md#组成与来源)及其[构建说明](game-runtime.md#构建)。
+构建使用仓库内的 vendor 快照，不要求递归初始化 submodule。来源、许可边界与构建联网条件见[游戏侧运行环境](runtime/README.md#组成与来源)及其[构建说明](runtime/README.md#构建)。
 
 ## 检查
 

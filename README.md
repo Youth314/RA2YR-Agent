@@ -22,7 +22,7 @@ Harness 通过 MCP 服务与本地游戏进程交互，MCP 服务端主要提供
 
 ## MVP 定义
 
-首版支持 Steam 版本的 RA2YR（1.001）游戏资源，使用仓库内的 [ra2yrcpp 源码快照](vendor/ra2yrcpp/)。构建、来源与许可边界见[游戏侧运行环境](docs/game-runtime.md)。根 MIT 许可仅适用于本项目自有部分，不覆盖第三方源码；
+首版支持 Steam 版本的 RA2YR（1.001）游戏资源，使用仓库内的 [ra2yrcpp 源码快照](vendor/ra2yrcpp/)。构建、来源与许可边界见[游戏侧运行环境](docs/runtime/README.md)。根 MIT 许可仅适用于本项目自有部分，不覆盖第三方源码；
 
 MCP 服务端提供以下几种 tools：
 * 获取当前游戏状态

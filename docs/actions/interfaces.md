@@ -1,0 +1,83 @@
+# Action 可调用的接口
+
+Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使用关键字参数，返回可 JSON 序列化的字典。本文只描述调用面；返回形态、枚举写法和错误类型见 [约定](conventions.md)。
+
+## 观测
+
+### `refresh_state(*, force=False)`
+
+探测当前帧并按需刷新共享观测。正常查询会自行调用，Action 只在需要显式重试时使用。返回 `{"stage", "frame", "refreshed"}`；`refreshed=false` 表示复用了本帧已完成的刷新，不是失败。
+
+### `get_game_info()`
+
+返回对局阶段、帧号和公开玩家名单。玩家项含 `house_id`、`name`、`country_id`、`alive`、`defeated`、`current_player`；出生位置、颜色、队伍当前恒为 `null` 并列入 `unavailable_fields`。名单包含中立与特殊 House，不能据此统计参赛人数。
+
+### `get_player_state()`
+
+只返回本机玩家的身份与经济：`house_id`、`name`、`country_id`、`money`、`power.output`、`power.drain`、`defeated`。未进入对局时 `player` 为 `null`，不是错误。
+
+### `query_units(...)` 与 `query_buildings(...)`
+
+两者参数相同，条件取交集：`id`、`type_name`（精确英文名）、`owner`（`"self"` 或 House 编号）、`visible`、`fields`。默认返回精简字段集，`fields=["*"]` 返回全部；显式列字段时会自动补 `id`、`visible`、`observed_frame`。
+
+- `id` 是本实例分配的不透明观测 ID，单位与建筑共用同一编号空间。
+- `visible=false` 的行是最后可见状态，可能已被摧毁，不能当作实时数据。
+- 建筑多 `garrison` 字段，单位多 `mission`、`veterancy`；投影不适用的字段会报错。
+- 没有分页或数量上限参数，不静默截断。
+
+## 生产
+
+### `list_buildable(*, include_unavailable=False, kind=None, line=None)`
+
+询问引擎当前可建造的类型，判定来自游戏自身 `CanBuild`。每项含 `type_id`、`type_name`、`kind`、`line`、`cost`、`tech_level`、`available`。`include_unavailable=true` 会带上已解锁但暂时不可造的类型。
+
+产线取值：`structures`、`defense`、`infantry`、`vehicles`、`naval`、`aircraft`。不同产线并行推进，同一条产线内串行排队；`kind` 是显示分类，不能用来判断并行性。
+
+### `get_production_state()`
+
+返回本机六条产线，按侧边栏顺序：`line`、`has_factory`、`current`、`queue`、`ready_to_place`、`on_hold`、`paused`。`current` 含 `type_id`、`type_name`、`progress`、`total`；`ready_to_place` 表示建筑已完工等待 `place_building`；`on_hold` 是引擎因资金不足自动暂停；`paused` 只表示玩家主动暂停了在产物品。
+
+### `produce(*, type, count=1)`
+
+提交生产请求，返回 `line`、`type_id`、`type_name`、`requested`、`confirmed`、`cost_each`。`confirmed` 是引擎实际接受的条数，资金不足时可能小于 `requested`。建筑一次只能造一个，`count` 必须为 1，产线已有在产物时再下单会被拒绝。`count` 上限 64。
+
+### `place_building(*, type, x=None, y=None)`
+
+放置已完工的建筑，返回 `type_id`、`type_name`、`cell`、`position`、`placed`。省略坐标时以本机建筑中心为锚点向外搜索，由引擎判定合法格；给出 `x`、`y` 时按地图格索引放置，该格不合法则报错。
+
+### `control_production(*, action, line, type=None, count=1)`
+
+单条产线控制：`suspend`、`resume`、`cancel_current`、`remove_queued`。`cancel_current` 要求该产线确实在产，不需要 `type`；`remove_queued` 必须给出 `type`，只作用于队列。返回该产线最新状态并附带 `changed`。
+
+## 单位命令
+
+三组接口按目标形状划分，返回同一形状的回执：
+
+| 方法 | `action` | 目标 |
+| --- | --- | --- |
+| `order_units_to_cell(*, unit_ids, action, x, y)` | `move`、`attack_move` | 地图格索引 |
+| `order_units_to_target(*, unit_ids, action, target_id)` | `attack`、`capture`、`repair` | 观测到的单位或建筑 ID |
+| `order_units(*, unit_ids, action)` | `stop`、`deploy` | 无 |
+
+- `unit_ids` 来自 `query_units`，必须非空、无重复；源必须当前可见、存活、在地图上，且属于本机玩家。
+- 命令下发前会强制刷新并重新核对身份；所有 ID 都解析成功后才发送。
+- `submitted=true` 只表示游戏循环完成下令处理，不表示到达、命中和任务成功。
+- 命令是 fire-and-forget：不等待结果、不自动重试。提交结果未知时不要整批重发。
+- `capture` 与 `repair` 都走工程师进入建筑的原生任务，实际效果由引擎判定。
+
+## 事件与通知
+
+| 方向 | 方法 |
+| --- | --- |
+| 游戏事实 → Action | `subscribe_events(handler)`，返回取消函数 |
+| Action → 宿主 | `notify_agent(*, notice, data=None, urgent=False, frame=None)` |
+
+事件信封为 `{"event", "frame", "data", "interrupt"}`。回调在接收线程执行，必须快速返回；单个回调异常只记日志；每个回调收到独立副本。
+
+**事件本身不会通知模型**，Action 必须在回调里显式调用 `notify_agent`。`notice` 非空且不超过 64 字符，`data` 为可 JSON 序列化的对象或 `null`，`urgent` 只是投递偏好，由宿主决定何时送达。`frame` 省略时使用上次观测到的帧号。
+
+事件名与字段见[事件推送](../engine/events.md)。
+
+## 由宿主管理的接口
+
+以下方法不需要 Action 调用，列出只为避免误用：`attach_game()`、`start_events()`、`close()`、`set_notice_sink()`。连接、事件接收和通知出口由 MCP 服务或独立调用方负责；Action 拿到的实例已经接好。

@@ -1,6 +1,6 @@
 # 游戏进程生命周期接口
 
-三个 MCP 工具管理**游戏进程**，不控制对局内容：它们不经过 RA2YRCpp 协议、不发送游戏指令，也不改变任何单位、建筑或经济状态。对局信息由 [EnginePort 游戏接口](engineport.md)提供。
+三个 MCP 工具管理**游戏进程**，不控制对局内容：它们不经过 RA2YRCpp 协议、不发送游戏指令，也不改变任何单位、建筑或经济状态。对局信息由 [EnginePort 游戏接口](../engine/README.md)提供。
 
 ## `start_game`
 
@@ -24,7 +24,7 @@
 
 必填 `game_id`，可选 `force`。默认请求窗口正常关闭并等待退出：若进程在宽限期内退出，返回 `stopped=true`；否则返回 `stopped=false`、`state=running` 并提示使用 `force=true`，**不会自动强制结束**。`force=true` 直接终止进程。
 
-关闭游戏会丢弃未保存的对局进度。进程退出阶段的实现细节与异常排查见[游戏侧运行环境](../game-runtime.md)。
+关闭游戏会丢弃未保存的对局进度。进程退出阶段的实现细节与异常排查见[游戏侧运行环境](README.md)。
 
 ## `game_id`
 
@@ -34,7 +34,7 @@
 
 ## 配置与前提
 
-配置来自 `RA2YR_GAME_CONFIG` 指向的 JSON 文件，未设置时使用仓库内 `config/game-runtime.local.json`；字段定义见[准备游戏目录](../game-runtime.md#准备游戏目录)。目标目录必须存在、含 `game-runtime-manifest.json` 与启动器，否则拒绝操作。
+配置来自 `RA2YR_GAME_CONFIG` 指向的 JSON 文件，未设置时使用仓库内 `config/game-runtime.local.json`；字段定义见[准备游戏目录](README.md#准备游戏目录)。目标目录必须存在、含 `game-runtime-manifest.json` 与启动器，否则拒绝操作。
 
 这里只做结构检查，不重新校验文件哈希；完整性校验由 `prepare_game.py --update` 负责。
 

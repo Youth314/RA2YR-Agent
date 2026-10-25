@@ -2,7 +2,7 @@
 
 ## 职责与接入
 
-RA2YRCpp 通过同一监听端口的独立 WebSocket 路径 `/events` 主动推送事件；原命令连接与 HTTP 请求协议不变。此路径只接收服务端推送，不创建命令结果队列，客户端发送应用消息会被关闭，普通 HTTP 请求返回 426。Python 使用独立接收线程，不轮询状态、不与命令 socket 竞争读取；EnginePort 和 MCP 的使用方式见[事件发送](engineport.md#事件发送)。
+RA2YRCpp 通过同一监听端口的独立 WebSocket 路径 `/events` 主动推送事件；原命令连接与 HTTP 请求协议不变。此路径只接收服务端推送，不创建命令结果队列，客户端发送应用消息会被关闭，普通 HTTP 请求返回 426。Python 使用独立接收线程，不轮询状态、不与命令 socket 竞争读取；EnginePort 和 MCP 的使用方式见[事件发送](../actions/interfaces.md#事件与通知)。
 
 游戏事件只交给 Action：接收器把记录分发给登记在 `actions/` 里的处理器，是否通知模型由该 Action 决定。当前游戏侧接入[建筑完成待放置](#建筑完成待放置)、[己方单位损失](#己方单位损失)、[玩家失败](#玩家失败)和[对局生命周期](#对局生命周期)。C++ Action/hook 调用 `InstrumentationService::publish_event(const ra2yrproto::GameEvent&)`；发布者负责正确的帧号、所属玩家过滤、业务去重和可 JSON 表达的有限数据。不得把内部全图情报不加过滤地公开给模型。`publish_event` 返回 `true` 只表示进入本地队列，不表示任何订阅者已经收到。
 
@@ -41,7 +41,7 @@ service->publish_event(event);
 
 ## 建筑完成待放置
 
-`building_ready_to_place` 表示本机当前玩家的建筑在工厂正常生产更新分支中完成、等待放置。`actions/events.py` 里的 `building_ready` 处理器收到后调用 `notify_agent`，只把 `type_id`、`type_name`、`line`、`house_id` 交给模型。这层映射是唯一的通知来源：删掉该 Action 或把它配置为禁用，就不会再产生建筑完成通知。它不代表建筑已经落地，也不保证消费者处理时该建筑仍待放置；行动必须再次经过现有放置工具的状态和归属校验。接收器按[EnginePort 通知模型](engineport.md#通知模型)把事件交给 Action，不自行通知模型，也不自动放置。
+`building_ready_to_place` 表示本机当前玩家的建筑在工厂正常生产更新分支中完成、等待放置。`actions/events.py` 里的 `building_ready` 处理器收到后调用 `notify_agent`，只把 `type_id`、`type_name`、`line`、`house_id` 交给模型。这层映射是唯一的通知来源：删掉该 Action 或把它配置为禁用，就不会再产生建筑完成通知。它不代表建筑已经落地，也不保证消费者处理时该建筑仍待放置；行动必须再次经过现有放置工具的状态和归属校验。接收器按[EnginePort 通知模型](../actions/interfaces.md#事件与通知)把事件交给 Action，不自行通知模型，也不自动放置。
 
 | `data` 字段 | 含义 |
 | --- | --- |
@@ -101,4 +101,4 @@ Python 验证 hello 版本、流身份、事件序号和帧大小。握手/首�
 
 这两类不是游戏事实，`frame=0`、`interrupt=false`。默认**只写 warning 日志，不通知模型**——它们说明信息可能不完整，正确反应是重新查询状态。需要提示模型时，可以另写一个 Action 订阅这两个名字。重连不能恢复已经丢失的短暂事实，也不会伪造完成通知。
 
-MCP 初始化完成即启动接收，stdin 结束时停止并回收；独立 Python 使用者需显式 `close()`。需要重新构建 DLL 和 Python 绑定才能使用新协议，旧游戏副本不会因仓库源码修改而自动更新；构建、部署边界见[游戏侧运行环境](../game-runtime.md)。
+MCP 初始化完成即启动接收，stdin 结束时停止并回收；独立 Python 使用者需显式 `close()`。需要重新构建 DLL 和 Python 绑定才能使用新协议，旧游戏副本不会因仓库源码修改而自动更新；构建、部署边界见[游戏侧运行环境](../runtime/README.md)。
