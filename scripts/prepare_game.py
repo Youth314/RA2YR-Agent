@@ -71,8 +71,10 @@ def validate_target(source, target, protected=(), *, existing=False):
 def read_config(path):
     data = json.loads(path.read_text())
     required = {"source_dir", "target_dir", "spawner_archive", "map_file", "artifacts_dir", "windows_python"}
-    if not isinstance(data, dict) or not required <= set(data) or set(data) - required - {"display"}:
-        raise ValueError(f"Config requires {', '.join(sorted(required))}; only display is optional")
+    if not isinstance(data, dict) or not required <= set(data) or set(data) - required - {"display", "spawn"}:
+        raise ValueError(
+            f"Config requires {', '.join(sorted(required))}; "
+            "only display and spawn are optional")
     if any(not isinstance(data[key], str) or not data[key] for key in required):
         raise ValueError("All config values must be nonempty strings")
     for key in required - {"windows_python"}:
