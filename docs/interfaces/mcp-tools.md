@@ -4,7 +4,9 @@ stdio MCP 服务默认注册 17 个工具：13 个来自 `src/ra2yr_agent/action
 
 Action 也可以只处理事件、不暴露为工具：它们声明关心哪些游戏事件，收到后自行决定是否调用 `notify_agent` 通知模型。这类 Action 不出现在 `tools/list`，也不能经 `tools/call` 调用，但同样受下面的配置开关约束——关掉它就等于不再产生相应的通知。可配置名为 `building_ready`、`unit_lost`、`player_defeated`、`match_lifecycle`；事件字段、紧急策略与覆盖边界见[通用事件推送](events.md)。
 
-工具集合可由配置文件收窄：默认读取 `config/actions.local.json`（可用 `RA2YR_ACTIONS_CONFIG` 指定别的路径），缺失时全部启用。文件形如 `{"default": true, "tools": {"order_units": false}}`；`default` 决定未列出的工具，出现未知名时服务启动失败而不是静默忽略。被禁用的工具不出现在 `tools/list`，直接调用返回“已被配置禁用”。
+工具集合可由配置文件收窄，但只作用于 Action：默认读取 `config/actions.local.json`（可用 `RA2YR_ACTIONS_CONFIG` 指定别的路径），缺失时全部启用。文件形如 `{"default": true, "tools": {"order_units": false}}`；`default` 决定未列出的 Action，出现未知名时服务启动失败而不是静默忽略。被禁用的 Action 不出现在 `tools/list`，直接调用返回“已被配置禁用”。
+
+四个进程与连接工具（`start_game`、`get_game_status`、`connect_game`、`stop_game`）不是 Action，始终注册，不受该配置影响；把它们的名字写进配置会按未知名报错。
 
 接口语义与限制见 [EnginePort 游戏接口](engineport.md)与[游戏进程生命周期接口](game-process.md)，本文只描述每个工具的参数、返回与错误。
 

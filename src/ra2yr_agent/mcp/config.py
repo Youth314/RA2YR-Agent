@@ -68,7 +68,7 @@ def _parse(data: Any, target: Path) -> tuple[bool, dict[str, bool]]:
 
 
 def _known_names() -> frozenset[str]:
+    """Only Actions are configurable; lifecycle tools are always registered."""
     from ra2yr_agent.actions import ACTION_NAMES
-    from ra2yr_agent.mcp.catalog import LIFECYCLE_NAMES
 
-    return ACTION_NAMES | LIFECYCLE_NAMES
+    return ACTION_NAMES

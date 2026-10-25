@@ -114,13 +114,15 @@ def build_catalog(settings: ToolSettings | None = None) -> ToolCatalog:
         action.tool_definition() for name, action in actions.items()
         if name in settings.enabled and action.exposes_tool
     ]
-    tools.extend(tool for tool in LIFECYCLE_TOOLS if tool["name"] in settings.enabled)
+    # Lifecycle tools are infrastructure, not Actions: they are always present
+    # and the Action switches cannot narrow them.
+    tools.extend(LIFECYCLE_TOOLS)
     enabled_actions = {name: action for name, action in actions.items()
                        if name in settings.enabled}
     return ToolCatalog(
         tools=tuple(tools),
         actions=enabled_actions,
-        lifecycle=frozenset(name for name in LIFECYCLE_NAMES if name in settings.enabled),
+        lifecycle=LIFECYCLE_NAMES,
         disabled=settings.disabled,
         source=settings.source,
     )

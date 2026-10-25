@@ -11,14 +11,13 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from ra2yr_agent.actions import ACTIONS, ACTION_NAMES, TOOL_NAMES
-from ra2yr_agent.mcp.catalog import LIFECYCLE_NAMES, build_catalog
+from ra2yr_agent.mcp.catalog import LIFECYCLE_NAMES, LIFECYCLE_TOOLS, build_catalog
 from ra2yr_agent.mcp.config import CONFIG_ENV, ToolSettings, load_settings
 from ra2yr_agent.mcp.server import MCPServer
 
 
 def all_enabled() -> ToolSettings:
-    return ToolSettings(enabled=ACTION_NAMES | LIFECYCLE_NAMES, disabled=frozenset(),
-                        source=None)
+    return ToolSettings(enabled=ACTION_NAMES, disabled=frozenset(), source=None)
 
 
 class CatalogTests(unittest.TestCase):
@@ -47,8 +46,16 @@ class CatalogTests(unittest.TestCase):
                 self.assertTrue(result["result"]["isError"])
                 self.assertEqual(result["result"]["content"][0]["text"], "unknown tool")
 
+    def test_lifecycle_tools_are_always_listed(self):
+        settings = ToolSettings(enabled=frozenset(), disabled=ACTION_NAMES, source="test")
+        catalog = build_catalog(settings)
+        self.assertEqual([tool["name"] for tool in catalog.tools],
+                         [tool["name"] for tool in LIFECYCLE_TOOLS])
+        self.assertEqual(catalog.lifecycle, LIFECYCLE_NAMES)
+        self.assertEqual(catalog.actions, {})
+
     def test_a_disabled_tool_is_neither_listed_nor_dispatchable(self):
-        settings = ToolSettings(enabled=(ACTION_NAMES | LIFECYCLE_NAMES) - {"produce"},
+        settings = ToolSettings(enabled=ACTION_NAMES - {"produce"},
                                 disabled=frozenset({"produce"}), source="test")
         catalog = build_catalog(settings)
         self.assertNotIn("produce", [tool["name"] for tool in catalog.tools])
@@ -78,9 +85,14 @@ class SettingsTests(unittest.TestCase):
 
     def test_a_missing_file_enables_everything(self):
         settings = load_settings(Path(tempfile.gettempdir()) / "no-such-actions.json")
-        self.assertEqual(settings.enabled, ACTION_NAMES | LIFECYCLE_NAMES)
+        self.assertEqual(settings.enabled, ACTION_NAMES)
         self.assertEqual(settings.disabled, frozenset())
         self.assertIsNone(settings.source)
+
+    def test_lifecycle_tools_are_not_action_switches(self):
+        for name in sorted(LIFECYCLE_NAMES):
+            with self.subTest(tool=name), self.assertRaisesRegex(ValueError, "unknown tool name"):
+                load_settings(self.write({"tools": {name: False}}))
 
     def test_default_applies_to_unlisted_tools(self):
         settings = load_settings(self.write({"default": False, "tools": {"produce": True}}))
