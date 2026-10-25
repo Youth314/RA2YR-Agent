@@ -16,6 +16,7 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
+import { PendingQueue } from './pending.js'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
@@ -59,9 +60,6 @@ export interface BridgeConfig {
   readonly targetSession: string
 }
 
-/** How many payload samples one merged entry keeps. */
-const MAX_SAMPLES = 8
-
 /** Narrow an untrusted notification payload to an envelope. */
 export function readEnvelope(params: unknown): NoticeEnvelope | undefined {
   const data = (params as { data?: unknown } | null)?.data
@@ -92,7 +90,7 @@ export interface Bridge {
 }
 
 export function createBridge(ctx: Context, config: BridgeConfig): Bridge {
-  const queue: QueueEntry[] = []
+  const pending = new PendingQueue(config.maxPending)
   let owner: Agent | undefined
 
   const target = (): Agent | undefined => {
@@ -101,11 +99,7 @@ export function createBridge(ctx: Context, config: BridgeConfig): Bridge {
     return owner
   }
 
-  const drain = (): QueueEntry[] => {
-    const entries = queue.slice()
-    queue.length = 0
-    return entries
-  }
+  const drain = (): QueueEntry[] => pending.drain()
 
   const render = (entries: readonly QueueEntry[]): string =>
     `[${config.serverName}] ${String(entries.length)} 类事件\n${JSON.stringify(entries)}`
@@ -144,7 +138,7 @@ export function createBridge(ctx: Context, config: BridgeConfig): Bridge {
   ctx.on('agent/pre-step', async (payload, next) => {
     const decision = await next()
     const agent = payload.agent
-    if (queue.length === 0 || decision.kind !== 'enter') return decision
+    if (pending.size === 0 || decision.kind !== 'enter') return decision
     if (agent !== target()) return decision
     const events = drain()
     return { kind: 'enter', messages: [...decision.messages, message(events, false)] }
@@ -154,9 +148,9 @@ export function createBridge(ctx: Context, config: BridgeConfig): Bridge {
   // match this session has not observed, and stale notices mislead.
   const setOwner = (agent: unknown): void => {
     owner = (agent as Agent | undefined) ?? undefined
-    if (queue.length !== 0) {
-      const dropped = queue.reduce((total, item) => total + item.count, 0)
-      queue.length = 0
+    if (pending.size !== 0) {
+      const dropped = pending.count
+      pending.drain()
       ctx.logger.info(
         `dsh-ra2yr-agent(${config.serverName}): dropped ${String(dropped)} event(s) `
         + 'queued before connect_game')
@@ -176,19 +170,32 @@ export function createBridge(ctx: Context, config: BridgeConfig): Bridge {
     // An idle owner has nothing to interrupt, so a queued batch would wait for
     // a turn that may never start. Wake it once with whatever has accumulated.
     if (agent !== undefined && agent.status === 'idle') {
-      queue.push(entry)
+      pending.push(entry)
       void flushNow(agent, false)
       return
     }
-    const existing = queue.find(item => item.notice === envelope.notice)
-    if (existing === undefined) {
-      queue.push(entry)
-      if (queue.length > config.maxPending) queue.shift()
-    } else {
-      existing.count += 1
-      if (existing.samples.length < MAX_SAMPLES) existing.samples.push(envelope)
+    // Reaching the cap is the documented moment to deliver instead of growing
+    // without bound; with no owner there is nobody to deliver to, so the oldest
+    // entry is dropped and the loss is reported rather than hidden.
+    const outcome = pending.push(entry)
+    if (outcome !== 'overflow') return
+    if (agent !== undefined) {
+      void flushNow(agent, false)
+      return
     }
+    const dropped = pending.drain()
+    ctx.logger.warn(
+      `dsh-ra2yr-agent(${config.serverName}): no target session; dropped `
+      + `${String(dropped.reduce((total, item) => total + item.count, 0))} queued event(s)`)
   }
+
+  // A turn can end without another step, so the pre-step hook alone would strand
+  // a tail of notices until the user speaks again. Flush once on the transition.
+  ctx.on('agent/status', ({ agent, status }) => {
+    if (status !== 'idle' || pending.size === 0) return
+    if (agent !== target()) return
+    void flushNow(agent, false)
+  })
 
   return { notify, setOwner }
 }

@@ -19,8 +19,8 @@
 | `serverName: ra2yr` | 模型可见工具的命名空间，区别于配置项 ID |
 | `transport: stdio` | Host 管理 Python 子进程，通过 stdin/stdout 交换 MCP 消息 |
 | `command` / `args` / `cwd` | 解释器、[启动脚本](../../scripts/run_mcp.py)与工作目录，均为本机绝对路径 |
-| `maxPending: 32` | 事件队列上限，达到即立即投递 |
-| `targetSession` | 事件投递目标；空值按挂载工具发现 |
+| `maxPending: 32` | 事件队列上限，达到即立即投递；无目标会话时丢弃最旧并告警 |
+| `targetSession` | 事件投递目标；空值投给成功调用 `connect_game` 的会话 |
 
 补丁按当前 checkout 写死路径；把仓库移到别处或改用虚拟环境解释器时，需要同步修改 profile 中这条配置。`command`、`args` 不是 shell 命令行，不执行 `source`、变量展开或 shell 管道。
 

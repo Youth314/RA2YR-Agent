@@ -11,8 +11,7 @@
  */
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
 import { SessionId } from '@deepseek-ai/dsh-session';
-/** How many payload samples one merged entry keeps. */
-const MAX_SAMPLES = 8;
+import { PendingQueue } from './pending.js';
 /** Narrow an untrusted notification payload to an envelope. */
 export function readEnvelope(params) {
     const data = params?.data;
@@ -30,7 +29,7 @@ export function readEnvelope(params) {
     return envelope;
 }
 export function createBridge(ctx, config) {
-    const queue = [];
+    const pending = new PendingQueue(config.maxPending);
     let owner;
     const target = () => {
         const explicit = config.targetSession.trim();
@@ -38,11 +37,7 @@ export function createBridge(ctx, config) {
             return ctx.agents.get(SessionId(explicit));
         return owner;
     };
-    const drain = () => {
-        const entries = queue.slice();
-        queue.length = 0;
-        return entries;
-    };
+    const drain = () => pending.drain();
     const render = (entries) => `[${config.serverName}] ${String(entries.length)} 类事件\n${JSON.stringify(entries)}`;
     const message = (entries, urgent) => createUserMessage({
         content: [{ type: 'text', text: render(entries) }],
@@ -79,7 +74,7 @@ export function createBridge(ctx, config) {
     ctx.on('agent/pre-step', async (payload, next) => {
         const decision = await next();
         const agent = payload.agent;
-        if (queue.length === 0 || decision.kind !== 'enter')
+        if (pending.size === 0 || decision.kind !== 'enter')
             return decision;
         if (agent !== target())
             return decision;
@@ -90,9 +85,9 @@ export function createBridge(ctx, config) {
     // match this session has not observed, and stale notices mislead.
     const setOwner = (agent) => {
         owner = agent ?? undefined;
-        if (queue.length !== 0) {
-            const dropped = queue.reduce((total, item) => total + item.count, 0);
-            queue.length = 0;
+        if (pending.size !== 0) {
+            const dropped = pending.count;
+            pending.drain();
             ctx.logger.info(`dsh-ra2yr-agent(${config.serverName}): dropped ${String(dropped)} event(s) `
                 + 'queued before connect_game');
         }
@@ -111,21 +106,32 @@ export function createBridge(ctx, config) {
         // An idle owner has nothing to interrupt, so a queued batch would wait for
         // a turn that may never start. Wake it once with whatever has accumulated.
         if (agent !== undefined && agent.status === 'idle') {
-            queue.push(entry);
+            pending.push(entry);
             void flushNow(agent, false);
             return;
         }
-        const existing = queue.find(item => item.notice === envelope.notice);
-        if (existing === undefined) {
-            queue.push(entry);
-            if (queue.length > config.maxPending)
-                queue.shift();
+        // Reaching the cap is the documented moment to deliver instead of growing
+        // without bound; with no owner there is nobody to deliver to, so the oldest
+        // entry is dropped and the loss is reported rather than hidden.
+        const outcome = pending.push(entry);
+        if (outcome !== 'overflow')
+            return;
+        if (agent !== undefined) {
+            void flushNow(agent, false);
+            return;
         }
-        else {
-            existing.count += 1;
-            if (existing.samples.length < MAX_SAMPLES)
-                existing.samples.push(envelope);
-        }
+        const dropped = pending.drain();
+        ctx.logger.warn(`dsh-ra2yr-agent(${config.serverName}): no target session; dropped `
+            + `${String(dropped.reduce((total, item) => total + item.count, 0))} queued event(s)`);
     };
+    // A turn can end without another step, so the pre-step hook alone would strand
+    // a tail of notices until the user speaks again. Flush once on the transition.
+    ctx.on('agent/status', ({ agent, status }) => {
+        if (status !== 'idle' || pending.size === 0)
+            return;
+        if (agent !== target())
+            return;
+        void flushNow(agent, false);
+    });
     return { notify, setOwner };
 }
