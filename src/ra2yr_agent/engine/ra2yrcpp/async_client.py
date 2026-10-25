@@ -19,6 +19,7 @@ from .websocket import WebSocketConnection, WebSocketError
 ASYNC_COMMAND_TYPES = frozenset(
     {
         "ra2yrproto.commands.BuildingRepair",
+        "ra2yrproto.commands.LaunchSuperweapon",
         "ra2yrproto.commands.ListBuildable",
         "ra2yrproto.commands.PlaceBuilding",
         "ra2yrproto.commands.PlaceQuery",

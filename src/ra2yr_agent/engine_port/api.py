@@ -517,6 +517,44 @@ class EnginePort:
             self._pool_ready = False
         return {"building_id": building_id, "submitted": True}
 
+    def launch_superweapon(self, *, superweapon: int, x: int,
+                           y: int) -> dict[str, Any]:
+        """Fire one ready superweapon at a map cell; the engine decides the effect."""
+        if isinstance(superweapon, bool) or not isinstance(superweapon, int) \
+                or not 0 <= superweapon <= 11:
+            raise ValueError("superweapon must be a type index from 0 to 11")
+        for value, name in ((x, "x"), (y, "y")):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{name} must be a nonnegative integer cell index")
+        self.refresh_state(force=True)
+        if self._game_info["stage"] != GameStage.IN_GAME:
+            raise ValueError("no active match")
+        self._require_in_game()
+        if not (x < self._map_size[0] and y < self._map_size[1]):
+            raise ValueError("target cell is outside the map")
+        entry = next((item for item in self._player_row().get("superweapons", ())
+                      if item["type"] == superweapon), None)
+        if entry is None:
+            raise ValueError(f"the player does not hold superweapon {superweapon}")
+        if not entry["charged"]:
+            raise ValueError(
+                f"superweapon {superweapon} is not ready; "
+                f"{entry['charge_remaining_frames']} frames remain")
+        try:
+            launched = self._game_commands().launch_superweapon(
+                superweapon=superweapon, cell=(x, y))
+        finally:
+            # Dispatch may change state even when its acknowledgement is lost.
+            self._pool_ready = False
+        return {"superweapon": superweapon, "cell": {"x": x, "y": y},
+                "submitted": True, "launched": launched}
+
+    def _player_row(self) -> dict[str, Any]:
+        for house in self._game_info.get("players", ()):
+            if house.get("current_player"):
+                return house
+        return {}
+
     def query_units(
         self, *, id: int | None = None, type_name: str | None = None,
         owner: int | str | None = None, visible: bool | None = True,

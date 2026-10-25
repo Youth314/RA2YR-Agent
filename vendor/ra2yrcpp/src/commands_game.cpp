@@ -417,6 +417,58 @@ auto set_rally_point() {
   });
 }
 
+auto launch_superweapon() {
+  return get_async_cmd<ra2yrproto::commands::LaunchSuperweapon>([](auto* Q) {
+    auto args = Q->command_data();
+    auto* command = Q->c;
+
+    get_gameloop_command(Q, [args, command](auto* cb) {
+      auto* ctx = cb->get_state_context();
+      auto* abi = cb->abi();
+      auto* house = reinterpret_cast<HouseClass*>(ctx->current_player()->self());
+      if (house == nullptr) {
+        throw std::runtime_error("no local player house");
+      }
+      // Fire_SW indexes the house's own vector, which is not the type enum.
+      int index = 0;
+      SuperClass* found = nullptr;
+      for (auto* S : ra2::abi::DVCIterator(&house->Supers)) {
+        if (S != nullptr && S->Type != nullptr &&
+            static_cast<int>(S->Type->Type) == args.superweapon()) {
+          found = S;
+          break;
+        }
+        ++index;
+      }
+      if (found == nullptr) {
+        throw std::runtime_error("this superweapon is not held by the player");
+      }
+      if (!found->Granted) {
+        throw std::runtime_error("this superweapon has not been granted");
+      }
+      if (found->IsOnHold) {
+        throw std::runtime_error("this superweapon is on hold");
+      }
+      if (!ra2::abi::SuperClass_CanFire::call(abi, found)) {
+        throw std::runtime_error("this superweapon is not ready");
+      }
+      CellClass* cell = ra2::get_map_cell(args.coordinates());
+      if (cell == nullptr) {
+        throw std::runtime_error("invalid target cell");
+      }
+      const bool launched = ra2::abi::HouseClass_Fire_SW::call(
+          abi, house, index, &cell->MapCoords);
+      auto result = args;
+      result.set_submitted(true);
+      result.set_launched(launched);
+      command->command_data()->M.PackFrom(result);
+      if (!launched) {
+        throw std::runtime_error("the engine refused to launch this superweapon");
+      }
+    });
+  });
+}
+
 std::map<std::string, ra2yrcpp::command::iservice_cmd::handler_t>
 ra2yrcpp::commands_game::get_commands() {
   return {
@@ -425,6 +477,7 @@ ra2yrcpp::commands_game::get_commands() {
       place_building(),      //
       building_repair(),     //
       set_primary_factory(), //
-      set_rally_point()      //
+      set_rally_point(),     //
+      launch_superweapon()   //
   };
 }

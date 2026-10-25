@@ -186,6 +186,21 @@ message Factory {
   bool is_manual = 9;
 }
 
+// One superweapon this house holds. Its position is public, and the game shows
+// every house's charge progress, so no filtering happens here.
+message SuperWeapon {
+  // SuperWeaponType enum, 0..11.
+  int32 type = 1;
+  // Rules identifier of the type, e.g. ForceShieldSpecial.
+  string id = 2;
+  bool granted = 3;
+  bool charged = 4;
+  bool on_hold = 5;
+  // Frames left on the recharge timer; 0 when already charged.
+  int32 charge_remaining_frames = 6;
+  int32 recharge_frames = 7;
+}
+
 message House {
   int32 array_index = 1;
   string name = 2;
@@ -206,6 +221,7 @@ message House {
   bool soviet_infiltrated = 17;
   bool third_infiltrated = 18;
   bool is_human_player = 19;
+  repeated SuperWeapon superweapons = 20;
 }
 
 message Controls {

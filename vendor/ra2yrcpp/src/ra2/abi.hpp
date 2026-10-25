@@ -263,6 +263,11 @@ using AbstractClass_WhatAmI =
 using ObjectClass_SetRepairState =
     Caller<103, void __cdecl (*)(ObjectClass*, int), VirtualCall>;
 
+// SuperClass::CanFire() and HouseClass::Fire_SW(idx, cell).
+using SuperClass_CanFire = Caller<0x6CC360U, char __cdecl (*)(SuperClass*)>;
+using HouseClass_Fire_SW =
+    Caller<0x4FAE50U, bool __cdecl (*)(HouseClass*, int, const CellStruct*)>;
+
 // BuildingClass::SetRallypoint(CellStruct*, bool); thiscall at a fixed address.
 using BuildingClass_SetRallypoint =
     Caller<0x443860U, void __cdecl (*)(BuildingClass*, CellStruct*, bool)>;

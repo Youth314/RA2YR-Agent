@@ -23,7 +23,7 @@ class SplitStateTests(unittest.TestCase):
                                   "control_production", "order_units_to_cell",
                                   "order_units_to_target", "order_units",
                                   "sell_buildings", "set_building_repair", "set_primary_factory",
-                                  "set_rally_point", "unload_building",
+                                  "set_rally_point", "unload_building", "launch_superweapon",
                                   "notify_agent", "set_notice_sink", "subscribe_events",
                                   "start_events", "close",
                                   "attach_game"})
@@ -185,7 +185,7 @@ class SplitStateTests(unittest.TestCase):
         self.assertEqual(set(info), {"stage", "frame", "players", "unavailable_fields"})
         self.assertIs(info["stage"], GameStage.IN_GAME)
         keys = {"house_id", "name", "country_id", "alive", "defeated", "current_player",
-                "start_position", "start_cell", "color", "team"}
+                "start_position", "start_cell", "color", "team", "superweapons"}
         self.assertEqual(len(info["players"]), 2)
         for index, player in enumerate(info["players"]):
             self.assertEqual(set(player), keys)

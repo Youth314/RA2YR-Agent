@@ -10,7 +10,9 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 
 ### `get_game_info()`
 
-返回对局阶段、帧号和公开玩家名单。玩家项含 `house_id`、`name`、`country_id`、`alive`、`defeated`、`current_player`；出生位置、颜色、队伍当前恒为 `null` 并列入 `unavailable_fields`。名单包含中立与特殊 House，不能据此统计参赛人数。
+返回对局阶段、帧号和公开玩家名单。玩家项含 `house_id`、`name`、`country_id`、`alive`、`defeated`、`current_player`、`superweapons`；出生位置、颜色、队伍当前恒为 `null` 并列入 `unavailable_fields`。名单包含中立与特殊 House，不能据此统计参赛人数。
+
+`superweapons` 是每个玩家持有的超级武器列表，每项含 `type`（0–11）、`id`、`granted`、`charged`、`on_hold`、`charge_remaining_frames`、`recharge_frames`。倒计时在游戏里本来就对所有人可见，所以这里不做过滤。
 
 ### `get_player_state()`
 
@@ -97,6 +99,14 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 让一座本机建筑释放它的驻军，返回 `building_id`、`submitted`。发起方是**建筑**而不是单位，所以单独成方法；卸运输载具用 `order_units(action="unload")`。
 
 建筑必须在当前可见、在地图上、属于本机。撤出之后 `query_buildings` 的 `garrison.current` 会下降，这是确认结果的方式。
+
+### `launch_superweapon(*, superweapon, x, y)`
+
+对一格地图目标发射当前玩家已就绪的超级武器或支援技能，返回 `superweapon`、`cell`、`submitted`、`launched`。
+
+`superweapon` 是类型序号 0–11，取自 `get_game_info` 的 `superweapons`。发射前会核对玩家确实持有、已就绪且未挂起，未就绪时直接报错并说明剩余帧数。`launched` 是引擎自己的返回值——`submitted` 只表示命令下发成功，两者分开看。
+
+**只能指定格子，不能指定目标物体**：引擎的发射入口只接收格子和技能序号。目标格是否有效、效果是否生效，都要靠后续观察确认。
 
 ## 事件与通知
 

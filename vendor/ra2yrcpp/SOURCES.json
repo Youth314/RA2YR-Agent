@@ -37509,14 +37509,14 @@
       "reason": "Declarations for the read-only query commands"
     },
     "src/protocol/ra2yrproto/ra2yrproto/ra2yr.proto": {
-      "sha256": "34db5d2b25847be552c7a12b04fe386db0180a1f447180febcce1f3f890b4bec",
+      "sha256": "6b51fb3d6630cb11695e0b755c45cdb9484bc2ebbc79823a0299c6ee48344c80",
       "mode": "100644",
-      "reason": "Add factory fields, repair state, primary flag and unit actions"
+      "reason": "Add factory fields, repair state, primary flag, unit actions and superweapon rows"
     },
     "src/ra2/state_parser.cpp": {
-      "sha256": "d86ae7caeb6236a1049f9303d18205abe6dc151e56ee0a2bee75325eed66346e",
+      "sha256": "2cb2d6351d1d70d201469bc224d5fc6f79a139acc228a5448415b6865965bcb6",
       "mode": "100644",
-      "reason": "Report factory fields, repair state and primary factory"
+      "reason": "Report factory fields, repair state, primary factory and superweapon charge"
     },
     "src/protocol/ra2yrproto/ra2yrproto/production.proto": {
       "sha256": "e3c8711dd07b957a7a2bdb0ef0b533e8f26ca1c6b405d3e9952a44666289579a",
@@ -37524,9 +37524,9 @@
       "reason": "Add the production control command"
     },
     "src/ra2/abi.hpp": {
-      "sha256": "9d6c7cb84d14b8c6d76e156ba4fc4bb412177186e3e593774bac1ea204b60175",
+      "sha256": "eec334eb87f0d84b4ea00a214ddbe2b7e16481566f97acdcffd3b00cea7a9a4b",
       "mode": "100644",
-      "reason": "Declare factory, virtual-call, repair and rally callers"
+      "reason": "Declare factory, virtual, repair, rally, canfire and fire-sw callers"
     },
     "src/ra2/production.cpp": {
       "sha256": "931463499344f3443c98cd0894bc910722a750fe7f63c2b660a78d4f06d7cd4f",
@@ -37539,14 +37539,14 @@
       "reason": "Declare the production control commands"
     },
     "src/commands_game.cpp": {
-      "sha256": "5555fcd2487aed1c35b7bdade8473f7916555d574f8aa90705a862542f020e08",
+      "sha256": "ade2f33e398352f34b6eb238430bb7515f2d0c3de7c753f4cd1d656a7537401c",
       "mode": "100644",
-      "reason": "Validate orders and surface engine verdicts"
+      "reason": "Validate orders, surface verdicts and add repair, primary, rally, unload and superweapon commands"
     },
     "src/protocol/ra2yrproto/ra2yrproto/commands_game.proto": {
-      "sha256": "5a2436bd09d606aedb09e7851c81446ad8c6a8e15eceaabeb18c7c55351d927e",
+      "sha256": "326d0715260c97a377f83e816739f91145a3de86a6263f2502a75460af64d0dc",
       "mode": "100644",
-      "reason": "Add order receipts and the repair, primary and rally commands"
+      "reason": "Add order receipts and the repair, primary, rally and launch commands"
     },
     "src/command/command_manager.hpp": {
       "sha256": "a8f6f862529adae24f669317eb0e6541295a95d40fae77be3158947430fc5a28",

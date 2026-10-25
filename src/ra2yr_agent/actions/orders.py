@@ -151,4 +151,23 @@ ACTIONS = (
         },
         invoke=lambda port, arguments: port.unload_building(**dict(arguments)),
     ),
+    Action(
+        name="launch_superweapon",
+        description=(
+            "Fire one ready superweapon or support power of the current player at a "
+            "map cell. The type index comes from get_game_info's player "
+            "superweapons; the target is a cell, never a unit or building."
+        ),
+        input_schema={
+            "type": "object",
+            "required": ["superweapon", "x", "y"],
+            "properties": {
+                "superweapon": {"type": "integer", "minimum": 0, "maximum": 11},
+                "x": {"type": "integer", "minimum": 0},
+                "y": {"type": "integer", "minimum": 0},
+            },
+            "additionalProperties": False,
+        },
+        invoke=lambda port, arguments: port.launch_superweapon(**dict(arguments)),
+    ),
 )

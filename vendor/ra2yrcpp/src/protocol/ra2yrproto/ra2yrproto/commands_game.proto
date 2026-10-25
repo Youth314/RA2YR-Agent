@@ -50,3 +50,14 @@ message SetRallyPoint {
   ra2yrproto.ra2yr.Coordinates coordinates = 2;
   bool submitted = 3;
 }
+
+// Fires one of the current player's superweapons. The engine takes a target
+// cell and no target object, so every ability is aimed the same way.
+message LaunchSuperweapon {
+  // SuperWeaponType enum value, 0..11.
+  int32 superweapon = 1;
+  ra2yrproto.ra2yr.Coordinates coordinates = 2;
+  bool submitted = 3;
+  // Whether the engine's own launch call reported success.
+  bool launched = 4;
+}

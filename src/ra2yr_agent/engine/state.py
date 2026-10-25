@@ -89,6 +89,14 @@ def project_state(
         "alive": not house.defeated,
         "defeated": house.defeated,
         "current_player": house.current_player,
+        # Public: the game shows every house's superweapon charge.
+        "superweapons": [
+            {"type": item.type, "id": item.id or None, "granted": item.granted,
+             "charged": item.charged, "on_hold": item.on_hold,
+             "charge_remaining_frames": item.charge_remaining_frames,
+             "recharge_frames": item.recharge_frames}
+            for item in getattr(house, "superweapons", ())
+        ],
         "start_position": None, "start_cell": None, "color": None, "team": None,
     } for house in state.houses]
     players = [house for house in state.houses if house.current_player]

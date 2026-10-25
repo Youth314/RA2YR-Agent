@@ -82,6 +82,19 @@ class RA2YRCppGameCommands:
                 "rally point submission is unknown: missing game-loop receipt; "
                 "do not automatically retry")
 
+    def launch_superweapon(self, *, superweapon: int, cell: tuple[int, int]) -> bool:
+        """Fire one of the player's superweapons at a cell; returns the engine verdict."""
+        request = self.proto.commands_game.LaunchSuperweapon()
+        request.superweapon = superweapon
+        request.coordinates.x = cell[0] * CELL_SIZE + CELL_SIZE // 2
+        request.coordinates.y = cell[1] * CELL_SIZE + CELL_SIZE // 2
+        response = self.async_client.execute(request)
+        if not response.submitted:
+            raise RA2YRCppError(
+                "superweapon launch is unknown: missing game-loop receipt; "
+                "do not automatically retry")
+        return bool(response.launched)
+
     def production_control(self, *, action: str, line: str | None = None,
                            pointer: int = 0, array_index: int = 0,
                            abstract_type: int = 0, count: int = 1,

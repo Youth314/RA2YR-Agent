@@ -592,6 +592,24 @@ void ra2::parse_HouseClass(ra2yrproto::ra2yr::House* dst,
   dst->set_soviet_infiltrated(src->Side1TechInfiltrated);
   dst->set_third_infiltrated(src->Side2TechInfiltrated);
   dst->set_is_human_player(src->IsHumanPlayer);
+  // DVCIterator only reads, but takes a mutable vector; the house is a
+  // snapshot copy here, so dropping const is safe.
+  auto* supers = const_cast<DynamicVectorClass<SuperClass*>*>(&src->Supers);
+  for (const auto* S : ra2::abi::DVCIterator(supers)) {
+    if (S == nullptr || S->Type == nullptr) {
+      continue;
+    }
+    auto* out = dst->add_superweapons();
+    out->set_type(static_cast<i32>(S->Type->Type));
+    out->set_id(S->Type->ID);
+    out->set_granted(S->Granted);
+    out->set_charged(S->IsCharged);
+    out->set_on_hold(S->IsOnHold);
+    // The timer counts down to zero and then stops.
+    const auto remaining = S->RechargeTimer.GetTimeLeft();
+    out->set_charge_remaining_frames(remaining > 0 ? remaining : 0);
+    out->set_recharge_frames(S->Type->RechargeTime);
+  }
 }
 
 /// The house keeps one primary factory per production line, so comparing the
