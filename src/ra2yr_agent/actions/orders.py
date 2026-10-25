@@ -102,6 +102,27 @@ ACTIONS = (
         invoke=lambda port, arguments: port.sell_buildings(**dict(arguments)),
     ),
     Action(
+        name="redeploy_building",
+        description=(
+            "Repack one deployed building and send it to a map cell, matching a click "
+            "on open ground with that building selected. Only buildings that unpack "
+            "into a unit work this way. The game queues the repack, so the new unit "
+            "appears over the following frames; observe before ordering it around. "
+            "Requires the game's MCV-repack option, which this runtime enables."
+        ),
+        input_schema={
+            "type": "object",
+            "required": ["building_id", "x", "y"],
+            "properties": {
+                "building_id": {"type": "integer", "minimum": 0},
+                "x": {"type": "integer", "minimum": 0},
+                "y": {"type": "integer", "minimum": 0},
+            },
+            "additionalProperties": False,
+        },
+        invoke=lambda port, arguments: port.redeploy_building(**dict(arguments)),
+    ),
+    Action(
         name="set_building_repair",
         description=(
             "Set the repair state of currently observed, locally owned buildings using "

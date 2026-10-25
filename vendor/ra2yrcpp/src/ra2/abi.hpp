@@ -267,6 +267,11 @@ using ObjectClass_SetRepairState =
 // per-object handler that turns it into an order. Slots are vtable indices.
 using TechnoClass_GetActionForTarget =
     Caller<29, int __cdecl (*)(TechnoClass*, ObjectClass*, bool), VirtualCall>;
+// BuildingClass overrides this slot: clicking a cell makes a deployed
+// construction yard repack and move there.
+using TechnoClass_CellClickedAction =
+    Caller<80, bool __cdecl (*)(TechnoClass*, int, CellStruct*, CellStruct*, bool),
+           VirtualCall>;
 using TechnoClass_ObjectClickedAction =
     Caller<81, bool __cdecl (*)(TechnoClass*, int, ObjectClass*, bool),
            VirtualCall>;

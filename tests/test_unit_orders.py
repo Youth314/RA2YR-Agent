@@ -61,6 +61,19 @@ class UnitOrderTests(unittest.TestCase):
         self.own, self.enemy = [r["id"] for r in rows]
         self.building = self.port.query_buildings()["buildings"][0]["id"]
 
+    def test_redeploy_needs_a_building_and_sends_the_cell(self):
+        self.reader.state.objects.append(unit(pointer_self=910, object_type=6))
+        self.reader.state.current_frame += 1
+        building = self.port.query_buildings(owner="self")["buildings"][0]
+        result = self.port.redeploy_building(building_id=building["id"], x=2, y=3)
+        self.assertEqual(result, {"building_id": building["id"],
+                                  "cell": {"x": 2, "y": 3}, "submitted": True})
+        self.assertEqual(self.commands.calls[0]["cell"], (2, 3))
+        with self.assertRaises(ValueError):
+            self.port.redeploy_building(building_id=self.own, x=1, y=1)
+        with self.assertRaises(ValueError):
+            self.port.redeploy_building(building_id=building["id"], x=99, y=1)
+
     def test_attack_ground_is_a_cell_order_with_its_own_action(self):
         result = self.port.order_units_to_cell(unit_ids=[self.own], action="attack_ground",
                                                x=2, y=3)

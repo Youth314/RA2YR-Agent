@@ -499,6 +499,28 @@ class EnginePort:
         key = validate_group_name(name)
         return {"group": key, "cleared": self._groups.clear(key)}
 
+    def redeploy_building(self, *, building_id: int, x: int, y: int) -> dict[str, Any]:
+        """Repack one deployed building and send it to a cell, as a click does."""
+        if isinstance(building_id, bool) or not isinstance(building_id, int) or building_id < 0:
+            raise ValueError("building_id must be a nonnegative integer")
+        for value, name in ((x, "x"), (y, "y")):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{name} must be a nonnegative integer cell index")
+        self.refresh_state(force=True)
+        if self._game_info["stage"] != GameStage.IN_GAME:
+            raise ValueError("no active match")
+        self._require_in_game()
+        if not (x < self._map_size[0] and y < self._map_size[1]):
+            raise ValueError("destination cell is outside the map")
+        pointer = self._pool.resolve_address(building_id, kind="buildings", owned=True)
+        try:
+            self._game_commands().unit_order(pointers=[pointer], action="redeploy",
+                                             cell=(x, y))
+        finally:
+            # The repack is queued as a sell event; state may change either way.
+            self._pool_ready = False
+        return {"building_id": building_id, "cell": {"x": x, "y": y}, "submitted": True}
+
     def sell_buildings(self, *, building_ids: Sequence[int]) -> dict[str, Any]:
         """Dispatch one sell order; removal and refund are not awaited."""
         ids = _id_batch(building_ids, "building_ids", "building")

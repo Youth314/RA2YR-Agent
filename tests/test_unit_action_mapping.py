@@ -34,6 +34,11 @@ class UnitActionMappingTests(unittest.TestCase):
         self.assertIn("get_map_cell", body)
         self.assertIn("reinterpret_cast<std::uintptr_t>(cell)", body)
 
+    def test_redeploy_uses_the_building_cell_click_handler(self):
+        body = arm("REDEPLOY")
+        self.assertIn("TechnoClass_CellClickedAction", body)
+        self.assertIn("&target", body)
+
     def test_timeless_actions_keep_their_native_producers(self):
         self.assertIn("NETWORK_EVENT_Scatter", arm("SCATTER"))
         self.assertIn("NETWORK_EVENT_Deploy", arm("DEPLOY"))

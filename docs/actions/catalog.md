@@ -1,7 +1,7 @@
 # Action 目录
 
 > 本文件由 `scripts/gen_action_docs.py` 从 `src/ra2yr_agent/actions/` 生成，请勿手工编辑。
-> 当前共 36 个 Action：24 个工具、12 个事件处理器。
+> 当前共 37 个 Action：25 个工具、12 个事件处理器。
 
 ## 工具
 
@@ -24,6 +24,7 @@
 | `order_units_to_target` | Issue attack, capture, repair, enter orders to currently observed, locally owned units using IDs from query_units. target_id identifies a currently observed unit or building. capture and repair both use the engineer enter/capture mission; the game decides whether the target is repaired or captured. enter covers boarding a transport and garrisoning a building: it dispatches the action the game computes for that target, so the target type decides the effect. action=guard protects a friendly target, matching the protect cursor in the game. | `unit_ids`（array）<br>`group`（string）<br>`action`（enum, 必填）<br>`target_id`（integer, 必填） |
 | `order_units` | Issue stop, deploy, unload, guard, scatter orders to currently observed, locally owned units using IDs from query_units. No target or destination is required. deploy uses the unit's native deployment action; unload leaves a transport; guard issues the same area-guard mission as the in-game guard command, so miners resume harvesting; scatter spreads the formation. | `unit_ids`（array）<br>`group`（string）<br>`action`（enum, 必填） |
 | `sell_buildings` | Sell currently observed, locally owned buildings using IDs from query_buildings. The game decides whether each sale happens; the building disappears and credits arrive later. | `building_ids`（array, 必填） |
+| `redeploy_building` | Repack one deployed building and send it to a map cell, matching a click on open ground with that building selected. Only buildings that unpack into a unit work this way. The game queues the repack, so the new unit appears over the following frames; observe before ordering it around. Requires the game's MCV-repack option, which this runtime enables. | `building_id`（integer, 必填）<br>`x`（integer, 必填）<br>`y`（integer, 必填） |
 | `set_building_repair` | Set the repair state of currently observed, locally owned buildings using IDs from query_buildings. Repair drains credits and heals over time. | `building_ids`（array, 必填）<br>`on`（boolean, 必填） |
 | `set_primary_factory` | Make one currently observed, locally owned building the primary factory of its production line, using an ID from query_buildings. The engine derives the line from the building type and rejects buildings that cannot lead one. | `building_id`（integer, 必填） |
 | `set_rally_point` | Move where one currently observed, locally owned factory sends newly produced units, using an ID from query_buildings and a map cell. The engine keeps no readable rally state, so confirm it by watching where the next unit goes. | `building_id`（integer, 必填）<br>`x`（integer, 必填）<br>`y`（integer, 必填） |

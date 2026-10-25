@@ -688,6 +688,9 @@ enum UnitAction {
   // Protect one friendly object, the order the UI issues when the protect
   // cursor is used on a friendly unit.
   UNIT_ACTION_GUARD_TARGET = 18;
+  // Repack a deployed construction yard and send it to the given cell, as a
+  // click on open ground does.
+  UNIT_ACTION_REDEPLOY = 19;
 }
 
 enum ProduceAction {

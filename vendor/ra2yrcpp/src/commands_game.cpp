@@ -191,6 +191,20 @@ struct UnitOrderCtx {
             "attack ground");
         break;
       }
+      case UnitAction::UNIT_ACTION_REDEPLOY: {
+        // Only the building's own cell-click handler performs the repack; the
+        // mission and deploy paths are ignored by it.
+        auto* cell = ra2::get_map_cell(uo().coordinates());
+        if (cell == nullptr) {
+          throw std::runtime_error("invalid redeploy cell");
+        }
+        auto target = cell->MapCoords;
+        const bool handled = ra2::abi::TechnoClass_CellClickedAction::call(
+            ctx_->abi_, reinterpret_cast<TechnoClass*>(p_obj()), 1, &target, nullptr,
+            false);
+        require_accepted(handled, "redeploy this building");
+        break;
+      }
       case UnitAction::UNIT_ACTION_GUARD_TARGET: {
         // The protect cursor sends Area_Guard with the hovered friendly object
         // in the third argument slot; mirroring it keeps the engine's own call.
@@ -229,7 +243,7 @@ struct UnitOrderCtx {
         UnitAction::UNIT_ACTION_ENTER, UnitAction::UNIT_ACTION_UNLOAD,
         UnitAction::UNIT_ACTION_GUARD, UnitAction::UNIT_ACTION_SCATTER,
         UnitAction::UNIT_ACTION_ATTACK_GROUND,
-        UnitAction::UNIT_ACTION_GUARD_TARGET};
+        UnitAction::UNIT_ACTION_GUARD_TARGET, UnitAction::UNIT_ACTION_REDEPLOY};
     if (allowed.count(uo().action()) == 0) {
       throw std::runtime_error("invalid unit action");
     }

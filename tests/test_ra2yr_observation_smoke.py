@@ -122,7 +122,7 @@ class ObservationSmokeTest(unittest.TestCase):
                           "query_buildings", "get_map_cells", "get_production_state", "list_buildable",
                           "produce", "place_building", "control_production",
                           "order_units_to_cell", "order_units_to_target", "order_units",
-                          "sell_buildings", "set_building_repair",
+                          "sell_buildings", "redeploy_building", "set_building_repair",
                           "set_primary_factory", "set_rally_point", "unload_building", "launch_superweapon", "launch_chronosphere",
                           "set_group", "query_groups", "clear_group",
                           "start_game", "get_game_status", "connect_game", "stop_game"])
@@ -211,7 +211,7 @@ class ObservationSmokeTest(unittest.TestCase):
                           "query_buildings", "get_map_cells", "get_production_state", "list_buildable",
                           "produce", "place_building", "control_production",
                           "order_units_to_cell", "order_units_to_target", "order_units",
-                          "sell_buildings", "set_building_repair",
+                          "sell_buildings", "redeploy_building", "set_building_repair",
                           "set_primary_factory", "set_rally_point", "unload_building", "launch_superweapon", "launch_chronosphere",
                           "set_group", "query_groups", "clear_group",
                           "start_game", "get_game_status", "connect_game", "stop_game"])
