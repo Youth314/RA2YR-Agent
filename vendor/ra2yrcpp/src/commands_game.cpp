@@ -3,12 +3,14 @@
 #include "ra2yrproto/commands_game.pb.h"
 #include "ra2yrproto/ra2yr.pb.h"
 
+#include "chronosphere.hpp"
 #include "command/is_command.hpp"
 #include "hooks_yr.hpp"
 #include "logging.hpp"
 #include "ra2/abi.hpp"
 #include "ra2/common.hpp"
 #include "ra2/state_context.hpp"
+#include "ra2/state_parser.hpp"
 #include "ra2/yrpp_export.hpp"
 #include "types.h"
 
@@ -41,15 +43,27 @@ struct UnitOrderCtx {
     return src_object_ == nullptr ? 0U : src_object_->pointer_self();
   }
 
-  void click_event(ra2yrproto::ra2yr::NetworkEvent e) {
-    ctx_->abi_->ClickEvent(p_obj(), e);
+  bool click_event(ra2yrproto::ra2yr::NetworkEvent e) {
+    return ctx_->abi_->ClickEvent(p_obj(), e);
   }
 
+  // The engine answers every dispatched order with a verdict. A refused order
+  // must reach the caller instead of looking like an accepted one.
+  void require_accepted(bool accepted, const char* what) {
+    if (!accepted) {
+      throw std::runtime_error(
+          fmt::format("the engine refused to {}", what));
+    }
+  }
+
+  // Actions whose order carries the target object instead of a map cell.
   bool requires_target_object() {
     switch (uo().action()) {
       case r2p::UnitAction::UNIT_ACTION_ATTACK:
       case r2p::UnitAction::UNIT_ACTION_CAPTURE:
       case r2p::UnitAction::UNIT_ACTION_REPAIR:
+      case r2p::UnitAction::UNIT_ACTION_ENTER:
+      case r2p::UnitAction::UNIT_ACTION_GUARD_TARGET:
         return true;
       default:
         return false;
@@ -59,10 +73,12 @@ struct UnitOrderCtx {
   bool requires_target_cell() {
     switch (uo().action()) {
       case r2p::UnitAction::UNIT_ACTION_STOP:
-        return false;
       case r2p::UnitAction::UNIT_ACTION_CAPTURE:
-        return false;
       case r2p::UnitAction::UNIT_ACTION_REPAIR:
+      case r2p::UnitAction::UNIT_ACTION_GUARD:
+      case r2p::UnitAction::UNIT_ACTION_UNLOAD:
+      case r2p::UnitAction::UNIT_ACTION_ATTACK:
+      case r2p::UnitAction::UNIT_ACTION_GUARD_TARGET:
         return false;
       default:
         return true;
@@ -95,10 +111,13 @@ struct UnitOrderCtx {
     using r2p::UnitAction;
     switch (uo().action()) {
       case UnitAction::UNIT_ACTION_DEPLOY:
-        click_event(r2p::NETWORK_EVENT_Deploy);
+        require_accepted(click_event(r2p::NETWORK_EVENT_Deploy), "deploy");
         break;
       case UnitAction::UNIT_ACTION_SELL:
-        click_event(r2p::NETWORK_EVENT_Sell);
+        require_accepted(click_event(r2p::NETWORK_EVENT_Sell), "sell");
+        break;
+      case UnitAction::UNIT_ACTION_SCATTER:
+        require_accepted(click_event(r2p::NETWORK_EVENT_Scatter), "scatter");
         break;
       case UnitAction::UNIT_ACTION_SELL_CELL: {
         ra2yrproto::ra2yr::Event E;
@@ -107,25 +126,104 @@ struct UnitOrderCtx {
         (void)ctx_->add_event(E);
       } break;
       case UnitAction::UNIT_ACTION_SELECT:
-        (void)ctx_->abi_->SelectObject(p_obj());
+        require_accepted(ctx_->abi_->SelectObject(p_obj()), "select");
         break;
       case UnitAction::UNIT_ACTION_MOVE:
-        (void)click_mission(r2p::Mission_Move);
+        require_accepted(click_mission(r2p::Mission_Move), "move");
         break;
       case UnitAction::UNIT_ACTION_CAPTURE:
-        (void)click_mission(r2p::Mission_Capture);
+        require_accepted(click_mission(r2p::Mission_Capture), "capture");
         break;
       case UnitAction::UNIT_ACTION_ATTACK:
-        (void)click_mission(r2p::Mission_Attack);
+        require_accepted(click_mission(r2p::Mission_Attack), "attack");
         break;
       case UnitAction::UNIT_ACTION_ATTACK_MOVE:
-        (void)click_mission(r2p::Mission_AttackMove);
+        require_accepted(click_mission(r2p::Mission_AttackMove), "attack-move");
         break;
       case UnitAction::UNIT_ACTION_REPAIR:
-        (void)click_mission(r2p::Mission_Capture);
+        require_accepted(click_mission(r2p::Mission_Capture), "repair");
         break;
+      case UnitAction::UNIT_ACTION_ENTER: {
+        auto* target =
+            reinterpret_cast<ObjectClass*>(uo().target_object());
+        if (target == nullptr) {
+          throw std::runtime_error("enter needs a target object");
+        }
+        // The UI recomputes the action from the hovered object instead of
+        // trusting the click, so do the same and refuse anything that is not an
+        // enter-family order.
+        auto* unit = reinterpret_cast<TechnoClass*>(p_obj());
+        const int action = ra2::abi::TechnoClass_GetActionForTarget::call(
+            ctx_->abi_, unit, target, false);
+        constexpr int ACTION_ENTER = 3;
+        constexpr int ACTION_CAPTURE = 9;
+        if (action != ACTION_ENTER && action != ACTION_CAPTURE) {
+          throw std::runtime_error(
+              "the engine would not enter this target (action " +
+              std::to_string(action) + ")");
+        }
+        const bool handled = ra2::abi::TechnoClass_ObjectClickedAction::call(
+            ctx_->abi_, unit, action, target, false);
+        if (!handled) {
+          throw std::runtime_error("the engine refused to enter this target");
+        }
+        break;
+      }
       case UnitAction::UNIT_ACTION_STOP:
-        (void)click_mission(r2p::Mission_Stop);
+        // The UI's stop command sends the idle event, not a Stop mission.
+        require_accepted(click_event(r2p::NETWORK_EVENT_Idle), "stop");
+        break;
+      case UnitAction::UNIT_ACTION_UNLOAD:
+        require_accepted(click_mission(r2p::Mission_Unload), "unload");
+        break;
+      case UnitAction::UNIT_ACTION_ATTACK_GROUND: {
+        // The UI passes the cell in the target-object slot when attacking
+        // ground; the mission stays Attack and no target cell is supplied.
+        auto* cell = ra2::get_map_cell(uo().coordinates());
+        if (cell == nullptr) {
+          throw std::runtime_error("invalid attack cell");
+        }
+        require_accepted(
+            ra2::abi::ClickMission::call(
+                ctx_->abi_, p_obj(), static_cast<Mission>(r2p::Mission_Attack),
+                reinterpret_cast<std::uintptr_t>(cell),
+                static_cast<CellClass*>(nullptr), static_cast<CellClass*>(nullptr)),
+            "attack ground");
+        break;
+      }
+      case UnitAction::UNIT_ACTION_REDEPLOY: {
+        // Only the building's own cell-click handler performs the repack; the
+        // mission and deploy paths are ignored by it.
+        auto* cell = ra2::get_map_cell(uo().coordinates());
+        if (cell == nullptr) {
+          throw std::runtime_error("invalid redeploy cell");
+        }
+        auto target = cell->MapCoords;
+        const bool handled = ra2::abi::TechnoClass_CellClickedAction::call(
+            ctx_->abi_, reinterpret_cast<TechnoClass*>(p_obj()), 1, &target, nullptr,
+            false);
+        require_accepted(handled, "redeploy this building");
+        break;
+      }
+      case UnitAction::UNIT_ACTION_GUARD_TARGET: {
+        // The protect cursor sends Area_Guard with the hovered friendly object
+        // in the third argument slot; mirroring it keeps the engine's own call.
+        auto* target = reinterpret_cast<ObjectClass*>(uo().target_object());
+        if (target == nullptr) {
+          throw std::runtime_error("protect needs a target object");
+        }
+        require_accepted(
+            ra2::abi::ClickMission::call(
+                ctx_->abi_, p_obj(), static_cast<Mission>(r2p::Mission_Area_Guard), 0,
+                reinterpret_cast<CellClass*>(target),
+                static_cast<CellClass*>(nullptr)),
+            "protect");
+        break;
+      }
+      case UnitAction::UNIT_ACTION_GUARD:
+        // Guard(5) and the guard command differ: the command sends
+        // Area_Guard(11), whose handler also resumes harvesting.
+        require_accepted(click_mission(r2p::Mission_Area_Guard), "guard");
         break;
 
       default:
@@ -141,7 +239,11 @@ struct UnitOrderCtx {
         UnitAction::UNIT_ACTION_SELL_CELL, UnitAction::UNIT_ACTION_SELECT,
         UnitAction::UNIT_ACTION_MOVE, UnitAction::UNIT_ACTION_CAPTURE,
         UnitAction::UNIT_ACTION_ATTACK, UnitAction::UNIT_ACTION_ATTACK_MOVE,
-        UnitAction::UNIT_ACTION_REPAIR, UnitAction::UNIT_ACTION_STOP};
+        UnitAction::UNIT_ACTION_REPAIR, UnitAction::UNIT_ACTION_STOP,
+        UnitAction::UNIT_ACTION_ENTER, UnitAction::UNIT_ACTION_UNLOAD,
+        UnitAction::UNIT_ACTION_GUARD, UnitAction::UNIT_ACTION_SCATTER,
+        UnitAction::UNIT_ACTION_ATTACK_GROUND,
+        UnitAction::UNIT_ACTION_GUARD_TARGET, UnitAction::UNIT_ACTION_REDEPLOY};
     if (allowed.count(uo().action()) == 0) {
       throw std::runtime_error("invalid unit action");
     }
@@ -266,11 +368,288 @@ auto place_building() {
   });
 }
 
+auto building_repair() {
+  return get_async_cmd<ra2yrproto::commands::BuildingRepair>([](auto* Q) {
+    auto args = Q->command_data();
+    auto* command = Q->c;
+
+    get_gameloop_command(Q, [args, command](auto* cb) {
+      auto* ctx = cb->get_state_context();
+      auto* abi = cb->abi();
+      const auto* house = ctx->current_player();
+      if (house == nullptr) {
+        throw std::runtime_error("no local player house");
+      }
+      if (args.object_addresses().empty()) {
+        throw std::runtime_error("source objects must not be empty");
+      }
+      // Resolve the whole batch first. SetRepairState is slot 103 of ObjectClass,
+      // so a non-building would reach an unrelated vtable entry.
+      std::vector<u32> sources;
+      std::set<u32> seen;
+      for (const auto address : args.object_addresses()) {
+        const auto* object = ctx->get_object_entry(address).o;
+        if (!seen.insert(address).second || object->in_limbo() ||
+            !object->on_map() || object->pointer_house() != house->self()) {
+          throw std::runtime_error("source must be unique, on-map and locally owned");
+        }
+        auto* live = reinterpret_cast<AbstractClass*>(
+            static_cast<std::uintptr_t>(address));
+        if (ra2::abi::AbstractClass_WhatAmI::call(abi, live) !=
+            AbstractType::Building) {
+          throw std::runtime_error("repair state applies to buildings only");
+        }
+        sources.push_back(address);
+      }
+      std::size_t issued = 0;
+      try {
+        for (const auto address : sources) {
+          abi->SetBuildingRepairState(address, args.on());
+          ++issued;
+        }
+      } catch (const std::exception& error) {
+        throw std::runtime_error(fmt::format(
+            "repair state interrupted after {} dispatches; submission may be "
+            "partial; do not automatically retry: {}", issued, error.what()));
+      }
+      auto result = args;
+      result.set_submitted(true);
+      command->command_data()->M.PackFrom(result);
+    });
+  });
+}
+
+auto set_primary_factory() {
+  return get_async_cmd<ra2yrproto::commands::SetPrimaryFactory>([](auto* Q) {
+    auto args = Q->command_data();
+    auto* command = Q->c;
+
+    get_gameloop_command(Q, [args, command](auto* cb) {
+      auto* ctx = cb->get_state_context();
+      auto* abi = cb->abi();
+      const auto* house = ctx->current_player();
+      if (house == nullptr) {
+        throw std::runtime_error("no local player house");
+      }
+      const auto address = args.object_address();
+      const auto* object = ctx->get_object_entry(address).o;
+      if (object->in_limbo() || !object->on_map() ||
+          object->pointer_house() != house->self()) {
+        throw std::runtime_error(
+            "primary factory must be an on-map, locally owned building");
+      }
+      auto* live = reinterpret_cast<AbstractClass*>(
+          static_cast<std::uintptr_t>(address));
+      if (ra2::abi::AbstractClass_WhatAmI::call(abi, live) !=
+          AbstractType::Building) {
+        throw std::runtime_error("primary factory must be a building");
+      }
+      // The engine's own click path derives the line from the building type and
+      // decides whether this building can lead one at all.
+      if (!abi->ClickEvent(address, ra2yrproto::ra2yr::NETWORK_EVENT_Primary)) {
+        throw std::runtime_error(
+            "the engine rejected this building as a primary factory");
+      }
+      auto result = args;
+      result.set_submitted(true);
+      command->command_data()->M.PackFrom(result);
+    });
+  });
+}
+
+auto set_rally_point() {
+  return get_async_cmd<ra2yrproto::commands::SetRallyPoint>([](auto* Q) {
+    auto args = Q->command_data();
+    auto* command = Q->c;
+
+    get_gameloop_command(Q, [args, command](auto* cb) {
+      auto* ctx = cb->get_state_context();
+      auto* abi = cb->abi();
+      const auto* house = ctx->current_player();
+      if (house == nullptr) {
+        throw std::runtime_error("no local player house");
+      }
+      const auto address = args.object_address();
+      const auto* object = ctx->get_object_entry(address).o;
+      if (object->in_limbo() || !object->on_map() ||
+          object->pointer_house() != house->self()) {
+        throw std::runtime_error(
+            "rally point needs an on-map, locally owned building");
+      }
+      auto* live = reinterpret_cast<AbstractClass*>(
+          static_cast<std::uintptr_t>(address));
+      if (ra2::abi::AbstractClass_WhatAmI::call(abi, live) !=
+          AbstractType::Building) {
+        throw std::runtime_error("rally point applies to buildings only");
+      }
+      CellClass* cell = ra2::get_map_cell(args.coordinates());
+      if (cell == nullptr) {
+        throw std::runtime_error("invalid rally cell");
+      }
+      // play_eva is off: the engine's announcement is for a human click, and a
+      // caller may move the rally repeatedly.
+      abi->SetBuildingRallyPoint(address, &cell->MapCoords, false);
+      auto result = args;
+      result.set_submitted(true);
+      command->command_data()->M.PackFrom(result);
+    });
+  });
+}
+
+// Validate leptons before Coord2Cell narrows to signed shorts. TryGetCellAt
+// alone accepts allocated cells outside the legal diamond-shaped map area.
+CellStruct chronosphere_cell(const r2p::Coordinates& coordinates) {
+  constexpr int CELL_SIZE = 256;
+  constexpr int MAP_SIDE = 512;
+  if (coordinates.x() < 0 || coordinates.y() < 0 || coordinates.z() != 0 ||
+      coordinates.x() / CELL_SIZE >= MAP_SIDE ||
+      coordinates.y() / CELL_SIZE >= MAP_SIDE) {
+    throw std::runtime_error("invalid Chronosphere cell coordinates");
+  }
+  return ra2::coord_to_cell(coordinates);
+}
+
+auto launch_chronosphere() {
+  return get_async_cmd<ra2yrproto::commands::LaunchChronosphere>([](auto* Q) {
+    auto args = Q->command_data();
+    auto* command = Q->c;
+    get_gameloop_command(Q, [args, command](auto* cb) {
+      auto* ctx = cb->get_state_context();
+      auto* abi = cb->abi();
+      const auto* player = ctx->current_player();
+      if (player == nullptr || !ra2::is_local(cb->game_state()->houses())) {
+        throw std::runtime_error(
+            "Chronosphere direct dispatch requires a local single-human game");
+      }
+      // The pooled roster is not sufficient authorization for native mutation.
+      // Recheck the live roster and current player inside this same closure.
+      auto* houses = HouseClass::Array.get();
+      ra2yrcpp::chronosphere::validate_vector(*houses);
+      auto* house = HouseClass::CurrentPlayer.get();
+      int human_count = 0;
+      bool local_present = false;
+      for (int i = 0; i < houses->Count; ++i) {
+        auto* candidate = houses->Items[i];
+        if (candidate != nullptr) {
+          human_count += candidate->IsHumanPlayer ? 1 : 0;
+          local_present = local_present || candidate == house;
+        }
+      }
+      if (house == nullptr || !local_present || human_count != 1 ||
+          reinterpret_cast<std::uintptr_t>(house) != player->self() ||
+          !house->IsHumanPlayer || house->Defeated || house->IsObserver()) {
+        throw std::runtime_error(
+            "Chronosphere requires the live, undefeated local human player");
+      }
+      // Do not interrupt an outstanding UI action (including a pending warp),
+      // and never clear or modify the engine's selection globals ourselves.
+      if (Unsorted::CurrentSWType.get() != -1) {
+        throw std::runtime_error("a superweapon UI action is already pending");
+      }
+      if (!args.has_source() || !args.has_destination()) {
+        throw std::runtime_error("Chronosphere needs source and destination cells");
+      }
+      const auto source = chronosphere_cell(args.source());
+      const auto destination = chronosphere_cell(args.destination());
+      auto* map = MapClass::Instance.get();
+      if (map == nullptr) {
+        throw std::runtime_error("no live map for Chronosphere");
+      }
+      using CoordinatesLegal = ra2::abi::Caller<
+          0x568300U, bool __cdecl (*)(MapClass*, const CellStruct*)>;
+      for (const auto& cell : {source, destination}) {
+        auto* live = map->TryGetCellAt(cell);
+        if (live == nullptr || live->MapCoords.X != cell.X ||
+            live->MapCoords.Y != cell.Y ||
+            !CoordinatesLegal::call(abi, map, &cell)) {
+          throw std::runtime_error("Chronosphere cell is outside the legal map");
+        }
+      }
+      // Both Fire_SW calls use HOUSE vector indexes, never the type enum.
+      // This bypasses the network event queue: multiplayer is not supported.
+      ra2yrcpp::chronosphere::launch(
+          house, *SuperWeaponTypeClass::Array.get(), source, destination,
+          [abi](auto* super) {
+            return ra2::abi::SuperClass_CanFire::call(abi, super) != 0;
+          },
+          [abi, house](int index, const auto& cell) {
+            (void)ra2::abi::HouseClass_Fire_SW::call(abi, house, index, &cell);
+          });
+      auto result = args;
+      result.set_submitted(true);
+      result.set_source_activated(true);
+      result.set_destination_dispatched(true);
+      command->command_data()->M.PackFrom(result);
+    });
+  });
+}
+
+auto launch_superweapon() {
+  return get_async_cmd<ra2yrproto::commands::LaunchSuperweapon>([](auto* Q) {
+    auto args = Q->command_data();
+    auto* command = Q->c;
+
+    get_gameloop_command(Q, [args, command](auto* cb) {
+      if (args.superweapon() == 3 || args.superweapon() == 4) {
+        throw std::runtime_error(
+            "Chronosphere requires the two-stage LaunchChronosphere command");
+      }
+      auto* ctx = cb->get_state_context();
+      auto* abi = cb->abi();
+      auto* house = reinterpret_cast<HouseClass*>(ctx->current_player()->self());
+      if (house == nullptr) {
+        throw std::runtime_error("no local player house");
+      }
+      // Fire_SW indexes the house's own vector, which is not the type enum.
+      int index = 0;
+      SuperClass* found = nullptr;
+      for (auto* S : ra2::abi::DVCIterator(&house->Supers)) {
+        if (S != nullptr && S->Type != nullptr &&
+            static_cast<int>(S->Type->Type) == args.superweapon()) {
+          found = S;
+          break;
+        }
+        ++index;
+      }
+      if (found == nullptr) {
+        throw std::runtime_error("this superweapon is not held by the player");
+      }
+      if (!found->Granted) {
+        throw std::runtime_error("this superweapon has not been granted");
+      }
+      if (found->IsOnHold) {
+        throw std::runtime_error("this superweapon is on hold");
+      }
+      if (!ra2::abi::SuperClass_CanFire::call(abi, found)) {
+        throw std::runtime_error("this superweapon is not ready");
+      }
+      CellClass* cell = ra2::get_map_cell(args.coordinates());
+      if (cell == nullptr) {
+        throw std::runtime_error("invalid target cell");
+      }
+      const bool launched = ra2::abi::HouseClass_Fire_SW::call(
+          abi, house, index, &cell->MapCoords);
+      auto result = args;
+      result.set_submitted(true);
+      result.set_launched(launched);
+      command->command_data()->M.PackFrom(result);
+      if (!launched) {
+        throw std::runtime_error("the engine refused to launch this superweapon");
+      }
+    });
+  });
+}
+
 std::map<std::string, ra2yrcpp::command::iservice_cmd::handler_t>
 ra2yrcpp::commands_game::get_commands() {
   return {
-      unit_order(),     //
-      produce_order(),  //
-      place_building()  //
+      unit_order(),          //
+      produce_order(),       //
+      place_building(),      //
+      building_repair(),     //
+      set_primary_factory(), //
+      set_rally_point(),     //
+      launch_superweapon(),  //
+      launch_chronosphere()  //
   };
 }

@@ -40,7 +40,10 @@ export interface Config {
   failOnStartupError: boolean
   /** Queued events tolerated before the bridge delivers immediately. */
   maxPending: number
-  /** Session identity to deliver to; empty discovers from mounted tools. */
+  /**
+   * Session identity to deliver to. Leave empty: the session that calls
+   * `connect_game` owns the events and is resolved at connect time.
+   */
   targetSession: string
 }
 

@@ -99,6 +99,61 @@ class PrepareSafetyTests(unittest.TestCase):
                         prepare_game.prepare(config)
                 self.assertFalse(target.exists())
 
+    def test_repair_regenerates_only_this_scripts_own_files(self):
+        record = {"files": [
+            {"file": "spawn.ini", "method": "generated", "sha256": "old"},
+            {"file": "gm.dll", "method": "copy", "sha256": "kept"},
+        ]}
+        with tempfile.TemporaryDirectory() as root:
+            target = Path(root)
+            (target / "spawn.ini").write_text("edited by hand\n")
+            (target / "gm.dll").write_text("game file\n")
+            record["files"][1]["sha256"] = prepare_game.sha256(target / "gm.dll")
+            with self.assertRaisesRegex(ValueError, "Modified since preparation: spawn.ini"):
+                prepare_game.verify_existing(target, record)
+            # The edited file no longer blocks the update; build_target rewrites it.
+            missing, extras = prepare_game.verify_existing(target, record, repair_generated=True)
+            self.assertEqual((missing, extras), ([], []))
+            (target / "gm.dll").write_text("tampered\n")
+            with self.assertRaisesRegex(ValueError, "Modified since preparation: gm.dll"):
+                prepare_game.verify_existing(target, record, repair_generated=True)
+
+    def test_spawn_defaults_render_every_supported_setting(self):
+        text = prepare_game.spawn_config({})
+        self.assertTrue(text.startswith("[Settings]\n"))
+        for line in ("Name=Agent", "AIPlayers=1", "AIDifficulty=1", "Seed=1",
+                     "ShortGame=True", "Bases=True", "MCVRedeploy=True",
+                     "Crates=False", "MultiEngineer=True", "Superweapons=True",
+                     "HarvesterTruce=False", "BridgeDestroy=True",
+                     "AlliesAllowed=False", "FogOfWar=No", "Side=1"):
+            with self.subTest(line=line):
+                self.assertIn(line + "\n", text)
+        self.assertTrue(text.endswith("[HouseHandicaps]\nMulti2=2\n[HouseCountries]\nMulti2=1\n"))
+
+    def test_spawn_overrides_apply_to_bools_text_and_integers(self):
+        text = prepare_game.spawn_config({"spawn": {
+            "name": "Tester", "color": 3, "seed": 42, "bases": False,
+            "crates": True, "superweapons": False, "ai_difficulty": 2}})
+        for line in ("Name=Tester", "Color=3", "Seed=42", "Bases=False",
+                     "Crates=True", "Superweapons=False", "AIDifficulty=2"):
+            with self.subTest(line=line):
+                self.assertIn(line + "\n", text)
+
+    def test_spawn_rejects_values_the_spawner_would_misread(self):
+        for spawn, message in (
+            ({"crates": 1}, "crates must be true or false"),
+            ({"crates": "Off"}, "crates must be true or false"),
+            ({"name": ""}, "name must be a nonempty string"),
+            ({"name": "x" * 40}, "name must be at most 39"),
+            ({"name": "a\nb"}, "name must be a single line"),
+            ({"color": 9}, "color must be between 0 and 8"),
+            ({"ai_difficulty": 3}, "ai_difficulty must be between 0 and 2"),
+            ({"seed": -1}, "seed must be between 0 and 2147483647"),
+            ({"unknown": True}, "unknown spawn setting"),
+        ):
+            with self.subTest(spawn=spawn), self.assertRaisesRegex(ValueError, message):
+                prepare_game.spawn_config({"spawn": spawn})
+
     def test_powershell_literal_escapes_single_quotes(self):
         self.assertEqual(prepare_game.quote("a'b"), "'a''b'")
 
@@ -512,3 +567,25 @@ class PrepareSafetyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SpawnSettingsTests(unittest.TestCase):
+    def test_defaults_and_overrides(self):
+        self.assertEqual(prepare_game.spawn_settings({})["ai_players"], 1)
+        settings = prepare_game.spawn_settings({"spawn": {"ai_players": 0, "credits": 20000}})
+        self.assertEqual(settings["ai_players"], 0)
+        self.assertEqual(settings["credits"], 20000)
+        self.assertEqual(settings["game_speed"], 1)
+
+    def test_invalid_settings_are_rejected(self):
+        for block in ({"ai_players": 9}, {"credits": -1}, {"game_speed": -1},
+                      {"ai_players": True}, {"ai_players": "0"}, {"extra": 1}):
+            with self.subTest(block=block), self.assertRaises(ValueError):
+                prepare_game.spawn_settings({"spawn": block})
+        with self.assertRaises(ValueError):
+            prepare_game.spawn_settings({"spawn": []})
+
+    def test_rendered_ini_reflects_the_settings(self):
+        ini = prepare_game.spawn_config({"spawn": {"ai_players": 0, "game_speed": 2}})
+        self.assertIn("AIPlayers=0", ini)
+        self.assertIn("GameSpeed=2", ini)

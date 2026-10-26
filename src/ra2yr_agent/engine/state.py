@@ -67,6 +67,23 @@ def _enum_or_none(enum: type[IntEnum], value: int) -> IntEnum | None:
         return None
 
 
+def _superweapons(house) -> list[dict[str, Any]]:
+    """Project held powers, with charge details only for the local player."""
+    rows = []
+    for item in getattr(house, "superweapons", ()):
+        if not item.granted:
+            continue
+        row = {"type": item.type, "id": item.id or None}
+        if house.current_player:
+            row.update(
+                charged=item.charged, on_hold=item.on_hold,
+                charge_remaining_frames=item.charge_remaining_frames,
+                recharge_frames=item.recharge_frames,
+            )
+        rows.append(row)
+    return rows
+
+
 def project_state(
     state: Any, map_data: Any | None, *, type_catalog: Any = (),
 ) -> tuple[dict[str, Any], dict[str, Any], list[tuple[int, str, dict[str, Any]]]]:
@@ -81,6 +98,7 @@ def project_state(
     player_state: dict[str, Any] = {"stage": stage, "frame": state.current_frame, "player": None}
     observed: list[tuple[int, str, dict[str, Any]]] = []
     if stage != GameStage.IN_GAME:
+        game_info["match_scores"] = _match_scores(state)
         return game_info, player_state, observed
     game_info["players"] = [{
         "house_id": house.array_index,
@@ -89,6 +107,8 @@ def project_state(
         "alive": not house.defeated,
         "defeated": house.defeated,
         "current_player": house.current_player,
+        # Public: the game shows every house's superweapon charge.
+        "superweapons": _superweapons(house),
         "start_position": None, "start_cell": None, "color": None, "team": None,
     } for house in state.houses]
     players = [house for house in state.houses if house.current_player]
@@ -140,12 +160,23 @@ def project_state(
         if key == "units":
             row["mission"] = _enum_or_none(Mission, obj.current_mission)
             row["veterancy"] = _enum_or_none(Veterancy, obj.veterancy)
+            row["passengers"] = {
+                "current": obj.passengers if obj.passengers >= 0 else None,
+                "maximum": obj.max_passengers if obj.max_passengers >= 0 else None,
+            }
+            row["inside_transport"] = bool(obj.in_transport)
+            row["passenger_types"] = _passenger_types(obj, row["is_mine"])
+            row["weapon"] = current_weapon(obj, type_info)
+            row["target"] = target_of(obj)
         else:
             row["garrison"] = {
                 "current": obj.occupants if obj.occupants >= 0 else None,
                 "maximum": obj.max_occupants if obj.max_occupants >= 0 else None,
             }
+            row["being_repaired"] = bool(obj.being_repaired)
+            row["is_primary_factory"] = bool(obj.is_primary_factory)
         observed.append((obj.pointer_self, key, row))
+    game_info["match_scores"] = _match_scores(state)
     return game_info, player_state, observed
 
 
@@ -167,6 +198,78 @@ _CIVILIANS = frozenset({
     "Civilian Snow Thin Male",
 })
 _CIVILIAN_BUILDINGS = frozenset({"Building", "ZZZ Building"})
+
+
+def _match_scores(state: Any) -> dict[str, Any] | None:
+    """Score screen totals, which the game only builds after a match ends."""
+    rows = list(getattr(state, "match_scores", ()))
+    if not rows:
+        return None
+    return {"winner_index": state.match_scores_winner,
+            "players": [{"name": row.name, "color_scheme": row.color_scheme,
+                         "alive": bool(row.alive), "kills": row.kills,
+                         "lost": row.lost, "built": row.built,
+                         "score": row.score} for row in rows]}
+
+
+def target_of(obj: Any) -> dict[str, Any] | None:
+    """What this unit is attacking, as the engine records it.
+
+    The engine keeps a bare pointer: a map cell for ground attacks, otherwise an
+    object. Only the kind and identity travel further; the pointer is resolved
+    against the observation pool by the caller.
+    """
+    pointer = int(getattr(obj, "pointer_target", 0) or 0)
+    if not pointer:
+        return None
+    target = getattr(obj, "target", None)
+    if target is None:
+        return None
+    rtti = int(getattr(target, "m_rtti", 0) or 0)
+    identifier = int(getattr(target, "m_id", 0) or 0)
+    if rtti == 11:
+        return {"kind": "cell", "x": identifier % 1000, "y": identifier // 1000}
+    return {"kind": "object", "pointer": pointer}
+
+
+def _passenger_types(obj: Any, is_mine: bool | None) -> list[dict[str, Any]] | None:
+    """Passenger composition, only when it is the local player's transport.
+
+    A list that does not match the reported count is withheld: a partial list
+    would misstate what the transport carries.
+    """
+    if is_mine is not True or getattr(obj, "max_passengers", 0) <= 0:
+        return None
+    details = getattr(obj, "passenger_details", ())
+    if len(details) != getattr(obj, "passengers", 0):
+        return None
+    return [{"type_name": type_name(row.type_name, row.object_type),
+             "type_name_zh": type_name_zh(type_name(row.type_name, row.object_type),
+                                          row.object_type)} for row in details]
+
+
+def current_weapon(obj: Any, type_info: Any) -> dict[str, Any] | None:
+    """Read the engine's weapon slot for units that really switch weapons.
+
+    Plain units select a weapon per target, so their slot number is not a state
+    worth publishing; only turreted and gattling units keep a stable index.
+    """
+    if type_info is None:
+        return None
+    if not (getattr(type_info, "turret_count", 0) > 0
+            or getattr(type_info, "is_gattling", False)):
+        return None
+    slots = getattr(type_info, "weapons", ())
+    if getattr(obj, "veterancy", -1) == 2:
+        elite = getattr(type_info, "elite_weapons", ())
+        slots = elite if elite else slots
+    index = getattr(obj, "current_weapon_index", -1)
+    if index == -1:
+        index = 0
+    match = next((slot for slot in slots if slot.index == index), None)
+    if match is None:
+        return None
+    return {"index": index, "id": match.id, "name": match.name}
 
 
 def type_name(raw_name: str, object_type: int) -> str | None:

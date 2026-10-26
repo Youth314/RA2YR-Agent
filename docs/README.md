@@ -12,7 +12,7 @@
 - [engine/](engine/README.md)：EnginePort 接入边界、连接与刷新语义、事件接收。
 - [mcp/](mcp/README.md)：工具参考、传输约定与错误语义。
 - [plugin/](plugin/README.md)：DSH 插件与接入方式。
-- [runtime/](runtime/README.md)：构建、准备、启动、窗口化，以及进程生命周期工具。
+- [runtime/](runtime/README.md)：运行环境入口；构建准备、显示配置、运行操作与进程生命周期分文说明。
 
 ## 协作与开发
 

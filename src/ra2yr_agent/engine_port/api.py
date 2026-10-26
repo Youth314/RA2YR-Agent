@@ -13,8 +13,10 @@ from threading import RLock
 
 from ..engine.buildable import (KINDS, LINE_NAMES, LINES, project_buildable,
                                 readable_entries)
+from ..engine.map import (project_map_cells, validate_map_area,
+                          validate_map_fields)
 from ..engine.object_pool import ObjectPool, validate_query
-from ..engine.observations import UNIT_TYPES
+from ..engine.observations import UNIT_TYPES, QueryValidationError
 from ..engine.production import (BUILDING_LINES, base_cell, candidate_cells,
                                  find_type, project_production)
 from ..engine.state import GameStage, project_state
@@ -22,6 +24,7 @@ from ..engine.ra2yrcpp.client import RA2YRCppClient
 from ..engine.ra2yrcpp.commands import RA2YRCppGameCommands
 from ..engine.ra2yrcpp.observations import RA2YRCppObservationReader
 from .link import GameLink
+from .groups import GroupRegistry, validate_group_name
 
 LOG = logging.getLogger(__name__)
 
@@ -30,6 +33,19 @@ COMMAND_TIMEOUT = 6.0
 PRODUCTION_ACTIONS = ("suspend", "resume", "cancel_current", "remove_queued")
 MAX_COUNT = 64
 MAX_NOTICE_NAME = 64
+
+
+def _id_batch(ids: Any, field: str, noun: str) -> list[int]:
+    """Check a batch's shape before the game sees it; ownership is resolved later."""
+    if not isinstance(ids, Sequence) or isinstance(ids, (str, bytes)) or not ids:
+        raise ValueError(f"{field} must be a nonempty sequence of unique {noun} IDs")
+    values = list(ids)
+    if any(isinstance(value, bool) or not isinstance(value, int) or value < 0
+           for value in values):
+        raise ValueError(f"{field} must contain nonnegative integers")
+    if len(set(values)) != len(values):
+        raise ValueError(f"{field} must be unique")
+    return values
 
 
 class EnginePort:
@@ -64,10 +80,12 @@ class EnginePort:
         self._objects: dict[int, Any] = {}
         self._catalog: dict[int, dict[str, Any]] = {}
         self._factories: Any = ()
+        self._map_data: Any = None
         self._map_size = (0, 0)
         self._event_handlers: list[Callable[[dict[str, Any]], None]] = []
         self._event_lock = RLock()
         self._event_client: Any = None
+        self._groups = GroupRegistry()
         self._closed = False
 
     def _game_commands(self) -> RA2YRCppGameCommands:
@@ -103,6 +121,7 @@ class EnginePort:
         self._factories = ()
         self._house_pointer = 0
         self._house_index = -1
+        self._map_data = None
         self._map_size = (0, 0)
 
     def _keep_state(self, state: Any, type_catalog: Any) -> None:
@@ -175,6 +194,7 @@ class EnginePort:
         self._cache_key = key
         self._pool_ready = True
         self._keep_state(state, type_catalog)
+        self._map_data = map_data
         self._map_size = ((int(map_data.width), int(map_data.height))
                           if map_data is not None else (0, 0))
         return {"stage": game_info["stage"], "frame": self._pool.frame, "refreshed": True}
@@ -366,59 +386,346 @@ class EnginePort:
         row = self._line_row(line)
         return {**row, "changed": bool(response.changed)}
 
-    def order_units_to_cell(self, *, unit_ids: Sequence[int], action: str,
+    def order_units_to_cell(self, *, unit_ids: Sequence[int] | None = None,
+                            group: object = None, action: str,
                             x: int, y: int) -> dict[str, Any]:
         """Dispatch move or attack_move to a map cell; do not await arrival."""
-        if action not in ("move", "attack_move"):
-            raise ValueError("action must be move or attack_move")
+        if action not in ("move", "attack_move", "attack_ground"):
+            raise ValueError("action must be move, attack_move or attack_ground")
         for value, name in ((x, "x"), (y, "y")):
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise ValueError(f"{name} must be a nonnegative integer cell index")
-        return self._order_units(unit_ids, action, cell=(x, y))
+        return self._order_units(unit_ids, action, group=group, cell=(x, y))
 
-    def order_units_to_target(self, *, unit_ids: Sequence[int], action: str,
+    def order_units_to_target(self, *, unit_ids: Sequence[int] | None = None,
+                              group: object = None, action: str,
                               target_id: int) -> dict[str, Any]:
         """Dispatch an object-targeted order; the game decides its effect."""
-        if action not in ("attack", "capture", "repair"):
-            raise ValueError("action must be attack, capture or repair")
+        if action not in ("attack", "capture", "repair", "enter", "guard"):
+            raise ValueError("action must be attack, capture, repair, enter or guard")
         if isinstance(target_id, bool) or not isinstance(target_id, int) or target_id < 0:
             raise ValueError("target_id must be a nonnegative integer")
-        return self._order_units(unit_ids, action, target_id=target_id)
+        return self._order_units(unit_ids, action, group=group, target_id=target_id)
 
-    def order_units(self, *, unit_ids: Sequence[int], action: str) -> dict[str, Any]:
+    def order_units(self, *, unit_ids: Sequence[int] | None = None,
+                    group: object = None, action: str) -> dict[str, Any]:
         """Dispatch stop or deploy without a target; do not await completion."""
-        if action not in ("stop", "deploy"):
-            raise ValueError("action must be stop or deploy")
-        return self._order_units(unit_ids, action)
+        if action not in ("stop", "deploy", "unload", "guard", "scatter"):
+            raise ValueError(
+                "action must be stop, deploy, unload, guard or scatter")
+        return self._order_units(unit_ids, action, group=group)
 
-    def _order_units(self, unit_ids: Sequence[int], action: str, *,
+    def _order_units(self, unit_ids: Sequence[int] | None, action: str, *,
+                     group: object = None,
                      cell: tuple[int, int] | None = None,
                      target_id: int | None = None) -> dict[str, Any]:
-        if not isinstance(unit_ids, Sequence) or isinstance(unit_ids, (str, bytes)) or not unit_ids:
-            raise ValueError("unit_ids must be a nonempty sequence of unique unit IDs")
-        ids = list(unit_ids)
-        if any(isinstance(id, bool) or not isinstance(id, int) or id < 0 for id in ids):
-            raise ValueError("unit_ids must contain nonnegative integers")
-        if len(set(ids)) != len(ids):
-            raise ValueError("unit_ids must be unique")
+        if (unit_ids is None) == (group is None):
+            raise ValueError("provide exactly one of unit_ids or group")
+        name = None if group is None else validate_group_name(group)
+        ids = [] if unit_ids is None else _id_batch(unit_ids, "unit_ids", "unit")
         # Commands revalidate even in the same frame; cached historical rows
         # must never authorize an order or supply a hidden target's position.
         self.refresh_state(force=True)
         if self._game_info["stage"] != GameStage.IN_GAME:
             raise ValueError("no active match")
         self._require_in_game()
-        pointers = [self._pool.resolve_address(id, kind="units", owned=True) for id in ids]
+        skipped: list[dict[str, Any]] = []
+        requested = len(ids)
+        if name is None:
+            # A batch survives individual losses: units that cannot take an order
+            # now are reported and the rest still receive it.
+            pointers, usable = [], []
+            for object_id in ids:
+                try:
+                    pointers.append(
+                        self._pool.resolve_address(object_id, kind="units", owned=True))
+                except QueryValidationError:
+                    skipped.append({"id": object_id,
+                                    "state": self._pool.state(object_id),
+                                    "reason": self._skip_reason(object_id)})
+                    continue
+                usable.append(object_id)
+            if not usable:
+                raise ValueError(self._no_usable_units(skipped))
+            ids = usable
+        else:
+            members = self._groups.members(name)
+            pointers, ids = [], []
+            for member in members:
+                try:
+                    pointers.append(
+                        self._pool.resolve_address(member, kind="units", owned=True))
+                except QueryValidationError:
+                    # Retained IDs survive transports and garrisons, so a member
+                    # that cannot receive orders now stays in the group.
+                    skipped.append({"id": member, "state": self._pool.state(member),
+                                    "reason": self._skip_reason(member)})
+                    continue
+                ids.append(member)
+            if not ids:
+                raise ValueError(
+                    f"group '{name}' has no unit that can take an order now; "
+                    f"check query_groups")
         target = (self._pool.resolve_address(target_id)
                   if target_id is not None else None)
         if cell is not None and not (cell[0] < self._map_size[0] and cell[1] < self._map_size[1]):
             raise ValueError("destination cell is outside the map")
         try:
             self._game_commands().unit_order(pointers=pointers, action=action,
-                                             target_pointer=target, cell=cell)
+                                             target_pointer=target,
+                                             cell=None if action == "enter" else cell)
         finally:
             # Dispatch may change state even when its acknowledgement is lost.
             self._pool_ready = False
-        return {"action": action, "unit_ids": ids, "submitted": True}
+        receipt = {"action": action, "unit_ids": ids, "submitted": True,
+                   "requested": requested, "skipped": skipped}
+        if name is not None:
+            receipt["group"] = name
+        return receipt
+
+    def _skip_reason(self, object_id: int) -> str:
+        """Explain why one unit of a batch cannot take the order."""
+        state = self._pool.state(object_id)
+        if state == "gone":
+            return "destroyed"
+        if state == "unobserved":
+            return "out_of_sight"
+        if self._pool.kind_of(object_id) != "units":
+            return "not_a_unit"
+        if self._pool.owner_of(object_id) != self._pool.player_id:
+            return "not_owned"
+        return "unavailable"
+
+    def _no_usable_units(self, skipped: Sequence[dict[str, Any]]) -> str:
+        details = ", ".join(f"{item['id']}: {item['reason']}" for item in skipped)
+        return f"no unit in this batch can take an order now ({details})"
+
+    def set_group(self, *, name: object, unit_ids: Sequence[int]) -> dict[str, Any]:
+        """Name a set of local units so later orders can reference it by name."""
+        ids = _id_batch(unit_ids, "unit_ids", "unit")
+        key = validate_group_name(name)
+        self.refresh_state(force=True)
+        if self._game_info["stage"] != GameStage.IN_GAME:
+            raise ValueError("no active match")
+        self._require_in_game()
+        for id in ids:
+            self._pool.resolve_address(id, kind="units", owned=True)
+        self._groups.set(key, ids)
+        return {"group": key, "unit_ids": ids, "submitted": True}
+
+    def query_groups(self) -> dict[str, Any]:
+        """List session groups; each member reports whether it can take orders now."""
+        self.refresh_state()
+        groups = []
+        for name, members in self._groups.items():
+            rows = []
+            for member in members:
+                state = self._pool.state(member)
+                rows.append({"id": member, "state": state})
+            groups.append({"group": name, "count": len(members),
+                           "active_count": sum(1 for row in rows if row["state"] == "active"),
+                           "members": rows})
+        return {"groups": groups}
+
+    def clear_group(self, *, name: object) -> dict[str, Any]:
+        """Forget a session group; member units keep their current orders."""
+        key = validate_group_name(name)
+        return {"group": key, "cleared": self._groups.clear(key)}
+
+    def redeploy_building(self, *, building_id: int, x: int, y: int) -> dict[str, Any]:
+        """Repack one deployed building and send it to a cell, as a click does."""
+        if isinstance(building_id, bool) or not isinstance(building_id, int) or building_id < 0:
+            raise ValueError("building_id must be a nonnegative integer")
+        for value, name in ((x, "x"), (y, "y")):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{name} must be a nonnegative integer cell index")
+        self.refresh_state(force=True)
+        if self._game_info["stage"] != GameStage.IN_GAME:
+            raise ValueError("no active match")
+        self._require_in_game()
+        if not (x < self._map_size[0] and y < self._map_size[1]):
+            raise ValueError("destination cell is outside the map")
+        pointer = self._pool.resolve_address(building_id, kind="buildings", owned=True)
+        try:
+            self._game_commands().unit_order(pointers=[pointer], action="redeploy",
+                                             cell=(x, y))
+        finally:
+            # The repack is queued as a sell event; state may change either way.
+            self._pool_ready = False
+        return {"building_id": building_id, "cell": {"x": x, "y": y}, "submitted": True}
+
+    def sell_buildings(self, *, building_ids: Sequence[int]) -> dict[str, Any]:
+        """Dispatch one sell order; removal and refund are not awaited."""
+        ids = _id_batch(building_ids, "building_ids", "building")
+        # A cached row never authorizes a sale; resolve against a fresh snapshot.
+        self.refresh_state(force=True)
+        if self._game_info["stage"] != GameStage.IN_GAME:
+            raise ValueError("no active match")
+        self._require_in_game()
+        pointers = [self._pool.resolve_address(id, kind="buildings", owned=True)
+                    for id in ids]
+        try:
+            self._game_commands().unit_order(pointers=pointers, action="sell")
+        finally:
+            # Dispatch may change state even when its acknowledgement is lost.
+            self._pool_ready = False
+        return {"action": "sell", "building_ids": ids, "submitted": True}
+
+    def set_building_repair(self, *, building_ids: Sequence[int],
+                            on: bool) -> dict[str, Any]:
+        """Set local buildings' repair state; healing and billing continue after it."""
+        if not isinstance(on, bool):
+            raise ValueError("on must be a boolean")
+        ids = _id_batch(building_ids, "building_ids", "building")
+        self.refresh_state(force=True)
+        if self._game_info["stage"] != GameStage.IN_GAME:
+            raise ValueError("no active match")
+        self._require_in_game()
+        pointers = [self._pool.resolve_address(id, kind="buildings", owned=True)
+                    for id in ids]
+        try:
+            self._game_commands().set_building_repair(pointers=pointers, on=on)
+        finally:
+            # Dispatch may change state even when its acknowledgement is lost.
+            self._pool_ready = False
+        return {"on": on, "building_ids": ids, "submitted": True}
+
+    def set_primary_factory(self, *, building_id: int) -> dict[str, Any]:
+        """Make one local building its line's primary factory; the engine picks the line."""
+        if isinstance(building_id, bool) or not isinstance(building_id, int) or building_id < 0:
+            raise ValueError("building_id must be a nonnegative integer")
+        self.refresh_state(force=True)
+        if self._game_info["stage"] != GameStage.IN_GAME:
+            raise ValueError("no active match")
+        self._require_in_game()
+        pointer = self._pool.resolve_address(building_id, kind="buildings", owned=True)
+        try:
+            self._game_commands().set_primary_factory(pointer=pointer)
+        finally:
+            # Dispatch may change state even when its acknowledgement is lost.
+            self._pool_ready = False
+        return {"building_id": building_id, "submitted": True}
+
+    def set_rally_point(self, *, building_id: int, x: int, y: int) -> dict[str, Any]:
+        """Move one factory's rally point; the engine exposes no way to read it back."""
+        if isinstance(building_id, bool) or not isinstance(building_id, int) or building_id < 0:
+            raise ValueError("building_id must be a nonnegative integer")
+        for value, name in ((x, "x"), (y, "y")):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{name} must be a nonnegative integer cell index")
+        self.refresh_state(force=True)
+        if self._game_info["stage"] != GameStage.IN_GAME:
+            raise ValueError("no active match")
+        self._require_in_game()
+        if not (x < self._map_size[0] and y < self._map_size[1]):
+            raise ValueError("rally cell is outside the map")
+        pointer = self._pool.resolve_address(building_id, kind="buildings", owned=True)
+        try:
+            self._game_commands().set_rally_point(pointer=pointer, cell=(x, y))
+        finally:
+            # Dispatch may change state even when its acknowledgement is lost.
+            self._pool_ready = False
+        return {"building_id": building_id, "cell": {"x": x, "y": y}, "submitted": True}
+
+    def unload_building(self, *, building_id: int) -> dict[str, Any]:
+        """Order one local building to release its garrison; nothing is awaited."""
+        if isinstance(building_id, bool) or not isinstance(building_id, int) or building_id < 0:
+            raise ValueError("building_id must be a nonnegative integer")
+        self.refresh_state(force=True)
+        if self._game_info["stage"] != GameStage.IN_GAME:
+            raise ValueError("no active match")
+        self._require_in_game()
+        pointer = self._pool.resolve_address(building_id, kind="buildings", owned=True)
+        try:
+            self._game_commands().unit_order(pointers=[pointer], action="unload")
+        finally:
+            # Dispatch may change state even when its acknowledgement is lost.
+            self._pool_ready = False
+        return {"building_id": building_id, "submitted": True}
+
+    def launch_superweapon(self, *, superweapon: int, x: int,
+                           y: int) -> dict[str, Any]:
+        """Fire one ready superweapon at a map cell; the engine decides the effect."""
+        if isinstance(superweapon, bool) or not isinstance(superweapon, int) \
+                or not 0 <= superweapon <= 11:
+            raise ValueError("superweapon must be a type index from 0 to 11")
+        if superweapon in (3, 4):
+            raise ValueError("use launch_chronosphere with source and target cells")
+        for value, name in ((x, "x"), (y, "y")):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{name} must be a nonnegative integer cell index")
+        self.refresh_state(force=True)
+        if self._game_info["stage"] != GameStage.IN_GAME:
+            raise ValueError("no active match")
+        self._require_in_game()
+        if not (x < self._map_size[0] and y < self._map_size[1]):
+            raise ValueError("target cell is outside the map")
+        entry = next((item for item in self._player_row().get("superweapons", ())
+                      if item["type"] == superweapon), None)
+        if entry is None:
+            raise ValueError(f"the player does not hold superweapon {superweapon}")
+        # Readiness may change after observation; the native command revalidates
+        # the live state. Fire_SW's fixed-true result only acknowledges dispatch.
+        try:
+            dispatched = self._game_commands().launch_superweapon(
+                superweapon=superweapon, cell=(x, y))
+        finally:
+            # Dispatch may change state even when its acknowledgement is lost.
+            self._pool_ready = False
+        return {"superweapon": superweapon, "cell": {"x": x, "y": y},
+                "submitted": True, "dispatched": dispatched}
+
+    def launch_chronosphere(self, *, source_x: int, source_y: int,
+                           target_x: int, target_y: int) -> dict[str, Any]:
+        """Dispatch both Chronosphere phases in one local game-loop command."""
+        for name, value in (("source_x", source_x), ("source_y", source_y),
+                            ("target_x", target_x), ("target_y", target_y)):
+            if isinstance(value, bool) or not isinstance(value, int) \
+                    or not 0 <= value <= 32767:
+                raise ValueError(f"{name} must be a cell index from 0 to 32767")
+        self.refresh_state(force=True)
+        if self._game_info["stage"] != GameStage.IN_GAME:
+            raise ValueError("no active match")
+        self._require_in_game()
+        for label, x, y in (("source", source_x, source_y),
+                            ("target", target_x, target_y)):
+            if not (x < self._map_size[0] and y < self._map_size[1]):
+                raise ValueError(f"{label} cell is outside the map")
+        if not any(s["type"] == 3 for s in self._player_row().get("superweapons", ())):
+            raise ValueError("the player does not hold a Chronosphere")
+        try:
+            stages = self._game_commands().launch_chronosphere(
+                source=(source_x, source_y), destination=(target_x, target_y))
+        finally:
+            # Either stage may have executed even if its acknowledgement is lost.
+            self._pool_ready = False
+        return {"source": {"x": source_x, "y": source_y},
+                "target": {"x": target_x, "y": target_y},
+                "submitted": True, **stages}
+
+    def _player_row(self) -> dict[str, Any]:
+        for house in self._game_info.get("players", ()):
+            if house.get("current_player"):
+                return house
+        return {}
+
+    def get_map_cells(self, *, x: int, y: int, width: int = 1, height: int = 1,
+                      fields: Sequence[str] | None = None) -> dict[str, Any]:
+        """Read one map rectangle as the local player sees it now.
+
+        Shrouded cells are terrain the player has not explored, so they carry
+        only their coordinates and the shrouded flag.
+        """
+        x, y, width, height = validate_map_area(x, y, width, height)
+        names = validate_map_fields(fields)
+        self.refresh_state()
+        if self._game_info["stage"] != GameStage.IN_GAME:
+            raise ValueError("no active match")
+        if self._map_data is None:
+            raise QueryValidationError("map snapshot is not available yet")
+        return {"frame": self._frame,
+                **project_map_cells(self._map_data, x=x, y=y, width=width,
+                                    height=height, fields=names)}
 
     def query_units(
         self, *, id: int | None = None, type_name: str | None = None,

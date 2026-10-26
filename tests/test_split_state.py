@@ -5,6 +5,7 @@ from __future__ import annotations
 import inspect
 import json
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from test_current_state import Reader, unit
@@ -18,10 +19,13 @@ class SplitStateTests(unittest.TestCase):
         public = {name for name, value in inspect.getmembers(EnginePort)
                   if not name.startswith("_") and callable(value)}
         self.assertEqual(public, {"refresh_state", "get_game_info", "get_player_state",
-                                  "query_units", "query_buildings", "list_buildable",
+                                  "query_units", "query_buildings", "get_map_cells", "list_buildable",
                                   "get_production_state", "produce", "place_building",
                                   "control_production", "order_units_to_cell",
                                   "order_units_to_target", "order_units",
+                                  "sell_buildings", "redeploy_building", "set_building_repair", "set_primary_factory",
+                                  "set_rally_point", "unload_building", "launch_superweapon", "launch_chronosphere",
+                          "set_group", "query_groups", "clear_group",
                                   "notify_agent", "set_notice_sink", "subscribe_events",
                                   "start_events", "close",
                                   "attach_game"})
@@ -169,6 +173,79 @@ class SplitStateTests(unittest.TestCase):
         self.assertNotIn(engine.query_units()["units"][0]["id"], {unit_id, building_id})
         self.assertNotIn(engine.query_buildings()["buildings"][0]["id"], {unit_id, building_id})
 
+    def test_superweapons_follow_current_grants_without_history(self):
+        reader = Reader()
+        power = SimpleNamespace(
+            type=10, id="ForceShieldSpecial", granted=True, charged=False,
+            on_hold=False, charge_remaining_frames=4500, recharge_frames=4500)
+        reader.state.houses[0].superweapons = [power]
+        engine = EnginePort(reader)
+        initial = engine.get_game_info()
+        self.assertEqual(initial["players"][0]["superweapons"],
+                         [{"type": 10, "id": "ForceShieldSpecial", "charged": False,
+                           "on_hold": False, "charge_remaining_frames": 4500,
+                           "recharge_frames": 4500}])
+        self.assertEqual(initial["players"][1]["superweapons"], [])
+
+        power.granted = False
+        reader.state.current_frame += 1
+        self.assertEqual(engine.get_game_info()["players"][0]["superweapons"], [])
+        self.assertEqual(len(initial["players"][0]["superweapons"]), 1)
+
+        reader.state.houses[0].superweapons = [
+            SimpleNamespace(type=3, id="ChronoSphereSpecial", granted=True,
+                            charged=False, on_hold=False,
+                            charge_remaining_frames=6300, recharge_frames=6300)]
+        reader.state.current_frame += 1
+        self.assertEqual(engine.get_game_info()["players"][0]["superweapons"],
+                         [{"type": 3, "id": "ChronoSphereSpecial", "charged": False,
+                           "on_hold": False, "charge_remaining_frames": 6300,
+                           "recharge_frames": 6300}])
+        reader.state.houses[0].superweapons = []
+        reader.state.current_frame += 1
+        self.assertEqual(engine.get_game_info()["players"][0]["superweapons"], [])
+
+    def test_own_superweapon_charge_updates_without_exposing_other_houses_timers(self):
+        reader = Reader()
+        power = SimpleNamespace(
+            type=3, id="ChronoSphereSpecial", granted=True, charged=False,
+            on_hold=False, charge_remaining_frames=6101, recharge_frames=6300)
+        reader.state.houses[0].superweapons = [power]
+        reader.state.houses[1].superweapons = [power]
+        engine = EnginePort(reader)
+        initial = engine.get_game_info()
+        own = initial["players"][0]["superweapons"][0]
+        self.assertEqual(own["charge_remaining_frames"], 6101)
+        self.assertFalse(own["charged"])
+        self.assertEqual(initial["players"][1]["superweapons"],
+                         [{"type": 3, "id": "ChronoSphereSpecial"}])
+        for remaining, held, charged in ((5975, False, False), (5975, True, False),
+                                         (0, False, True), (6299, False, False)):
+            with self.subTest(remaining=remaining, on_hold=held, charged=charged):
+                power.charge_remaining_frames = remaining
+                power.on_hold = held
+                power.charged = charged
+                reader.state.current_frame += 1
+                current = engine.get_game_info()["players"][0]["superweapons"][0]
+                self.assertEqual(current["charge_remaining_frames"], remaining)
+                self.assertIs(current["on_hold"], held)
+                self.assertIs(current["charged"], charged)
+                self.assertEqual(current["recharge_frames"], 6300)
+        self.assertEqual(own["charge_remaining_frames"], 6101)
+
+    def test_match_scores_appear_only_once_the_game_builds_them(self):
+        reader = Reader()
+        port = EnginePort(reader)
+        self.assertIsNone(port.get_game_info()["match_scores"])
+        reader.state.match_scores = [SimpleNamespace(
+            name="Agent", color_scheme=6, alive=True, kills=3, lost=1, built=5, score=99)]
+        reader.state.match_scores_winner = 0
+        reader.state.current_frame += 1
+        self.assertEqual(port.get_game_info()["match_scores"],
+                         {"winner_index": 0,
+                          "players": [{"name": "Agent", "color_scheme": 6, "alive": True,
+                                       "kills": 3, "lost": 1, "built": 5, "score": 99}]})
+
     def test_metadata_privacy_and_deepcopy(self):
         reader = Reader()
         reader.state.houses[1].defeated = True
@@ -180,10 +257,11 @@ class SplitStateTests(unittest.TestCase):
             player.team = 2
         engine = EnginePort(reader)
         info = engine.get_game_info()
-        self.assertEqual(set(info), {"stage", "frame", "players", "unavailable_fields"})
+        self.assertEqual(set(info), {"stage", "frame", "players", "unavailable_fields",
+                                     "match_scores"})
         self.assertIs(info["stage"], GameStage.IN_GAME)
         keys = {"house_id", "name", "country_id", "alive", "defeated", "current_player",
-                "start_position", "start_cell", "color", "team"}
+                "start_position", "start_cell", "color", "team", "superweapons"}
         self.assertEqual(len(info["players"]), 2)
         for index, player in enumerate(info["players"]):
             self.assertEqual(set(player), keys)
@@ -216,7 +294,8 @@ class SplitStateTests(unittest.TestCase):
                                          "health", "position", "garrison"})
         full = engine.query_buildings(fields=["*"])["buildings"][0]
         self.assertEqual(set(full), {"id", "visible", "observed_frame", "type_name", "type_name_zh",
-                                     "owner_house_id", "is_mine", "health", "position", "garrison"})
+                                     "owner_house_id", "is_mine", "health", "position", "garrison",
+                                     "being_repaired", "is_primary_factory"})
         self.assertEqual(engine.query_buildings(owner="self")["returned"], 1)
         self.assertEqual(engine.query_buildings(owner=1)["returned"], 0)
         self.assertEqual(engine.query_buildings(type_name="GI")["returned"], 1)

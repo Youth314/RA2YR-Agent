@@ -25,6 +25,128 @@
 
 using namespace ra2;
 
+namespace {
+
+//: Score screen table, filled by the game when a match ends and shown in its
+//: dialog. The game loop is stopped by then, so it is read on demand instead.
+constexpr std::uintptr_t SCORE_TABLE = 0xA8D1FC;
+constexpr std::uintptr_t SCORE_COUNT = 0xA8D580;
+constexpr std::uintptr_t SCORE_WINNER = 0xA8D584;
+constexpr std::size_t SCORE_ENTRY_SIZE = 0x70;
+constexpr int SCORE_MAX_ENTRIES = 8;
+constexpr std::size_t SCORE_NAME_CHARS = 0x28 / sizeof(wchar_t);
+
+template <typename T>
+T score_value(std::uintptr_t address) {
+  return *reinterpret_cast<const T*>(address);
+}
+
+std::string score_name(const wchar_t* text, std::size_t capacity) {
+  std::string out;
+  for (std::size_t i = 0; i < capacity && text[i] != L'\0'; ++i) {
+    const auto unit = static_cast<std::uint32_t>(text[i]);
+    if (unit < 0x80) {
+      out.push_back(static_cast<char>(unit));
+    } else if (unit < 0x800) {
+      out.push_back(static_cast<char>(0xC0 | (unit >> 6)));
+      out.push_back(static_cast<char>(0x80 | (unit & 0x3F)));
+    } else {
+      out.push_back(static_cast<char>(0xE0 | (unit >> 12)));
+      out.push_back(static_cast<char>(0x80 | ((unit >> 6) & 0x3F)));
+      out.push_back(static_cast<char>(0x80 | (unit & 0x3F)));
+    }
+  }
+  return out;
+}
+
+}  // namespace
+
+void ra2::parse_MatchScores(ra2yrproto::ra2yr::GameState* dst) {
+  dst->clear_match_scores();
+  dst->set_match_scores_winner(-1);
+  const int count = score_value<int>(SCORE_COUNT);
+  if (count <= 0 || count > SCORE_MAX_ENTRIES) {
+    return;
+  }
+  dst->set_match_scores_winner(score_value<int>(SCORE_WINNER));
+  for (int i = 0; i < count; ++i) {
+    const auto base = SCORE_TABLE + static_cast<std::uintptr_t>(i) * SCORE_ENTRY_SIZE;
+    auto* row = dst->add_match_scores();
+    row->set_name(score_name(reinterpret_cast<const wchar_t*>(base), SCORE_NAME_CHARS));
+    row->set_color_scheme(score_value<int>(base + 0x28));
+    row->set_alive(score_value<int>(base + 0x2C) != 0);
+    row->set_kills(score_value<int>(base + 0x40));
+    row->set_lost(score_value<int>(base + 0x30));
+    row->set_built(score_value<int>(base + 0x50));
+    row->set_score(score_value<int>(base + 0x60));
+  }
+}
+
+namespace {
+
+//: Passenger chains are bounded by the transport's own slot count; a longer
+//: chain in a mod is reported as unavailable rather than truncated.
+constexpr int MAX_PASSENGER_DETAIL = 32;
+
+struct PassengerRow {
+  std::string name;
+  ra2yrproto::ra2yr::AbstractType kind;
+};
+
+// The engine's own classifier is used instead of a C++ virtual call so the
+// dispatch does not depend on this header's idea of the vtable layout.
+const char* passenger_type_name(ra2::abi::ABIGameMD* abi, AbstractClass* node,
+                                ra2yrproto::ra2yr::AbstractType* kind) {
+  switch (ra2::abi::AbstractClass_WhatAmI::call(abi, node)) {
+    case AbstractType::Unit: {
+      *kind = ra2yrproto::ra2yr::ABSTRACT_TYPE_UNIT;
+      auto* unit = reinterpret_cast<UnitClass*>(node);
+      return unit->Type == nullptr ? nullptr : unit->Type->Name;
+    }
+    case AbstractType::Infantry: {
+      *kind = ra2yrproto::ra2yr::ABSTRACT_TYPE_INFANTRY;
+      auto* infantry = reinterpret_cast<InfantryClass*>(node);
+      return infantry->Type == nullptr ? nullptr : infantry->Type->Name;
+    }
+    case AbstractType::Aircraft: {
+      *kind = ra2yrproto::ra2yr::ABSTRACT_TYPE_AIRCRAFT;
+      auto* aircraft = reinterpret_cast<AircraftClass*>(node);
+      return aircraft->Type == nullptr ? nullptr : aircraft->Type->Name;
+    }
+    default:
+      return nullptr;
+  }
+}
+
+// Passenger chains link through ObjectClass::NextObject, not a dedicated
+// passenger pointer. Anything unexpected ends the walk, and an incomplete walk
+// publishes nothing: a partial list would misstate the transport's contents.
+std::vector<PassengerRow> read_passengers(ra2::abi::ABIGameMD* abi, TechnoClass* P) {
+  std::vector<PassengerRow> rows;
+  ObjectClass* node = P->Passengers.FirstPassenger;
+  std::array<AbstractClass*, MAX_PASSENGER_DETAIL> seen{};
+  for (int count = 0; node != nullptr; ++count) {
+    if (count >= P->Passengers.NumPassengers || count >= MAX_PASSENGER_DETAIL) {
+      return {};
+    }
+    if (std::find(seen.begin(), seen.begin() + count, node) != seen.begin() + count) {
+      return {};
+    }
+    seen[count] = node;
+    PassengerRow row{};
+    const char* name = passenger_type_name(abi, node, &row.kind);
+    if (name == nullptr) {
+      return {};
+    }
+    row.name = name;
+    rows.push_back(row);
+    node = node->NextObject;
+  }
+  return rows;
+}
+
+}  // namespace
+
 ClassParser::ClassParser(Cookie c, ra2yrproto::ra2yr::Object* T) : c(c), T(T) {}
 
 void Cell::copy_to(ra2yrproto::ra2yr::Cell* dst, const Cell* src) {
@@ -76,6 +198,38 @@ void ClassParser::Techno() {
   auto* P = reinterpret_cast<TechnoClass*>(c.src);
   T->set_pointer_house(reinterpret_cast<u32>(P->Owner));
   T->set_pointer_initial_owner(reinterpret_cast<u32>(P->InitialOwner));
+  T->set_passengers(P->Passengers.NumPassengers);
+  T->set_in_transport(P->Transporter != nullptr);
+  T->set_current_weapon_index(static_cast<i32>(P->CurrentWeaponNumber));
+  // The message is reused across frames, so an empty list must be written every
+  // frame; otherwise a sold or unloaded transport keeps reporting old passengers.
+  T->clear_target();
+  T->set_pointer_target(0);
+  if (P->Owner != nullptr && P->Owner->IsInPlayerControl && P->Target != nullptr) {
+    // The engine keeps this as a bare pointer; only its kind and identity leave
+    // this process, never the address itself.
+    const auto kind = ra2::abi::AbstractClass_WhatAmI::call(c.abi, P->Target);
+    auto* target = T->mutable_target();
+    T->set_pointer_target(reinterpret_cast<std::uintptr_t>(P->Target));
+    if (kind == AbstractType::Cell) {
+      const auto& cell = reinterpret_cast<CellClass*>(P->Target)->MapCoords;
+      target->set_m_rtti(static_cast<int>(AbstractType::Cell));
+      target->set_m_id(static_cast<int>(cell.X) + 1000 * static_cast<int>(cell.Y));
+    } else {
+      target->set_m_rtti(static_cast<int>(AbstractType::Abstract));
+      target->set_m_id(static_cast<int>(P->Target->UniqueID));
+    }
+  }
+  T->clear_passenger_details();
+  if (P->Owner != nullptr && P->Owner->IsInPlayerControl &&
+      P->Passengers.NumPassengers > 0) {
+    const auto rows = read_passengers(c.abi, P);
+    for (const auto& row : rows) {
+      auto* detail = T->add_passenger_details();
+      detail->set_type_name(row.name);
+      detail->set_object_type(row.kind);
+    }
+  }
   if (P->Veterancy.IsElite()) {
     T->set_veterancy(2);
   } else if (P->Veterancy.IsVeteran()) {
@@ -109,12 +263,18 @@ void ClassParser::Aircraft() {
   Foot();
   auto* P = reinterpret_cast<AircraftClass*>(c.src);
   set_type_class(P->Type, ra2yrproto::ra2yr::ABSTRACT_TYPE_AIRCRAFT);
+  if (P->Type != nullptr) {
+    T->set_max_passengers(P->Type->Passengers);
+  }
 }
 
 void ClassParser::Unit() {
   Foot();
   auto* P = reinterpret_cast<UnitClass*>(c.src);
   set_type_class(P->Type, ra2yrproto::ra2yr::ABSTRACT_TYPE_UNIT);
+  if (P->Type != nullptr) {
+    T->set_max_passengers(P->Type->Passengers);
+  }
   T->set_deployed(P->Deployed);
   T->set_deploying(P->IsDeploying);
 }
@@ -124,6 +284,8 @@ void ClassParser::Building() {
   auto* P = reinterpret_cast<BuildingClass*>(c.src);
   set_type_class(P->Type, ra2yrproto::ra2yr::ABSTRACT_TYPE_BUILDING);
   T->set_occupants(static_cast<i32>(P->Occupants.Count));
+  T->set_being_repaired(P->IsBeingRepaired);
+  T->set_is_primary_factory(P->IsPrimaryFactory);
   if (P->Type != nullptr) {
     T->set_max_occupants(P->Type->MaxNumberOccupants);
   }
@@ -196,6 +358,27 @@ void TypeClassParser::TechnoType() {
   T->set_requires_stolen_soviet_tech(P->RequiresStolenSovietTech);
   T->set_requires_stolen_third_tech(P->RequiresStolenThirdTech);
   T->set_strength(P->Strength);
+  T->set_gunner(P->Gunner);
+  T->set_is_gattling(P->IsGattling);
+  T->set_turret_count(P->TurretCount);
+  T->clear_weapons();
+  T->clear_elite_weapons();
+  // Only filled slots are reported; WeaponCount is not trusted because the
+  // arrays always hold MaxWeapons entries and empty ones stay null.
+  for (int index = 0; index < TechnoTypeClass::MaxWeapons; ++index) {
+    if (P->Weapon[index].WeaponType != nullptr) {
+      auto* slot = T->add_weapons();
+      slot->set_index(index);
+      slot->set_id(P->Weapon[index].WeaponType->ID);
+      slot->set_name(P->Weapon[index].WeaponType->Name);
+    }
+    if (P->EliteWeapon[index].WeaponType != nullptr) {
+      auto* slot = T->add_elite_weapons();
+      slot->set_index(index);
+      slot->set_id(P->EliteWeapon[index].WeaponType->ID);
+      slot->set_name(P->EliteWeapon[index].WeaponType->Name);
+    }
+  }
 }
 
 void TypeClassParser::UnitType() {
@@ -590,6 +773,26 @@ void ra2::parse_HouseClass(ra2yrproto::ra2yr::House* dst,
   dst->set_soviet_infiltrated(src->Side1TechInfiltrated);
   dst->set_third_infiltrated(src->Side2TechInfiltrated);
   dst->set_is_human_player(src->IsHumanPlayer);
+  // House protobuf rows are reused between frames. Replace the repeated field
+  // so removed powers and previous charge states cannot survive a refresh.
+  dst->clear_superweapons();
+  // DVCIterator only reads the vector, despite requiring a mutable pointer.
+  auto* supers = const_cast<DynamicVectorClass<SuperClass*>*>(&src->Supers);
+  for (const auto* S : ra2::abi::DVCIterator(supers)) {
+    if (S == nullptr || S->Type == nullptr) {
+      continue;
+    }
+    auto* out = dst->add_superweapons();
+    out->set_type(static_cast<i32>(S->Type->Type));
+    out->set_id(S->Type->ID);
+    out->set_granted(S->Granted);
+    out->set_charged(S->IsCharged);
+    out->set_on_hold(S->IsOnHold);
+    // The timer counts down to zero and then stops.
+    const auto remaining = S->RechargeTimer.GetTimeLeft();
+    out->set_charge_remaining_frames(remaining > 0 ? remaining : 0);
+    out->set_recharge_frames(S->Type->RechargeTime);
+  }
 }
 
 /// The house keeps one primary factory per production line, so comparing the

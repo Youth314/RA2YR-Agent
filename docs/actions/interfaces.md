@@ -10,7 +10,13 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 
 ### `get_game_info()`
 
-返回对局阶段、帧号和公开玩家名单。玩家项含 `house_id`、`name`、`country_id`、`alive`、`defeated`、`current_player`；出生位置、颜色、队伍当前恒为 `null` 并列入 `unavailable_fields`。名单包含中立与特殊 House，不能据此统计参赛人数。
+返回对局阶段、帧号和公开玩家名单。玩家项含 `house_id`、`name`、`country_id`、`alive`、`defeated`、`current_player`、`superweapons`；出生位置、颜色、队伍当前恒为 `null` 并列入 `unavailable_fields`。名单包含中立与特殊 House，不能据此统计参赛人数。
+
+`superweapons` 是每个玩家持有的超级武器与支援技能列表，每项含 `type`（0–11）和 `id`。本机玩家还返回 `charged`、`on_hold`、`charge_remaining_frames`、`recharge_frames`；其他玩家暂不返回充能详情，避免暴露敌方支援技能的隐藏冷却。引擎在 `SuperWeaponType` 里把「超级武器」和「支援技能」当作同一类东西，伞兵、侦察机、电力护盾都在其中。
+
+每次快照替换各玩家的超武列表，只投影当前已授予的类型，不保留历史条目。剩余时间以模拟帧计，不是固定的墙钟秒数；`on_hold=true` 时可能因低电暂停充能。`charged` 与 `on_hold` 独立，例如已就绪的超时空可以在断电时同时为真。查询描述观测帧的状态，实际能否发射仍由引擎在执行命令时判定。
+
+`match_scores` 是结算画面的统计：`winner_index` 与 `players` 列表，每项含 `name`、`color_scheme`、`alive`、`kills`、`lost`、`built`、`score`。`color_scheme` 是引擎解析后的配色方案索引，不是 `spawn.ini` 里的大厅颜色槽位，两者编号不同。它由引擎在对局结束后生成，因此对局进行中恒为 `null`；跳过结算画面（`spawn.ini` 的 `SkipScoreScreen`，默认关闭）或不等结算直接退出时同样为 `null`。列表按引擎的结算表顺序排列，没有 `house_id`。分数由引擎计算，重算会改变它的随机序列，所以这里只读不重建。
 
 ### `get_player_state()`
 
@@ -23,7 +29,21 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 - `id` 是本实例分配的不透明观测 ID，单位与建筑共用同一编号空间。
 - `visible=false` 的行是最后可见状态，可能已被摧毁，不能当作实时数据。
 - 建筑多 `garrison` 字段，单位多 `mission`、`veterancy`；投影不适用的字段会报错。
+- 建筑另可点名 `being_repaired`，表示引擎当前的维修状态；它不在默认字段集里，需要 `fields=["being_repaired"]` 或 `fields=["*"]` 才会返回。它表示「正在修」，不是玩家把开关拨到了开：建筑满血后引擎会自行清除这个标记。
+- 建筑还可点名 `is_primary_factory`，表示这栋建筑当前是否是所在产线的主工厂；同样不在默认字段集里。
+- 单位可点名 `passengers`（`current` 载员数与 `maximum` 容量）和 `inside_transport`。载具用它判断还能不能装人；`inside_transport` 说明这个单位自己正待在别的载具里。已经上车的单位不再出现在可见列表里，但它的编号仍然保留，会话分组里标记为 `unobserved`；要看装了几个人读载具的 `passengers.current`。
+- 单位还可点名 `passenger_types`：载具里载员的类型列表，按装车顺序。只对本机载具返回；敌方一律 `null`。列表长度必须与 `passengers.current` 一致，否则也返回 `null` 而不是截断列表；空载具返回 `[]`。
+- 单位可点名 `weapon`：引擎当前武器槽 `{"index", "id", "name"}`。只有带炮塔（`turret_count>0`）或盖特机炮的单位才有稳定的当前槽；普通单位按目标临时切换武器，返回 `null`。精英单位优先取精英武器表。这是外形可见的信息，敌方单位同样返回。
 - 没有分页或数量上限参数，不静默截断。
+
+### `get_map_cells(*, x, y, width=1, height=1, fields=None)`
+
+读一块矩形地图区域，`1×1` 就是单格。默认只给 `land_type` 和 `shrouded`；每行恒带 `x`、`y`、`shrouded`，其余字段按 `fields` 点名，`fields=["*"]` 给全部。
+
+- `width`、`height` 各为 1–64，且一次最多 1024 格；越界或超限直接报错，不截断。
+- `shrouded=true` 是玩家还没探索过的地形，这类格子只返回坐标和标志，其他字段一律 `null`，不会猜地形。
+- `land_type` 用引擎枚举渲染成 `{"value", "name"}`；`passability` 是引擎原始值，不是「单位能否进入」的判定，默认不返回。
+- 地图快照与 `frame` 不是同一次读取，两者最多差一帧。
 
 ## 生产
 
@@ -55,15 +75,83 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 
 | 方法 | `action` | 目标 |
 | --- | --- | --- |
-| `order_units_to_cell(*, unit_ids, action, x, y)` | `move`、`attack_move` | 地图格索引 |
-| `order_units_to_target(*, unit_ids, action, target_id)` | `attack`、`capture`、`repair` | 观测到的单位或建筑 ID |
-| `order_units(*, unit_ids, action)` | `stop`、`deploy` | 无 |
+| `order_units_to_cell(*, unit_ids, action, x, y)` | `move`、`attack_move`、`attack_ground` | 地图格索引 |
+| `order_units_to_target(*, unit_ids, action, target_id)` | `attack`、`capture`、`repair`、`enter` | 观测到的单位或建筑 ID |
+| `order_units(*, unit_ids, action)` | `stop`、`deploy`、`unload`、`guard`、`scatter` | 无 |
 
 - `unit_ids` 来自 `query_units`，必须非空、无重复；源必须当前可见、存活、在地图上，且属于本机玩家。
+- `attack_ground` 攻击指定的地图格本身，用于格上没有可选目标时；它和 `attack` 走同一个任务，区别只在目标是格子而不是对象。
 - 命令下发前会强制刷新并重新核对身份；所有 ID 都解析成功后才发送。
+- 批次里个别单位失效不会再拖垮整条命令：能下令的单位照常下发，回执的 `requested` 是请求数、`unit_ids` 是实际下发数，`skipped` 列出被跳过的单位和原因（`destroyed`、`out_of_sight`、`not_a_unit`、`not_owned`）。全部失效时命令报错而不下发。
 - `submitted=true` 只表示游戏循环完成下令处理，不表示到达、命中和任务成功。
 - 命令是 fire-and-forget：不等待结果、不自动重试。提交结果未知时不要整批重发。
-- `capture` 与 `repair` 都走工程师进入建筑的原生任务，实际效果由引擎判定。
+- `capture` 与 `repair` 都走工程师进入建筑的原生任务，实际效果由引擎判定。驻军一座民房同样属于 `capture`：把目标变为我方与驻军是同一个原生任务，目标类型不同，结果不同。
+- `enter` 经原生目标动作计算与界面点击分发进入运输载具或驻军建筑；不是直接设置 `Mission_Enter`。只允许原生进入或占领类动作，目标会被判成攻击等其他动作时直接拒绝。装车成功需重新观测载具的 `passengers`；从载具卸下用 `unload`。
+- `unload` 让运输载具卸下载员，发起方是载具本身；`scatter` 是散开，两者都不需要目标。
+- `guard` 对应界面上的警戒指令，下发的是原生 `Area_Guard(11)` 而不是 `Guard(5)`：前者的处理函数对采矿单位会重新排入采矿任务，对防守单位也会主动扫描目标。下发后单位原地警戒，不需要目标。
+- 让采矿单位去某格采矿用 `move` 或 `attack_move` 都可以：到达时脚下有矿就自动进入 `HARVEST(10)`，与下发的是哪个移动任务无关；两者差别只在途中遇敌是否交战。
+- 采矿单位的任务值可判断它在做什么：`10` 采矿、`7` 进入矿场、`16` 卸货、`5` 已脱离采矿。正常循环不会出现 `5`，出现它表示被打断、找不到矿或路被堵。
+- `stop` 下发原生空闲事件，与界面停止指令同源；它是任务层面的停止，不保证正在进行的部署或进入动作立即中断。
+- 引擎拒绝一次下令时会返回失败，命令因此报错而不是伪装成已受理。
+
+## 会话分组
+
+三个工具把一组单位编号存成一个名字，之后三组单位命令用 `group` 代替 `unit_ids`（两者只能给一个）：`set_group(*, name, unit_ids)` 命名或替换，`query_groups()` 列出全部分组与成员状态，`clear_group(*, name)` 只忘掉名字，不改变单位当前任务。
+
+分组只存在于当前会话，进程重启或换局即失效；它不是引擎里的编队状态，也不提供队形。原版没有队形机制，多单位命令仍指向同一格，需要保持相对位置时由调用方拆成多条指令。
+
+分组在每次下令时重新核对成员，成员状态有三种：`active` 现在可以接受命令；`unobserved` 编号仍然保留但当前不可见，例如单位正待在运输载具或建筑内；`gone` 编号已不存在。`unobserved` 的成员不会被剔除，下车后会重新变为 `active`；订单回执里的 `skipped` 列出本次被跳过的成员及其状态。整个分组都不可用时命令报错而不下发。
+
+
+## 建筑命令
+
+### `sell_buildings(*, building_ids)`
+
+出售本机当前观测到的建筑，返回 `action`、`building_ids`、`submitted`。`building_ids` 来自 `query_buildings`，形状、可见性、在地图上与本机归属的校验同单位命令；引擎决定每座建筑能否出售，哪些建筑可卖是静态规则，不在字段中表达。扣款、退款和建筑消失都在回执之后发生，需要另行观测确认。
+
+### `redeploy_building(*, building_id, x, y)`
+
+把一座已展开的建筑回收成单位并派往目标格，等价于选中它再点空地。只有能展开成单位的建筑（例如建造厂）可以这样做，其他建筑会被引擎拒绝。回收由引擎排入事件队列，新的单位要在随后几帧才出现，需要重新观测再下命令。
+
+这一步依赖游戏的「MCV 可回收」选项，本运行时在 `spawn.ini` 里固定开启（`MCVRedeploy=True`）；关闭时命令会返回引擎拒绝。
+
+### `set_building_repair(*, building_ids, on)`
+
+设置本机建筑的维修状态，`on` 必须是布尔值，返回 `on`、`building_ids`、`submitted`。这是原生维修开关：开启后建筑持续消耗资金并逐步恢复生命值，关闭后停止，两者都不立即改变血量，因此结果要靠后续观测确认。状态是显式的，重复发送同一状态不会把维修反转；`building_ids` 的校验同 `sell_buildings`。建筑修满后维修会自行结束，此时再发 `on=true` 不会让它继续扣款。
+
+### `set_primary_factory(*, building_id)`
+
+把一栋本机建筑设为它所在产线的主工厂，返回 `building_id`、`submitted`。**不需要也不能指定产线**：引擎按建筑类型自行推断，并决定这栋建筑能否成为主工厂，不能时命令直接报错。新造的单位从主工厂出发，因此这项设置会影响后续生产的位置，而不是修改已有单位。
+
+设置后产线归属会跟着变化。`get_production_state` 的 `line` 是从主工厂指针反推的，切换后某条线的在产物品可能表现为「消失」而不是「搬家」；确认方法是重新查询 `is_primary_factory` 与产线状态，不要只凭一次读数下结论。
+
+### `set_rally_point(*, building_id, x, y)`
+
+移动一座本机工厂的集结点，返回 `building_id`、`cell`、`submitted`。`x`、`y` 是地图格索引；发起方必须是当前可见、在地图上、属于本机的建筑，且地图格在范围内。
+
+引擎把集结点当作**游戏事件**保存，而不是建筑属性，所以**没有可回读的状态**：设完之后无法通过查询确认，只能观察下一个出厂单位实际往哪走。同一座建筑可以反复设置，后一次覆盖前一次。
+
+### `unload_building(*, building_id)`
+
+让一座本机建筑释放它的驻军，返回 `building_id`、`submitted`。发起方是**建筑**而不是单位，所以单独成方法；卸运输载具用 `order_units(action="unload")`。
+
+建筑必须在当前可见、在地图上、属于本机。撤出之后 `query_buildings` 的 `garrison.current` 会下降，这是确认结果的方式。
+
+### `launch_superweapon(*, superweapon, x, y)`
+
+对一格地图目标派发当前玩家的超级武器或支援技能，返回 `superweapon`、`cell`、`submitted`、`dispatched`。类型 3、4 的超时空两阶段不能通过此方法单独派发，必须用下面的 `launch_chronosphere`。
+
+`superweapon` 是类型序号 0–11，取自 `get_game_info` 的 `superweapons`。Python 层核对玩家持有该类型；引擎层还会检查已授予、未挂起和原生 `CanFire` 判定，再调用发射入口。拒绝时命令报错；`submitted` 表示游戏循环已完成命令处理，`dispatched` 表示已调用原生派发入口。原生 `Fire_SW` 的布尔返回值固定为真，不能据此确认就绪、命中或效果成功，因此回执不提供 `launched` 成功标志。
+
+**只能指定格子，不能指定目标物体**：引擎的发射入口只接收格子和技能序号。目标格是否有效、效果是否生效，都要靠后续观察确认。
+
+### `launch_chronosphere(*, source_x, source_y, target_x, target_y)`
+
+在同一个游戏循环命令中，先选择源区域，再派发目标区域。四个参数均为地图格索引；原生层会在第一阶段前核对两处合法坐标、唯一的超时空类型、同一玩家的前后阶段依赖、源超武已授予且可用。隐藏的目标阶段不要求已授予或已充能。此入口直接执行模拟，仅支持本地单人对局，多人对局会拒绝；存在未完成的界面超武选择时也会拒绝。
+
+返回 `source`、`target`、`submitted`、`source_activated`、`destination_dispatched`。`source_activated` 表示源坐标和充能转移已得到原生状态确认，`destination_dispatched` 只说明已调用第二阶段；最终是否传送以及哪些单位被传送，要靠后续位置观测确认。失败、超时可能发生在第一阶段之后，不能自动重发或恢复充能。
+
+超时空的 `superweapon_ready` 事件可能在等待目标选择时再次出现，不代表完成了一轮重新充能；不能用它判断两阶段事务是否已结束。
 
 ## 事件与通知
 

@@ -20,7 +20,8 @@
   ],
   "scripts": {
     "build": "/home/youthz/deepseek-harness/node_modules/.bin/tsc -p tsconfig.build.json",
-    "typecheck": "/home/youthz/deepseek-harness/node_modules/.bin/tsc -p tsconfig.json && /home/youthz/deepseek-harness/node_modules/.bin/tsc -p tsconfig.build.json --noEmit"
+    "typecheck": "/home/youthz/deepseek-harness/node_modules/.bin/tsc -p tsconfig.json && /home/youthz/deepseek-harness/node_modules/.bin/tsc -p tsconfig.build.json --noEmit",
+    "test": "/home/youthz/deepseek-harness/node_modules/.bin/tsc -p tsconfig.build.json && node --test tests/*.test.mjs"
   },
   "dsh": {
     "bundle": {

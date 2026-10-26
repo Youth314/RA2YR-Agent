@@ -49,6 +49,67 @@ class RA2YRCppGameCommands:
                 "unit order submission is unknown: missing game-loop receipt; "
                 "do not automatically retry")
 
+    def set_building_repair(self, *, pointers: Sequence[int], on: bool) -> None:
+        """Apply an explicit repair state; healing and billing continue afterwards."""
+        request = self.proto.commands_game.BuildingRepair()
+        request.object_addresses.extend(pointers)
+        request.on = bool(on)
+        response = self.async_client.execute(request)
+        if not response.submitted:
+            raise RA2YRCppError(
+                "repair state submission is unknown: missing game-loop receipt; "
+                "do not automatically retry")
+
+    def set_primary_factory(self, *, pointer: int) -> None:
+        """Ask the engine to make one building its line's primary factory."""
+        request = self.proto.commands_game.SetPrimaryFactory()
+        request.object_address = pointer
+        response = self.async_client.execute(request)
+        if not response.submitted:
+            raise RA2YRCppError(
+                "primary factory submission is unknown: missing game-loop receipt; "
+                "do not automatically retry")
+
+    def set_rally_point(self, *, pointer: int, cell: tuple[int, int]) -> None:
+        """Ask the engine to move one factory's rally point; nothing reads it back."""
+        request = self.proto.commands_game.SetRallyPoint()
+        request.object_address = pointer
+        request.coordinates.x = cell[0] * CELL_SIZE + CELL_SIZE // 2
+        request.coordinates.y = cell[1] * CELL_SIZE + CELL_SIZE // 2
+        response = self.async_client.execute(request)
+        if not response.submitted:
+            raise RA2YRCppError(
+                "rally point submission is unknown: missing game-loop receipt; "
+                "do not automatically retry")
+
+    def launch_superweapon(self, *, superweapon: int, cell: tuple[int, int]) -> bool:
+        """Dispatch a power at a cell; the native return is not effect confirmation."""
+        request = self.proto.commands_game.LaunchSuperweapon()
+        request.superweapon = superweapon
+        request.coordinates.x = cell[0] * CELL_SIZE + CELL_SIZE // 2
+        request.coordinates.y = cell[1] * CELL_SIZE + CELL_SIZE // 2
+        response = self.async_client.execute(request)
+        if not response.submitted:
+            raise RA2YRCppError(
+                "superweapon launch is unknown: missing game-loop receipt; "
+                "do not automatically retry")
+        return bool(response.launched)
+
+    def launch_chronosphere(self, *, source: tuple[int, int],
+                            destination: tuple[int, int]) -> dict[str, bool]:
+        """Submit both phases once; a missing or partial receipt is never retried."""
+        request = self.proto.commands_game.LaunchChronosphere()
+        for coords, cell in ((request.source, source), (request.destination, destination)):
+            coords.x = cell[0] * CELL_SIZE + CELL_SIZE // 2
+            coords.y = cell[1] * CELL_SIZE + CELL_SIZE // 2
+        response = self.async_client.execute(request)
+        if not response.submitted or not response.source_activated \
+                or not response.destination_dispatched:
+            raise RA2YRCppError(
+                "chronosphere submission is partial or unknown: missing stage receipt; "
+                "re-read state and do not automatically retry")
+        return {"source_activated": True, "destination_dispatched": True}
+
     def production_control(self, *, action: str, line: str | None = None,
                            pointer: int = 0, array_index: int = 0,
                            abstract_type: int = 0, count: int = 1,

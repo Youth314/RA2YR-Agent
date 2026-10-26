@@ -1,0 +1,50 @@
+# 启动、命令行与故障排查
+
+本页包含实验目录的命令行操作和排错信息。首次构建与准备见[构建与准备游戏目录](build-and-prepare.md)，MCP 进程工具见[游戏进程生命周期接口](game-process.md)。
+
+## 启动与清理
+
+进程管理位于 [runtime 包](../../src/ra2yr_agent/runtime/manager.py)，同时提供给 MCP 的[游戏进程生命周期接口](game-process.md)和下面的命令行。启动经 PowerShell 与绝对路径完成，`cmd /c start` 从 WSL 启动会静默失败；进程归属按可执行文件路径核对，其他目录中的同名程序不会被误杀。
+
+```bash
+python3 scripts/run_game.py start      # 启动并等待探针端口
+python3 scripts/run_game.py status     # 报告进程与端口
+python3 scripts/run_game.py focus      # 把游戏窗口置前
+python3 scripts/run_game.py stop       # 强制结束本目录启动的进程
+```
+
+服务在启动后约三秒开始监听，`start` 默认最多等待 60 秒。命令行 `stop` 直接强制终止归属进程；MCP 的 `stop_game` 默认先请求窗口正常关闭，失败时才在 `force=true` 时终止，两者差异见[游戏进程生命周期接口](game-process.md)。`taskkill` 的中文输出按容错解码读取。
+
+源安装的全屏 DDrawCompat 方案可能在失焦时暂停主循环，帧号不推进而状态仍可读取，此时可用 `focus` 置前。选择本项目[窗口化配置](display.md#窗口化与回退)后，目标是允许失焦继续推进；应以连续帧号和异步命令实测为准，不能把服务端口仍监听当作游戏正常运行。
+
+## CLI 行为与限制
+
+使用显式 `--help`、`--list-commands` 或 `--name`。无参数运行会进入默认 easy-setup，其中包含 DLL 注入。`--name` 在发送前建立客户端连接，连接或发送失败时在 stderr 输出原因并返回退出码 1；`--list-commands` 成功仍返回 1，`--help` 返回 0。判定请求结果以退出码和 stderr 为准，stdout 可能包含 websocketpp 的连接日志。
+
+无服务时的实际结果为退出码 1、stderr `failed to send command: failed to open connection, state=4`，并可能伴随连接未建立时的 `failed to close gracefully` 告警。该路径的启动调用与退出码是本仓库对上游 CLI 的本地修改，登记见[来源清单](../../vendor/ra2yrcpp/SOURCES.json)。
+
+对活动对局的实际结果：`GetSystemState` 返回 `state.directory`（即实验目录）和两条连接；`GetGameState` 在 `stage` 为 `STAGE_INGAME` 时返回 `currentFrame`、`objects`、`houses` 等，其中恰有一个 house 的 `currentPlayer` 为真。地图加载期间 `state` 为空，应以 `stage` 判断是否进入对局。
+
+## 实验能力
+
+实验性逐 House 接管命令默认不注册，且不属于常规 Python API 与 MCP 工具。它会改变对局状态，限制和恢复边界见[实验性逐 House 接管命令](../engine/experimental-house-control.md)。
+
+## 故障排查
+
+- `GetGameState` 返回空 `state`：地图还没加载完，等待 `stage` 变为 `STAGE_INGAME` 后重试。
+- 帧号不推进：先查是否进入对局、是否人为暂停；source 显示方案失焦可能暂停，可用 `run_game.py focus` 排查。窗口化仍失焦暂停时，核对加载的 DLL、有效 exe 配置段及 `CNC_DDRAW_CONFIG_FILE`，不要只看窗口外观。
+- `ra2yrcpp.log` 出现大量 `unknown TypeClass: 18`：解析器未处理 `AbstractType::IsotileType`，属常态噪声，不影响其他类型。
+- 实验目录出现清单外文件：游戏自身写出的 `ra2yrcpp.log`、`DDrawCompat-*.log` 和崩溃报告；`--update` 会列出但不处理它们。
+- 删除 `/mnt/d` 下的实验目录后仍报存在或无法删除：WSL 对 drvfs 的目录缓存不一致，从 WSL 侧删除，必要时 `wsl --shutdown` 后重试，不要用 Windows 资源管理器删。
+
+## 文件职责
+
+- [来源清单](../../vendor/ra2yrcpp/SOURCES.json)与[来源校验入口](../../scripts/vendor_sources.py)：第三方来源、许可、原始文件记录和本地差异校验。
+- [构建入口](../../scripts/build_engine.py)：固定源码检查、构建和产物检查。
+- [准备入口](../../scripts/prepare_game.py)：外部输入检查、游戏目录制备与就地更新。
+- [进程运行时](../../src/ra2yr_agent/runtime/manager.py)：实验目录的启动、状态查询、窗口置前与进程清理，并提供 MCP 生命周期工具。
+- [运行入口](../../scripts/run_game.py)：上述能力的命令行封装。
+- [配置示例](../../config/game-runtime.example.json)：运行环境的字段定义。
+- [构建测试](../../tests/test_build_engine.py)、[准备测试](../../tests/test_prepare_game.py)和[进程测试](../../tests/test_game_process.py)：离线路径保护、文件处理、基础产物校验、进程归属解析与生命周期语义。
+
+离线检查入口见[开发说明](../development.md#检查)。它们不启动游戏；程序能编译或 CLI 能显示帮助，不能代替对局状态验收。

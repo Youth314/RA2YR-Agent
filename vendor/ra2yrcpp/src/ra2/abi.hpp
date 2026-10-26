@@ -35,6 +35,12 @@ class ABIGameMD {
 
   bool ClickEvent(u32 address, u8 event);
 
+  // Sets the native repair state from an explicit on/off, never a toggle.
+  void SetBuildingRepairState(u32 address, bool on);
+
+  // Sets a factory's rally point; the engine queues it as a game event.
+  void SetBuildingRallyPoint(u32 address, CellStruct* cell, bool play_eva);
+
   bool BuildingTypeClass_CanPlaceHere(std::uintptr_t p_this, CellStruct* cell,
                                       std::uintptr_t house_owner);
 
@@ -181,7 +187,9 @@ struct Caller {
     auto p_virtual_function = vaddr(object);
     auto* C = A->find_codegen(p_virtual_function);
     if (C == nullptr) {
-      C = A->add_virtual<VirtualCall>(addr(), p_virtual_function);
+      // The generated stub must copy the stack arguments; without stack_size the
+      // callee reads the object pointer as its first argument.
+      C = A->add_virtual<VirtualCall>(addr(), p_virtual_function, stack_size);
     }
     return C->template getCode<CallT>()(object, args...);
   }
@@ -248,6 +256,34 @@ using CellClass_GetContainedTiberiumValue =
 
 using AbstractClass_WhatAmI =
     Caller<11, AbstractType __cdecl (*)(AbstractClass*), VirtualCall>;
+
+// ObjectClass vtable slot 103; YRpp declares SetRepairState but the header body
+// is an empty stub, so only a slot call reaches the game. Explicit 0/1 rather
+// than -1 keeps the write idempotent.
+using ObjectClass_SetRepairState =
+    Caller<103, void __cdecl (*)(ObjectClass*, int), VirtualCall>;
+
+// UI order dispatch: the action the cursor would show for a target, and the
+// per-object handler that turns it into an order. Slots are vtable indices.
+using TechnoClass_GetActionForTarget =
+    Caller<29, int __cdecl (*)(TechnoClass*, ObjectClass*, bool), VirtualCall>;
+// BuildingClass overrides this slot: clicking a cell makes a deployed
+// construction yard repack and move there.
+using TechnoClass_CellClickedAction =
+    Caller<80, bool __cdecl (*)(TechnoClass*, int, CellStruct*, CellStruct*, bool),
+           VirtualCall>;
+using TechnoClass_ObjectClickedAction =
+    Caller<81, bool __cdecl (*)(TechnoClass*, int, ObjectClass*, bool),
+           VirtualCall>;
+
+// SuperClass::CanFire() and HouseClass::Fire_SW(idx, cell).
+using SuperClass_CanFire = Caller<0x6CC360U, char __cdecl (*)(SuperClass*)>;
+using HouseClass_Fire_SW =
+    Caller<0x4FAE50U, bool __cdecl (*)(HouseClass*, int, const CellStruct*)>;
+
+// BuildingClass::SetRallypoint(CellStruct*, bool); thiscall at a fixed address.
+using BuildingClass_SetRallypoint =
+    Caller<0x443860U, void __cdecl (*)(BuildingClass*, CellStruct*, bool)>;
 
 using FactoryClass_DemandProduction =
     Caller<0x4C9C70,

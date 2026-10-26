@@ -186,6 +186,21 @@ message Factory {
   bool is_manual = 9;
 }
 
+// One superweapon this house holds. Its position is public, and the game shows
+// every house's charge progress, so no filtering happens here.
+message SuperWeapon {
+  // SuperWeaponType enum, 0..11.
+  int32 type = 1;
+  // Rules identifier of the type, e.g. ForceShieldSpecial.
+  string id = 2;
+  bool granted = 3;
+  bool charged = 4;
+  bool on_hold = 5;
+  // Frames left on the recharge timer; 0 when already charged.
+  int32 charge_remaining_frames = 6;
+  int32 recharge_frames = 7;
+}
+
 message House {
   int32 array_index = 1;
   string name = 2;
@@ -206,6 +221,7 @@ message House {
   bool soviet_infiltrated = 17;
   bool third_infiltrated = 18;
   bool is_human_player = 19;
+  repeated SuperWeapon superweapons = 20;
 }
 
 message Controls {
@@ -254,6 +270,12 @@ message ObjectTypeClass {
   int32 strength = 25;
   // INI identifier such as GAPOWR; name is the localised display name.
   string id = 26;
+  // Multi-turret and gunner units switch weapon slots at runtime.
+  bool gunner = 27;
+  bool is_gattling = 28;
+  int32 turret_count = 29;
+  repeated WeaponSlot weapons = 30;
+  repeated WeaponSlot elite_weapons = 31;
 }
 
 message Object {
@@ -282,6 +304,37 @@ message Object {
   // Current occupants and the type's capacity; -1 when unknown.
   int32 occupants = 22;
   int32 max_occupants = 23;
+  // Building repair state as the game shows it, not a capability verdict.
+  bool being_repaired = 24;
+  // Whether this building currently leads its production line.
+  bool is_primary_factory = 25;
+  // Transport occupancy: how many passengers this unit carries, its capacity,
+  // and whether this unit is itself riding in another transport.
+  int32 passengers = 26;
+  int32 max_passengers = 27;
+  bool in_transport = 28;
+  // Passenger composition of a transport owned by the local player, in load
+  // order. Emitted only when every passenger was read; otherwise it stays empty.
+  repeated Passenger passenger_details = 29;
+  // Engine weapon slot this unit is using, for units that carry several
+  // turrets or an IFV-style gunner. Raw index: the mapping stays in Python.
+  int32 current_weapon_index = 30;
+  // Current attack target of a unit owned by the local player. m_rtti selects
+  // the kind: 11 = map cell (m_id is X+1000*Y), 52 = object (m_id is UniqueID).
+  TargetClass target = 31;
+  // Raw target pointer, used to map the target onto a pooled observation.
+  uint32 pointer_target = 32;
+}
+
+message Passenger {
+  string type_name = 1;
+  AbstractType object_type = 2;
+}
+
+message WeaponSlot {
+  int32 index = 1;
+  string id = 2;
+  string name = 3;
 }
 
 enum LoadStage {
@@ -596,6 +649,19 @@ message GameState {
   int32 tech_level = 14;
   repeated Cell cells_difference = 15;
   uint32 crc = 16;
+  // Score screen totals; empty until the game builds them after a match.
+  repeated MatchScore match_scores = 17;
+  int32 match_scores_winner = 18;
+}
+
+message MatchScore {
+  string name = 1;
+  int32 color_scheme = 2;
+  bool alive = 3;
+  int32 kills = 4;
+  int32 lost = 5;
+  int32 built = 6;
+  int32 score = 7;
 }
 
 message StorageValue {
@@ -621,6 +687,23 @@ enum UnitAction {
   UNIT_ACTION_STOP = 10;
   UNIT_ACTION_SELL_CELL = 11;
   UNIT_ACTION_ATTACK_MOVE = 12;
+  // Leaves a transport.
+  // Enters the target through the UI's own dispatch: boarding a transport or
+  // garrisoning a building, decided by the action the engine computes.
+  UNIT_ACTION_ENTER = 13;
+  UNIT_ACTION_UNLOAD = 14;
+  UNIT_ACTION_GUARD = 15;
+  // Scatter is a click event, not a mission, but shares this command.
+  UNIT_ACTION_SCATTER = 16;
+  // Attack a map cell rather than an object, as the UI does when the cell holds
+  // nothing to target.
+  UNIT_ACTION_ATTACK_GROUND = 17;
+  // Protect one friendly object, the order the UI issues when the protect
+  // cursor is used on a friendly unit.
+  UNIT_ACTION_GUARD_TARGET = 18;
+  // Repack a deployed construction yard and send it to the given cell, as a
+  // click on open ground does.
+  UNIT_ACTION_REDEPLOY = 19;
 }
 
 enum ProduceAction {

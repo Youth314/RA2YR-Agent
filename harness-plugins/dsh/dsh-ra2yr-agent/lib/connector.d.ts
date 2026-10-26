@@ -27,4 +27,4 @@ export interface Connection {
  * @param onEvent - receiver for each notification's params.
  * @returns the live connection handle.
  */
-export declare function connect(ctx: Context, config: Config, onEvent: (params: unknown) => void): Promise<Connection>;
+export declare function connect(ctx: Context, config: Config, onEvent: (params: unknown) => void, onConnectGame?: (agent: unknown) => void): Promise<Connection>;

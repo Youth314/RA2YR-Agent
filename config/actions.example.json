@@ -5,6 +5,9 @@
     "building_ready": true,
     "unit_lost": true,
     "player_defeated": true,
-    "match_lifecycle": true
+    "match_lifecycle": true,
+    "unit_ready": true,
+    "low_power": true,
+    "production_out_of_funds": true
   }
 }

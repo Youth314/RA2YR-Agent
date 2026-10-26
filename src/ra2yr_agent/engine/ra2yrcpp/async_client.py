@@ -18,10 +18,15 @@ from .websocket import WebSocketConnection, WebSocketError
 #: until they are exposed deliberately.
 ASYNC_COMMAND_TYPES = frozenset(
     {
+        "ra2yrproto.commands.BuildingRepair",
+        "ra2yrproto.commands.LaunchSuperweapon",
+        "ra2yrproto.commands.LaunchChronosphere",
         "ra2yrproto.commands.ListBuildable",
         "ra2yrproto.commands.PlaceBuilding",
         "ra2yrproto.commands.PlaceQuery",
         "ra2yrproto.commands.ProductionControl",
+        "ra2yrproto.commands.SetPrimaryFactory",
+        "ra2yrproto.commands.SetRallyPoint",
         "ra2yrproto.commands.UnitOrder",
     }
 )

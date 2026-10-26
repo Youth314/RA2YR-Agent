@@ -71,8 +71,10 @@ def validate_target(source, target, protected=(), *, existing=False):
 def read_config(path):
     data = json.loads(path.read_text())
     required = {"source_dir", "target_dir", "spawner_archive", "map_file", "artifacts_dir", "windows_python"}
-    if not isinstance(data, dict) or not required <= set(data) or set(data) - required - {"display"}:
-        raise ValueError(f"Config requires {', '.join(sorted(required))}; only display is optional")
+    if not isinstance(data, dict) or not required <= set(data) or set(data) - required - {"display", "spawn"}:
+        raise ValueError(
+            f"Config requires {', '.join(sorted(required))}; "
+            "only display and spawn are optional")
     if any(not isinstance(data[key], str) or not data[key] for key in required):
         raise ValueError("All config values must be nonempty strings")
     for key in required - {"windows_python"}:
@@ -243,31 +245,101 @@ def load_context(config, *, existing=False):
             "game_inputs": game_inputs, "display": display, "display_dll": display_dll}
 
 
-def spawn_config():
-    return """[Settings]
-Name=Agent
-Scenario=spawnmap.ini
-Side=1
-Color=6
-AIPlayers=1
-Seed=1
-ShortGame=True
-MCVRedeploy=True
-BuildOffAlly=True
-Crates=False
-UnitCount=10
-GameSpeed=1
-Credits=10000
-TechLevel=10
-FogOfWar=No
-MultiEngineer=Yes
-[HouseHandicaps]
+#: Every spawn.ini setting the runtime config may override.
+#: name -> (ini key, default, kind); kind is ("int", low, high), ("bool",) or
+#: ("text", max length). Keys are spelled exactly as the spawner compares them.
+SPAWN_SETTINGS = {
+    "name": ("Name", "Agent", ("text", 39)),
+    "color": ("Color", 6, ("int", 0, 8)),
+    "ai_players": ("AIPlayers", 1, ("int", 0, 7)),
+    "ai_difficulty": ("AIDifficulty", 1, ("int", 0, 2)),
+    "credits": ("Credits", 10000, ("int", 0, 100000)),
+    "game_speed": ("GameSpeed", 1, ("int", 0, 6)),
+    "unit_count": ("UnitCount", 10, ("int", 0, 100)),
+    "tech_level": ("TechLevel", 10, ("int", 0, 10)),
+    "seed": ("Seed", 1, ("int", 0, 2147483647)),
+    "short_game": ("ShortGame", True, ("bool",)),
+    "crates": ("Crates", False, ("bool",)),
+    "mcv_redeploy": ("MCVRedeploy", True, ("bool",)),
+    "multi_engineer": ("MultiEngineer", True, ("bool",)),
+    "build_off_ally": ("BuildOffAlly", True, ("bool",)),
+    "bases": ("Bases", True, ("bool",)),
+    "superweapons": ("Superweapons", True, ("bool",)),
+    "harvester_truce": ("HarvesterTruce", False, ("bool",)),
+    "bridge_destroy": ("BridgeDestroy", True, ("bool",)),
+    "allies_allowed": ("AlliesAllowed", False, ("bool",)),
+}
+#: Values the spawner needs but this runtime keeps fixed.
+SPAWN_HEADER = {
+    "Scenario": "spawnmap.ini",
+    "Side": "1",
+    "FogOfWar": "No",
+}
+SPAWN_FOOTER = """[HouseHandicaps]
 Multi2=2
 [HouseCountries]
 Multi2=1
-[HouseColors]
-Multi2=1
 """
+#: Render order, so the generated file stays diffable between runs.
+SPAWN_ORDER = ("Name", "Scenario", "Side", "Color", "AIPlayers", "AIDifficulty",
+               "Seed", "ShortGame", "Bases", "MCVRedeploy", "BuildOffAlly", "Crates",
+               "UnitCount", "GameSpeed", "Credits", "TechLevel", "FogOfWar",
+               "MultiEngineer", "Superweapons", "HarvesterTruce", "BridgeDestroy",
+               "AlliesAllowed")
+
+
+def spawn_settings(config):
+    """Resolve and validate the optional `spawn` block of a runtime config."""
+    raw = config.get("spawn", {})
+    if not isinstance(raw, dict):
+        raise ValueError("spawn must be an object")
+    unknown = set(raw) - set(SPAWN_SETTINGS)
+    if unknown:
+        raise ValueError(f"unknown spawn setting(s): {', '.join(sorted(unknown))}")
+    settings = {}
+    for name, (_, default, kind) in SPAWN_SETTINGS.items():
+        value = raw.get(name, default)
+        settings[name] = _check_spawn_value(name, value, kind)
+    return settings
+
+
+def _check_spawn_value(name, value, kind):
+    """Reject a spawn value the spawner would misread, before it reaches the game."""
+    if kind[0] == "int":
+        low, high = kind[1], kind[2]
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError(f"spawn.{name} must be an integer")
+        if not low <= value <= high:
+            raise ValueError(f"spawn.{name} must be between {low} and {high}")
+        return value
+    if kind[0] == "bool":
+        # The spawner accepts True/False, Yes/No, T/F and 1/0. Anything else,
+        # including Off/On, silently falls back to the default.
+        if not isinstance(value, bool):
+            raise ValueError(f"spawn.{name} must be true or false")
+        return "True" if value else "False"
+    if kind[0] == "text":
+        limit = kind[1]
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"spawn.{name} must be a nonempty string")
+        if len(value) > limit:
+            raise ValueError(f"spawn.{name} must be at most {limit} characters")
+        if any(character in "\r\n" for character in value):
+            raise ValueError(f"spawn.{name} must be a single line")
+        return value
+    raise ValueError(f"spawn.{name} has no supported type")
+
+
+def spawn_config(config):
+    """Render spawn.ini from the fixed header plus the configured overrides."""
+    settings = spawn_settings(config)
+    values = dict(SPAWN_HEADER)
+    for setting, (key, _, _) in SPAWN_SETTINGS.items():
+        values[key] = str(settings[setting])
+    lines = ["[Settings]"]
+    for key in SPAWN_ORDER:
+        lines.append(f"{key}={values[key]}")
+    return "\n".join(lines) + "\n" + SPAWN_FOOTER
 
 
 def probe_config():
@@ -351,7 +423,7 @@ def build_target(ctx, writer, previous=None):
     writer.bytes("spawnmap.ini", ctx["map_data"])
     entries.append({"file": "spawnmap.ini", "role": "test-map", "method": "copy",
                     "source": str(ctx["map_file"]), "sha256": sha256(target / "spawnmap.ini")})
-    writer.bytes("spawn.ini", spawn_config().replace("\n", "\r\n").encode())
+    writer.bytes("spawn.ini", spawn_config(ctx["config"]).replace("\n", "\r\n").encode())
     writer.bytes("ra2yrcpp.json", probe_config().encode())
     for name in ("spawn.ini", "ra2yrcpp.json"):
         entries.append({"file": name, "role": "runtime-config", "method": "generated",
@@ -389,14 +461,25 @@ def read_record(target):
     return record
 
 
-def verify_existing(target, record):
+#: Roles this script writes itself; `--repair-generated` may rebuild them.
+GENERATED_METHODS = frozenset({"generated"})
+
+
+def verify_existing(target, record, *, repair_generated=False):
     """Refuse to update over files that changed after they were prepared.
 
     Missing files are rebuilt by the update; unrecognized extras are only reported,
     because the game writes its own logs and crash reports into this directory.
+
+    `repair_generated` treats this script's own output as missing so it is written
+    again. Files taken from the user's installation, hardlinks and the managed
+    display settings stay protected: that flag is not a way around them.
     """
     missing, extras = [], []
     known = {entry["file"] for entry in record["files"]} | {RECORD_NAME}
+    if repair_generated:
+        record = {"files": [entry for entry in record["files"]
+                            if entry.get("method") not in GENERATED_METHODS]}
     for entry in record["files"]:
         path = target / entry["file"]
         if not path.is_file() or path.is_symlink():
@@ -440,11 +523,11 @@ def prepare(config):
     print(f"Hardlinked resources: {record['linked_bytes'] / 1024**3:.2f} GiB")
 
 
-def update(config):
+def update(config, *, repair_generated=False):
     ctx = load_context(config, existing=True)
     target = ctx["target"]
     record = read_record(target)
-    missing, extras = verify_existing(target, record)
+    missing, extras = verify_existing(target, record, repair_generated=repair_generated)
     ctx["display_plan"], ctx["display_state"] = game_display.plan(ctx, record)
     ensure_not_running(target)
     writer = TargetWriter(target, replace=True)
@@ -469,9 +552,15 @@ def main():
     parser.add_argument("--config", type=Path, default=ROOT / "config/game-runtime.local.json")
     parser.add_argument("--update", action="store_true",
                         help="Refresh an existing prepared directory instead of creating a new one")
+    parser.add_argument("--repair-generated", action="store_true",
+                        help="With --update, rewrite the files this script generates even if "
+                             "they were edited outside it; user files stay protected")
     args = parser.parse_args()
     try:
-        (update if args.update else prepare)(read_config(args.config))
+        if args.repair_generated and not args.update:
+            parser.error("--repair-generated only applies with --update")
+        (update if args.update else prepare)(read_config(args.config),
+                                            repair_generated=args.repair_generated)
     except (ValueError, KeyError, OSError, subprocess.SubprocessError, zipfile.BadZipFile) as error:
         print(f"{'Update' if args.update else 'Preparation'} failed: {error}", file=sys.stderr)
         return 1

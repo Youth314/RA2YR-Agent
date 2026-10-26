@@ -33,7 +33,7 @@ export async function apply(ctx, config) {
         maxPending: config.maxPending,
         targetSession: config.targetSession,
     });
-    const connection = await connect(ctx, config, bridge);
+    const connection = await connect(ctx, config, bridge.notify, bridge.setOwner);
     ctx.effect(() => () => connection.dispose(), 'ra2yr-agent.connection');
     // Server instructions belong in the system prompt, as the stock bridge does.
     ctx.effect(() => ctx.systemPrompt.section({

@@ -18,12 +18,15 @@ class DisplaySettingsTests(unittest.TestCase):
 
     def test_cnc_defaults_and_resolution_bounds(self):
         display = {"backend": "cnc-ddraw", "archive": "/tmp/local-cnc.zip"}
-        self.assertEqual(game_display.settings({"display": display}),
-                         {**display, "width": 1280, "height": 720})
+        defaults = {**display, "width": 1280, "height": 720, "window_width": 1280,
+                    "window_height": 720, "windowed": True, "border": True,
+                    "resizable": True}
+        self.assertEqual(game_display.settings({"display": display}), defaults)
         for width, height in ((640, 480), (8192, 8192), (1920, 1080)):
             with self.subTest(width=width, height=height):
                 self.assertEqual(game_display.settings({"display": {**display, "width": width, "height": height}}),
-                                 {**display, "width": width, "height": height})
+                                 {**defaults, "width": width, "height": height,
+                                  "window_width": width, "window_height": height})
 
     def test_schema_rejects_unknown_fields_types_and_ranges(self):
         cnc = {"backend": "cnc-ddraw", "archive": "/tmp/local-cnc.zip"}
@@ -33,8 +36,11 @@ class DisplaySettingsTests(unittest.TestCase):
                    {"backend": "source", "windowed": True}, {**cnc, "fullscreen": False},
                    {"backend": "cnc-ddraw"}]
         invalid.extend({**cnc, "archive": value} for value in (None, 5, "", "relative.zip", "C:\\cnc.zip"))
-        for key, minimum in (("width", 640), ("height", 480)):
+        for key, minimum in (("width", 640), ("height", 480), ("window_width", 320),
+                             ("window_height", 320)):
             invalid.extend({**cnc, key: value} for value in (True, False, None, "1280", 1280.0, minimum - 1, 8193))
+        invalid.extend({**cnc, key: value} for key in ("windowed", "border", "resizable")
+                       for value in ("true", 1, 0, None))
         for value in invalid:
             with self.subTest(display=value), self.assertRaises(ValueError):
                 game_display.settings({"display": value})
@@ -131,6 +137,19 @@ class DisplayIniTests(unittest.TestCase):
             with self.subTest(expected=expected), self.assertRaises(ValueError):
                 game_display.verify_managed_ini(data, {"managed_values": expected})
 
+    def test_window_size_and_fullscreen_are_configurable(self):
+        display = {"backend": "cnc-ddraw", "archive": "/tmp/local-cnc.zip",
+                   "width": 1600, "height": 900, "window_width": 960,
+                   "window_height": 540, "windowed": False, "border": False,
+                   "resizable": False}
+        resolved = game_display.settings({"display": display})
+        sections = game_display.ini_values(game_display.wrapper_ini(resolved))
+        self.assertEqual(sections["ddraw"]["windowed"], "false")
+        self.assertEqual(sections["ddraw"]["fullscreen"], "true")
+        self.assertEqual(sections["ddraw"]["border"], "false")
+        self.assertEqual((sections["ddraw"]["width"], sections["ddraw"]["height"]), ("960", "540"))
+        self.assertEqual(sections["ddraw"]["resizable"], "false")
+
     def test_wrapper_exact_executable_profile_and_compatibility(self):
         raw = game_display.wrapper_ini({"width": 1280, "height": 720})
         self.assertNotIn(b"\n", raw.replace(b"\r\n", b""))
@@ -138,7 +157,8 @@ class DisplayIniTests(unittest.TestCase):
         self.assertEqual(set(sections), {"ddraw", "gamemd-spawn-ra2yrcpp"})
         self.assertEqual(sections["ddraw"], {
             "windowed": "true", "fullscreen": "false", "border": "true", "width": "1280", "height": "720",
-            "renderer": "auto", "noactivateapp": "true", "savesettings": "0", "resizable": "false"})
+            "renderer": "auto", "noactivateapp": "true", "savesettings": "0",
+            "resizable": "true"})
         self.assertEqual(sections["gamemd-spawn-ra2yrcpp"], {
             "checkfile": ".\\blowfish.dll", "nonexclusive": "false", "tshack": "true", "noactivateapp": "true",
             "adjmouse": "true", "maxfps": "60", "minfps": "-1", "maintas": "false", "boxing": "false",

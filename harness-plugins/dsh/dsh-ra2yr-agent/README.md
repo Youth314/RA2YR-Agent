@@ -20,23 +20,24 @@ DSH bundle that connects the RA2YR MCP server and delivers its events to the gam
 
 ## 投递策略
 
-事件信封来自服务端通知的 `params.data`：`{event, frame, data, interrupt}`。
+信封来自服务端通知的 `params.data`：`{notice, frame, data, urgent}`。
 
 | 条件 | 动作 |
 | --- | --- |
 | 目标 Agent 空闲 | `followup`，开新轮次 |
-| `interrupt: true` | `cancel({kind:'user'}, {keepInbox:true})` → `followup` |
-| 队列达到 `maxPending` | 同上，强制投递 |
-| 运行中且非打断 | 入队；在 `agent/pre-step` 一次性注入并清空 |
-| 运行中转空闲 | 队列非空则 `followup` |
+| `urgent: true` | `cancel({kind:'user'}, {keepInbox:true})` → `followup`，积压一并打包 |
+| 运行中且非紧急 | 入队；在下一个 `agent/pre-step` 一次性注入并清空 |
+| 运行中队列达到 `maxPending` | 立即投递，不丢事件 |
+| 运行中转空闲（队列非空） | `followup` 送出积压 |
+| 无目标会话且队列满 | 丢弃最旧并告警，不静默丢失 |
 
-同名事件合并为一条，计数累加，最多保留 8 个样本 payload。
+同名事件合并为一条，计数累加，最多保留 8 个样本 payload。一轮的最后一步之后到达的事件靠“转空闲”那次投递送出，不需要等下一次用户输入。
 
 ## 目标会话
 
-`targetSession` 为空时按发现规则选择：唯一挂着 `mcp__<serverName>__*` 工具的顶层会话，或其中唯一的空闲会话。发现不到时事件留在队列里，每秒重试一次，30 次后告警——不会外溢到其他会话。
+`targetSession` 为空时，投递目标是**成功调用 `connect_game` 的那个会话**；子 agent 调用会把归属带过去。没有归属时事件留在队列里，连 `urgent` 也只入队，绑定归属时整队丢弃并记日志，因为连接之前的事实已经过期。
 
-同时开着多个会话时请显式配置 `targetSession`：发现逻辑在候选多于一个时会放弃，事件只能等目标出现。
+配置了 `targetSession` 时它优先于归属，用于固定到指定会话。
 
 ## 限制
 

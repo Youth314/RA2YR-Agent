@@ -12,9 +12,12 @@ from .observations import QueryValidationError
 
 UNIT_FIELDS = frozenset({
     "id", "type_name", "type_name_zh", "owner_house_id", "is_mine", "health",
-    "position", "mission", "veterancy", "visible", "observed_frame",
+    "position", "mission", "veterancy", "passengers", "passenger_types",
+    "inside_transport", "weapon", "target", "visible", "observed_frame",
 })
-BUILDING_FIELDS = (UNIT_FIELDS - {"mission", "veterancy"}) | {"garrison"}
+BUILDING_FIELDS = ((UNIT_FIELDS - {"mission", "veterancy", "passengers", "passenger_types",
+                                   "inside_transport", "target"})
+                   | {"garrison", "being_repaired", "is_primary_factory"})
 #: Always returned when the caller names fields, so a row can be referenced later.
 IDENTITY_FIELDS = ("id", "visible", "observed_frame")
 #: Returned when the caller passes no field list: what an agent needs most often.
@@ -132,10 +135,61 @@ class ObjectPool:
             raise QueryValidationError(f"object {id} is not owned by the current player")
         return record["address"]
 
+    def state(self, id: int) -> str:
+        """Report whether an ID is observable now, merely retained, or gone.
+
+        A retained ID keeps its number while the object is off the map, for
+        example while it rides in a transport, so callers must not treat it as
+        dead merely because it is not currently observed.
+        """
+        slot = self._by_id.get(id)
+        if slot is None:
+            return "gone"
+        record = self._slots[slot]
+        if not record["alive"]:
+            return "gone"
+        return "active" if record["data"]["visible"] else "unobserved"
+
+    def kind_of(self, id: int) -> str | None:
+        """Report the recorded kind of a live ID, or None when it was retired."""
+        slot = self._by_id.get(id)
+        if slot is None:
+            return None
+        record = self._slots[slot]
+        return record["kind"] if record["alive"] else None
+
+    def owner_of(self, id: int) -> int | None:
+        """Report the recorded owner House of a live ID, or None when retired."""
+        slot = self._by_id.get(id)
+        if slot is None:
+            return None
+        record = self._slots[slot]
+        if not record["alive"]:
+            return None
+        return record["data"]["owner_house_id"]
+
     def rows(self, kind: str, *, visible: bool | None = True) -> list[dict[str, Any]]:
         return [deepcopy(record["data"]) for slot in self._by_id.values()
                 if (record := self._slots[slot])["kind"] == kind
                 and (visible is None or record["data"]["visible"] == visible)]
+
+    def _resolve_target(self, target: Any) -> Any:
+        """Turn the engine's target pointer into a pooled ID when it is observed.
+
+        A target that is not currently observed keeps its kind but no ID: saying
+        which unseen object a unit is attacking would leak hidden information.
+        """
+        if not isinstance(target, dict) or target.get("kind") != "object":
+            return target
+        pointer = target.get("pointer") or 0
+        slot = self._by_address.get(pointer)
+        if slot is None:
+            return {"kind": "object", "id": None, "resolved": False}
+        record = self._slots[slot]
+        if not record["alive"] or not record["data"]["visible"]:
+            return {"kind": "object", "id": None, "resolved": False}
+        return {"kind": "object", "id": record["data"]["id"],
+                "type_name": record["data"]["type_name"], "resolved": True}
 
     def query_units(
         self, *, id: int | None = None, type_name: str | None = None,
@@ -170,6 +224,9 @@ class ObjectPool:
                 continue
             if type_name is not None and row["type_name"] != type_name:
                 continue
-            matches.append(deepcopy(row if selected is None else {field: row[field] for field in selected}))
+            data = deepcopy(row if selected is None else {field: row[field] for field in selected})
+            if kind == "units" and "target" in data:
+                data["target"] = self._resolve_target(data["target"])
+            matches.append(data)
         return {"frame": self.frame, "current_player_house_id": self.player_id,
                 kind: matches, "returned": len(matches)}
