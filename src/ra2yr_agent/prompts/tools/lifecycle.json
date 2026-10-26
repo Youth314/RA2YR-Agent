@@ -1,6 +1,6 @@
 {
-  "start_game": "Start the prepared game instance, or report the one already running. Starting the game does not start a match and has no effect on the current session.",
-  "get_game_status": "Report the game process id, state and whether the observation service is ready. engine_ready means the port is listening, not that a match is in progress.",
-  "connect_game": "Attach the command channel to the game instance that is running now. Safe to call repeatedly. Call it after a game restart or after an error that says the connection is stale; the reply reports the instance id, whether the game changed, and the connection state.",
-  "stop_game": "Close the game process. By default the window is asked to close and the call reports whether it exited; force=true terminates the process instead."
+  "start_game": "启动已准备好的游戏实例；若已在运行，则返回现有实例。启动游戏进程不会开始对局，也不会改变当前会话。",
+  "get_game_status": "读取游戏进程 ID、运行状态及观测服务是否就绪。engine_ready 只表示端口正在监听，不代表已进入对局。",
+  "connect_game": "将命令通道连接到当前运行的游戏实例，可安全重复调用。游戏重启后，或错误提示连接已失效时调用。返回实例 ID、游戏实例是否发生变化，以及连接状态。",
+  "stop_game": "关闭游戏进程。默认请求窗口正常关闭，并返回进程是否已退出；force=true 时强制终止进程。"
 }

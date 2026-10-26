@@ -24,7 +24,7 @@ from ra2yr_agent.mcp.server import MCPServer
 
 
 # Expected published payloads; intentional text/schema edits update these fingerprints.
-TOOLS_SHA256 = "39d3bd8e8465c44112075cc72fc3d9e30c14e1aa35ebb5a2928c4af595d0e338"
+TOOLS_SHA256 = "51f584fa6773757c258d210ae16091f0485e528c9fd243c0bc9d9429d6d0af6e"
 INSTRUCTIONS_SHA256 = "b89e1c44fde701983a7c3f30913e9e2353e358dfe24073bc5bc8e056edd01122"
 RESOURCE_NAMES = (
     "mcp-instructions.md",
@@ -127,6 +127,11 @@ class PromptPayloadTests(unittest.TestCase):
         value = "  Command: 中文.\nSecond line.  "
         with fake_resources(changed_tool("produce", value)):
             self.assertEqual(prompts.tool_description("produce"), value)
+
+    def test_all_published_tool_descriptions_use_chinese(self):
+        for tool in build_catalog(all_enabled()).tools:
+            with self.subTest(tool=tool["name"]):
+                self.assertRegex(tool["description"], r"[\u4e00-\u9fff]")
 
 
 class PromptValidationTests(unittest.TestCase):

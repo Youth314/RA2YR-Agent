@@ -1,9 +1,9 @@
 {
-  "refresh_state": "Probe game frame; refresh shared observations once per frame/roster, or force a refresh.",
-  "get_game_info": "Read game stage/frame and public player roster, countries and defeat status. Unknown start positions are null.",
-  "get_player_state": "Read only the current player's identity, money and power, or player=null outside a game.",
-  "query_units": "Check current frame and query pooled observations by ID, English type name, owner and visibility. Invisible records are last-seen, possibly destroyed; never hidden real-time data. Omitting fields returns a short default row; fields=['*'] returns every field, and naming fields also adds id/visible/observed_frame.",
-  "query_buildings": "Check current frame and query pooled observations by ID, English type name, owner and visibility. Invisible records are last-seen, possibly destroyed; never hidden real-time data. Omitting fields returns a short default row; fields=['*'] returns every field, and naming fields also adds id/visible/observed_frame.",
-  "get_map_cells": "Read one map rectangle as the local player sees it: a 1x1 request is a single cell. Defaults to land_type and shrouded; name other fields explicitly. Shrouded cells are unexplored, so they carry only their coordinate and the shrouded flag, never guessed terrain. passability is the engine's raw value, not a verdict about whether a unit can enter.",
-  "get_production_state": "Report the current player's six production lines in sidebar order. A line only has a factory while it is in use, so has_factory says whether the line is active right now; idle lines still appear with current=null. current is what the line is building, queue holds the items behind it, progress counts up to total, and ready_to_place marks a finished building that waits for place_building."
+  "refresh_state": "探测游戏帧，按帧号和玩家名单变化刷新共享观测，也可用 force=true 强制刷新。",
+  "get_game_info": "读取对局阶段、帧号及公开的玩家名单、国家和败北状态。未知出生位置返回 null。",
+  "get_player_state": "只读取当前玩家的身份、资金和电力；未进入对局时 player=null。",
+  "query_units": "检查当前帧，按 ID、英文类型名、归属和可见性查询观测池。不可见记录是最后可见状态，对象可能已被摧毁，不能当作隐藏对象的实时数据。省略 fields 返回精简字段；fields=[\"*\"] 返回全部字段；显式指定字段时还会自动补上 id、visible、observed_frame。",
+  "query_buildings": "检查当前帧，按 ID、英文类型名、归属和可见性查询观测池。不可见记录是最后可见状态，对象可能已被摧毁，不能当作隐藏对象的实时数据。省略 fields 返回精简字段；fields=[\"*\"] 返回全部字段；显式指定字段时还会自动补上 id、visible、observed_frame。",
+  "get_map_cells": "读取本机玩家所见的一块矩形地图区域，1×1 即单格。默认返回 land_type 和 shrouded，其他字段需显式指定。shrouded 格子尚未探索，只提供坐标和未探索标志，不猜测地形。passability 是引擎原始值，不是单位能否进入的判定。",
+  "get_production_state": "按侧边栏顺序返回当前玩家的六条产线。产线只在使用中关联工厂，因此 has_factory 表示该产线当前是否活跃；空闲产线仍会列出，current=null。current 是在产物品，queue 是后续队列，progress 向 total 递增，ready_to_place 表示建筑已完工、等待 place_building 放置。"
 }

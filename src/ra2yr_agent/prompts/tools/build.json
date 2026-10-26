@@ -1,6 +1,6 @@
 {
-  "list_buildable": "Ask the engine which types the current player can build right now. Verdicts come from the game's own CanBuild check, not from prerequisites alone; include_unavailable also reports unlocked-but-blocked types. line is the production line: different lines build in parallel, the same line queues one at a time.",
-  "produce": "Queue production of one type for the current player and return once the engine accepted the order, not when the item finishes. Units queue behind whatever the line already builds; buildings are produced one at a time and must be placed before the line starts another. Use get_production_state to follow progress and list_buildable to discover the accepted types.",
-  "place_building": "Place a completed building on a legal cell. Without x and y the server searches outward from the centre of the player's base and lets the engine pick the first legal cell; with x and y it places at that cell index if the engine allows it. Only buildings waiting in get_production_state can be placed.",
-  "control_production": "Change one production line of the current player. suspend and resume pause and unpause the line, cancel_current abandons the item being built, remove_queued drops count items of the given type from the queue. Returns the updated line."
+  "list_buildable": "询问引擎当前玩家现在可建造的类型。判定来自游戏自身的 CanBuild 检查，不只依据前置条件；include_unavailable 还会返回已解锁但暂时不可建造的类型。line 表示产线：不同产线并行推进，同一产线逐项排队。",
+  "produce": "为当前玩家提交一种类型的生产请求，引擎接受后即返回，不等待生产完成。单位排在该产线已有物品之后；建筑一次只生产一个，放置后产线才能开始生产下一座。用 get_production_state 跟踪进度，用 list_buildable 查询可接受的类型。",
+  "place_building": "在合法地图格放置已完工的建筑。省略 x、y 时，服务从玩家基地中心向外搜索，由引擎选择第一个合法格；指定 x、y 时，若引擎允许，就在对应地图格索引处放置。只能放置 get_production_state 中已完工、等待放置的建筑。",
+  "control_production": "控制当前玩家的一条产线。suspend、resume 分别暂停和恢复，cancel_current 取消在产物品，remove_queued 从队列移除指定类型的 count 个物品。返回更新后的产线状态。"
 }
