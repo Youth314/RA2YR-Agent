@@ -1,1 +1,18 @@
-Observations are read-only. produce, place_building and control_production change the current player's production and buildings. order_units_to_cell, order_units_to_target, order_units and sell_buildings issue commands to the current player's units and buildings without waiting for outcomes. These commands change the running match; they cannot act for other players. start_game, get_game_status and stop_game only manage the game process and change nothing inside a match. A command receipt confirms dispatch only, never arrival, damage, sale or task success: verify with a later observation instead of resending an unknown or partial submission.
+本服务提供本地《红色警戒 2：尤里的复仇》的观测与操作能力。
+
+## 能力概览
+
+- 观测：读取对局、玩家、单位、建筑、地图和生产状态；区分当前观测、历史记录与未知信息。
+- 生产与建造：查询可建造内容，管理生产、建筑放置和产线。
+- 单位与建筑操作：代表当前玩家向单位和建筑下达命令；具体目标与操作是否合法，由工具和引擎判定。
+- 进程与连接管理：管理游戏进程和通信连接；进程运行或服务就绪，不代表已经进入对局。
+- 事件通知：提示生产、战场和对局状态的变化；通知不是完整状态快照，需要时再查询当前状态。
+
+以上仅为能力分类，不是完整工具清单。具体可用能力、参数、前置条件、副作用和返回保证，以当前工具定义为准；单个工具也可能组合多类能力。
+
+## 使用约定
+
+- 遵守观测的可见性边界。历史记录不代表对象当前仍然存在或可见，未知值不代表零值或否定结论。
+- 对局内命令只能代表当前玩家发出，不能代表其他玩家操作。对象 ID 以当前服务实例和对局内的观测为准，不要自行构造或跨实例、跨对局沿用。
+- 按具体工具声明理解结果。接受、排队或派发回执不代表效果已经发生；需要时通过后续观测核验。
+- 提交结果未知或只有部分操作已派发时，不要自动重复可能产生副作用的操作。

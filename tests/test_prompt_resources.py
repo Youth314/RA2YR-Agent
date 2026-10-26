@@ -23,9 +23,9 @@ from ra2yr_agent.mcp.config import ToolSettings
 from ra2yr_agent.mcp.server import MCPServer
 
 
-# Captured from the complete, all-enabled catalog before extracting the prompts.
+# Expected published payloads; intentional text/schema edits update these fingerprints.
 TOOLS_SHA256 = "39d3bd8e8465c44112075cc72fc3d9e30c14e1aa35ebb5a2928c4af595d0e338"
-INSTRUCTIONS_SHA256 = "66a049a9aec405d60d446c66f48ad38e4f579d24e135745f5954137e57023f87"
+INSTRUCTIONS_SHA256 = "b89e1c44fde701983a7c3f30913e9e2353e358dfe24073bc5bc8e056edd01122"
 RESOURCE_NAMES = (
     "mcp-instructions.md",
     "tools/observe.json",
@@ -84,7 +84,7 @@ class PromptPayloadTests(unittest.TestCase):
     def tearDown(self):
         clear_caches()
 
-    def test_all_enabled_wire_payload_is_byte_for_byte_unchanged(self):
+    def test_all_enabled_wire_payload_matches_expected_fingerprints(self):
         catalog = build_catalog(all_enabled())
         self.assertEqual(len(catalog.tools), 29)
         payload = json.dumps(list(catalog.tools), ensure_ascii=False, sort_keys=True,
