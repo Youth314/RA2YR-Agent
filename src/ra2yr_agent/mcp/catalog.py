@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from ra2yr_agent.actions import Action, by_name
+from ra2yr_agent.prompts import tool_description, validate_tool_descriptions
 
 from .config import ToolSettings, load_settings
 
@@ -17,16 +18,12 @@ from .config import ToolSettings, load_settings
 LIFECYCLE_TOOLS: tuple[dict[str, Any], ...] = (
     {
         "name": "start_game",
-        "description": (
-            "Start the prepared game instance, or report the one already running. "
-            "Starting the game does not start a match and has no effect on the current session."),
+        "description": tool_description("start_game"),
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
         "name": "get_game_status",
-        "description": (
-            "Report the game process id, state and whether the observation service is ready. "
-            "engine_ready means the port is listening, not that a match is in progress."),
+        "description": tool_description("get_game_status"),
         "inputSchema": {
             "type": "object",
             "properties": {"game_id": {"type": ["string", "null"], "minLength": 1}},
@@ -35,11 +32,7 @@ LIFECYCLE_TOOLS: tuple[dict[str, Any], ...] = (
     },
     {
         "name": "connect_game",
-        "description": (
-            "Attach the command channel to the game instance that is running now. "
-            "Safe to call repeatedly. Call it after a game restart or after an error that "
-            "says the connection is stale; the reply reports the instance id, whether the "
-            "game changed, and the connection state."),
+        "description": tool_description("connect_game"),
         "inputSchema": {
             "type": "object",
             "properties": {"game_id": {"type": ["string", "null"], "minLength": 1}},
@@ -48,9 +41,7 @@ LIFECYCLE_TOOLS: tuple[dict[str, Any], ...] = (
     },
     {
         "name": "stop_game",
-        "description": (
-            "Close the game process. By default the window is asked to close and the call "
-            "reports whether it exited; force=true terminates the process instead."),
+        "description": tool_description("stop_game"),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -110,9 +101,11 @@ class ToolCatalog:
 def build_catalog(settings: ToolSettings | None = None) -> ToolCatalog:
     settings = settings or load_settings()
     actions = by_name()
+    gameplay_tools = [action.tool_definition() for action in actions.values()
+                      if action.exposes_tool]
+    validate_tool_descriptions([*gameplay_tools, *LIFECYCLE_TOOLS])
     tools: list[dict[str, Any]] = [
-        action.tool_definition() for name, action in actions.items()
-        if name in settings.enabled and action.exposes_tool
+        tool for tool in gameplay_tools if tool["name"] in settings.enabled
     ]
     # Lifecycle tools are infrastructure, not Actions: they are always present
     # and the Action switches cannot narrow them.

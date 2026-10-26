@@ -1,0 +1,9 @@
+{
+  "refresh_state": "Probe game frame; refresh shared observations once per frame/roster, or force a refresh.",
+  "get_game_info": "Read game stage/frame and public player roster, countries and defeat status. Unknown start positions are null.",
+  "get_player_state": "Read only the current player's identity, money and power, or player=null outside a game.",
+  "query_units": "Check current frame and query pooled observations by ID, English type name, owner and visibility. Invisible records are last-seen, possibly destroyed; never hidden real-time data. Omitting fields returns a short default row; fields=['*'] returns every field, and naming fields also adds id/visible/observed_frame.",
+  "query_buildings": "Check current frame and query pooled observations by ID, English type name, owner and visibility. Invisible records are last-seen, possibly destroyed; never hidden real-time data. Omitting fields returns a short default row; fields=['*'] returns every field, and naming fields also adds id/visible/observed_frame.",
+  "get_map_cells": "Read one map rectangle as the local player sees it: a 1x1 request is a single cell. Defaults to land_type and shrouded; name other fields explicitly. Shrouded cells are unexplored, so they carry only their coordinate and the shrouded flag, never guessed terrain. passability is the engine's raw value, not a verdict about whether a unit can enter.",
+  "get_production_state": "Report the current player's six production lines in sidebar order. A line only has a factory while it is in use, so has_factory says whether the line is active right now; idle lines still appear with current=null. current is what the line is building, queue holds the items behind it, progress counts up to total, and ready_to_place marks a finished building that waits for place_building."
+}

@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from ra2yr_agent.prompts import tool_description
+
 from .base import Action, require
 
 
@@ -37,12 +39,7 @@ def _validate_control(arguments: Mapping[str, Any]) -> None:
 ACTIONS = (
     Action(
         name="list_buildable",
-        description=(
-            "Ask the engine which types the current player can build right now. "
-            "Verdicts come from the game's own CanBuild check, not from prerequisites alone; "
-            "include_unavailable also reports unlocked-but-blocked types. "
-            "line is the production line: different lines build in parallel, the same line "
-            "queues one at a time."),
+        description=tool_description("list_buildable"),
         input_schema={
             "type": "object",
             "properties": {
@@ -59,12 +56,7 @@ ACTIONS = (
     ),
     Action(
         name="produce",
-        description=(
-            "Queue production of one type for the current player and return once the engine "
-            "accepted the order, not when the item finishes. Units queue behind whatever the "
-            "line already builds; buildings are produced one at a time and must be placed "
-            "before the line starts another. Use get_production_state to follow progress and "
-            "list_buildable to discover the accepted types."),
+        description=tool_description("produce"),
         input_schema={
             "type": "object",
             "required": ["type"],
@@ -79,11 +71,7 @@ ACTIONS = (
     ),
     Action(
         name="place_building",
-        description=(
-            "Place a completed building on a legal cell. Without x and y the server searches "
-            "outward from the centre of the player's base and lets the engine pick the first "
-            "legal cell; with x and y it places at that cell index if the engine allows it. "
-            "Only buildings waiting in get_production_state can be placed."),
+        description=tool_description("place_building"),
         input_schema={
             "type": "object",
             "required": ["type"],
@@ -99,10 +87,7 @@ ACTIONS = (
     ),
     Action(
         name="control_production",
-        description=(
-            "Change one production line of the current player. suspend and resume pause and "
-            "unpause the line, cancel_current abandons the item being built, remove_queued "
-            "drops count items of the given type from the queue. Returns the updated line."),
+        description=tool_description("control_production"),
         input_schema={
             "type": "object",
             "required": ["action", "line"],
