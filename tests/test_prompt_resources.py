@@ -25,7 +25,7 @@ from ra2yr_agent.mcp.server import MCPServer
 
 
 # Expected published payloads; intentional text/schema edits update these fingerprints.
-TOOLS_SHA256 = "8d4368eec60de5c40be98217498c7ab5009c1c049d2d832e89fc0debee1cd25f"
+TOOLS_SHA256 = "3b09e746c28792f2c579bc18ab44eca1ad333d0c2b497580669b26825d1bc229"
 SCHEMA_SHA256 = "0eed01422682e3f6537fc765fa668fd00ad4107e0d6e8917efe4440036fed52f"
 INSTRUCTIONS_SHA256 = "b89e1c44fde701983a7c3f30913e9e2353e358dfe24073bc5bc8e056edd01122"
 RESOURCE_NAMES = (
@@ -148,6 +148,25 @@ class PromptPayloadTests(unittest.TestCase):
                     self.assertRegex(schema["description"], r"[\u4e00-\u9fff]")
                 count += 1
         self.assertEqual(count, 65)
+
+    def test_wildcard_parameter_help_matches_exclusive_selection(self):
+        from ra2yr_agent.engine.map import validate_map_fields
+        from ra2yr_agent.engine.object_pool import validate_query
+
+        tools = {tool["name"]: tool for tool in build_catalog(all_enabled()).tools}
+        for name in ("query_units", "query_buildings", "get_map_cells"):
+            with self.subTest(tool=name):
+                text = tools[name]["inputSchema"]["properties"]["fields"]["description"]
+                self.assertIn('fields=["*"]', text)
+                self.assertIn("不能与其他字段混用", text)
+        for kind in ("units", "buildings"):
+            with self.subTest(kind=kind):
+                self.assertIsNone(validate_query(None, None, None, True, ["*"], kind=kind))
+                with self.assertRaises(ValueError):
+                    validate_query(None, None, None, True, ["*", "health"], kind=kind)
+        self.assertTrue(validate_map_fields(["*"]))
+        with self.assertRaises(ValueError):
+            validate_map_fields(["*", "land_type"])
 
     def test_non_description_wire_payload_is_unchanged(self):
         def strip_descriptions(value):
