@@ -10,7 +10,7 @@
 
 ## 第三方源码
 
-构建使用仓库内的 vendor 快照，不要求递归初始化 submodule。来源、许可边界与构建联网条件见[游戏侧运行环境](runtime/README.md#组成与来源)及其[构建说明](runtime/README.md#构建)。
+构建使用仓库内的 vendor 快照，不要求递归初始化 submodule。来源、许可边界与构建联网条件见[游戏侧运行环境组成与来源](runtime/build-and-prepare.md#组成与来源)及[构建说明](runtime/build-and-prepare.md#构建)。
 
 ## 检查
 

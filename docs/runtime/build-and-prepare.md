@@ -1,0 +1,137 @@
+# 构建与准备游戏目录
+
+## 组成与来源
+
+使用 Steam 游戏资源、独立 CnCNet spawner 和启动时加载的 ra2yrcpp DLL。实验程序与可变文件位于独立目录，Steam 安装作为资源输入。
+
+[ra2yrcpp 源码快照](../../vendor/ra2yrcpp/) 包含官方基线 `ee215f5a01f709c52b1fe4dd333d16cbe5d5f146` 及 10 个递归依赖，共 5337 个上游文件，约 62.6 MiB。普通 clone 即包含这些源码，无需递归初始化 submodule。快照保留原文件字节和执行位；上游 `.gitignore`、`.gitmodules`、`.gitattributes` 均添加 `.upstream` 后缀，仅供参考。
+
+组件 URL、固定提交、许可证、逐文件原始哈希与模式及 `local_changes` 声明统一维护在[来源清单](../../vendor/ra2yrcpp/SOURCES.json)。[来源校验入口](../../scripts/vendor_sources.py)校验来源声明、实际文件及本项目维护的差异。独立 fork 目录仅供参考，不作为构建输入。
+
+ra2yrcpp 主库按 GPL 管理，依赖分别遵循其自身许可；根 MIT 仅适用于本项目自有部分。固定提交的 YRpp 未找到明确授权，来源清单标记为 `not-found` / `unverified`；本地导入经用户知情允许，对外分发前须确认授权，不视为受 MIT 或 GPL 覆盖。
+
+DLL、官方 CLI 和 addscn 从同一源码构建。spawner 使用经 SHA-256 校验的外部归档，文件取自 `release/cncnet/`；归档版本识别依赖哈希，而非可漂移的 latest 标签。
+
+## 构建
+
+在 WSL 中运行，使用 CMake、make、MinGW i686、protoc 3.21.12 及对应 Windows 32 位 protobuf/zlib 库。Windows 运行程序通过现有 PowerShell 和 Python 调用。
+
+从仓库根目录构建：
+
+```bash
+python3 scripts/build_engine.py --jobs 4
+```
+
+[构建入口](../../scripts/build_engine.py)从 vendor 快照构建目标静态 protobuf，再构建 DLL、CLI、addscn。原生 protoc 与目标库分别处理。为避免重复 VERSIONINFO，脚本只从输出目录中的 libwinpthread.a 副本移除 version.o；系统库保持原样。上游 CMake 即使关闭 tests 仍会获取独立固定的 GoogleTest，因此 vendor 快照不等于完全离线构建，首次配置可能联网。
+
+默认输出在 `build/game-runtime/`，日志记录命令与编译输出，`artifacts/manifest.json` 记录版本、实际源码指纹、本仓库 revision/dirty、工具链、架构、导入依赖和文件哈希。
+
+构建入口默认要求新目录，已有产物保留，此时用 `--build-dir` 指定另一个输出目录：
+
+```bash
+python3 scripts/build_engine.py --build-dir build/game-runtime-new --jobs 4
+```
+
+对已配置过的目录做增量重建时加 `--reuse`，该模式要求目录中已有引擎配置，会复用已获取的 GoogleTest 并覆盖目录中的产物：
+
+```bash
+python3 scripts/build_engine.py --build-dir build/game-runtime --reuse --jobs 4
+```
+
+## 准备游戏目录
+
+参照[配置示例](../../config/game-runtime.example.json)填写 `config/game-runtime.local.json`；该个人配置被 Git 忽略。
+
+| 字段 | 含义 |
+|---|---|
+| `source_dir` | Steam 游戏安装目录，使用绝对 WSL 路径 |
+| `target_dir` | 实验目录，使用绝对 WSL 路径 |
+| `spawner_archive` | 已核验的 yr-patches.zip，使用绝对 WSL 路径 |
+| `map_file` | 已解包的纯 INI 地图，使用绝对 WSL 路径 |
+| `artifacts_dir` | 含构建清单和程序的产物目录，使用绝对 WSL 路径 |
+| `windows_python` | 运行上游 patch 工具的 Windows Python 程序路径 |
+| `display` | 可选显示配置，省略时沿用安装目录显示方案；窗口化见[显示配置](display.md#窗口化与回退) |
+
+`source_dir`、`target_dir`、`spawner_archive`、`map_file`、`artifacts_dir` 和 `windows_python` 必须是非空字符串；前五项须为绝对 WSL 路径。`display`、`spawn` 可省略；前者沿用安装目录显示方案，后者使用下表中的默认值生成 `spawn.ini`。
+
+地图 .mmx/.yro 是容器，不能直接当作 `map_file`。准备入口复制所提供的解包地图并记录来源和哈希。
+
+```bash
+python3 scripts/prepare_game.py --config config/game-runtime.local.json
+```
+
+[准备入口](../../scripts/prepare_game.py)默认要求新目标且不与源目标重叠，在新目录中完成资源链接、程序部署、loader 生成和配置写入。失败时保留部分目录供检查，重新执行前需选择新目标或明确处理旧目录。
+
+已准备的目录改用 `--update` 就地刷新：先按清单校验现有内容，硬链接查是否仍指向源文件、普通文件查哈希，被修改即拒绝；窗口化受管 INI 的校验边界见[显示配置](display.md#窗口化与回退)。再只替换变化项并重算清单；缺失项会重建，清单外的文件只报告不动。新增显示文件若已存在但未在旧清单登记，会拒绝接管而非覆盖。创建或更新前必须成功核对 Windows 进程，若目标 launcher 正在运行或进程路径无法确认则拒绝部署，不自动关闭游戏。更新失败可能保留部分变更，不能当成事务回滚。
+
+```bash
+python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
+```
+
+| 实验目录内容 | 用途与管理方式 |
+|---|---|
+| `*.mix` | 图像、音效、规则等静态资源，硬链接到 Steam 安装 |
+| `BINKW32.DLL`、`Blowfish.dll`、`ddraw.dll` | 游戏运行依赖，独立复制 |
+| `RA2MD.INI` | 实验目录独立保存的游戏设置；窗口化时只管理指定 Video 键 |
+| `DDrawCompat.ini` | source 显示方案从安装复制的配置；切换到 cnc-ddraw 后保留但不生效 |
+| `ddraw.ini`、`cnc-ddraw.LICENSE` | 窗口化配置及上游 MIT 许可；只在选择 cnc-ddraw 时部署 |
+| `gamemd-spawn.exe`、`cncnet5.dll` | 固定指纹归档中的非 hardened spawner |
+| `gamemd-spawn-ra2yrcpp.exe` | 上游 patch 工具生成的启动程序 |
+| `libra2yrcpp.dll` | 游戏进程内的 hooks、状态读取与 WebSocket 服务 |
+| `ra2yrcppcli.exe`、`addscn.exe` | 官方 CLI 与 loader 制备工具 |
+| `spawnmap.ini`、`spawn.ini` | 测试地图及对局配置；玩家数、资金等可由配置文件指定 |
+| `ra2yrcpp.json` | 探针配置，仅允许本机连接，端口 14521 |
+| `_setup/` | 所用上游 patch 脚本、补丁输入与执行日志 |
+| `game-runtime-manifest.json` | 文件角色、链接/复制/生成方式、来源与哈希清单 |
+
+硬链接共享底层内容，修改实验目录中的 MIX 也会修改原安装。准备入口只链接并读取这些资源；编辑资源时应先用独立复制件替代。程序、配置、地图和日志均与原安装分离。MIX 链接要求源目标位于同一文件系统。
+
+### 对局配置
+
+`spawn.ini` 由准备脚本生成，**不要手工修改**：手改会让下次 `--update` 判定文件被外部改动。要调整对局条件，在运行配置里加 `spawn` 节，然后重新执行 `--update`：
+
+```json
+"spawn": {
+  "ai_players": 0,
+  "credits": 20000,
+  "game_speed": 2,
+  "unit_count": 10,
+  "tech_level": 10
+}
+```
+
+| 键 | 范围 | 默认 | 用途 |
+| --- | --- | --- | --- |
+| `name` | 1–39 字符，单行 | `Agent` | 玩家名 |
+| `color` | 0–8 | 6 | 玩家颜色索引；8 是特殊/随机 |
+| `ai_players` | 0–7 | 1 | 电脑对手数量；0 表示只有本机玩家，适合安静地验证操作 |
+| `ai_difficulty` | 0–2 | 1 | 电脑难度档位 |
+| `credits` | 0–100000 | 10000 | 起始资金 |
+| `game_speed` | 0–6 | 1 | 游戏速度档位，**数值越大越慢**；0 最快 |
+| `unit_count` | 0–100 | 10 | 起始单位数量 |
+| `tech_level` | 0–10 | 10 | 科技等级上限 |
+| `seed` | 0–2147483647 | 1 | 随机种子，固定后同一局可复现 |
+| `short_game` | 布尔 | `true` | 残局速战：关键建筑被毁即判负 |
+| `bases` | 布尔 | `true` | 开局是否带基地 |
+| `mcv_redeploy` | 布尔 | `true` | 基地车可回收；关闭后 `redeploy_building` 会失效 |
+| `build_off_ally` | 布尔 | `true` | 允许在盟友建筑旁建造 |
+| `crates` | 布尔 | `false` | 地图上是否生成箱子 |
+| `multi_engineer` | 布尔 | `true` | 允许多个工程师同时占领同一建筑 |
+| `superweapons` | 布尔 | `true` | 是否启用超级武器 |
+| `harvester_truce` | 布尔 | `false` | 采矿车是否免疫攻击 |
+| `bridge_destroy` | 布尔 | `true` | 桥梁是否可被摧毁 |
+| `allies_allowed` | 布尔 | `false` | 是否允许结盟 |
+
+布尔值必须写成 JSON 的 `true` / `false`。出生程序会识别 `True`/`False`、`Yes`/`No`、`T`/`F` 和 `1`/`0`，但写成 `"Off"` 之类的字符串会被静默忽略并退回默认值，因此这里直接拒绝。
+
+`fog_of_war` 暂不开放：当前观测只处理未探索区域，不处理战争迷雾，开启后雾中的敌方单位会被观测到。
+
+省略整个 `spawn` 节时使用默认值。未知键或越界值会让准备直接失败，不会写出一个引擎无法启动的配置。
+
+如果这些生成文件被手工改过，`--update` 会以 `Modified since preparation` 拒绝继续。确认改动可以丢弃后，用 `--repair-generated` 只重写本脚本自己生成的文件（`spawn.ini`、`ra2yrcpp.json`、启动器）：
+
+```bash
+python3 scripts/prepare_game.py --update --repair-generated
+```
+
+从游戏安装目录复制的文件、硬链接和托管的 `RA2MD.INI` 仍然受保护，这个选项不会覆盖它们。
