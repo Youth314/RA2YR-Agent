@@ -45,7 +45,10 @@ def _parameters(action) -> str:
             parts.append("必填")
         elif "default" in schema:
             parts.append(f"默认 {schema['default']!r}".replace("'", "`"))
-        rows.append(f"`{name}`（{', '.join(parts)}）")
+        row = f"`{name}`（{_escape(', '.join(parts))}）"
+        if schema.get("description"):
+            row += "：" + _escape(schema["description"])
+        rows.append(row)
     return "<br>".join(rows)
 
 

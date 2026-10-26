@@ -10,6 +10,7 @@ description: 在 src/ra2yr_agent/actions/ 下编写或修改 Action。规定可�
 | 路径 | 说明 |
 | --- | --- |
 | `src/ra2yr_agent/actions/` | 新增或修改 Action，含 `__init__.py` 的注册；`base.py` 除外，它定义 Action 契约 |
+| `src/ra2yr_agent/prompts/tools/*.json` | 同步维护工具总体说明与参数说明；不包含全局 instructions 或资源加载器 |
 | `tests/` | 补充或调整测试 |
 | `config/actions.example.json` | 配置示例 |
 | `config/actions.local.json` | 本地启用开关，个人文件，不进 Git |
@@ -32,6 +33,7 @@ CI_DIFF_BASE=main ./scripts/check-ci.sh
 | [docs/actions/interfaces.md](../../../docs/actions/interfaces.md) | 可调用的 EnginePort 方法、参数与返回 |
 | [docs/actions/conventions.md](../../../docs/actions/conventions.md) | 返回形态、枚举、对象 ID、错误类型、刷新语义 |
 | [docs/actions/catalog.md](../../../docs/actions/catalog.md) | 现有 Action 的名称、形态与参数，避免重名与重复实现 |
+| [模型文本的维护](../../../docs/actions/README.md#模型文本的维护) | 文本来源、资源格式、重启生效与完整性校验 |
 
 文档里没有的接口就是不存在。
 
@@ -68,6 +70,8 @@ CI_DIFF_BASE=main ./scripts/check-ci.sh
 ## 最小示例
 
 ```python
+from ra2yr_agent.prompts import tool_description, tool_input_schema
+
 from .base import Action, require
 
 def _validate(arguments):
@@ -75,13 +79,13 @@ def _validate(arguments):
 
 ACTION = Action(
     name="count_own_units",
-    description="Count the current player's units of one type.",
-    input_schema={
+    description=tool_description("count_own_units"),
+    input_schema=tool_input_schema("count_own_units", {
         "type": "object",
         "properties": {"kind": {"type": "string"}},
         "required": ["kind"],
         "additionalProperties": False,
-    },
+    }),
     invoke=lambda port, arguments: {
         "kind": arguments["kind"],
         "count": len(port.query_units(owner="self", type_name=arguments["kind"])["units"]),
@@ -89,6 +93,21 @@ ACTION = Action(
     validate=_validate,
 )
 ```
+
+同时在 [observe.json](../../../src/ra2yr_agent/prompts/tools/observe.json) 对象中加入对应条目：
+
+```json
+{
+  "count_own_units": {
+    "description": "统计本机玩家指定类型的单位数量。",
+    "parameters": {
+      "kind": "要统计的单位英文类型名。"
+    }
+  }
+}
+```
+
+总体说明只介绍用途、跨参数关系与结果语义；参数说明介绍含义、单位和特殊值，不重复类型、默认值或必填性。`tool_input_schema` 将参数说明合并到输入 schema 的对应属性，不改变约束。新增、删除或重命名工具及参数时，JSON 条目与 Python 定义必须同步；每个顶层参数都需要说明，无参数工具使用 `"parameters": {}`。仅处理事件的 Action 保留字面量 description，不添加工具描述条目。
 
 事件处理器：
 
@@ -123,7 +142,8 @@ CI_DIFF_BASE=main ./scripts/check-ci.sh
 - 新工具使 `tools/list` 条目加一；处理器不增加条目，调用返回 unknown tool。
 - 非法参数在触达游戏前被拒绝。
 - 在配置里关闭该名字后，工具消失或通知停止。
-- `catalog.md` 已重新生成，内容与代码一致。
+- 工具总体说明、参数说明与可调用定义完整对应；补充或调整离线测试，确认缺失、无效或多余条目不会被静默接受。只改文字时，去除 description 后的 schema 约束必须保持不变。
+- `catalog.md` 已从最终组装的 Action 定义重新生成，内容与资源文本和 Python schema 一致。
 
 ## 失败处理
 

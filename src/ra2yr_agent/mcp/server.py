@@ -12,6 +12,7 @@ from typing import Any, TextIO
 from ra2yr_agent.engine.ra2yrcpp.client import RA2YRCppError
 from ra2yr_agent.mcp.catalog import ToolCatalog, build_catalog
 from ra2yr_agent.mcp.presentation import readable_value
+from ra2yr_agent.prompts import mcp_instructions
 from ra2yr_agent.runtime import GameProcessError
 
 
@@ -29,6 +30,7 @@ class MCPServer:
         self._game_manager = game_manager
         self._output = output
         self._catalog = catalog or build_catalog()
+        self._instructions = mcp_instructions()
         self._events_attached = False
         self._output_lock = RLock()
 
@@ -113,18 +115,7 @@ class MCPServer:
                     "protocolVersion": version,
                     "capabilities": {"tools": {"listChanged": False}, "logging": {}},
                     "serverInfo": {"name": "ra2yr-observation", "version": "0.1.0"},
-                    "instructions": (
-                        "Observations are read-only. produce, place_building and "
-                        "control_production change the current player's production and buildings. "
-                        "order_units_to_cell, order_units_to_target, order_units and "
-                        "sell_buildings issue commands to the current player's units and "
-                        "buildings without waiting for outcomes. "
-                        "These commands change the running match; they cannot act for other "
-                        "players. start_game, get_game_status and stop_game only manage the "
-                        "game process and change nothing inside a match. "
-                        "A command receipt confirms dispatch only, never arrival, damage, "
-                        "sale or task success: verify with a later observation instead of "
-                        "resending an unknown or partial submission."),
+                    "instructions": self._instructions,
                 }
             elif method == "ping":
                 result = {}

@@ -7,6 +7,7 @@
 - [贡献指南](../CONTRIBUTING.md)：分支、提交、PR 与合并流程。
 - [根 Agent 指引](../AGENTS.md)：Agent 工作规则、计划入口与操作授权。
 - [文档指引](AGENTS.md)：文档编写与验证要求。
+- [模型文本的维护](actions/README.md#模型文本的维护)：MCP instructions、工具 description 的编辑位置、生效方式与校验。
 
 ## 第三方源码
 
