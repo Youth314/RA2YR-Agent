@@ -10,7 +10,8 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from ra2yr_agent.actions import Action, by_name
-from ra2yr_agent.prompts import tool_description, validate_tool_descriptions
+from ra2yr_agent.prompts import (tool_description, tool_input_schema,
+                                validate_tool_prompts)
 
 from .config import ToolSettings, load_settings
 
@@ -19,30 +20,32 @@ LIFECYCLE_TOOLS: tuple[dict[str, Any], ...] = (
     {
         "name": "start_game",
         "description": tool_description("start_game"),
-        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+        "inputSchema": tool_input_schema("start_game", {
+            "type": "object", "properties": {}, "additionalProperties": False,
+        }),
     },
     {
         "name": "get_game_status",
         "description": tool_description("get_game_status"),
-        "inputSchema": {
+        "inputSchema": tool_input_schema("get_game_status", {
             "type": "object",
             "properties": {"game_id": {"type": ["string", "null"], "minLength": 1}},
             "additionalProperties": False,
-        },
+        }),
     },
     {
         "name": "connect_game",
         "description": tool_description("connect_game"),
-        "inputSchema": {
+        "inputSchema": tool_input_schema("connect_game", {
             "type": "object",
             "properties": {"game_id": {"type": ["string", "null"], "minLength": 1}},
             "additionalProperties": False,
-        },
+        }),
     },
     {
         "name": "stop_game",
         "description": tool_description("stop_game"),
-        "inputSchema": {
+        "inputSchema": tool_input_schema("stop_game", {
             "type": "object",
             "properties": {
                 "game_id": {"type": "string", "minLength": 1},
@@ -50,7 +53,7 @@ LIFECYCLE_TOOLS: tuple[dict[str, Any], ...] = (
             },
             "required": ["game_id"],
             "additionalProperties": False,
-        },
+        }),
     },
 )
 
@@ -103,7 +106,7 @@ def build_catalog(settings: ToolSettings | None = None) -> ToolCatalog:
     actions = by_name()
     gameplay_tools = [action.tool_definition() for action in actions.values()
                       if action.exposes_tool]
-    validate_tool_descriptions([*gameplay_tools, *LIFECYCLE_TOOLS])
+    validate_tool_prompts([*gameplay_tools, *LIFECYCLE_TOOLS])
     tools: list[dict[str, Any]] = [
         tool for tool in gameplay_tools if tool["name"] in settings.enabled
     ]

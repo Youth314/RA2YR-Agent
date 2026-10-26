@@ -8,7 +8,7 @@ from typing import Any
 from ra2yr_agent.engine.map import (DEFAULT_MAP_FIELDS, MAP_FIELDS,
                                     validate_map_area, validate_map_fields)
 from ra2yr_agent.engine.object_pool import BUILDING_FIELDS, UNIT_FIELDS, validate_query
-from ra2yr_agent.prompts import tool_description
+from ra2yr_agent.prompts import tool_description, tool_input_schema
 
 from .base import Action, empty_object_schema, require
 
@@ -60,43 +60,44 @@ ACTIONS = (
     Action(
         name="refresh_state",
         description=tool_description("refresh_state"),
-        input_schema={
+        input_schema=tool_input_schema("refresh_state", {
             "type": "object", "properties": {"force": {"type": "boolean", "default": False}},
             "additionalProperties": False,
-        },
+        }),
         invoke=lambda port, arguments: port.refresh_state(**dict(arguments)),
         validate=_validate_refresh,
     ),
     Action(
         name="get_game_info",
         description=tool_description("get_game_info"),
-        input_schema=empty_object_schema(),
+        input_schema=tool_input_schema("get_game_info", empty_object_schema()),
         invoke=lambda port, arguments: port.get_game_info(),
     ),
     Action(
         name="get_player_state",
         description=tool_description("get_player_state"),
-        input_schema=empty_object_schema(),
+        input_schema=tool_input_schema("get_player_state", empty_object_schema()),
         invoke=lambda port, arguments: port.get_player_state(),
     ),
     Action(
         name="query_units",
         description=tool_description("query_units"),
-        input_schema=query_schema("query_units", UNIT_FIELDS),
+        input_schema=tool_input_schema("query_units", query_schema("query_units", UNIT_FIELDS)),
         invoke=_invoke_query("query_units"),
         validate=_validate_query("units"),
     ),
     Action(
         name="query_buildings",
         description=tool_description("query_buildings"),
-        input_schema=query_schema("query_buildings", BUILDING_FIELDS),
+        input_schema=tool_input_schema(
+            "query_buildings", query_schema("query_buildings", BUILDING_FIELDS)),
         invoke=_invoke_query("query_buildings"),
         validate=_validate_query("buildings"),
     ),
     Action(
         name="get_map_cells",
         description=tool_description("get_map_cells"),
-        input_schema={
+        input_schema=tool_input_schema("get_map_cells", {
             "type": "object",
             "required": ["x", "y"],
             "properties": {
@@ -110,14 +111,14 @@ ACTIONS = (
                 },
             },
             "additionalProperties": False,
-        },
+        }),
         validate=_validate_map_query,
         invoke=lambda port, arguments: port.get_map_cells(**dict(arguments)),
     ),
     Action(
         name="get_production_state",
         description=tool_description("get_production_state"),
-        input_schema=empty_object_schema(),
+        input_schema=tool_input_schema("get_production_state", empty_object_schema()),
         invoke=lambda port, arguments: port.get_production_state(),
     ),
 )

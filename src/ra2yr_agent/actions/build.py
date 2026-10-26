@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from ra2yr_agent.prompts import tool_description
+from ra2yr_agent.prompts import tool_description, tool_input_schema
 
 from .base import Action, require
 
@@ -40,7 +40,7 @@ ACTIONS = (
     Action(
         name="list_buildable",
         description=tool_description("list_buildable"),
-        input_schema={
+        input_schema=tool_input_schema("list_buildable", {
             "type": "object",
             "properties": {
                 "include_unavailable": {"type": "boolean", "default": False},
@@ -51,13 +51,13 @@ ACTIONS = (
                                    {"type": "null"}]},
             },
             "additionalProperties": False,
-        },
+        }),
         invoke=lambda port, arguments: port.list_buildable(**dict(arguments)),
     ),
     Action(
         name="produce",
         description=tool_description("produce"),
-        input_schema={
+        input_schema=tool_input_schema("produce", {
             "type": "object",
             "required": ["type"],
             "properties": {
@@ -65,14 +65,14 @@ ACTIONS = (
                 "count": {"type": "integer", "minimum": 1, "maximum": 64, "default": 1},
             },
             "additionalProperties": False,
-        },
+        }),
         invoke=lambda port, arguments: port.produce(**dict(arguments)),
         validate=_validate_produce,
     ),
     Action(
         name="place_building",
         description=tool_description("place_building"),
-        input_schema={
+        input_schema=tool_input_schema("place_building", {
             "type": "object",
             "required": ["type"],
             "properties": {
@@ -81,14 +81,14 @@ ACTIONS = (
                 "y": {"type": ["integer", "null"]},
             },
             "additionalProperties": False,
-        },
+        }),
         invoke=lambda port, arguments: port.place_building(**dict(arguments)),
         validate=_validate_place,
     ),
     Action(
         name="control_production",
         description=tool_description("control_production"),
-        input_schema={
+        input_schema=tool_input_schema("control_production", {
             "type": "object",
             "required": ["action", "line"],
             "properties": {
@@ -99,7 +99,7 @@ ACTIONS = (
                 "count": {"type": "integer", "minimum": 1, "maximum": 64, "default": 1},
             },
             "additionalProperties": False,
-        },
+        }),
         invoke=lambda port, arguments: port.control_production(**dict(arguments)),
         validate=_validate_control,
     ),

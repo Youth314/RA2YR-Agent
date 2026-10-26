@@ -1,16 +1,104 @@
 {
-  "order_units_to_cell": "向当前观测到且属于本机玩家的单位下达 move、attack_move 命令，单位 ID 来自 query_units。x、y 是地图格索引，不是引擎坐标。action=attack_ground 用于没有可选对象目标时攻击地图格本身。",
-  "order_units_to_target": "向当前观测到且属于本机玩家的单位下达 attack、capture、repair、enter 命令，单位 ID 来自 query_units。target_id 指向当前观测到的单位或建筑。capture、repair 都使用工程师进入或占领任务，由游戏决定实际维修还是占领。enter 用于进入运输载具或驻军建筑，按游戏为该目标计算的原生动作派发，效果由目标类型决定。action=guard 保护友方目标，对应游戏中的保护光标。",
-  "order_units": "向当前观测到且属于本机玩家的单位下达 stop、deploy、unload、guard、scatter 命令，单位 ID 来自 query_units。不需要目标或目的地。deploy 使用单位的原生部署动作；unload 让运输载具卸下载员；guard 使用与游戏警戒指令相同的区域警戒任务，可让矿车恢复采矿；scatter 让单位散开。",
-  "sell_buildings": "出售当前观测到且属于本机玩家的建筑，建筑 ID 来自 query_buildings。每座建筑能否出售由游戏决定；建筑消失和资金到账发生在回执之后。",
-  "redeploy_building": "将一座已展开的建筑回收成单位并派往地图格，等价于选中该建筑后点击空地。仅适用于能回收成单位的建筑。游戏会将回收排入队列，新单位在随后几帧才出现，需要重新观测后再向它下令。依赖游戏的基地车可回收选项，本运行时会启用该选项。",
-  "set_building_repair": "设置当前观测到且属于本机玩家的建筑的维修状态，建筑 ID 来自 query_buildings。维修会持续消耗资金并逐步恢复生命值。",
-  "set_primary_factory": "将一座当前观测到且属于本机玩家的建筑设为其产线的主工厂，建筑 ID 来自 query_buildings。引擎根据建筑类型确定产线，并拒绝无法担任主工厂的建筑。",
-  "set_rally_point": "设置一座当前观测到且属于本机玩家的工厂的集结点，使用 query_buildings 返回的建筑 ID 和地图格坐标。引擎没有可读取的集结点状态，需要观察下一个出厂单位的去向来确认。",
-  "unload_building": "让一座当前观测到且属于本机玩家的建筑释放驻军，建筑 ID 来自 query_buildings。运输载具卸载请改用 order_units，指定 action=unload。",
-  "launch_superweapon": "向地图格派发当前玩家的一项超级武器或支援技能，包括核弹、闪电风暴、铁幕，以及引擎同样归为此类的伞兵、侦察机、力场护盾。类型序号来自 get_game_info 中玩家的 superweapons；目标必须是地图格，不能是单位或建筑。能否发射由引擎判定，派发回执不代表效果已生效。类型 3、4 请改用 launch_chronosphere，同时指定源区域和目标区域坐标。",
-  "launch_chronosphere": "在同一条命令中派发超时空传送的源区域和目标区域两阶段。四个坐标均为地图格索引。仅支持本地单人对局；选择源区域前会校验两处坐标和原生阶段依赖。回执只确认阶段派发，不保证传送成功，需要随后观测单位位置。失败时可能已有部分操作派发，或提交结果未知，绝不自动重试。",
-  "set_group": "将一组当前观测到且属于本机玩家的单位命名，之后单位命令可用 group 代替重复传入 unit_ids。分组仅存在于当前会话；重启或新对局后旧 ID 失效，下令工具会跳过并报告。若已有同名分组，则替换它。",
-  "query_groups": "列出会话中的分组及每个成员当前是否有效。单位被摧毁、离开地图或不再被观测到时，成员会变为无效；可用 set_group 重建分组。",
-  "clear_group": "移除一个会话分组的记录，不改变其中单位已有的命令。名称不存在时会在结果中说明，不作为错误处理。"
+  "order_units_to_cell": {
+    "description": "向当前观测到且属于本机玩家的单位下达地图格命令。unit_ids 与 group 必须且只能提供一个。回执只确认下令，不代表到达或攻击成功；提交结果未知时不要整批重发。",
+    "parameters": {
+      "unit_ids": "接受命令的单位观测 ID，来自 query_units。",
+      "group": "接受命令的会话分组名称，由 set_group 设置；失效成员会被跳过并报告，全部不可用时不下令。",
+      "action": "地图格操作：move 移动，attack_move 沿途交战并移动，attack_ground 攻击地图格本身，适用于没有可选对象目标时。",
+      "x": "目标地图格横坐标，不是引擎坐标。",
+      "y": "目标地图格纵坐标，不是引擎坐标。"
+    }
+  },
+  "order_units_to_target": {
+    "description": "向当前观测到且属于本机玩家的单位下达对象目标命令。unit_ids 与 group 必须且只能提供一个。回执只确认下令，不代表攻击、占领、维修或进入成功；需后续观测确认，提交结果未知时不要整批重发。",
+    "parameters": {
+      "unit_ids": "接受命令的单位观测 ID，来自 query_units。",
+      "group": "接受命令的会话分组名称，由 set_group 设置；失效成员会被跳过并报告，全部不可用时不下令。",
+      "action": "对象操作：attack 攻击；capture、repair 让工程师进入目标，由游戏判定实际占领或维修效果；enter 进入运输载具或驻军建筑，效果由目标类型决定；guard 保护友方目标。",
+      "target_id": "当前观测到的目标单位或建筑 ID，来自 query_units 或 query_buildings。"
+    }
+  },
+  "order_units": {
+    "description": "向当前观测到且属于本机玩家的单位下达无需目标或目的地的命令。unit_ids 与 group 必须且只能提供一个。回执只确认下令，不保证动作完成；提交结果未知时不要整批重发。",
+    "parameters": {
+      "unit_ids": "接受命令的单位观测 ID，来自 query_units。",
+      "group": "接受命令的会话分组名称，由 set_group 设置；失效成员会被跳过并报告，全部不可用时不下令。",
+      "action": "单位操作：stop 停止，但不保证立即中断正在进行的部署或进入；deploy 部署；unload 由运输载具卸下载员；guard 原地警戒，可让矿车恢复采矿；scatter 散开。"
+    }
+  },
+  "sell_buildings": {
+    "description": "出售当前观测到且属于本机玩家的建筑。每座建筑能否出售由游戏决定；建筑消失和资金到账发生在回执之后，需后续观测确认。",
+    "parameters": {
+      "building_ids": "要出售的建筑观测 ID，来自 query_buildings。"
+    }
+  },
+  "redeploy_building": {
+    "description": "将一座当前观测到且属于本机玩家的已展开建筑回收成单位并派往地图格。仅适用于能回收成单位的建筑；新单位在随后几帧才出现，需要重新观测后再向它下令。依赖游戏的基地车可回收选项，本运行时会启用该选项。",
+    "parameters": {
+      "building_id": "要回收的建筑观测 ID，来自 query_buildings。",
+      "x": "回收后前往的地图格横坐标，不是引擎坐标。",
+      "y": "回收后前往的地图格纵坐标，不是引擎坐标。"
+    }
+  },
+  "set_building_repair": {
+    "description": "设置当前观测到且属于本机玩家的建筑的维修状态。维修持续消耗资金并逐步恢复生命值，修满后自行结束；回执不代表血量已恢复，需后续观测确认。",
+    "parameters": {
+      "building_ids": "要设置维修状态的建筑观测 ID，来自 query_buildings。",
+      "on": "true 开启维修，false 停止维修；重复设置同一状态不会反转开关。"
+    }
+  },
+  "set_primary_factory": {
+    "description": "将一座当前观测到且属于本机玩家的建筑设为其产线的主工厂，影响后续单位的出厂位置。无法担任主工厂的建筑会被拒绝；需后续查询 is_primary_factory 和产线状态确认。",
+    "parameters": {
+      "building_id": "要设为主工厂的建筑观测 ID，来自 query_buildings。"
+    }
+  },
+  "set_rally_point": {
+    "description": "设置一座当前观测到且属于本机玩家的工厂的集结点。无法直接查询集结点状态，需要观察下一个出厂单位的去向来确认。",
+    "parameters": {
+      "building_id": "要设置集结点的工厂建筑观测 ID，来自 query_buildings。",
+      "x": "集结点的地图格横坐标，不是引擎坐标。",
+      "y": "集结点的地图格纵坐标，不是引擎坐标。"
+    }
+  },
+  "unload_building": {
+    "description": "让一座当前观测到且属于本机玩家的建筑释放驻军，需后续查询 garrison 确认。运输载具卸载请改用 order_units，指定 action=unload。",
+    "parameters": {
+      "building_id": "要释放驻军的建筑观测 ID，来自 query_buildings。"
+    }
+  },
+  "launch_superweapon": {
+    "description": "向地图格派发当前玩家的一项超级武器或支援技能，包括核弹、闪电风暴、铁幕、伞兵、侦察机和力场护盾。目标必须是地图格，不能是单位或建筑。能否发射由游戏判定，派发回执不代表效果已生效，需后续观测确认。",
+    "parameters": {
+      "superweapon": "技能类型序号，来自 get_game_info 中当前玩家的 superweapons；类型 3、4 必须改用 launch_chronosphere，同时指定源区域和目标区域。",
+      "x": "目标地图格横坐标，不是引擎坐标。",
+      "y": "目标地图格纵坐标，不是引擎坐标。"
+    }
+  },
+  "launch_chronosphere": {
+    "description": "在同一条命令中派发超时空传送的源区域和目标区域两阶段。仅支持本地单人对局。回执只确认阶段派发，不保证传送成功，需要随后观测单位位置。失败时可能已有部分操作派发，或提交结果未知，绝不自动重试。",
+    "parameters": {
+      "source_x": "源区域中心的地图格横坐标，不是引擎坐标。",
+      "source_y": "源区域中心的地图格纵坐标，不是引擎坐标。",
+      "target_x": "目标区域中心的地图格横坐标，不是引擎坐标。",
+      "target_y": "目标区域中心的地图格纵坐标，不是引擎坐标。"
+    }
+  },
+  "set_group": {
+    "description": "将一组当前观测到且属于本机玩家的单位命名，之后单位命令可用 group 代替重复传入 unit_ids。分组仅存在于当前会话；重启或新对局后旧 ID 失效，下令工具会跳过并报告。若已有同名分组，则替换它。",
+    "parameters": {
+      "name": "要创建或替换的会话分组名称。",
+      "unit_ids": "分组成员的单位观测 ID，来自 query_units。"
+    }
+  },
+  "query_groups": {
+    "description": "列出会话中的分组及每个成员当前是否有效。单位被摧毁、离开地图或不再被观测到时，成员会变为无效；可用 set_group 重建分组。",
+    "parameters": {}
+  },
+  "clear_group": {
+    "description": "移除一个会话分组的记录，不改变其中单位已有的命令。名称不存在时会在结果中说明，不作为错误处理。",
+    "parameters": {
+      "name": "要移除的会话分组名称。"
+    }
+  }
 }
