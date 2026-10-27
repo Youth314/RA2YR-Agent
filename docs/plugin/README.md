@@ -52,7 +52,7 @@ dsh plugin add /home/youthz/ra2yr-agent/harness-plugins/dsh/dsh-ra2yr-agent --pr
 
 `ra2yr-surface` 用 `ctx.tools.restrict()` 在每个 Agent 自己的作用域上施加 allow 名单。限制只作用于 Agent 继承来的工具，作用域内自己注册的工具照常可见，因此本服务的工具行必须留在预设里，不要放回 profile 根作用域。allow 名单按当时的可见工具计算，列表为空时不施加限制，等工具注册完成后再补上。
 
-系统提示词由两处决定：预设的 persona 提供对战指令，`ra2yr-surface` 的 `keepSections` 决定哪些段落可以进入请求。默认保留 `harness:identity` 与 persona 两段，本仓库的补丁额外保留游戏自己的 `mcp:ra2yr`；CodeGraph、GitHub MCP、MCP resources 与运行时说明都不进入对战会话。段落按名字精确匹配，因此其他插件新增段落时默认被排除，需要保留就把它加进 `keepSections`。
+系统提示词由两处决定：预设的 persona 只声明身份，`ra2yr-surface` 的 `keepSections` 决定哪些段落可以进入请求。默认保留 `harness:identity` 与 persona 两段，本仓库的补丁额外保留游戏自己的 `mcp:ra2yr`；CodeGraph、GitHub MCP、MCP resources 与运行时说明都不进入对战会话。段落按名字精确匹配，因此其他插件新增段落时默认被排除，需要保留就把它加进 `keepSections`。persona 行同时提供 `includeRuntimeContext: false`，工作目录、沙箱、审批与 URL 快照不进入对战请求。
 
 预设的插件列表是声明时的快照：DSH 给内置预设新增子插件时不会自动跟随，升级后需要对照 DSH 的 `standard` 预设复查。
 

@@ -32,6 +32,8 @@ bundle 补丁同时声明 `ra2yr` 对战预设：游戏工具只在选择该预�
 
 工具收敛不涉及系统提示词：CodeGraph、GitHub MCP、MCP resources、交付与运行时说明都由各自的插件注册成段落。`ra2yr-surface` 因此在 `system-prompt/assemble` 里按 `keepSections` 过滤该预设 Agent 的段落，其他预设的会话原样返回。默认保留 `harness:identity` 与 persona 的两段；本仓库的补丁额外保留 `mcp:ra2yr`，让游戏自己的工具说明随服务端更新。
 
+预设的 persona 只声明身份；工具能力与结果语义属于服务端下发的 `mcp:ra2yr`，怎么打属于 Agent 自己，两者都不在 persona 里重复。persona 行还负责 `includeRuntimeContext: false`：工作目录、沙箱、审批与 URL 快照因此不进入对战请求。
+
 ## 投递策略
 
 信封来自服务端通知的 `params.data`：`{notice, frame, data, urgent}`。
