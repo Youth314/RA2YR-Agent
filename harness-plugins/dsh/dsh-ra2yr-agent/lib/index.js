@@ -14,6 +14,7 @@
  * @module dsh-ra2yr-agent
  */
 import z from '@deepseek-ai/schemastery';
+import { defaultRepoRoot, readStatus, resolveConfigPath } from "./config-surface.js";
 import { SurfacePolicy } from "./policy.js";
 import { DEFAULT_KEPT_SECTIONS, selectSections } from "./sections.js";
 /** Cordis plugin name used by loader diagnostics. */
@@ -25,7 +26,12 @@ export const Config = z.object({
     presetId: z.string().default('ra2yr'),
     toolPrefix: z.string().default('mcp__ra2yr__'),
     keepSections: z.array(String).default([...DEFAULT_KEPT_SECTIONS]),
+    repoRoot: z.string().default(''),
 });
+/** Absolute path of the client RPC channel this bundle owns. */
+const CONFIG_CHANNEL = '/api/ra2yr-config';
+/** Endpoint the settings page calls for one read-only snapshot. */
+const STATUS_METHOD = 'ra2yr-config/status';
 /**
  * Keep a preset's Agents on this server's tools and sections, and nothing else.
  * @param ctx - profile-root plugin context owning the listeners and masks.
@@ -64,4 +70,52 @@ export function apply(ctx, config) {
         const upstream = await next();
         return { ...upstream, sections: selectSections(upstream.sections, config.keepSections) };
     });
+    // The settings page reads through DSH's authenticated /api bridge: a route
+    // here inherits the browser session auth the carrier already enforces, so the
+    // page needs no separate credential and no Remote code generation.
+    ctx.inject(['connection'], (scoped) => {
+        scoped.effect(() => scoped.connection.fetch.register({
+            path: `${CONFIG_CHANNEL}/status`,
+            methods: ['POST'],
+            requestBody: 'buffered',
+            fetch: (request) => configStatusResponse(request, config.repoRoot),
+        }), 'ra2yr-agent: config status route');
+    });
+}
+/** One RPC reply in the Connection envelope; failures stay JSON too. */
+function reply(rpcId, result) {
+    return Response.json({ type: 'server-response', rpcId, result });
+}
+/**
+ * Answer one status request.
+ * @param request - the authenticated POST the carrier already admitted.
+ * @param repoRoot - configured checkout root, or empty for this module's own.
+ * @returns the envelope response, or a bare 4xx for a malformed call.
+ */
+async function configStatusResponse(request, repoRoot) {
+    if (request.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() !== 'application/json') {
+        return new Response('content type must be application/json', { status: 415 });
+    }
+    let body;
+    try {
+        body = await request.json();
+    }
+    catch {
+        return new Response('invalid JSON', { status: 400 });
+    }
+    const envelope = body;
+    if (envelope?.type !== 'client-request' || envelope.method !== STATUS_METHOD
+        || typeof envelope.rpcId !== 'string') {
+        return new Response('invalid RPC envelope', { status: 400 });
+    }
+    try {
+        const resolved = resolveConfigPath(repoRoot === '' ? defaultRepoRoot() : repoRoot);
+        return reply(envelope.rpcId, { ok: true, value: readStatus(resolved.path, resolved.origin) });
+    }
+    catch (error) {
+        return reply(envelope.rpcId, {
+            ok: false,
+            error: { code: 'internal', message: error instanceof Error ? error.message : String(error), details: {} },
+        });
+    }
 }

@@ -15,7 +15,8 @@
       "types": "./lib/mcp.d.ts",
       "default": "./lib/mcp.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./client": "./lib/client.js"
   },
   "files": [
     "lib",
@@ -23,13 +24,19 @@
     "README.md"
   ],
   "scripts": {
-    "build": "/home/youthz/deepseek-harness/node_modules/.bin/tsc -p tsconfig.build.json",
-    "typecheck": "/home/youthz/deepseek-harness/node_modules/.bin/tsc -p tsconfig.json && /home/youthz/deepseek-harness/node_modules/.bin/tsc -p tsconfig.build.json --noEmit",
-    "test": "/home/youthz/deepseek-harness/node_modules/.bin/tsc -p tsconfig.build.json && node --test tests/*.test.mjs"
+    "build": "/home/youthz/deepseek-harness/node_modules/.bin/tsdown --config tsdown.config.mjs && /home/youthz/deepseek-harness/node_modules/.bin/tsc -p tsconfig.build.json",
+    "typecheck": "/home/youthz/deepseek-harness/node_modules/.bin/tsc -p tsconfig.json && /home/youthz/deepseek-harness/node_modules/.bin/tsc -p tsconfig.client.json && /home/youthz/deepseek-harness/node_modules/.bin/tsc -p tsconfig.build.json --noEmit",
+    "test": "/home/youthz/deepseek-harness/node_modules/.bin/tsdown --config tsdown.config.mjs && /home/youthz/deepseek-harness/node_modules/.bin/tsc -p tsconfig.build.json && node --test tests/*.test.mjs"
   },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-settings"
+      ]
     }
   },
   "peerDependencies": {

@@ -27,6 +27,8 @@ export interface Config {
     toolPrefix: string;
     /** Exact system-prompt section names this preset's Agents may carry. */
     keepSections: string[];
+    /** Checkout root used to locate `config/game-runtime.local.json`; empty resolves it from this module. */
+    repoRoot: string;
 }
 /** Schema with the defaults the loader applies before `apply` runs. */
 export declare const Config: z<Partial<Config>, Config>;

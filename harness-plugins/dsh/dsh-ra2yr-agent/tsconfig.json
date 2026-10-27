@@ -22,6 +22,7 @@
       "@deepseek-ai/schemastery": ["/home/youthz/deepseek-harness/vendor/schemastery/lib/types/index.d.ts"],
       "@deepseek-ai/dsh-agent": ["/home/youthz/deepseek-harness/packages/core/agent/lib/types/index.d.ts"],
       "@deepseek-ai/dsh-agent-preset-registry": ["/home/youthz/deepseek-harness/packages/preset/agent-preset-registry/lib/types/index.d.ts"],
+      "@deepseek-ai/dsh-client-connection": ["/home/youthz/deepseek-harness/packages/client/connection/lib/types/index.d.ts"],
       "@deepseek-ai/dsh-llm": ["/home/youthz/deepseek-harness/packages/llm/llm/lib/types/index.d.ts"],
       "@deepseek-ai/dsh-mcp-client": ["/home/youthz/deepseek-harness/packages/mcp/mcp-client/lib/types/index.d.ts"],
       "@deepseek-ai/dsh-subprocess": ["/home/youthz/deepseek-harness/packages/subprocess/subprocess/lib/types/index.d.ts"],
@@ -35,5 +36,6 @@
       "@modelcontextprotocol/core": ["/home/youthz/deepseek-harness/node_modules/.pnpm/node_modules/@modelcontextprotocol/core/dist/index.d.mts"]
     }
   },
-  "include": ["src"]
+  "include": ["src"],
+  "exclude": ["src/client"]
 }

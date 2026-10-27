@@ -18,9 +18,11 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
+import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
+import { defaultRepoRoot, readStatus, resolveConfigPath } from './config-surface.ts'
 import { SurfacePolicy } from './policy.ts'
 import { DEFAULT_KEPT_SECTIONS, selectSections } from './sections.ts'
 
@@ -38,6 +40,8 @@ export interface Config {
   toolPrefix: string
   /** Exact system-prompt section names this preset's Agents may carry. */
   keepSections: string[]
+  /** Checkout root used to locate `config/game-runtime.local.json`; empty resolves it from this module. */
+  repoRoot: string
 }
 
 /** Schema with the defaults the loader applies before `apply` runs. */
@@ -45,7 +49,14 @@ export const Config = z.object({
   presetId: z.string().default('ra2yr'),
   toolPrefix: z.string().default('mcp__ra2yr__'),
   keepSections: z.array(String).default([...DEFAULT_KEPT_SECTIONS]),
+  repoRoot: z.string().default(''),
 }) as unknown as z<Partial<Config>, Config>
+
+/** Absolute path of the client RPC channel this bundle owns. */
+const CONFIG_CHANNEL = '/api/ra2yr-config'
+
+/** Endpoint the settings page calls for one read-only snapshot. */
+const STATUS_METHOD = 'ra2yr-config/status'
 
 /** Minimal read contract for the live preset registry. */
 interface AgentPresetLookup {
@@ -93,4 +104,53 @@ export function apply(ctx: Context, config: Config): void {
     const upstream = await next()
     return { ...upstream, sections: selectSections(upstream.sections, config.keepSections) }
   })
+
+  // The settings page reads through DSH's authenticated /api bridge: a route
+  // here inherits the browser session auth the carrier already enforces, so the
+  // page needs no separate credential and no Remote code generation.
+  ctx.inject(['connection'], (scoped) => {
+    scoped.effect(() => scoped.connection.fetch.register({
+      path: `${CONFIG_CHANNEL}/status`,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: (request) => configStatusResponse(request, config.repoRoot),
+    }), 'ra2yr-agent: config status route')
+  })
+}
+
+/** One RPC reply in the Connection envelope; failures stay JSON too. */
+function reply(rpcId: string, result: unknown): Response {
+  return Response.json({ type: 'server-response', rpcId, result })
+}
+
+/**
+ * Answer one status request.
+ * @param request - the authenticated POST the carrier already admitted.
+ * @param repoRoot - configured checkout root, or empty for this module's own.
+ * @returns the envelope response, or a bare 4xx for a malformed call.
+ */
+async function configStatusResponse(request: Request, repoRoot: string): Promise<Response> {
+  if (request.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() !== 'application/json') {
+    return new Response('content type must be application/json', { status: 415 })
+  }
+  let body: unknown
+  try {
+    body = await request.json()
+  } catch {
+    return new Response('invalid JSON', { status: 400 })
+  }
+  const envelope = body as { type?: unknown; rpcId?: unknown; method?: unknown }
+  if (envelope?.type !== 'client-request' || envelope.method !== STATUS_METHOD
+    || typeof envelope.rpcId !== 'string') {
+    return new Response('invalid RPC envelope', { status: 400 })
+  }
+  try {
+    const resolved = resolveConfigPath(repoRoot === '' ? defaultRepoRoot() : repoRoot)
+    return reply(envelope.rpcId, { ok: true, value: readStatus(resolved.path, resolved.origin) })
+  } catch (error: unknown) {
+    return reply(envelope.rpcId, {
+      ok: false,
+      error: { code: 'internal', message: error instanceof Error ? error.message : String(error), details: {} },
+    })
+  }
 }
