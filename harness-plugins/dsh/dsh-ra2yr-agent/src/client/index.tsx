@@ -70,8 +70,8 @@ const SPAWN_INTS: Array<[SpawnIntKey, string, number, number]> = [
 ]
 
 /** Integer fields with a wide range: a slider and an exact box side by side. */
-const SPAWN_SLIDERS: Array<[SpawnIntKey, string, number, number, number]> = [
-  ['credits', '初始资金', 10000, 0, 100000],
+const SPAWN_SLIDERS: Array<[SpawnIntKey, string, number, number, number, number?]> = [
+  ['credits', '初始资金', 10000, 0, 100000, 1000],
   ['unit_count', '初始单位数', 10, 0, 100],
   ['game_speed', '游戏速度（越大越慢）', 1, 0, 6],
 ]
@@ -87,7 +87,7 @@ const SPAWN_BOOLS: Array<[string, string, boolean]> = [
   ['short_game', '快速游戏', true],
   ['crates', '箱子', false],
   ['mcv_redeploy', '基地车可重部署', true],
-  ['multi_engineer', '多工程师', true],
+  ['multi_engineer', '特殊工程师', true],
   ['build_off_ally', '盟友基地旁建造', true],
   ['bases', '初始基地', true],
   ['superweapons', '超级武器', true],
@@ -243,12 +243,13 @@ function Field({ label, value, placeholder, numeric, onChange }: {
 }
 
 /** A ranged field: slider for the common range, exact box for the rest. */
-function SliderField({ label, value, fallback, min, max, onChange }: {
+function SliderField({ label, value, fallback, min, max, step = 1, onChange }: {
   label: string
   value: string
   fallback: number
   min: number
   max: number
+  step?: number
   onChange: (raw: string) => void
 }) {
   const parsed = value.trim() === '' ? fallback : Number(value)
@@ -261,12 +262,14 @@ function SliderField({ label, value, fallback, min, max, onChange }: {
           type="range"
           min={min}
           max={max}
+          step={step}
           value={current}
           onChange={(event) => { onChange(event.target.value) }}
           style={{ flex: 1, accentColor: '#3b82f6' }}
         />
         <Input
           type="number"
+          step={step}
           value={value}
           placeholder={String(fallback)}
           onChange={(event) => { onChange(event.target.value) }}
@@ -607,7 +610,7 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
                       ))}
                     </div>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
-                      {SPAWN_SLIDERS.map(([key, label, fallback, low, high]) => (
+                      {SPAWN_SLIDERS.map(([key, label, fallback, low, high, step]) => (
                         <SliderField
                           key={key}
                           label={`${label}（${low}–${high}）`}
@@ -615,6 +618,7 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
                           fallback={fallback}
                           min={low}
                           max={high}
+                          {...step === undefined ? {} : { step }}
                           onChange={value => { numberAt(['spawn', key], value) }}
                         />
                       ))}

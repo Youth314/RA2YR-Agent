@@ -73,7 +73,8 @@ window.__ModuleLoader__.load({
 				"初始资金",
 				1e4,
 				0,
-				1e5
+				1e5,
+				1e3
 			],
 			[
 				"unit_count",
@@ -121,7 +122,7 @@ window.__ModuleLoader__.load({
 			],
 			[
 				"multi_engineer",
-				"多工程师",
+				"特殊工程师",
 				true
 			],
 			[
@@ -272,7 +273,7 @@ window.__ModuleLoader__.load({
 			});
 		}
 		/** A ranged field: slider for the common range, exact box for the rest. */
-		function SliderField({ label, value, fallback, min, max, onChange }) {
+		function SliderField({ label, value, fallback, min, max, step = 1, onChange }) {
 			const parsed = value.trim() === "" ? fallback : Number(value);
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
 				style: {
@@ -298,6 +299,7 @@ window.__ModuleLoader__.load({
 						type: "range",
 						min,
 						max,
+						step,
 						value: Number.isFinite(parsed) ? parsed : fallback,
 						onChange: (event) => {
 							onChange(event.target.value);
@@ -308,6 +310,7 @@ window.__ModuleLoader__.load({
 						}
 					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
 						type: "number",
+						step,
 						value,
 						placeholder: String(fallback),
 						onChange: (event) => {
@@ -754,12 +757,13 @@ window.__ModuleLoader__.load({
 										flexWrap: "wrap",
 										gap: 12
 									},
-									children: SPAWN_SLIDERS.map(([key, label, fallback, low, high]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(SliderField, {
+									children: SPAWN_SLIDERS.map(([key, label, fallback, low, high, step]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(SliderField, {
 										label: `${label}（${low}–${high}）`,
 										value: intValue(spawn, key),
 										fallback,
 										min: low,
 										max: high,
+										...step === void 0 ? {} : { step },
 										onChange: (value) => {
 											numberAt(["spawn", key], value);
 										}
