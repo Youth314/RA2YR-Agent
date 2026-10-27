@@ -74,12 +74,17 @@ bundle 的根入口同时提供一张设置页（`settings.section`，标题「R
 - 不实现断线重连：连接断开后需重载插件。
 - 不代理 MCP resources：本服务当前不提供资源。
 - 事件不持久化：插件未加载时发出的通知会丢失。
+- 颜色只有名称没有色块：实际 RGB 定义在游戏的 `rulesmd.ini` 里，尚未测绘。
+- 「准备游戏」只执行新建或 `--update`；被手工改过的生成文件需要 `--repair-generated`，当前需手工运行脚本。
+- 设置页只能表达「一个玩家 + 若干电脑」：每个电脑的颜色、位置、队伍无法单独指定，且 `ai_players` 大于 1 时是否真的生成多个电脑玩家尚未验证。
 
 ## 开发
 
 ```sh
-npm run typecheck   # tsc --noEmit
-npm run build       # 产出 lib/
+npm run typecheck   # 三个 tsconfig：宿主、浏览器半边、构建配置
+npm run build       # tsdown 产出 lib/client.js，再由 tsc 产出宿主半边的 lib/
 ```
 
 `lib/` 随包提交，因为 `link:` 安装不会执行构建脚本。
+
+浏览器半边由 `tsdown.config.mjs` 打成 lazy-CJS 包装：banner 里的 `id` 必须逐字等于包名，`clean` 必须保持关闭（`lib/` 里还有 tsc 的产物），`dts` 必须显式关闭。改包名要同步改 banner、`exports` 和 `dsh.client`。
