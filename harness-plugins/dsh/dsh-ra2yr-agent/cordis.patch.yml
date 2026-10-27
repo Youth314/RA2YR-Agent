@@ -1,7 +1,7 @@
 # Bundle patch: put the RA2YR MCP bridge behind a battle Agent preset.
 #
 # The game tools are registered inside the `ra2yr` preset, so a Session that
-# does not select that preset never sees them. `ra2yr-surface` then narrows the
+# does not select that preset never sees them. The package's root row (`dsh-ra2yr-agent`) then narrows the
 # preset's Agents to this server's tools: `ctx.tools.restrict()` drops every
 # other inherited tool from the prompt, the lookup and the dispatch table, which
 # is what keeps the profile's GitHub, CodeGraph and generic MCP tooling out of a
@@ -42,7 +42,7 @@
                 name: '@deepseek-ai/dsh-command-compact'
 
           - id: ra2yr-mcp
-            name: '/home/youthz/ra2yr-agent/harness-plugins/dsh/dsh-ra2yr-agent/lib/index.js'
+            name: 'dsh-ra2yr-agent/mcp'
             config:
               serverName: ra2yr
               transport: stdio
@@ -54,8 +54,8 @@
               # Empty discovers the session carrying this server's tools.
               targetSession: ''
 
-    - id: ra2yr-surface
-      name: '/home/youthz/ra2yr-agent/harness-plugins/dsh/dsh-ra2yr-agent/lib/surface.js'
+    - id: ra2yr-agent
+      name: 'dsh-ra2yr-agent'
       config:
         presetId: ra2yr
         toolPrefix: mcp__ra2yr__

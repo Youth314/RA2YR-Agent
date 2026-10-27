@@ -10,12 +10,12 @@
 
 ## 配置内容
 
-插件包的 [cordis.patch.yml](../../harness-plugins/dsh/dsh-ra2yr-agent/cordis.patch.yml) 是 Cordis **补丁列表**，`insert` 添加三项配置：`ra2yr` 对战预设、把该预设的工具收敛到本服务的 `ra2yr-surface`，以及一条默认停用的 MCP 配置行。`package.json` 的 `dsh.bundle.patch` 指向该文件，安装 bundle 后由 Host 在启动或重载时自动套用。启用的 MCP 配置只出现在预设置的 `plugins` 中；对同一服务同时保留两条启用配置会让 MCP 服务建立第二条连接，事件也会被投递两次。
+插件包的 [cordis.patch.yml](../../harness-plugins/dsh/dsh-ra2yr-agent/cordis.patch.yml) 是 Cordis **补丁列表**，`insert` 添加两项：`ra2yr` 对战预设（其 `plugins` 内含本包的 MCP 行），以及本包在 profile 根的行——它负责把该预设的工具与提示词收敛到本服务。`package.json` 的 `dsh.bundle.patch` 指向该文件，安装 bundle 后由 Host 在启动或重载时自动套用。启用的 MCP 配置只出现在预设置的 `plugins` 中；对同一服务同时保留两条启用配置会让 MCP 服务建立第二条连接，事件也会被投递两次。
 
 | 设置 | 作用 |
 | --- | --- |
 | `id: ra2yr-mcp` | 配置项标识；只在预设内出现一次，profile 根不再有同名行 |
-| `name` | 指向插件构建产物 `lib/index.js` 的绝对路径 |
+| `name` | 本包的 MCP 子路径 `dsh-ra2yr-agent/mcp`；只有它挂在预设里 |
 | `serverName: ra2yr` | 模型可见工具的命名空间，区别于配置项 ID |
 | `transport: stdio` | Host 管理 Python 子进程，通过 stdin/stdout 交换 MCP 消息 |
 | `command` / `args` / `cwd` | 解释器、[启动脚本](../../scripts/run_mcp.py)与工作目录，均为本机绝对路径 |
@@ -48,11 +48,11 @@ dsh plugin add /home/youthz/ra2yr-agent/harness-plugins/dsh/dsh-ra2yr-agent --pr
 
 ## 对战预设
 
-新建会话时选择「RA2YR 对战」（`id: ra2yr`）。该会话的工具集由 `ra2yr-surface` 收敛到 `mcp__ra2yr__` 前缀的工具：profile 里其他 MCP 与插件注册的工具不进入请求、不参与查找，也无法执行。
+新建会话时选择「RA2YR 对战」（`id: ra2yr`）。该会话的工具集由本包根行 `dsh-ra2yr-agent` 收敛到 `mcp__ra2yr__` 前缀的工具：profile 里其他 MCP 与插件注册的工具不进入请求、不参与查找，也无法执行。
 
-`ra2yr-surface` 用 `ctx.tools.restrict()` 在每个 Agent 自己的作用域上施加 allow 名单。限制只作用于 Agent 继承来的工具，作用域内自己注册的工具照常可见，因此本服务的工具行必须留在预设里，不要放回 profile 根作用域。allow 名单按当时的可见工具计算，列表为空时不施加限制，等工具注册完成后再补上。
+根行用 `ctx.tools.restrict()` 在每个 Agent 自己的作用域上施加 allow 名单。限制只作用于 Agent 继承来的工具，作用域内自己注册的工具照常可见，因此本服务的工具行必须留在预设里，不要放回 profile 根作用域。allow 名单按当时的可见工具计算，列表为空时不施加限制，等工具注册完成后再补上。
 
-系统提示词由两处决定：预设的 persona 只声明身份，`ra2yr-surface` 的 `keepSections` 决定哪些段落可以进入请求。默认保留 `harness:identity` 与 persona 两段，本仓库的补丁额外保留游戏自己的 `mcp:ra2yr`；CodeGraph、GitHub MCP、MCP resources 与运行时说明都不进入对战会话。段落按名字精确匹配，因此其他插件新增段落时默认被排除，需要保留就把它加进 `keepSections`。persona 行同时提供 `includeRuntimeContext: false`，工作目录、沙箱、审批与 URL 快照不进入对战请求。
+系统提示词由两处决定：预设的 persona 只声明身份，根行的 `keepSections` 决定哪些段落可以进入请求。默认保留 `harness:identity` 与 persona 两段，本仓库的补丁额外保留游戏自己的 `mcp:ra2yr`；CodeGraph、GitHub MCP、MCP resources 与运行时说明都不进入对战会话。段落按名字精确匹配，因此其他插件新增段落时默认被排除，需要保留就把它加进 `keepSections`。persona 行同时提供 `includeRuntimeContext: false`，工作目录、沙箱、审批与 URL 快照不进入对战请求。
 
 预设的插件列表是声明时的快照：DSH 给内置预设新增子插件时不会自动跟随，升级后需要对照 DSH 的 `standard` 预设复查。
 
