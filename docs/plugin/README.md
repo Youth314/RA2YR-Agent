@@ -14,7 +14,7 @@
 
 | 设置 | 作用 |
 | --- | --- |
-| `id: ra2yr-mcp` | 配置项标识；启用的那一行在预设内，profile 根的同名行保持停用 |
+| `id: ra2yr-mcp` | 配置项标识；只在预设内出现一次，profile 根不再有同名行 |
 | `name` | 指向插件构建产物 `lib/index.js` 的绝对路径 |
 | `serverName: ra2yr` | 模型可见工具的命名空间，区别于配置项 ID |
 | `transport: stdio` | Host 管理 Python 子进程，通过 stdin/stdout 交换 MCP 消息 |

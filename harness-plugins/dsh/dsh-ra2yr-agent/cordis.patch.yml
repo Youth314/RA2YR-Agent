@@ -7,23 +7,11 @@
 # is what keeps the profile's GitHub, CodeGraph and generic MCP tooling out of a
 # battle turn.
 #
-# The host row stays listed but disabled: a profile patches a row by id, and
-# moving the row into the preset would otherwise leave that patch without a
-# target. Keep exactly one ENABLED row for this server, or the same MCP service
-# gets a second connection.
+# This server has exactly one row, and that row lives inside the preset. A
+# second row in the host plane would open a second connection and deliver every
+# event twice; a profile therefore patches machine paths through the
+# RA2YR_PYTHON and RA2YR_AGENT_ROOT defaults rather than by row id.
 - insert:
-    - id: ra2yr-mcp
-      disabled: true
-      name: '/home/youthz/ra2yr-agent/harness-plugins/dsh/dsh-ra2yr-agent/lib/index.js'
-      config:
-        serverName: ra2yr
-        transport: stdio
-        command: !!js process.env.RA2YR_PYTHON || '/usr/bin/python3'
-        args: [ 'scripts/run_mcp.py' ]
-        cwd: !!js process.env.RA2YR_AGENT_ROOT || '/home/youthz/ra2yr-agent'
-        maxPending: 32
-        targetSession: ''
-
     - id: preset-ra2yr
       name: '@deepseek-ai/dsh-agent-preset'
       config:
