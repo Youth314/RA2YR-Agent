@@ -28,6 +28,8 @@ window.__ModuleLoader__.load({
 		/** Endpoints the host registers. */
 		const STATUS_METHOD = "ra2yr-config/status";
 		const SAVE_METHOD = "ra2yr-config/save";
+		const PREPARE_METHOD = "ra2yr-config/prepare";
+		const PREPARE_STATUS_METHOD = "ra2yr-config/prepare-status";
 		/** Section identity shown in the settings navigation. */
 		const SECTION_ID = "ra2yr-config";
 		/** Path fields; editable, but only a re-prepared directory picks them up. */
@@ -237,6 +239,7 @@ window.__ModuleLoader__.load({
 			const [notice, setNotice] = (0, react.useState)(null);
 			const [issues, setIssues] = (0, react.useState)([]);
 			const [busy, setBusy] = (0, react.useState)(false);
+			const [job, setJob] = (0, react.useState)(null);
 			const adopt = (0, react.useCallback)((next) => {
 				setStatus(next);
 				setContent(next.content ?? {});
@@ -259,6 +262,24 @@ window.__ModuleLoader__.load({
 			(0, react.useEffect)(() => {
 				load();
 			}, [load]);
+			(0, react.useEffect)(() => {
+				if (job?.state !== "running") return void 0;
+				const timer = setInterval(() => {
+					rpc.call("/api", PREPARE_STATUS_METHOD, {}).then((result) => {
+						if (!result?.ok) return;
+						const next = result.value;
+						setJob(next);
+						if (next.state !== "running") load();
+					});
+				}, 1500);
+				return () => {
+					clearInterval(timer);
+				};
+			}, [
+				job?.state,
+				load,
+				rpc
+			]);
 			(0, react.useEffect)(() => {
 				setDraft(`${JSON.stringify(content, null, 2)}\n`);
 			}, [content]);
@@ -306,6 +327,27 @@ window.__ModuleLoader__.load({
 					return next;
 				});
 			};
+			const prepare = (0, react.useCallback)(async () => {
+				if (status === null) return;
+				if (!window.confirm("准备会按配置重写目标目录，并要求游戏已关闭。继续？")) return;
+				setBusy(true);
+				setNotice(null);
+				try {
+					const result = await rpc.call("/api", PREPARE_METHOD, {});
+					if (!result?.ok) {
+						setError(result?.error?.message ?? "无法开始准备");
+						return;
+					}
+					const value = result.value;
+					setJob(value.job);
+					setError(null);
+					setNotice(value.accepted ? `已开始准备（${value.mode}）` : "已有准备任务在运行");
+				} catch (cause) {
+					setError(cause instanceof Error ? cause.message : String(cause));
+				} finally {
+					setBusy(false);
+				}
+			}, [rpc, status]);
 			const save = (0, react.useCallback)(async () => {
 				if (status === null) return;
 				setBusy(true);
@@ -395,6 +437,14 @@ window.__ModuleLoader__.load({
 							}),
 							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
 								type: "button",
+								disabled: busy || status === null || job?.state === "running",
+								onClick: () => {
+									prepare();
+								},
+								children: job?.state === "running" ? "准备中…" : "准备游戏"
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+								type: "button",
 								onClick: toggleJsonView,
 								children: showJson ? "表单视图" : "JSON 视图"
 							})
@@ -428,6 +478,32 @@ window.__ModuleLoader__.load({
 							color: "#c0392b"
 						},
 						children: issues.map((issue) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("li", { children: issue.path === "" ? issue.message : `${issue.path}：${issue.message}` }, `${issue.path}:${issue.code}:${issue.message}`))
+					}),
+					job !== null && job.state !== "idle" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						style: {
+							backgroundColor: "#8881",
+							padding: 8,
+							borderRadius: 6,
+							fontSize: 12
+						},
+						children: [
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
+								label: "准备任务",
+								value: `${job.state}${job.exitCode === null ? "" : `（退出码 ${job.exitCode}）`}${job.durationMs === null ? "" : `，用时 ${Math.round(job.durationMs / 1e3)} 秒`}`
+							}),
+							job.message !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
+								label: "说明",
+								value: job.message
+							}),
+							job.stdout !== "" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
+								label: "输出",
+								value: job.stdout.slice(-600)
+							}),
+							job.stderr !== "" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
+								label: "错误",
+								value: job.stderr.slice(-600)
+							})
+						]
 					}),
 					status !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
 						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {

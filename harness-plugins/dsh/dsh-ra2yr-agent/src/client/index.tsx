@@ -22,6 +22,8 @@ import { useCallback, useEffect, useState } from 'react'
 /** Endpoints the host registers. */
 const STATUS_METHOD = 'ra2yr-config/status'
 const SAVE_METHOD = 'ra2yr-config/save'
+const PREPARE_METHOD = 'ra2yr-config/prepare'
+const PREPARE_STATUS_METHOD = 'ra2yr-config/prepare-status'
 
 /** Section identity shown in the settings navigation. */
 const SECTION_ID = 'ra2yr-config'
@@ -115,6 +117,18 @@ interface SaveValue {
   issues: ConfigIssue[]
 }
 
+/** Polled view of the preparation job. */
+interface PrepareSnapshot {
+  state: 'idle' | 'running' | 'succeeded' | 'failed' | 'timeout'
+  startedAt: number | null
+  finishedAt: number | null
+  durationMs: number | null
+  exitCode: number | null
+  stdout: string
+  stderr: string
+  message: string | null
+}
+
 /** Result envelope carried inside every reply. */
 type Reply<T> =
   | { ok: true, value: T }
@@ -204,6 +218,7 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
   const [notice, setNotice] = useState<string | null>(null)
   const [issues, setIssues] = useState<ConfigIssue[]>([])
   const [busy, setBusy] = useState(false)
+  const [job, setJob] = useState<PrepareSnapshot | null>(null)
 
   const adopt = useCallback((next: ConfigStatus) => {
     setStatus(next)
@@ -227,6 +242,21 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
   }, [adopt, rpc])
 
   useEffect(() => { void load() }, [load])
+
+  // Preparation is a background job: poll while it runs and refresh the status
+  // once it settles, since the prepared directory is what the status describes.
+  useEffect(() => {
+    if (job?.state !== 'running') return undefined
+    const timer = setInterval(() => {
+      void rpc.call('/api', PREPARE_STATUS_METHOD, {}).then((result) => {
+        if (!result?.ok) return
+        const next = result.value as PrepareSnapshot
+        setJob(next)
+        if (next.state !== 'running') void load()
+      })
+    }, 1500)
+    return () => { clearInterval(timer) }
+  }, [job?.state, load, rpc])
 
   // Keep the JSON view in step with the form; typing in the JSON view does not
   // touch `content` until it is parsed again on save.
@@ -286,6 +316,28 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
     })
   }
 
+  const prepare = useCallback(async () => {
+    if (status === null) return
+    if (!window.confirm('准备会按配置重写目标目录，并要求游戏已关闭。继续？')) return
+    setBusy(true)
+    setNotice(null)
+    try {
+      const result = await rpc.call('/api', PREPARE_METHOD, {})
+      if (!result?.ok) {
+        setError(result?.error?.message ?? '无法开始准备')
+        return
+      }
+      const value = result.value as { accepted: boolean, mode: string, job: PrepareSnapshot }
+      setJob(value.job)
+      setError(null)
+      setNotice(value.accepted ? `已开始准备（${value.mode}）` : '已有准备任务在运行')
+    } catch (cause: unknown) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      setBusy(false)
+    }
+  }, [rpc, status])
+
   const save = useCallback(async () => {
     if (status === null) return
     setBusy(true)
@@ -339,6 +391,9 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
         <button type="button" disabled={busy || status === null} onClick={() => { void save() }}>
           保存
         </button>
+        <button type="button" disabled={busy || status === null || job?.state === 'running'} onClick={() => { void prepare() }}>
+          {job?.state === 'running' ? '准备中…' : '准备游戏'}
+        </button>
         <button type="button" onClick={toggleJsonView}>
           {showJson ? '表单视图' : 'JSON 视图'}
         </button>
@@ -356,6 +411,18 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
             </li>
           ))}
         </ul>
+      )}
+      {job !== null && job.state !== 'idle' && (
+        <div style={{ backgroundColor: '#8881', padding: 8, borderRadius: 6, fontSize: 12 }}>
+          <Row
+            label="准备任务"
+            value={`${job.state}${job.exitCode === null ? '' : `（退出码 ${job.exitCode}）`}${
+              job.durationMs === null ? '' : `，用时 ${Math.round(job.durationMs / 1000)} 秒`}`}
+          />
+          {job.message !== null && <Row label="说明" value={job.message} />}
+          {job.stdout !== '' && <Row label="输出" value={job.stdout.slice(-600)} />}
+          {job.stderr !== '' && <Row label="错误" value={job.stderr.slice(-600)} />}
+        </div>
       )}
       {status !== null && (
         <>

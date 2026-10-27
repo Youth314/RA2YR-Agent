@@ -13,9 +13,11 @@
  *
  * @module dsh-ra2yr-agent
  */
+import { join } from 'node:path';
 import z from '@deepseek-ai/schemastery';
 import { ConfigConflictError, defaultRepoRoot, prepareMode, readStatus, resolveConfigPath, saveConfig } from "./config-surface.js";
 import { validateConfig } from "./config-validate.js";
+import { PrepareRunner } from "./prepare-runner.js";
 import { SurfacePolicy } from "./policy.js";
 import { DEFAULT_KEPT_SECTIONS, selectSections } from "./sections.js";
 /** Cordis plugin name used by loader diagnostics. */
@@ -35,6 +37,12 @@ const CONFIG_CHANNEL = '/api/ra2yr-config';
 const STATUS_METHOD = 'ra2yr-config/status';
 /** Endpoint the settings page calls to replace the file. */
 const SAVE_METHOD = 'ra2yr-config/save';
+/** Endpoint that starts one preparation job. */
+const PREPARE_METHOD = 'ra2yr-config/prepare';
+/** Endpoint the page polls for the preparation job. */
+const PREPARE_STATUS_METHOD = 'ra2yr-config/prepare-status';
+/** Hard cap for one preparation run; hashing large artifacts is slow. */
+const PREPARE_TIMEOUT_MS = 600_000;
 /**
  * Keep a preset's Agents on this server's tools and sections, and nothing else.
  * @param ctx - profile-root plugin context owning the listeners and masks.
@@ -77,7 +85,7 @@ export function apply(ctx, config) {
     // here inherits the browser session auth the carrier already enforces, so the
     // page needs no separate credential and no Remote code generation.
     ctx.inject(['connection'], (scoped) => {
-        for (const method of [STATUS_METHOD, SAVE_METHOD]) {
+        for (const method of [STATUS_METHOD, SAVE_METHOD, PREPARE_METHOD, PREPARE_STATUS_METHOD]) {
             scoped.effect(() => scoped.connection.fetch.register({
                 path: `${CONFIG_CHANNEL}/${method.slice('ra2yr-config/'.length)}`,
                 methods: ['POST'],
@@ -86,6 +94,7 @@ export function apply(ctx, config) {
             }), `ra2yr-agent: config ${method} route`);
         }
     });
+    ctx.effect(() => () => { runner.dispose(); }, 'ra2yr-agent: prepare runner');
 }
 /** One RPC reply in the Connection envelope; failures stay JSON too. */
 function reply(rpcId, result) {
@@ -118,6 +127,12 @@ async function configResponse(request, repoRoot, method) {
     try {
         if (method === STATUS_METHOD) {
             return reply(envelope.rpcId, { ok: true, value: readStatus(resolved.path, resolved.origin) });
+        }
+        if (method === PREPARE_STATUS_METHOD) {
+            return reply(envelope.rpcId, { ok: true, value: runner.snapshot() });
+        }
+        if (method === PREPARE_METHOD) {
+            return reply(envelope.rpcId, prepareReply(resolved.path, repoRoot === '' ? defaultRepoRoot() : repoRoot));
         }
         return reply(envelope.rpcId, saveReply(resolved.path, envelope.payload));
     }
@@ -180,4 +195,41 @@ function saveReply(configPath, payload) {
             issues,
         },
     };
+}
+/** One preparation job per host, shared by every page that asks. */
+const runner = new PrepareRunner();
+/**
+ * Start a preparation run against the file on disk.
+ * @param configPath - absolute config path.
+ * @param repoRoot - checkout root holding `scripts/prepare_game.py`.
+ * @returns the job snapshot, or a refusal when the config cannot be prepared.
+ */
+function prepareReply(configPath, repoRoot) {
+    const status = readStatus(configPath, 'default');
+    if (status.content === null) {
+        return {
+            ok: false,
+            error: { code: 'game-runtime/not-ready', message: '配置不可读取，无法准备', details: {} },
+        };
+    }
+    const { mode, reason } = prepareMode(status.content);
+    if (mode === 'blocked' || reason !== null) {
+        return {
+            ok: false,
+            error: {
+                code: 'game-runtime/not-ready',
+                message: reason ?? '当前状态无法准备',
+                details: { mode },
+            },
+        };
+    }
+    const python = process.env.RA2YR_PYTHON ?? 'python3';
+    const plan = {
+        command: [python, join(repoRoot, 'scripts', 'prepare_game.py'), '--config', configPath,
+            ...(mode === 'update' ? ['--update'] : [])],
+        cwd: repoRoot,
+        timeoutMs: PREPARE_TIMEOUT_MS,
+    };
+    const accepted = runner.start(plan);
+    return { ok: true, value: { accepted, mode, job: runner.snapshot() } };
 }
