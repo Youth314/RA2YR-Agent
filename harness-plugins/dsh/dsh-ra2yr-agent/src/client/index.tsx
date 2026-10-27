@@ -67,9 +67,13 @@ const RANDOM_COLOR = 8
 const SPAWN_INTS: Array<[SpawnIntKey, string, number, number]> = [
   ['ai_players', '电脑玩家数量', 0, 7],
   ['ai_difficulty', '电脑难度', 0, 2],
-  ['credits', '初始资金', 0, 100000],
-  ['game_speed', '游戏速度（越大越慢）', 0, 6],
-  ['unit_count', '初始单位数', 0, 100],
+]
+
+/** Integer fields with a wide range: a slider and an exact box side by side. */
+const SPAWN_SLIDERS: Array<[SpawnIntKey, string, number, number, number]> = [
+  ['credits', '初始资金', 10000, 0, 100000],
+  ['unit_count', '初始单位数', 10, 0, 100],
+  ['game_speed', '游戏速度（越大越慢）', 1, 0, 6],
 ]
 
 /** The two integer fields the basic view folds away. */
@@ -222,6 +226,41 @@ function Field({ label, value, placeholder, numeric, onChange }: {
   )
 }
 
+/** A ranged field: slider for the common range, exact box for the rest. */
+function SliderField({ label, value, fallback, min, max, onChange }: {
+  label: string
+  value: string
+  fallback: number
+  min: number
+  max: number
+  onChange: (raw: string) => void
+}) {
+  const parsed = value.trim() === '' ? fallback : Number(value)
+  const current = Number.isFinite(parsed) ? parsed : fallback
+  return (
+    <label style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: '1 1 280px', minWidth: 240 }}>
+      <span style={{ fontSize: 12, opacity: 0.65 }}>{label}</span>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <input
+          type="range"
+          min={min}
+          max={max}
+          value={current}
+          onChange={(event) => { onChange(event.target.value) }}
+          style={{ flex: 1, accentColor: '#3b82f6' }}
+        />
+        <Input
+          type="number"
+          value={value}
+          placeholder={String(fallback)}
+          onChange={(event) => { onChange(event.target.value) }}
+          style={{ width: 92 }}
+        />
+      </div>
+    </label>
+  )
+}
+
 /** The lobby colour selector, labelled with the colour name. */
 function ColorField({ value, palette, onChange }: {
   value: number
@@ -280,6 +319,7 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
   const [issues, setIssues] = useState<ConfigIssue[]>([])
   const [busy, setBusy] = useState(false)
   const [job, setJob] = useState<PrepareSnapshot | null>(null)
+  const [showStatus, setShowStatus] = useState(false)
 
   const adopt = useCallback((next: ConfigStatus) => {
     setStatus(next)
@@ -448,17 +488,16 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
 
   return (
     <section style={{ display: 'flex', flexDirection: 'column', gap: 14, fontSize: 13, maxWidth: 900 }}>
-      <header style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-        <h2 style={{ margin: 0, fontSize: 16, fontWeight: 600, marginRight: 'auto' }}>RA2YR 配置</h2>
-        <Button variant="outline" size="sm" disabled={busy} onClick={() => { void load() }}>
-          {busy ? '处理中…' : '重新读取'}
-        </Button>
-        <Button variant="outline" size="sm" disabled={busy || status === null || job?.state === 'running'}
-          onClick={() => { void prepare() }}>
-          {job?.state === 'running' ? '准备中…' : '准备游戏'}
-        </Button>
-        <Button variant="primary" size="sm" disabled={busy || status === null} onClick={() => { void save() }}>
-          保存
+      <header style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
+        <h2 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>RA2YR 配置</h2>
+        <span style={{ fontSize: 12, opacity: 0.65 }}>
+          {status === null
+            ? '读取中…'
+            : `${status.ready.startReady ? '已准备' : status.ready.configLoadable ? '已配置，未准备' : '配置不完整'}${
+              manifest?.exists === true ? ` · ${manifest.fileCount ?? 0} 个文件` : ''} · 修订 ${shortRevision(status.revision)}`}
+        </span>
+        <Button variant="ghost" size="sm" onClick={() => { setShowStatus(value => !value) }}>
+          {showStatus ? '收起详情' : '详情'}
         </Button>
       </header>
 
@@ -493,6 +532,7 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
 
       {status !== null && (
         <>
+          {showStatus && (
           <Panel title="当前状态">
             <Row label="配置文件" value={status.path} />
             <Row label="来源" value={status.origin === 'env' ? 'RA2YR_GAME_CONFIG' : '仓库默认路径'} />
@@ -510,6 +550,7 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
               />
             )}
           </Panel>
+          )}
 
           {showJson
             ? (
@@ -549,7 +590,23 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
                         />
                       ))}
                     </div>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 18px' }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+                      {SPAWN_SLIDERS.map(([key, label, fallback, low, high]) => (
+                        <SliderField
+                          key={key}
+                          label={`${label}（${low}–${high}）`}
+                          value={intValue(spawn, key)}
+                          fallback={fallback}
+                          min={low}
+                          max={high}
+                          onChange={value => { numberAt(['spawn', key], value) }}
+                        />
+                      ))}
+                    </div>
+                    <div style={{
+                      display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))',
+                      gap: '8px 16px',
+                    }}>
                       {SPAWN_BOOLS.map(([key, label, fallback]) => (
                         <Checkbox
                           key={key}
@@ -577,7 +634,10 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
                                 />
                               ))}
                             </div>
-                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 18px' }}>
+                            <div style={{
+                              display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))',
+                              gap: '8px 16px',
+                            }}>
                               {DISPLAY_BOOLS.map(([key, label]) => (
                                 <Checkbox
                                   key={key}
@@ -650,16 +710,32 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
                 </>
               )}
 
-          <div style={{ display: 'flex', gap: 8 }}>
-            <Button variant="ghost" size="sm" onClick={() => { setAdvanced(value => !value) }}>
-              {advanced ? '收起高级配置' : '展开高级配置'}
-            </Button>
-            <Button variant="ghost" size="sm" onClick={toggleJsonView}>
-              {showJson ? '表单视图' : 'JSON 视图'}
-            </Button>
-          </div>
         </>
       )}
+
+      <footer style={{
+        display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap',
+        borderTop: '1px solid rgba(128,128,128,0.2)', paddingTop: 12,
+      }}>
+        <Button variant="ghost" size="sm" onClick={() => { setAdvanced(value => !value) }}>
+          {advanced ? '收起高级配置' : '展开高级配置'}
+        </Button>
+        <Button variant="ghost" size="sm" onClick={toggleJsonView}>
+          {showJson ? '表单视图' : 'JSON 视图'}
+        </Button>
+        <div style={{ display: 'flex', gap: 8, marginLeft: 'auto' }}>
+          <Button variant="outline" size="sm" disabled={busy} onClick={() => { void load() }}>
+            {busy ? '处理中…' : '重新读取'}
+          </Button>
+          <Button variant="outline" size="sm" disabled={busy || status === null || job?.state === 'running'}
+            onClick={() => { void prepare() }}>
+            {job?.state === 'running' ? '准备中…' : '准备游戏'}
+          </Button>
+          <Button variant="primary" size="sm" disabled={busy || status === null} onClick={() => { void save() }}>
+            保存
+          </Button>
+        </div>
+      </footer>
     </section>
   )
 }
