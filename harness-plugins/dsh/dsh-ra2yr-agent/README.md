@@ -20,14 +20,17 @@ DSH bundle that connects the RA2YR MCP server and delivers its events to the gam
 
 ## 对战预设与工具收敛
 
-bundle 补丁同时声明 `ra2yr` 对战预设：游戏工具只在选择该预设的会话里注册，其他预设的会话不加载这条 MCP 连接。同包的另一入口 `lib/surface.js`（`ra2yr-surface`）负责把该预设的 Agent 收敛到本服务的工具。
+bundle 补丁同时声明 `ra2yr` 对战预设：游戏工具只在选择该预设的会话里注册，其他预设的会话不加载这条 MCP 连接。同包的另一入口 `lib/surface.js`（`ra2yr-surface`）负责把该预设的 Agent 收敛到本服务的工具与提示词段落。
 
 | 键 | 默认 | 说明 |
 | --- | --- | --- |
 | `presetId` | `ra2yr` | 受约束的预设标识 |
 | `toolPrefix` | `mcp__ra2yr__` | 保留的工具名前缀，其余继承工具被排除 |
+| `keepSections` | harness identity 与 persona 两段 | 允许进入请求的系统提示词段落名 |
 
 `ra2yr-surface` 在 `agent/created`、`agent-preset/selected` 和 `tools/change` 三个时机对每个 Agent 施加 `ctx.tools.restrict({allow})`：allow 名单是当时可见且匹配前缀的工具名。名单为空时不施加限制，等本服务的工具注册完成后再补上。限制施加在 Agent 自己的作用域，因此只影响它继承来的工具；预设内部注册的工具照常可见。
+
+工具收敛不涉及系统提示词：CodeGraph、GitHub MCP、MCP resources、交付与运行时说明都由各自的插件注册成段落。`ra2yr-surface` 因此在 `system-prompt/assemble` 里按 `keepSections` 过滤该预设 Agent 的段落，其他预设的会话原样返回。默认保留 `harness:identity` 与 persona 的两段；本仓库的补丁额外保留 `mcp:ra2yr`，让游戏自己的工具说明随服务端更新。
 
 ## 投递策略
 

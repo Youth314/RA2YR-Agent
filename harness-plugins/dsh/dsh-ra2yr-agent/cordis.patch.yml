@@ -91,3 +91,11 @@
       config:
         presetId: ra2yr
         toolPrefix: mcp__ra2yr__
+        # Every other section belongs to a plugin this preset does not carry:
+        # CodeGraph, the GitHub MCP server, MCP resources, deliverable and
+        # runtime guidance. The game's own instructions stay.
+        keepSections:
+          - harness:identity
+          - deployment:persona-prefix
+          - deployment:persona-suffix
+          - mcp:ra2yr

@@ -48,9 +48,11 @@ dsh plugin add /home/youthz/ra2yr-agent/harness-plugins/dsh/dsh-ra2yr-agent --pr
 
 ## 对战预设
 
-新建会话时选择「RA2YR 对战」（`id: ra2yr`）。该会话的系统提示词由预设的 persona 提供，工具集由 `ra2yr-surface` 收敛到 `mcp__ra2yr__` 前缀的工具：profile 里其他 MCP 与插件注册的工具不进入请求、不参与查找，也无法执行。
+新建会话时选择「RA2YR 对战」（`id: ra2yr`）。该会话的工具集由 `ra2yr-surface` 收敛到 `mcp__ra2yr__` 前缀的工具：profile 里其他 MCP 与插件注册的工具不进入请求、不参与查找，也无法执行。
 
 `ra2yr-surface` 用 `ctx.tools.restrict()` 在每个 Agent 自己的作用域上施加 allow 名单。限制只作用于 Agent 继承来的工具，作用域内自己注册的工具照常可见，因此本服务的工具行必须留在预设里，不要放回 profile 根作用域。allow 名单按当时的可见工具计算，列表为空时不施加限制，等工具注册完成后再补上。
+
+系统提示词由两处决定：预设的 persona 提供对战指令，`ra2yr-surface` 的 `keepSections` 决定哪些段落可以进入请求。默认保留 `harness:identity` 与 persona 两段，本仓库的补丁额外保留游戏自己的 `mcp:ra2yr`；CodeGraph、GitHub MCP、MCP resources 与运行时说明都不进入对战会话。段落按名字精确匹配，因此其他插件新增段落时默认被排除，需要保留就把它加进 `keepSections`。
 
 预设的插件列表是声明时的快照：DSH 给内置预设新增子插件时不会自动跟随，升级后需要对照 DSH 的 `standard` 预设复查。
 
@@ -81,7 +83,7 @@ python3 -m unittest discover -s tests -p 'test_ra2yr_observation_smoke.py' -v
 重启 Host 后新建两个会话，一个选「RA2YR 对战」，一个保持默认预设，分别核对：
 
 1. 对战会话的工具列表只包含 `mcp__ra2yr__` 前缀的工具，默认预设会话不包含任何游戏工具。
-2. 对战会话的系统提示词是对战 persona，不含其他 MCP 服务的说明段落。
+2. 对战会话的系统提示词只含 harness identity、对战 persona 与游戏自己的工具说明，不含 CodeGraph、GitHub MCP 或 MCP resources 的段落；默认预设会话保持原样。
 3. 在对战会话开始对话后，会话日志里最新一条 `request/header` 记录的工具集与第 1 条一致；工具可见性以实际请求为准，不以界面上出现的配置为准。
 
 ## 生命周期与排错
