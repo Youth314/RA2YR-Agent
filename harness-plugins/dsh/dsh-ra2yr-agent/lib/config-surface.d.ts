@@ -9,6 +9,7 @@
  *
  * @module dsh-ra2yr-agent/config-surface
  */
+import { type PlayerColor } from './palette.ts';
 /** Environment variable naming the config file; mirrors the Python runtime. */
 export declare const CONFIG_ENV = "RA2YR_GAME_CONFIG";
 /** Preparation record written into the target directory. */
@@ -42,6 +43,8 @@ export interface ConfigStatus {
     parseError: string | null;
     /** Absent when the config names no usable `target_dir`. */
     manifest: ManifestSummary | null;
+    /** Lobby colours the page offers for `spawn.color`. */
+    palette: readonly PlayerColor[];
     ready: {
         /** Mirrors `runtime.instance.load_config`: object with an absolute `target_dir`. */
         configLoadable: boolean;

@@ -52,14 +52,10 @@ window.__ModuleLoader__.load({
 			tech_level: 10,
 			seed: 1
 		};
+		/** The spawner's random/special colour entry, which has no scheme. */
+		const RANDOM_COLOR = 8;
 		/** Integer fields, with their limits; `seed` and `tech_level` are advanced. */
 		const SPAWN_INTS = [
-			[
-				"color",
-				"颜色",
-				0,
-				8
-			],
 			[
 				"ai_players",
 				"电脑玩家数量",
@@ -254,6 +250,44 @@ window.__ModuleLoader__.load({
 						onChange(event.target.value);
 					},
 					style: { width: "100%" }
+				})]
+			});
+		}
+		/** The lobby colour selector, labelled with the colour name. */
+		function ColorField({ value, palette, onChange }) {
+			const random = palette.some((color) => color.index === RANDOM_COLOR);
+			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
+				style: {
+					display: "flex",
+					flexDirection: "column",
+					gap: 4,
+					flex: "1 1 200px",
+					minWidth: 180
+				},
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+					style: {
+						fontSize: 12,
+						opacity: .65
+					},
+					children: "颜色"
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
+					value: String(value),
+					onChange: (event) => {
+						onChange(Number(event.target.value));
+					},
+					style: {
+						padding: "6px 8px",
+						borderRadius: 8,
+						border: "1px solid rgba(128,128,128,0.35)",
+						fontSize: 13
+					},
+					children: [palette.map((color) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+						value: String(color.index),
+						children: `${color.index} · ${color.name}`
+					}, color.index)), random ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+						value: String(RANDOM_COLOR),
+						children: `${RANDOM_COLOR} · 随机/特殊`
+					})]
 				})]
 			});
 		}
@@ -635,22 +669,32 @@ window.__ModuleLoader__.load({
 										flexWrap: "wrap",
 										gap: 12
 									},
-									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
-										label: "玩家名",
-										value: typeof spawn.name === "string" ? spawn.name : "",
-										placeholder: SPAWN_DEFAULTS.name,
-										onChange: (value) => {
-											setAt(["spawn", "name"], value);
-										}
-									}), SPAWN_INTS.map(([key, label, low, high]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
-										numeric: true,
-										label: `${label}（${low}–${high}）`,
-										value: intValue(spawn, key),
-										placeholder: String(SPAWN_DEFAULTS[key]),
-										onChange: (value) => {
-											numberAt(["spawn", key], value);
-										}
-									}, key))]
+									children: [
+										/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
+											label: "玩家名",
+											value: typeof spawn.name === "string" ? spawn.name : "",
+											placeholder: SPAWN_DEFAULTS.name,
+											onChange: (value) => {
+												setAt(["spawn", "name"], value);
+											}
+										}),
+										/* @__PURE__ */ (0, react_jsx_runtime.jsx)(ColorField, {
+											value: typeof spawn.color === "number" ? spawn.color : SPAWN_DEFAULTS.color,
+											palette: status.palette ?? [],
+											onChange: (next) => {
+												setAt(["spawn", "color"], next);
+											}
+										}),
+										SPAWN_INTS.map(([key, label, low, high]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
+											numeric: true,
+											label: `${label}（${low}–${high}）`,
+											value: intValue(spawn, key),
+											placeholder: String(SPAWN_DEFAULTS[key]),
+											onChange: (value) => {
+												numberAt(["spawn", key], value);
+											}
+										}, key))
+									]
 								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 									style: {
 										display: "flex",

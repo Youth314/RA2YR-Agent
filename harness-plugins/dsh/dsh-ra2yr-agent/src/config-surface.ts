@@ -16,6 +16,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { renderConfig } from './config-validate.ts'
+import { type PlayerColor, PLAYER_COLORS } from './palette.ts'
 
 /** Environment variable naming the config file; mirrors the Python runtime. */
 export const CONFIG_ENV = 'RA2YR_GAME_CONFIG'
@@ -55,6 +56,8 @@ export interface ConfigStatus {
   parseError: string | null
   /** Absent when the config names no usable `target_dir`. */
   manifest: ManifestSummary | null
+  /** Lobby colours the page offers for `spawn.color`. */
+  palette: readonly PlayerColor[]
   ready: {
     /** Mirrors `runtime.instance.load_config`: object with an absolute `target_dir`. */
     configLoadable: boolean
@@ -146,6 +149,7 @@ export function readStatus(configPath: string, origin: ConfigOrigin): ConfigStat
       content: null,
       parseError: error instanceof Error ? error.message : String(error),
       manifest: null,
+      palette: PLAYER_COLORS,
       ready: { configLoadable: false, startReady: false },
     }
   }
@@ -182,6 +186,7 @@ export function readStatus(configPath: string, origin: ConfigOrigin): ConfigStat
     content,
     parseError,
     manifest,
+    palette: PLAYER_COLORS,
     ready: {
       configLoadable,
       startReady: manifest !== null && manifest.valid && manifest.launcherExists,

@@ -14,6 +14,7 @@ import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'n
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { renderConfig } from "./config-validate.js";
+import { PLAYER_COLORS } from "./palette.js";
 /** Environment variable naming the config file; mirrors the Python runtime. */
 export const CONFIG_ENV = 'RA2YR_GAME_CONFIG';
 /** Preparation record written into the target directory. */
@@ -101,6 +102,7 @@ export function readStatus(configPath, origin) {
             content: null,
             parseError: error instanceof Error ? error.message : String(error),
             manifest: null,
+            palette: PLAYER_COLORS,
             ready: { configLoadable: false, startReady: false },
         };
     }
@@ -140,6 +142,7 @@ export function readStatus(configPath, origin) {
         content,
         parseError,
         manifest,
+        palette: PLAYER_COLORS,
         ready: {
             configLoadable,
             startReady: manifest !== null && manifest.valid && manifest.launcherExists,

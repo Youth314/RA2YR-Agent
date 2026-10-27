@@ -53,9 +53,18 @@ const SPAWN_DEFAULTS = {
 type SpawnIntKey = 'color' | 'ai_players' | 'ai_difficulty' | 'credits' | 'game_speed'
   | 'unit_count' | 'tech_level' | 'seed'
 
+/** One lobby colour offered for `spawn.color`. */
+interface PlayerColor {
+  index: number
+  name: string
+  scheme: number
+}
+
+/** The spawner's random/special colour entry, which has no scheme. */
+const RANDOM_COLOR = 8
+
 /** Integer fields, with their limits; `seed` and `tech_level` are advanced. */
 const SPAWN_INTS: Array<[SpawnIntKey, string, number, number]> = [
-  ['color', '颜色', 0, 8],
   ['ai_players', '电脑玩家数量', 0, 7],
   ['ai_difficulty', '电脑难度', 0, 2],
   ['credits', '初始资金', 0, 100000],
@@ -118,6 +127,7 @@ interface ConfigStatus {
     error: string | null
   } | null
   ready: { configLoadable: boolean, startReady: boolean }
+  palette: PlayerColor[]
 }
 
 /** One refused field from the host validator. */
@@ -208,6 +218,30 @@ function Field({ label, value, placeholder, numeric, onChange }: {
         onChange={(event) => { onChange(event.target.value) }}
         style={{ width: '100%' }}
       />
+    </label>
+  )
+}
+
+/** The lobby colour selector, labelled with the colour name. */
+function ColorField({ value, palette, onChange }: {
+  value: number
+  palette: PlayerColor[]
+  onChange: (next: number) => void
+}) {
+  const random = palette.some(color => color.index === RANDOM_COLOR)
+  return (
+    <label style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: '1 1 200px', minWidth: 180 }}>
+      <span style={{ fontSize: 12, opacity: 0.65 }}>颜色</span>
+      <select
+        value={String(value)}
+        onChange={(event) => { onChange(Number(event.target.value)) }}
+        style={{ padding: '6px 8px', borderRadius: 8, border: '1px solid rgba(128,128,128,0.35)', fontSize: 13 }}
+      >
+        {palette.map(color => (
+          <option key={color.index} value={String(color.index)}>{`${color.index} · ${color.name}`}</option>
+        ))}
+        {random ? null : <option value={String(RANDOM_COLOR)}>{`${RANDOM_COLOR} · 随机/特殊`}</option>}
+      </select>
     </label>
   )
 }
@@ -498,6 +532,11 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
                         value={typeof spawn.name === 'string' ? spawn.name : ''}
                         placeholder={SPAWN_DEFAULTS.name}
                         onChange={value => { setAt(['spawn', 'name'], value) }}
+                      />
+                      <ColorField
+                        value={typeof spawn.color === 'number' ? spawn.color : SPAWN_DEFAULTS.color}
+                        palette={status.palette ?? []}
+                        onChange={next => { setAt(['spawn', 'color'], next) }}
                       />
                       {SPAWN_INTS.map(([key, label, low, high]) => (
                         <Field

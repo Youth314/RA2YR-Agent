@@ -103,7 +103,7 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 | 键 | 范围 | 默认 | 用途 |
 | --- | --- | --- | --- |
 | `name` | 1–39 字符，单行 | `Agent` | 玩家名 |
-| `color` | 0–8 | 1 | 玩家颜色索引；8 是特殊/随机 |
+| `color` | 0–8 | 1 | 大厅颜色槽位，见下表；8 是特殊/随机 |
 | `ai_players` | 0–7 | 1 | 电脑对手数量；0 表示只有本机玩家，适合安静地验证操作 |
 | `ai_difficulty` | 0–2 | 1 | 电脑难度档位 |
 | `credits` | 0–100000 | 10000 | 起始资金 |
@@ -123,6 +123,22 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 | `allies_allowed` | 布尔 | `false` | 是否允许结盟 |
 
 布尔值必须写成 JSON 的 `true` / `false`。出生程序会识别 `True`/`False`、`Yes`/`No`、`T`/`F` 和 `1`/`0`，但写成 `"Off"` 之类的字符串会被静默忽略并退回默认值，因此这里直接拒绝。
+
+`color` 的取值对应大厅颜色槽位。0–7 的名称与引擎配色方案索引来自两处互相印证的资料：ModEnc 的 `[Colors]` 条目给出多人颜色 ID 与名称，仓库内 `vendor/ra2yrcpp/3rdparty/YRpp/ColorScheme.h` 给出同一批颜色在引擎配色表中的下标（也就是结算画面 `color_scheme` 报出的数值，两者编号不同）。
+
+| `Color=` | 名称 | 配色方案索引 |
+|---|---|---|
+| 0 | 金黄 | 3 |
+| 1 | 深红 | 11 |
+| 2 | 深蓝 | 21 |
+| 3 | 深绿 | 29 |
+| 4 | 橙色 | 13 |
+| 5 | 深天蓝 | 25 |
+| 6 | 紫色 | 17 |
+| 7 | 品红 | 15 |
+| 8 | 随机/特殊 | — |
+
+每个颜色的实际 RGB 定义在 `rulesmd.ini` 的 `[Colors]` 段里，该文件位于游戏的 MIX 归档内，当前没有读取手段，因此界面只显示名称、不显示色块；等到能从归档里读出数值或在对局中实测后再补预览。
 
 `fog_of_war` 暂不开放：当前观测只处理未探索区域，不处理战争迷雾，开启后雾中的敌方单位会被观测到。
 

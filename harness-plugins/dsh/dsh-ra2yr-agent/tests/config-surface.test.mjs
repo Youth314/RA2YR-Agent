@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { LAUNCHER_NAME, MANIFEST_NAME, readStatus, resolveConfigPath } from '../lib/config-surface.js'
+import { PLAYER_COLORS, RANDOM_COLOR_INDEX } from '../lib/palette.js'
 
 /** One scratch directory per test, holding a config and a target directory. */
 const scratch = () => {
@@ -94,4 +95,14 @@ test('a relative target_dir is not treated as loadable', () => {
   const status = readStatus(configPath, 'default')
   assert.equal(status.content?.target_dir, 'game')
   assert.equal(status.ready.configLoadable, false)
+})
+
+test('every status carries the lobby colour table', () => {
+  const { configPath } = scratch()
+  const status = readStatus(configPath, 'default')
+  assert.equal(status.palette, PLAYER_COLORS)
+  assert.equal(status.palette.length, 8)
+  assert.deepEqual(status.palette.map(color => color.index), [0, 1, 2, 3, 4, 5, 6, 7])
+  assert.equal(RANDOM_COLOR_INDEX, 8)
+  assert.ok(status.palette.every(color => Number.isInteger(color.scheme) && color.name !== ''))
 })
