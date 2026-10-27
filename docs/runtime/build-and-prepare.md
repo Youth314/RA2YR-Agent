@@ -128,7 +128,7 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 
 省略整个 `spawn` 节时使用默认值。未知键或越界值会让准备直接失败，不会写出一个引擎无法启动的配置。
 
-如果这些生成文件被手工改过，`--update` 会以 `Modified since preparation` 拒绝继续。确认改动可以丢弃后，用 `--repair-generated` 只重写本脚本自己生成的文件（`spawn.ini`、`ra2yrcpp.json`、启动器）：
+如果这些生成文件被手工改过，`--update` 会以 `Modified since preparation` 拒绝继续。确认改动可以丢弃后，用 `--repair-generated` 只重写本脚本自己生成的文件（`spawn.ini`、`ra2yrcpp.json`、`ddraw.ini`、启动器，以及 `_setup` 下的补丁日志）；从安装目录复制或硬链接的文件、`RA2MD.INI` 的托管字段仍受保护，这个开关不是绕过它们的手段：
 
 ```bash
 python3 scripts/prepare_game.py --update --repair-generated

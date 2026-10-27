@@ -10,9 +10,10 @@
  * @module dsh-ra2yr-agent/config-surface
  */
 import { createHash } from 'node:crypto';
-import { readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { renderConfig } from "./config-validate.js";
 /** Environment variable naming the config file; mirrors the Python runtime. */
 export const CONFIG_ENV = 'RA2YR_GAME_CONFIG';
 /** Preparation record written into the target directory. */
@@ -144,4 +145,61 @@ export function readStatus(configPath, origin) {
             startReady: manifest !== null && manifest.valid && manifest.launcherExists,
         },
     };
+}
+/** One save attempt refused because the file changed underneath the page. */
+export class ConfigConflictError extends Error {
+    expected;
+    actual;
+    constructor(expected, actual) {
+        super('配置文件已被其他改动覆盖，请重新读取后再保存');
+        this.name = 'ConfigConflictError';
+        this.expected = expected;
+        this.actual = actual;
+    }
+}
+/** `sha256:<hex>` of a file's current bytes, or null when it does not exist. */
+export function revisionOf(configPath) {
+    try {
+        return `sha256:${createHash('sha256').update(readFileSync(configPath)).digest('hex')}`;
+    }
+    catch {
+        return null;
+    }
+}
+/**
+ * Replace the config file after proving nobody else changed it.
+ * @param configPath - absolute config path.
+ * @param baseRevision - revision the page started from; null means "absent".
+ * @param content - the validated document.
+ * @returns the revision now on disk and the one it replaced.
+ * @throws ConfigConflictError when the file no longer matches `baseRevision`.
+ */
+export function saveConfig(configPath, baseRevision, content) {
+    const previousRevision = revisionOf(configPath);
+    if (previousRevision !== baseRevision)
+        throw new ConfigConflictError(baseRevision, previousRevision);
+    const bytes = Buffer.from(renderConfig(content), 'utf8');
+    const temporary = `${configPath}.tmp-${String(process.pid)}`;
+    writeFileSync(temporary, bytes);
+    renameSync(temporary, configPath);
+    return {
+        revision: `sha256:${createHash('sha256').update(bytes).digest('hex')}`,
+        previousRevision,
+    };
+}
+/**
+ * Decide what the preparation step would do next.
+ * @param content - the saved document.
+ * @returns the mode and, when blocked, why.
+ */
+export function prepareMode(content) {
+    const targetDir = typeof content.target_dir === 'string' ? content.target_dir : '';
+    if (targetDir === '' || !targetDir.startsWith('/')) {
+        return { mode: 'blocked', reason: 'target_dir 尚未填写为绝对路径' };
+    }
+    if (!existsSync(targetDir))
+        return { mode: 'create', reason: null };
+    if (existsSync(join(targetDir, MANIFEST_NAME)))
+        return { mode: 'update', reason: null };
+    return { mode: 'blocked', reason: 'target_dir 已存在但不是已准备的游戏目录' };
 }

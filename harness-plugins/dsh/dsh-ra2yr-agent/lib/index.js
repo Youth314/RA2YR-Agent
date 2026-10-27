@@ -14,7 +14,8 @@
  * @module dsh-ra2yr-agent
  */
 import z from '@deepseek-ai/schemastery';
-import { defaultRepoRoot, readStatus, resolveConfigPath } from "./config-surface.js";
+import { ConfigConflictError, defaultRepoRoot, prepareMode, readStatus, resolveConfigPath, saveConfig } from "./config-surface.js";
+import { validateConfig } from "./config-validate.js";
 import { SurfacePolicy } from "./policy.js";
 import { DEFAULT_KEPT_SECTIONS, selectSections } from "./sections.js";
 /** Cordis plugin name used by loader diagnostics. */
@@ -32,6 +33,8 @@ export const Config = z.object({
 const CONFIG_CHANNEL = '/api/ra2yr-config';
 /** Endpoint the settings page calls for one read-only snapshot. */
 const STATUS_METHOD = 'ra2yr-config/status';
+/** Endpoint the settings page calls to replace the file. */
+const SAVE_METHOD = 'ra2yr-config/save';
 /**
  * Keep a preset's Agents on this server's tools and sections, and nothing else.
  * @param ctx - profile-root plugin context owning the listeners and masks.
@@ -74,12 +77,14 @@ export function apply(ctx, config) {
     // here inherits the browser session auth the carrier already enforces, so the
     // page needs no separate credential and no Remote code generation.
     ctx.inject(['connection'], (scoped) => {
-        scoped.effect(() => scoped.connection.fetch.register({
-            path: `${CONFIG_CHANNEL}/status`,
-            methods: ['POST'],
-            requestBody: 'buffered',
-            fetch: (request) => configStatusResponse(request, config.repoRoot),
-        }), 'ra2yr-agent: config status route');
+        for (const method of [STATUS_METHOD, SAVE_METHOD]) {
+            scoped.effect(() => scoped.connection.fetch.register({
+                path: `${CONFIG_CHANNEL}/${method.slice('ra2yr-config/'.length)}`,
+                methods: ['POST'],
+                requestBody: 'buffered',
+                fetch: (request) => configResponse(request, config.repoRoot, method),
+            }), `ra2yr-agent: config ${method} route`);
+        }
     });
 }
 /** One RPC reply in the Connection envelope; failures stay JSON too. */
@@ -87,12 +92,13 @@ function reply(rpcId, result) {
     return Response.json({ type: 'server-response', rpcId, result });
 }
 /**
- * Answer one status request.
+ * Answer one configuration request.
  * @param request - the authenticated POST the carrier already admitted.
  * @param repoRoot - configured checkout root, or empty for this module's own.
+ * @param method - endpoint this route owns.
  * @returns the envelope response, or a bare 4xx for a malformed call.
  */
-async function configStatusResponse(request, repoRoot) {
+async function configResponse(request, repoRoot, method) {
     if (request.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() !== 'application/json') {
         return new Response('content type must be application/json', { status: 415 });
     }
@@ -104,18 +110,74 @@ async function configStatusResponse(request, repoRoot) {
         return new Response('invalid JSON', { status: 400 });
     }
     const envelope = body;
-    if (envelope?.type !== 'client-request' || envelope.method !== STATUS_METHOD
+    if (envelope?.type !== 'client-request' || envelope.method !== method
         || typeof envelope.rpcId !== 'string') {
         return new Response('invalid RPC envelope', { status: 400 });
     }
+    const resolved = resolveConfigPath(repoRoot === '' ? defaultRepoRoot() : repoRoot);
     try {
-        const resolved = resolveConfigPath(repoRoot === '' ? defaultRepoRoot() : repoRoot);
-        return reply(envelope.rpcId, { ok: true, value: readStatus(resolved.path, resolved.origin) });
+        if (method === STATUS_METHOD) {
+            return reply(envelope.rpcId, { ok: true, value: readStatus(resolved.path, resolved.origin) });
+        }
+        return reply(envelope.rpcId, saveReply(resolved.path, envelope.payload));
     }
     catch (error) {
+        if (error instanceof ConfigConflictError) {
+            return reply(envelope.rpcId, {
+                ok: false,
+                error: {
+                    code: 'game-runtime/conflict',
+                    message: error.message,
+                    details: { expected: error.expected, actual: error.actual },
+                },
+            });
+        }
         return reply(envelope.rpcId, {
             ok: false,
             error: { code: 'internal', message: error instanceof Error ? error.message : String(error), details: {} },
         });
     }
+}
+/** Reject one save attempt with the issues that blocked it. */
+function invalid(issues) {
+    return {
+        ok: false,
+        error: {
+            code: 'game-runtime/invalid',
+            message: '配置未通过校验',
+            details: { issues: issues.filter(issue => issue.severity === 'error') },
+        },
+    };
+}
+/**
+ * Validate and persist one draft.
+ * @param configPath - absolute config path.
+ * @param payload - `{ content, baseRevision }` from the page.
+ * @returns the RPC result: saved value, invalid issues, or an internal failure.
+ */
+function saveReply(configPath, payload) {
+    const draft = payload;
+    if (typeof draft !== 'object' || draft === null) {
+        return { ok: false, error: { code: 'gateway/bad-request', message: '缺少请求内容', details: {} } };
+    }
+    const { content, baseRevision } = draft;
+    if (typeof content !== 'object' || content === null || Array.isArray(content)) {
+        return { ok: false, error: { code: 'gateway/bad-request', message: 'content 必须是对象', details: {} } };
+    }
+    if (baseRevision !== null && typeof baseRevision !== 'string') {
+        return { ok: false, error: { code: 'gateway/bad-request', message: 'baseRevision 必须是字符串或 null', details: {} } };
+    }
+    const issues = validateConfig(content);
+    if (issues.some(issue => issue.severity === 'error'))
+        return invalid(issues);
+    const saved = saveConfig(configPath, baseRevision, content);
+    return {
+        ok: true,
+        value: {
+            revision: saved.revision,
+            previousRevision: saved.previousRevision,
+            prepare: prepareMode(content),
+            issues,
+        },
+    };
 }

@@ -34,6 +34,16 @@ bundle 补丁同时声明 `ra2yr` 对战预设：游戏工具只在选择该预�
 
 预设的 persona 只声明身份；工具能力与结果语义属于服务端下发的 `mcp:ra2yr`，怎么打属于 Agent 自己，两者都不在 persona 里重复。persona 行还负责 `includeRuntimeContext: false`：工作目录、沙箱、审批与 URL 快照因此不进入对战请求。
 
+## 设置页
+
+bundle 的根入口同时提供一张设置页（`settings.section`，标题「RA2YR 配置」），只编辑本机的 `config/game-runtime.local.json`；派生文件不在页面上编辑。
+
+浏览器半边通过 DSH 已鉴权的 `/api` 桥调用两个端点：`ra2yr-config/status` 返回配置文件路径、来源、内容哈希修订号、解析结果与准备记录摘要；`ra2yr-config/save` 接收草稿与它基于的修订号，重读文件后比对，不一致就以 `game-runtime/conflict` 拒绝，一致才用临时文件加重命名替换。
+
+保存只落盘，不触发准备：准备会重写数 GiB 的目录、要求游戏已关闭且失败无回滚，因此仍由显式的 `prepare_game.py --update` 执行。页面上的校验只覆盖结构（类型、枚举、范围、未知键）；路径存在性、固定指纹、路径重叠与已准备目录的完整性由 `prepare_game.py` 负责，TS 侧不复制这些规则。
+
+配置文件路径由 `RA2YR_GAME_CONFIG` 决定，未设置时用 `<仓库>/config/game-runtime.local.json`。页面显示的「来源」一行就是这条判据。
+
 ## 投递策略
 
 信封来自服务端通知的 `params.data`：`{notice, frame, data, urgent}`。

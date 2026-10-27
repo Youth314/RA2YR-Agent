@@ -68,3 +68,34 @@ export declare function resolveConfigPath(repoRoot: string, env?: NodeJS.Process
  * @returns the page's read-only view; never throws for a missing or broken file.
  */
 export declare function readStatus(configPath: string, origin: ConfigOrigin): ConfigStatus;
+/** How the preparation step would run against the current target state. */
+export type PrepareMode = 'create' | 'update' | 'blocked';
+/** One save attempt refused because the file changed underneath the page. */
+export declare class ConfigConflictError extends Error {
+    readonly expected: string | null;
+    readonly actual: string | null;
+    constructor(expected: string | null, actual: string | null);
+}
+/** `sha256:<hex>` of a file's current bytes, or null when it does not exist. */
+export declare function revisionOf(configPath: string): string | null;
+/**
+ * Replace the config file after proving nobody else changed it.
+ * @param configPath - absolute config path.
+ * @param baseRevision - revision the page started from; null means "absent".
+ * @param content - the validated document.
+ * @returns the revision now on disk and the one it replaced.
+ * @throws ConfigConflictError when the file no longer matches `baseRevision`.
+ */
+export declare function saveConfig(configPath: string, baseRevision: string | null, content: Record<string, unknown>): {
+    revision: string;
+    previousRevision: string | null;
+};
+/**
+ * Decide what the preparation step would do next.
+ * @param content - the saved document.
+ * @returns the mode and, when blocked, why.
+ */
+export declare function prepareMode(content: Record<string, unknown>): {
+    mode: PrepareMode;
+    reason: string | null;
+};

@@ -10,18 +10,21 @@ window.__ModuleLoader__.load({
 		/**
 		* Settings page for the game runtime configuration.
 		*
-		* Read-only for now: the page shows which file the checkout uses, its revision
-		* and whether the prepared instance is usable. Data comes through DSH's own
-		* authenticated `/api` bridge, so the page carries no credential of its own.
+		* The page reads a snapshot through DSH's authenticated `/api` bridge and edits
+		* the raw JSON in place. Saving is explicit: the draft is posted with the
+		* revision it was based on, so a file changed by someone else is refused
+		* instead of overwritten. Preparation itself stays a separate step — saving a
+		* file must not start a multi-gigabyte directory rewrite.
 		*
 		* The types here are a deliberate local mirror: importing the host module would
 		* pull `node:fs` into the browser bundle.
 		*
 		* @module dsh-ra2yr-agent/client
 		*/
-		/** Endpoint the host registers for one read-only snapshot. */
+		/** Endpoints the host registers. */
 		const STATUS_METHOD = "ra2yr-config/status";
-		/** Page label and section identity. */
+		const SAVE_METHOD = "ra2yr-config/save";
+		/** Section identity shown in the settings navigation. */
 		const SECTION_ID = "ra2yr-config";
 		/** Cordis services this browser half needs. */
 		const inject = ["slots", "connection"];
@@ -57,24 +60,69 @@ window.__ModuleLoader__.load({
 		*/
 		function ConfigSection({ rpc }) {
 			const [status, setStatus] = (0, react.useState)(null);
+			const [draft, setDraft] = (0, react.useState)("");
 			const [error, setError] = (0, react.useState)(null);
+			const [notice, setNotice] = (0, react.useState)(null);
+			const [issues, setIssues] = (0, react.useState)([]);
 			const [busy, setBusy] = (0, react.useState)(false);
+			const adopt = (0, react.useCallback)((next) => {
+				setStatus(next);
+				setDraft(next.content === null ? "" : `${JSON.stringify(next.content, null, 2)}\n`);
+				setIssues([]);
+			}, []);
 			const load = (0, react.useCallback)(async () => {
 				setBusy(true);
 				try {
 					const result = await rpc.call("/api", STATUS_METHOD, {});
 					if (!result?.ok) throw new Error(result?.error?.message ?? "配置读取失败");
-					setStatus(result.value);
+					adopt(result.value);
 					setError(null);
 				} catch (cause) {
 					setError(cause instanceof Error ? cause.message : String(cause));
 				} finally {
 					setBusy(false);
 				}
-			}, [rpc]);
+			}, [adopt, rpc]);
 			(0, react.useEffect)(() => {
 				load();
 			}, [load]);
+			const save = (0, react.useCallback)(async () => {
+				if (status === null) return;
+				setBusy(true);
+				setNotice(null);
+				setIssues([]);
+				try {
+					let content;
+					try {
+						content = JSON.parse(draft);
+					} catch (cause) {
+						setError(`草稿不是合法 JSON：${cause instanceof Error ? cause.message : String(cause)}`);
+						return;
+					}
+					const result = await rpc.call("/api", SAVE_METHOD, {
+						content,
+						baseRevision: status.revision
+					});
+					if (!result?.ok) {
+						setError(result?.error?.message ?? "保存失败");
+						setIssues(result?.error?.details?.issues ?? []);
+						return;
+					}
+					const value = result.value;
+					setError(null);
+					setNotice(`已保存，修订 ${shortRevision(value.revision)}`);
+					await load();
+				} catch (cause) {
+					setError(cause instanceof Error ? cause.message : String(cause));
+				} finally {
+					setBusy(false);
+				}
+			}, [
+				draft,
+				load,
+				rpc,
+				status
+			]);
 			const manifest = status?.manifest ?? null;
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
 				style: {
@@ -90,27 +138,38 @@ window.__ModuleLoader__.load({
 							alignItems: "center",
 							gap: 12
 						},
-						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
-							style: {
-								margin: 0,
-								fontSize: 15
-							},
-							children: "游戏配置"
-						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-							type: "button",
-							disabled: busy,
-							onClick: () => {
-								load();
-							},
-							children: busy ? "读取中…" : "刷新"
-						})]
+						children: [
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
+								style: {
+									margin: 0,
+									fontSize: 15
+								},
+								children: "RA2YR 配置"
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+								type: "button",
+								disabled: busy,
+								onClick: () => {
+									load();
+								},
+								children: busy ? "处理中…" : "重新读取"
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+								type: "button",
+								disabled: busy || status === null,
+								onClick: () => {
+									save();
+								},
+								children: "保存"
+							})
+						]
 					}),
 					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 						style: {
 							margin: 0,
 							opacity: .7
 						},
-						children: "只读取本机配置；本页暂不支持修改，改动仍需编辑文件后重新准备。"
+						children: "编辑本机配置文件；派生文件（spawn.ini、ddraw.ini、RA2MD.INI 的显示字段）由准备步骤重写，保存不会触发准备。"
 					}),
 					error !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 						style: {
@@ -118,6 +177,21 @@ window.__ModuleLoader__.load({
 							color: "#c0392b"
 						},
 						children: error
+					}),
+					notice !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+						style: {
+							margin: 0,
+							color: "#1e8449"
+						},
+						children: notice
+					}),
+					issues.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
+						style: {
+							margin: 0,
+							paddingLeft: 18,
+							color: "#c0392b"
+						},
+						children: issues.map((issue) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("li", { children: issue.path === "" ? issue.message : `${issue.path}：${issue.message}` }, `${issue.path}:${issue.code}:${issue.message}`))
 					}),
 					status !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
 						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
@@ -129,16 +203,8 @@ window.__ModuleLoader__.load({
 							value: status.origin === "env" ? "RA2YR_GAME_CONFIG" : "仓库默认路径"
 						}),
 						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
-							label: "存在",
-							value: status.exists ? "是" : "否"
-						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
 							label: "修订",
 							value: shortRevision(status.revision)
-						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
-							label: "大小",
-							value: status.size === null ? "—" : `${status.size} 字节`
 						}),
 						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
 							label: "修改时间",
@@ -156,24 +222,26 @@ window.__ModuleLoader__.load({
 							label: "解析错误",
 							value: status.parseError
 						}),
-						manifest !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
-								label: "准备记录",
-								value: manifest.path
-							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
-								label: "记录状态",
-								value: manifest.exists ? `${manifest.valid ? "有效" : "无效"}（${manifest.fileCount ?? 0} 个文件）` : "不存在"
-							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
-								label: "启动器",
-								value: manifest.launcherExists ? "存在" : "缺失"
-							}),
-							manifest.error !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
-								label: "记录问题",
-								value: manifest.error
-							})
-						] })
+						manifest !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
+							label: "准备记录",
+							value: manifest.exists ? `${manifest.valid ? "有效" : "无效"}（${manifest.fileCount ?? 0} 个文件，启动器${manifest.launcherExists ? "存在" : "缺失"}）` : "不存在"
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("textarea", {
+							spellCheck: false,
+							value: draft,
+							onChange: (event) => {
+								setDraft(event.target.value);
+							},
+							style: {
+								width: "100%",
+								minHeight: 220,
+								fontFamily: "monospace",
+								fontSize: 12,
+								lineHeight: 1.5,
+								padding: 8,
+								boxSizing: "border-box"
+							}
+						})
 					] })
 				]
 			});
@@ -189,7 +257,7 @@ window.__ModuleLoader__.load({
 				name: "settings.section",
 				id: SECTION_ID,
 				order: 40,
-				label: () => "红警配置",
+				label: () => "RA2YR 配置",
 				inject: () => ({ rpc: connection.rpc })
 			}, ConfigSection));
 		}

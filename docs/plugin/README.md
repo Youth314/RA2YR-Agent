@@ -56,6 +56,8 @@ dsh plugin add /home/youthz/ra2yr-agent/harness-plugins/dsh/dsh-ra2yr-agent --pr
 
 预设的插件列表是声明时的快照：DSH 给内置预设新增子插件时不会自动跟随，升级后需要对照 DSH 的 `standard` 预设复查。
 
+插件包的根入口还提供一张「RA2YR 配置」设置页，用于读写本机的 `config/game-runtime.local.json`：保存带修订号校验，不触发准备，派生文件仍由 [准备步骤](../runtime/build-and-prepare.md)重写。页面本身不校验路径是否存在或指纹是否匹配，这些由准备步骤负责。
+
 ## 验证
 
 ### 离线 stdio 冒烟

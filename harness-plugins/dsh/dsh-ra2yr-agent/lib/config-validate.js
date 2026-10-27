@@ -1,0 +1,243 @@
+/**
+ * Structural validation for `config/game-runtime.local.json`.
+ *
+ * This mirrors only the shape rules the Python preparation step owns: types,
+ * enumerations, ranges and unknown keys. It deliberately does NOT check that a
+ * path exists, that an archive matches its pinned digest, or that two paths are
+ * disjoint — `scripts/prepare_game.py` is authoritative for those, and copies
+ * here would drift. Every rule below cites the Python function it mirrors.
+ *
+ * @module dsh-ra2yr-agent/config-validate
+ */
+/** Required top-level keys; preparation refuses a file without all of them. */
+export const REQUIRED_KEYS = [
+    'source_dir',
+    'target_dir',
+    'spawner_archive',
+    'map_file',
+    'artifacts_dir',
+    'windows_python',
+];
+/** Optional top-level keys. */
+export const OPTIONAL_KEYS = ['display', 'spawn'];
+/** `prepare_game.SPAWN_SETTINGS`, mirrored as name → kind. */
+const SPAWN_INT = {
+    color: [0, 8],
+    ai_players: [0, 7],
+    ai_difficulty: [0, 2],
+    credits: [0, 100000],
+    game_speed: [0, 6],
+    unit_count: [0, 100],
+    tech_level: [0, 10],
+    seed: [0, 2147483647],
+};
+const SPAWN_BOOL = [
+    'short_game',
+    'crates',
+    'mcv_redeploy',
+    'multi_engineer',
+    'build_off_ally',
+    'bases',
+    'superweapons',
+    'harvester_truce',
+    'bridge_destroy',
+    'allies_allowed',
+];
+const SPAWN_TEXT = { name: 39 };
+/** `game_display.settings` field sets, per backend. */
+const DISPLAY_SOURCE_KEYS = new Set(['backend']);
+const DISPLAY_DRAW_KEYS = new Set([
+    'backend', 'archive', 'width', 'height', 'window_width', 'window_height',
+    'windowed', 'border', 'resizable',
+]);
+const DISPLAY_INT = {
+    width: [640, 8192],
+    height: [480, 8192],
+    window_width: [320, 8192],
+    window_height: [320, 8192],
+};
+const DISPLAY_BOOL = ['windowed', 'border', 'resizable'];
+const isPlainObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
+/** `type(x) is int` in Python: reject booleans and fractions. */
+const isInteger = (value) => typeof value === 'number' && Number.isInteger(value);
+const isAbsolute = (value) => value.startsWith('/');
+/** Validate the `display` block; `game_display.settings`. */
+function checkDisplay(value, issues) {
+    if (!isPlainObject(value)) {
+        issues.push({ path: 'display', code: 'type', severity: 'error', message: 'display 必须是对象' });
+        return;
+    }
+    const backend = value.backend ?? 'source';
+    if (backend !== 'source' && backend !== 'cnc-ddraw') {
+        issues.push({
+            path: 'display.backend', code: 'enum', severity: 'error',
+            message: 'display.backend 只能是 source 或 cnc-ddraw',
+        });
+        return;
+    }
+    const allowed = backend === 'source' ? DISPLAY_SOURCE_KEYS : DISPLAY_DRAW_KEYS;
+    for (const key of Object.keys(value)) {
+        if (!allowed.has(key)) {
+            issues.push({
+                path: `display.${key}`, code: 'unknown-key', severity: 'error',
+                message: backend === 'source'
+                    ? 'display.backend=source 时只能设置 backend'
+                    : `display 不支持字段 ${key}`,
+            });
+        }
+    }
+    if (backend === 'source')
+        return;
+    const archive = value.archive;
+    if (typeof archive !== 'string' || !isAbsolute(archive)) {
+        issues.push({
+            path: 'display.archive', code: 'not-absolute', severity: 'error',
+            message: 'display.archive 必须是非空的绝对路径',
+        });
+    }
+    for (const [key, [low, high]] of Object.entries(DISPLAY_INT)) {
+        const number = value[key];
+        if (number === undefined)
+            continue;
+        if (!isInteger(number) || number < low || number > high) {
+            issues.push({
+                path: `display.${key}`, code: 'range', severity: 'error',
+                message: `display.${key} 必须是 ${low} 到 ${high} 之间的整数`,
+            });
+        }
+    }
+    for (const key of DISPLAY_BOOL) {
+        const flag = value[key];
+        if (flag !== undefined && typeof flag !== 'boolean') {
+            issues.push({
+                path: `display.${key}`, code: 'type', severity: 'error',
+                message: `display.${key} 必须是布尔值`,
+            });
+        }
+    }
+}
+/** Validate the `spawn` block; `prepare_game.spawn_settings`. */
+function checkSpawn(value, issues) {
+    if (!isPlainObject(value)) {
+        issues.push({ path: 'spawn', code: 'type', severity: 'error', message: 'spawn 必须是对象' });
+        return;
+    }
+    const known = new Set([...Object.keys(SPAWN_INT), ...SPAWN_BOOL, ...Object.keys(SPAWN_TEXT)]);
+    for (const key of Object.keys(value)) {
+        if (!known.has(key)) {
+            issues.push({
+                path: `spawn.${key}`, code: 'unknown-key', severity: 'error',
+                message: `spawn 不支持字段 ${key}`,
+            });
+        }
+    }
+    for (const [key, [low, high]] of Object.entries(SPAWN_INT)) {
+        const number = value[key];
+        if (number === undefined)
+            continue;
+        if (!isInteger(number)) {
+            issues.push({
+                path: `spawn.${key}`, code: 'type', severity: 'error',
+                message: `spawn.${key} 必须是整数`,
+            });
+        }
+        else if (number < low || number > high) {
+            issues.push({
+                path: `spawn.${key}`, code: 'range', severity: 'error',
+                message: `spawn.${key} 必须在 ${low} 到 ${high} 之间`,
+            });
+        }
+    }
+    for (const key of SPAWN_BOOL) {
+        const flag = value[key];
+        if (flag !== undefined && typeof flag !== 'boolean') {
+            issues.push({
+                path: `spawn.${key}`, code: 'type', severity: 'error',
+                message: `spawn.${key} 必须是布尔值，不要写成 1 或 "On"`,
+            });
+        }
+    }
+    for (const [key, limit] of Object.entries(SPAWN_TEXT)) {
+        const text = value[key];
+        if (text === undefined)
+            continue;
+        if (typeof text !== 'string' || text.trim() === '') {
+            issues.push({
+                path: `spawn.${key}`, code: 'type', severity: 'error',
+                message: `spawn.${key} 必须是非空字符串`,
+            });
+        }
+        else if (text.length > limit) {
+            issues.push({
+                path: `spawn.${key}`, code: 'length', severity: 'error',
+                message: `spawn.${key} 最多 ${limit} 个字符`,
+            });
+        }
+        else if (text.includes('\n') || text.includes('\r')) {
+            issues.push({
+                path: `spawn.${key}`, code: 'newline', severity: 'error',
+                message: `spawn.${key} 必须是单行`,
+            });
+        }
+    }
+}
+/**
+ * Validate one candidate document.
+ * @param value - parsed JSON the page wants to save.
+ * @returns every issue found; an empty list means the shape is acceptable.
+ */
+export function validateConfig(value) {
+    const issues = [];
+    if (!isPlainObject(value)) {
+        issues.push({ path: '', code: 'type', severity: 'error', message: '配置必须是 JSON 对象' });
+        return issues;
+    }
+    const allowed = new Set([...REQUIRED_KEYS, ...OPTIONAL_KEYS]);
+    for (const key of Object.keys(value)) {
+        if (!allowed.has(key)) {
+            issues.push({
+                path: key, code: 'unknown-key', severity: 'error',
+                message: `不支持顶层字段 ${key}（只允许六个路径字段与 display、spawn）`,
+            });
+        }
+    }
+    for (const key of REQUIRED_KEYS) {
+        const field = value[key];
+        if (field === undefined) {
+            issues.push({ path: key, code: 'required', severity: 'error', message: `${key} 缺失` });
+            continue;
+        }
+        if (typeof field !== 'string') {
+            issues.push({ path: key, code: 'type', severity: 'error', message: `${key} 必须是字符串` });
+            continue;
+        }
+        if (field === '') {
+            // An empty value means "not configured yet": saving it is fine, but the
+            // preparation step will refuse to run until it is filled in.
+            issues.push({
+                path: key, code: 'empty', severity: 'warning',
+                message: `${key} 尚未填写，准备游戏前必须补上`,
+            });
+            continue;
+        }
+        if (key !== 'windows_python' && !isAbsolute(field)) {
+            issues.push({
+                path: key, code: 'not-absolute', severity: 'error',
+                message: `${key} 必须是绝对路径`,
+            });
+        }
+    }
+    if (value.display !== undefined)
+        checkDisplay(value.display, issues);
+    if (value.spawn !== undefined)
+        checkSpawn(value.spawn, issues);
+    return issues;
+}
+/**
+ * Serialize a validated document the way the file is stored.
+ * @param value - the accepted document.
+ * @returns UTF-8 text with two-space indentation and a trailing newline.
+ */
+export function renderConfig(value) {
+    return `${JSON.stringify(value, null, 2)}\n`;
+}
