@@ -188,6 +188,22 @@ function group(source: Draft, key: string): Draft {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Draft : {}
 }
 
+/**
+ * Effective default for one display field. The window size falls back to the
+ * render size, so its placeholder has to follow `width`/`height` rather than a
+ * fixed pair of numbers.
+ * @param key - display field name.
+ * @param display - current display block.
+ * @param fallback - the schema default for this field.
+ * @returns the value the preparation step would use when the field is unset.
+ */
+function displayDefault(key: string, display: Draft, fallback: number): number {
+  const source = key === 'window_width' ? 'width' : key === 'window_height' ? 'height' : null
+  if (source === null) return fallback
+  const value = display[source]
+  return typeof value === 'number' ? value : fallback
+}
+
 /** Cut a revision hash down to something a person can compare by eye. */
 function shortRevision(revision: string | null): string {
   if (revision === null) return '—'
@@ -629,7 +645,7 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
                                   numeric
                                   label={`${label}（${low}–${high}）`}
                                   value={intValue(display, key)}
-                                  placeholder={String(fallback)}
+                                  placeholder={String(displayDefault(key, display, fallback))}
                                   onChange={value => { numberAt(['display', key], value) }}
                                 />
                               ))}
