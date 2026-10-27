@@ -105,7 +105,7 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 | `name` | 1–39 字符，单行 | `Agent` | 玩家名 |
 | `color` | 0–8 | 1 | 大厅颜色槽位，见下表；8 是特殊/随机 |
 | `ai_players` | 0–7 | 1 | 电脑对手数量；0 表示只有本机玩家，适合安静地验证操作 |
-| `ai_difficulty` | 0–2 | 1 | 电脑难度档位 |
+| `ai_difficulty` | 0–2 | 1 | 电脑难度档位：0 困难，1 普通，2 简单 |
 | `credits` | 0–100000 | 10000 | 起始资金 |
 | `game_speed` | 0–6 | 1 | 游戏速度档位，**数值越大越慢**；0 最快 |
 | `unit_count` | 0–100 | 10 | 起始单位数量 |
@@ -121,6 +121,8 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 | `harvester_truce` | 布尔 | `false` | 采矿车是否免疫攻击 |
 | `bridge_destroy` | 布尔 | `true` | 桥梁是否可被摧毁 |
 | `allies_allowed` | 布尔 | `false` | 是否允许结盟 |
+
+`spawn.ini` 为每个电脑玩家写一条 `[HouseHandicaps] MultiN=<难度>`，`N` 从 2 开始（槽位 1 是本地真人），数量等于 `ai_players`；`ai_players` 为 0 时不写这一段。电脑的国家、颜色与出生点不写入，出生程序按 `-1` 视为随机。逐槽的 `[HouseCountries]`、`[HouseColors]`、`[SpawnLocations]` 与 `MultiN_Alliances` 出生程序都支持，但当前配置不暴露，需要时手工追加。
 
 布尔值必须写成 JSON 的 `true` / `false`。出生程序会识别 `True`/`False`、`Yes`/`No`、`T`/`F` 和 `1`/`0`，但写成 `"Off"` 之类的字符串会被静默忽略并退回默认值，因此这里直接拒绝。
 

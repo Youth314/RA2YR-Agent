@@ -128,7 +128,17 @@ class PrepareSafetyTests(unittest.TestCase):
                      "AlliesAllowed=False", "FogOfWar=No", "Side=1"):
             with self.subTest(line=line):
                 self.assertIn(line + "\n", text)
-        self.assertTrue(text.endswith("[HouseHandicaps]\nMulti2=2\n[HouseCountries]\nMulti2=1\n"))
+        self.assertTrue(text.endswith("[HouseHandicaps]\nMulti2=1\n"))
+
+    def test_spawn_writes_one_handicap_slot_per_ai(self):
+        text = prepare_game.spawn_config({"spawn": {"ai_players": 3, "ai_difficulty": 0}})
+        self.assertTrue(text.endswith("[HouseHandicaps]\nMulti2=0\nMulti3=0\nMulti4=0\n"))
+        self.assertNotIn("[HouseCountries]", text)
+
+        none = prepare_game.spawn_config({"spawn": {"ai_players": 0}})
+        self.assertNotIn("[HouseHandicaps]", none)
+        self.assertIn("AIPlayers=0\n", none)
+        self.assertTrue(none.endswith("AlliesAllowed=False\n"))
 
     def test_spawn_overrides_apply_to_bools_text_and_integers(self):
         text = prepare_game.spawn_config({"spawn": {
