@@ -1,0 +1,260 @@
+/**
+ * Read-only view of the game runtime configuration, for the settings page.
+ *
+ * The page edits `config/game-runtime.local.json`; this module resolves which
+ * file that is (an explicit environment override wins over the checkout
+ * default) and reports what the machine actually has on disk. It performs no
+ * validation of its own: the values that decide whether a game can be prepared
+ * are owned by `scripts/prepare_game.py`, and duplicating them here would drift.
+ *
+ * @module dsh-ra2yr-agent/config-surface
+ */
+
+import { createHash } from 'node:crypto'
+import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import { renderConfig } from './config-validate.ts'
+import { type PlayerColor, PLAYER_COLORS } from './palette.ts'
+
+/** Environment variable naming the config file; mirrors the Python runtime. */
+export const CONFIG_ENV = 'RA2YR_GAME_CONFIG'
+
+/** Preparation record written into the target directory. */
+export const MANIFEST_NAME = 'game-runtime-manifest.json'
+
+/** Launcher the preparation step produces. */
+export const LAUNCHER_NAME = 'gamemd-spawn-ra2yrcpp.exe'
+
+/** Where the config path came from. */
+export type ConfigOrigin = 'env' | 'default'
+
+/** What the page shows about the preparation record. */
+export interface ManifestSummary {
+  path: string
+  exists: boolean
+  /** Object with a `files` array; the runtime loader's own requirement. */
+  valid: boolean
+  targetDir: string | null
+  launcherExists: boolean
+  fileCount: number | null
+  error: string | null
+}
+
+/** One status snapshot of the config file and the prepared instance. */
+export interface ConfigStatus {
+  path: string
+  origin: ConfigOrigin
+  exists: boolean
+  /** `sha256:<hex>` over the raw bytes; null when the file is missing. */
+  revision: string | null
+  size: number | null
+  mtimeMs: number | null
+  /** Parsed document, or null when missing/unreadable. */
+  content: Record<string, unknown> | null
+  parseError: string | null
+  /** Absent when the config names no usable `target_dir`. */
+  manifest: ManifestSummary | null
+  /** Lobby colours the page offers for `spawn.color`. */
+  palette: readonly PlayerColor[]
+  ready: {
+    /** Mirrors `runtime.instance.load_config`: object with an absolute `target_dir`. */
+    configLoadable: boolean
+    /** Mirrors `runtime.instance.target_directory`: prepared directory plus launcher. */
+    startReady: boolean
+  }
+}
+
+/** Checkout root of this bundle: `<repo>/harness-plugins/dsh/dsh-ra2yr-agent/lib` → `<repo>`. */
+export function defaultRepoRoot(): string {
+  return fileURLToPath(new URL('../../../../', import.meta.url))
+}
+
+/**
+ * Resolve the config file this checkout uses.
+ * @param repoRoot - repository root containing `config/`.
+ * @param env - environment to read the override from.
+ * @returns absolute path and which source selected it.
+ */
+export function resolveConfigPath(
+  repoRoot: string,
+  env: NodeJS.ProcessEnv = process.env,
+): { path: string, origin: ConfigOrigin } {
+  const override = env[CONFIG_ENV]
+  if (override !== undefined && override !== '') {
+    return { path: override, origin: 'env' }
+  }
+  return { path: join(repoRoot, 'config', 'game-runtime.local.json'), origin: 'default' }
+}
+
+/** Parse the preparation record, reporting why it is unusable instead of throwing. */
+function readManifest(targetDir: string): ManifestSummary {
+  const path = join(targetDir, MANIFEST_NAME)
+  let text: string
+  try {
+    text = readFileSync(path, 'utf8')
+  } catch (error: unknown) {
+    return {
+      path, exists: false, valid: false, targetDir, launcherExists: false,
+      fileCount: null, error: error instanceof Error ? error.message : String(error),
+    }
+  }
+  let record: unknown
+  try {
+    record = JSON.parse(text)
+  } catch (error: unknown) {
+    return {
+      path, exists: true, valid: false, targetDir, launcherExists: false,
+      fileCount: null, error: error instanceof Error ? error.message : String(error),
+    }
+  }
+  const files = (record as { files?: unknown } | null)?.files
+  const valid = typeof record === 'object' && record !== null && Array.isArray(files)
+  let launcherExists = false
+  try {
+    launcherExists = statSync(join(targetDir, LAUNCHER_NAME)).isFile()
+  } catch {
+    launcherExists = false
+  }
+  return {
+    path,
+    exists: true,
+    valid,
+    targetDir,
+    launcherExists,
+    fileCount: Array.isArray(files) ? files.length : null,
+    error: valid ? null : 'preparation record has no files array',
+  }
+}
+
+/**
+ * Read one status snapshot.
+ * @param configPath - absolute config path.
+ * @param origin - which source selected that path.
+ * @returns the page's read-only view; never throws for a missing or broken file.
+ */
+export function readStatus(configPath: string, origin: ConfigOrigin): ConfigStatus {
+  let bytes: Buffer
+  try {
+    bytes = readFileSync(configPath)
+  } catch (error: unknown) {
+    return {
+      path: configPath,
+      origin,
+      exists: false,
+      revision: null,
+      size: null,
+      mtimeMs: null,
+      content: null,
+      parseError: error instanceof Error ? error.message : String(error),
+      manifest: null,
+      palette: PLAYER_COLORS,
+      ready: { configLoadable: false, startReady: false },
+    }
+  }
+  const revision = `sha256:${createHash('sha256').update(bytes).digest('hex')}`
+  let mtimeMs: number | null = null
+  try {
+    mtimeMs = statSync(configPath).mtimeMs
+  } catch {
+    mtimeMs = null
+  }
+  let content: Record<string, unknown> | null = null
+  let parseError: string | null = null
+  try {
+    const parsed: unknown = JSON.parse(bytes.toString('utf8'))
+    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+      content = parsed as Record<string, unknown>
+    } else {
+      parseError = 'configuration must be a JSON object'
+    }
+  } catch (error: unknown) {
+    parseError = error instanceof Error ? error.message : String(error)
+  }
+  const targetDir = typeof content?.target_dir === 'string' ? content.target_dir : null
+  // Same shape check as runtime.instance.load_config: object plus absolute target_dir.
+  const configLoadable = content !== null && targetDir !== null && targetDir.startsWith('/')
+  const manifest = configLoadable ? readManifest(targetDir) : null
+  return {
+    path: configPath,
+    origin,
+    exists: true,
+    revision,
+    size: bytes.byteLength,
+    mtimeMs,
+    content,
+    parseError,
+    manifest,
+    palette: PLAYER_COLORS,
+    ready: {
+      configLoadable,
+      startReady: manifest !== null && manifest.valid && manifest.launcherExists,
+    },
+  }
+}
+
+/** How the preparation step would run against the current target state. */
+export type PrepareMode = 'create' | 'update' | 'blocked'
+
+/** One save attempt refused because the file changed underneath the page. */
+export class ConfigConflictError extends Error {
+  readonly expected: string | null
+  readonly actual: string | null
+
+  constructor(expected: string | null, actual: string | null) {
+    super('配置文件已被其他改动覆盖，请重新读取后再保存')
+    this.name = 'ConfigConflictError'
+    this.expected = expected
+    this.actual = actual
+  }
+}
+
+/** `sha256:<hex>` of a file's current bytes, or null when it does not exist. */
+export function revisionOf(configPath: string): string | null {
+  try {
+    return `sha256:${createHash('sha256').update(readFileSync(configPath)).digest('hex')}`
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Replace the config file after proving nobody else changed it.
+ * @param configPath - absolute config path.
+ * @param baseRevision - revision the page started from; null means "absent".
+ * @param content - the validated document.
+ * @returns the revision now on disk and the one it replaced.
+ * @throws ConfigConflictError when the file no longer matches `baseRevision`.
+ */
+export function saveConfig(
+  configPath: string,
+  baseRevision: string | null,
+  content: Record<string, unknown>,
+): { revision: string, previousRevision: string | null } {
+  const previousRevision = revisionOf(configPath)
+  if (previousRevision !== baseRevision) throw new ConfigConflictError(baseRevision, previousRevision)
+  const bytes = Buffer.from(renderConfig(content), 'utf8')
+  const temporary = `${configPath}.tmp-${String(process.pid)}`
+  writeFileSync(temporary, bytes)
+  renameSync(temporary, configPath)
+  return {
+    revision: `sha256:${createHash('sha256').update(bytes).digest('hex')}`,
+    previousRevision,
+  }
+}
+
+/**
+ * Decide what the preparation step would do next.
+ * @param content - the saved document.
+ * @returns the mode and, when blocked, why.
+ */
+export function prepareMode(content: Record<string, unknown>): { mode: PrepareMode, reason: string | null } {
+  const targetDir = typeof content.target_dir === 'string' ? content.target_dir : ''
+  if (targetDir === '' || !targetDir.startsWith('/')) {
+    return { mode: 'blocked', reason: 'target_dir 尚未填写为绝对路径' }
+  }
+  if (!existsSync(targetDir)) return { mode: 'create', reason: null }
+  if (existsSync(join(targetDir, MANIFEST_NAME))) return { mode: 'update', reason: null }
+  return { mode: 'blocked', reason: 'target_dir 已存在但不是已准备的游戏目录' }
+}

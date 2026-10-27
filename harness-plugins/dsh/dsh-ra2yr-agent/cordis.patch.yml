@@ -1,22 +1,69 @@
-# Bundle patch: mount the RA2YR MCP bridge in a dsh profile.
+# Bundle patch: put the RA2YR MCP bridge behind a battle Agent preset.
 #
-# This row replaces the stock `@deepseek-ai/dsh-mcp-client` entry for the game
-# server, because that bridge keeps its SDK client private and drops server
-# `notifications/message`. Tool registration is unchanged, so the model still
-# sees `mcp__ra2yr__*` tools with the same names and schemas.
+# The game tools are registered inside the `ra2yr` preset, so a Session that
+# does not select that preset never sees them. The package's root row (`dsh-ra2yr-agent`) then narrows the
+# preset's Agents to this server's tools: `ctx.tools.restrict()` drops every
+# other inherited tool from the prompt, the lookup and the dispatch table, which
+# is what keeps the profile's GitHub, CodeGraph and generic MCP tooling out of a
+# battle turn.
 #
-# Keep exactly one row for this server: the profile must not also load a stock
-# mcp-client row for `ra2yr`, or the same service gets a second connection.
+# This server has exactly one row, and that row lives inside the preset. A
+# second row in the host plane would open a second connection and deliver every
+# event twice; a profile therefore patches machine paths through the
+# RA2YR_PYTHON and RA2YR_AGENT_ROOT defaults rather than by row id.
 - insert:
-    - id: ra2yr-mcp
-      name: '/home/youthz/ra2yr-agent/harness-plugins/dsh/dsh-ra2yr-agent/lib/index.js'
+    - id: preset-ra2yr
+      name: '@deepseek-ai/dsh-agent-preset'
       config:
-        serverName: ra2yr
-        transport: stdio
-        command: !!js process.env.RA2YR_PYTHON || '/usr/bin/python3'
-        args: [ 'scripts/run_mcp.py' ]
-        cwd: !!js process.env.RA2YR_AGENT_ROOT || '/home/youthz/ra2yr-agent'
-        # Queued events tolerated before the batch is delivered immediately.
-        maxPending: 32
-        # Empty discovers the session carrying this server's tools.
-        targetSession: ''
+        id: ra2yr
+        name: RA2YR 对战
+        description: 只带红警 2 对局工具的对战会话。
+        order: 5
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              # Identity only. What the tools do belongs to this server's
+              # `mcp:ra2yr` instructions, and how to play is the Agent's call.
+              # `includeRuntimeContext: false` is this row's other job: it keeps
+              # the working-directory, sandbox, approval and URL snapshots out.
+              includeRuntimeContext: false
+              prefix: 你是《红色警戒 2：尤里的复仇》的对战 Agent。
+
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+
+          - id: ra2yr-mcp
+            name: 'dsh-ra2yr-agent/mcp'
+            config:
+              serverName: ra2yr
+              transport: stdio
+              command: !!js process.env.RA2YR_PYTHON || '/usr/bin/python3'
+              args: [ 'scripts/run_mcp.py' ]
+              cwd: !!js process.env.RA2YR_AGENT_ROOT || '/home/youthz/ra2yr-agent'
+              # Queued events tolerated before the batch is delivered immediately.
+              maxPending: 32
+              # Empty discovers the session carrying this server's tools.
+              targetSession: ''
+
+    - id: ra2yr-agent
+      name: 'dsh-ra2yr-agent'
+      config:
+        presetId: ra2yr
+        toolPrefix: mcp__ra2yr__
+        # Every other section belongs to a plugin this preset does not carry:
+        # CodeGraph, the GitHub MCP server, MCP resources, deliverable and
+        # runtime guidance. The game's own instructions stay.
+        keepSections:
+          - harness:identity
+          - deployment:persona-prefix
+          - deployment:persona-suffix
+          - mcp:ra2yr

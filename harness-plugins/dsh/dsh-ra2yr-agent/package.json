@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "RA2YR MCP bridge: keeps MCP server notifications and delivers them to the game agent",
+  "description": "RA2YR DSH bundle: game MCP bridge, tool/prompt narrowing and the settings surface",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",
   "exports": {
@@ -11,7 +11,12 @@
       "types": "./lib/index.d.ts",
       "default": "./lib/index.js"
     },
-    "./package.json": "./package.json"
+    "./mcp": {
+      "types": "./lib/mcp.d.ts",
+      "default": "./lib/mcp.js"
+    },
+    "./package.json": "./package.json",
+    "./client": "./lib/client.js"
   },
   "files": [
     "lib",
@@ -19,13 +24,19 @@
     "README.md"
   ],
   "scripts": {
-    "build": "/home/youthz/deepseek-harness/node_modules/.bin/tsc -p tsconfig.build.json",
-    "typecheck": "/home/youthz/deepseek-harness/node_modules/.bin/tsc -p tsconfig.json && /home/youthz/deepseek-harness/node_modules/.bin/tsc -p tsconfig.build.json --noEmit",
-    "test": "/home/youthz/deepseek-harness/node_modules/.bin/tsc -p tsconfig.build.json && node --test tests/*.test.mjs"
+    "build": "/home/youthz/deepseek-harness/node_modules/.bin/tsdown --config tsdown.config.mjs && /home/youthz/deepseek-harness/node_modules/.bin/tsc -p tsconfig.build.json",
+    "typecheck": "/home/youthz/deepseek-harness/node_modules/.bin/tsc -p tsconfig.json && /home/youthz/deepseek-harness/node_modules/.bin/tsc -p tsconfig.client.json && /home/youthz/deepseek-harness/node_modules/.bin/tsc -p tsconfig.build.json --noEmit",
+    "test": "/home/youthz/deepseek-harness/node_modules/.bin/tsdown --config tsdown.config.mjs && /home/youthz/deepseek-harness/node_modules/.bin/tsc -p tsconfig.build.json && node --test tests/*.test.mjs"
   },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-settings"
+      ]
     }
   },
   "peerDependencies": {

@@ -1,30 +1,40 @@
 /**
- * RA2YR agent bundle: connects the game's MCP server and delivers its events to
- * the game agent.
+ * Narrow what a battle Agent can see: its inherited tools and its system prompt.
  *
- * This plugin replaces `@deepseek-ai/dsh-mcp-client` for the RA2YR server only,
- * because the stock bridge keeps its SDK client private and drops
- * `notifications/message`. Tool registration still goes through the stock
- * helpers, so the model-facing tool surface is unchanged.
+ * The preset that composes this server decides which tools EXIST and which
+ * persona text the Agent carries; this row decides what reaches that Agent's
+ * requests. Two registries are narrowed separately because they are separate:
+ * `ctx.tools.restrict()` filters the tool layer, while prompt sections are
+ * contributed by their own rows and are filtered in the assembly waterfall.
+ *
+ * A blank Session may exist before its preset is chosen, so Agent creation
+ * cannot be the only tool trigger: a rebind announces `agent-preset/selected`,
+ * and `tools/change` covers this server's tools arriving after the Agent exists.
  *
  * @module dsh-ra2yr-agent
  */
 import type { Context } from '@deepseek-ai/cordis';
-import { Config as ConfigSchema, type Config } from './config.ts';
+import z from '@deepseek-ai/schemastery';
 /** Cordis plugin name used by loader diagnostics. */
 export declare const name = "ra2yr-agent";
-/** Services required by this plugin. */
+/** Services the narrowing is built from; the preset registry is read lazily. */
 export declare const inject: string[];
-export { ConfigSchema as Config };
-export { readEnvelope } from './bridge.ts';
-export type { NoticeEnvelope, QueueEntry } from './bridge.ts';
+/** Resolved plugin config. */
+export interface Config {
+    /** Preset whose Agents keep only this server's tools and sections. */
+    presetId: string;
+    /** Model-facing name prefix that identifies this server's tools. */
+    toolPrefix: string;
+    /** Exact system-prompt section names this preset's Agents may carry. */
+    keepSections: string[];
+    /** Checkout root used to locate `config/game-runtime.local.json`; empty resolves it from this module. */
+    repoRoot: string;
+}
+/** Schema with the defaults the loader applies before `apply` runs. */
+export declare const Config: z<Partial<Config>, Config>;
 /**
- * Connect the MCP server, publish its tools, its instructions and its events.
- *
- * Activation is blocked on the first connection and tool sync so consumers see
- * the tools immediately. Disposal closes the transport, unregisters the tools
- * and drops the prompt section this instance owns.
- * @param ctx - plugin context carrying tools, agents, sessions and the prompt.
- * @param config - resolved server and delivery config.
+ * Keep a preset's Agents on this server's tools and sections, and nothing else.
+ * @param ctx - profile-root plugin context owning the listeners and masks.
+ * @param config - preset identity, surviving tool prefix and section names.
  */
-export declare function apply(ctx: Context, config: Config): Promise<void>;
+export declare function apply(ctx: Context, config: Config): void;

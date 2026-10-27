@@ -18,7 +18,7 @@
   },
   "spawn": {
     "name": "Agent",
-    "color": 6,
+    "color": 1,
     "ai_players": 1,
     "ai_difficulty": 1,
     "credits": 10000,

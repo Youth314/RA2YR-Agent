@@ -1,0 +1,126 @@
+/**
+ * Reconcile the tool mask of one preset's Agents.
+ *
+ * Kept free of harness imports so the reconcile rules can be tested without a
+ * running agent: the caller supplies the preset lookup, the visible tool names
+ * and the live Agent list.
+ *
+ * The mask is an allow list of this server's own tools, applied through each
+ * Agent's scope. `restrict()` only filters what a scope INHERITS, so the
+ * preset's tools survive while every other inherited tool disappears from the
+ * prompt, the lookup and the dispatch table. An allow list also excludes tools
+ * that appear later, which a deny list would silently admit.
+ *
+ * @module dsh-ra2yr-agent/policy
+ */
+
+/** The registry slice that owns an Agent's tool view. */
+export interface MaskScope {
+  restrict(filter: { allow?: readonly string[] }): () => void
+}
+
+/** The Agent slice this policy needs. */
+export interface MaskAgent {
+  readonly ctx: { readonly tools: MaskScope }
+}
+
+/** Host facts the policy reads. */
+export interface PolicyEnvironment<A extends MaskAgent> {
+  /** Preset the Agent is composed from, or undefined while it is unbound. */
+  composedPreset(agent: A): string | undefined
+  /** Every tool name that Agent can currently see. */
+  visibleToolNames(agent: A): readonly string[]
+  /** All live Agents, used when the registry changes. */
+  liveAgents(): readonly A[]
+}
+
+/** Policy configuration resolved from the plugin row. */
+export interface PolicyConfig {
+  /** Preset whose Agents keep only this server's tools. */
+  readonly presetId: string
+  /** Model-facing name prefix that identifies this server's tools. */
+  readonly toolPrefix: string
+}
+
+/** One Agent's applied mask, keyed by the exact allow list it was built from. */
+interface AppliedMask {
+  readonly signature: string
+  readonly dispose: () => void
+}
+
+export class SurfacePolicy<A extends MaskAgent> {
+  readonly #environment: PolicyEnvironment<A>
+  readonly #config: PolicyConfig
+  readonly #masks = new Map<A, AppliedMask>()
+  #syncing = false
+
+  constructor(environment: PolicyEnvironment<A>, config: PolicyConfig) {
+    this.#environment = environment
+    this.#config = config
+  }
+
+  /** Bring one Agent's mask in line with its preset and visible tools. */
+  reconcile(agent: A): void {
+    this.#exclusive(() => { this.#apply(agent) })
+  }
+
+  /** Bring every live Agent's mask in line; called when the registry changes. */
+  reconcileAll(): void {
+    this.#exclusive(() => {
+      for (const agent of this.#environment.liveAgents()) this.#apply(agent)
+    })
+  }
+
+  /** Drop one Agent's mask when it is disposed. */
+  forget(agent: A): void {
+    this.#exclusive(() => {
+      const current = this.#masks.get(agent)
+      if (current === undefined) return
+      this.#masks.delete(agent)
+      current.dispose()
+    })
+  }
+
+  /** Drop every mask this policy owns. */
+  dispose(): void {
+    this.#exclusive(() => {
+      for (const [agent, mask] of [...this.#masks]) {
+        this.#masks.delete(agent)
+        mask.dispose()
+      }
+    })
+  }
+
+  /** Run one reconciliation; nested calls are dropped rather than queued. */
+  #exclusive(operation: () => void): void {
+    // `restrict()` and its disposal both announce a tool-registry change, which
+    // re-enters the caller; the mask already in flight is the authoritative one.
+    if (this.#syncing) return
+    this.#syncing = true
+    try {
+      operation()
+    } finally {
+      this.#syncing = false
+    }
+  }
+
+  #apply(agent: A): void {
+    const composed = this.#environment.composedPreset(agent) === this.#config.presetId
+    const allow = composed
+      ? this.#environment.visibleToolNames(agent)
+          .filter(name => name.startsWith(this.#config.toolPrefix))
+          .sort()
+      : []
+    const signature = allow.join(',')
+    const current = this.#masks.get(agent)
+    if (current?.signature === signature) return
+    if (current !== undefined) {
+      this.#masks.delete(agent)
+      current.dispose()
+    }
+    // An empty list means this server's tools are not registered yet: masking
+    // now would hide every inherited tool, so wait for the registry change.
+    if (signature === '') return
+    this.#masks.set(agent, { signature, dispose: agent.ctx.tools.restrict({ allow }) })
+  }
+}

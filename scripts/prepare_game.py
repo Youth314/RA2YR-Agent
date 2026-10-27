@@ -250,7 +250,7 @@ def load_context(config, *, existing=False):
 #: ("text", max length). Keys are spelled exactly as the spawner compares them.
 SPAWN_SETTINGS = {
     "name": ("Name", "Agent", ("text", 39)),
-    "color": ("Color", 6, ("int", 0, 8)),
+    "color": ("Color", 1, ("int", 0, 8)),
     "ai_players": ("AIPlayers", 1, ("int", 0, 7)),
     "ai_difficulty": ("AIDifficulty", 1, ("int", 0, 2)),
     "credits": ("Credits", 10000, ("int", 0, 100000)),
@@ -275,11 +275,6 @@ SPAWN_HEADER = {
     "Side": "1",
     "FogOfWar": "No",
 }
-SPAWN_FOOTER = """[HouseHandicaps]
-Multi2=2
-[HouseCountries]
-Multi2=1
-"""
 #: Render order, so the generated file stays diffable between runs.
 SPAWN_ORDER = ("Name", "Scenario", "Side", "Color", "AIPlayers", "AIDifficulty",
                "Seed", "ShortGame", "Bases", "MCVRedeploy", "BuildOffAlly", "Crates",
@@ -339,7 +334,22 @@ def spawn_config(config):
     lines = ["[Settings]"]
     for key in SPAWN_ORDER:
         lines.append(f"{key}={values[key]}")
-    return "\n".join(lines) + "\n" + SPAWN_FOOTER
+    return "\n".join(lines) + "\n" + spawn_footer(settings)
+
+
+def spawn_footer(settings):
+    """Give every configured AI player the requested difficulty.
+
+    The spawner reads one `MultiN` entry per slot and leaves a slot's country,
+    colour and start position at `-1` (random) when none is written. Slot 1 is
+    the local human, so AI *i* is `Multi{i + 1}`.
+    """
+    ais = settings["ai_players"]
+    if ais == 0:
+        return ""
+    lines = ["[HouseHandicaps]"]
+    lines.extend(f"Multi{slot + 1}={settings['ai_difficulty']}" for slot in range(1, ais + 1))
+    return "\n".join(lines) + "\n"
 
 
 def probe_config():

@@ -18,6 +18,36 @@ DSH bundle that connects the RA2YR MCP server and delivers its events to the gam
 | `maxPending` | 32 | 队列上限，达到即立即投递 |
 | `targetSession` | `''` | 投递目标；空则按挂载工具发现，多会话时建议显式指定 |
 
+## 对战预设与工具收敛
+
+bundle 补丁同时声明 `ra2yr` 对战预设：游戏工具只在选择该预设的会话里注册，其他预设的会话不加载这条 MCP 连接。同包的根入口 `dsh-ra2yr-agent`（`lib/index.js`）负责把该预设的 Agent 收敛到本服务的工具与提示词段落；MCP 半边是子路径 `dsh-ra2yr-agent/mcp`（`lib/mcp.js`），只挂在预设里。
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `presetId` | `ra2yr` | 受约束的预设标识 |
+| `toolPrefix` | `mcp__ra2yr__` | 保留的工具名前缀，其余继承工具被排除 |
+| `keepSections` | harness identity 与 persona 两段 | 允许进入请求的系统提示词段落名 |
+
+根入口在 `agent/created`、`agent-preset/selected` 和 `tools/change` 三个时机对每个 Agent 施加 `ctx.tools.restrict({allow})`：allow 名单是当时可见且匹配前缀的工具名。名单为空时不施加限制，等本服务的工具注册完成后再补上。限制施加在 Agent 自己的作用域，因此只影响它继承来的工具；预设内部注册的工具照常可见。
+
+工具收敛不涉及系统提示词：CodeGraph、GitHub MCP、MCP resources、交付与运行时说明都由各自的插件注册成段落。根入口因此在 `system-prompt/assemble` 里按 `keepSections` 过滤该预设 Agent 的段落，其他预设的会话原样返回。默认保留 `harness:identity` 与 persona 的两段；本仓库的补丁额外保留 `mcp:ra2yr`，让游戏自己的工具说明随服务端更新。
+
+页面默认只显示常用字段：对局中的除科技等级与随机种子之外的项、显示的渲染尺寸与窗口尺寸以及三个窗口开关；路径、后端、归档路径与那两个字段折叠在「高级配置」里。未填写的字段以占位符显示准备脚本的默认值，开关显示生效状态，只有改动过的字段才会写入文件。
+
+预设的 persona 只声明身份；工具能力与结果语义属于服务端下发的 `mcp:ra2yr`，怎么打属于 Agent 自己，两者都不在 persona 里重复。persona 行还负责 `includeRuntimeContext: false`：工作目录、沙箱、审批与 URL 快照因此不进入对战请求。
+
+## 设置页
+
+bundle 的根入口同时提供一张设置页（`settings.section`，标题「RA2YR 配置」），只编辑本机的 `config/game-runtime.local.json`；派生文件不在页面上编辑。
+
+浏览器半边通过 DSH 已鉴权的 `/api` 桥调用两个端点：`ra2yr-config/status` 返回配置文件路径、来源、内容哈希修订号、解析结果与准备记录摘要；`ra2yr-config/save` 接收草稿与它基于的修订号，重读文件后比对，不一致就以 `game-runtime/conflict` 拒绝，一致才用临时文件加重命名替换。
+
+保存只落盘，不触发准备：准备会重写数 GiB 的目录、要求游戏已关闭且失败无回滚，因此页面上的「准备游戏」是独立动作，需要先确认。
+
+准备以后台任务运行，页面每 1.5 秒轮询一次状态，而不是让一个请求挂几分钟：目标目录不存在时执行新建（不带 `--update`），已存在准备记录时执行 `--update`，二者都不成立时拒绝并说明原因。命令固定为 `<python> scripts/prepare_game.py --config <绝对路径> [--update]`，工作目录是仓库根，不经 shell；单次最多 600 秒，超时终止并保留状态；stdout 与 stderr 各保留末尾 8 KiB 供页面显示。同一时刻只允许一个准备任务。页面上的校验只覆盖结构（类型、枚举、范围、未知键）；路径存在性、固定指纹、路径重叠与已准备目录的完整性由 `prepare_game.py` 负责，TS 侧不复制这些规则。
+
+配置文件路径由 `RA2YR_GAME_CONFIG` 决定，未设置时用 `<仓库>/config/game-runtime.local.json`。页面显示的「来源」一行就是这条判据。
+
 ## 投递策略
 
 信封来自服务端通知的 `params.data`：`{notice, frame, data, urgent}`。
@@ -44,12 +74,17 @@ DSH bundle that connects the RA2YR MCP server and delivers its events to the gam
 - 不实现断线重连：连接断开后需重载插件。
 - 不代理 MCP resources：本服务当前不提供资源。
 - 事件不持久化：插件未加载时发出的通知会丢失。
+- 颜色只有名称没有色块：实际 RGB 定义在游戏的 `rulesmd.ini` 里，尚未测绘。
+- 「准备游戏」只执行新建或 `--update`；被手工改过的生成文件需要 `--repair-generated`，当前需手工运行脚本。
+- 设置页只能表达「一个玩家 + 若干电脑」：每个电脑的颜色、位置、队伍无法单独指定，且 `ai_players` 大于 1 时是否真的生成多个电脑玩家尚未验证。
 
 ## 开发
 
 ```sh
-npm run typecheck   # tsc --noEmit
-npm run build       # 产出 lib/
+npm run typecheck   # 三个 tsconfig：宿主、浏览器半边、构建配置
+npm run build       # tsdown 产出 lib/client.js，再由 tsc 产出宿主半边的 lib/
 ```
 
 `lib/` 随包提交，因为 `link:` 安装不会执行构建脚本。
+
+浏览器半边由 `tsdown.config.mjs` 打成 lazy-CJS 包装：banner 里的 `id` 必须逐字等于包名，`clean` 必须保持关闭（`lib/` 里还有 tsc 的产物），`dts` 必须显式关闭。改包名要同步改 banner、`exports` 和 `dsh.client`。

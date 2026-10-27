@@ -1,45 +1,235 @@
 /**
- * RA2YR agent bundle: connects the game's MCP server and delivers its events to
- * the game agent.
+ * Narrow what a battle Agent can see: its inherited tools and its system prompt.
  *
- * This plugin replaces `@deepseek-ai/dsh-mcp-client` for the RA2YR server only,
- * because the stock bridge keeps its SDK client private and drops
- * `notifications/message`. Tool registration still goes through the stock
- * helpers, so the model-facing tool surface is unchanged.
+ * The preset that composes this server decides which tools EXIST and which
+ * persona text the Agent carries; this row decides what reaches that Agent's
+ * requests. Two registries are narrowed separately because they are separate:
+ * `ctx.tools.restrict()` filters the tool layer, while prompt sections are
+ * contributed by their own rows and are filtered in the assembly waterfall.
+ *
+ * A blank Session may exist before its preset is chosen, so Agent creation
+ * cannot be the only tool trigger: a rebind announces `agent-preset/selected`,
+ * and `tools/change` covers this server's tools arriving after the Agent exists.
  *
  * @module dsh-ra2yr-agent
  */
-import { Config as ConfigSchema } from "./config.js";
-import { connect } from "./connector.js";
-import { createBridge } from "./bridge.js";
+import { join } from 'node:path';
+import z from '@deepseek-ai/schemastery';
+import { ConfigConflictError, defaultRepoRoot, prepareMode, readStatus, resolveConfigPath, saveConfig } from "./config-surface.js";
+import { validateConfig } from "./config-validate.js";
+import { PrepareRunner } from "./prepare-runner.js";
+import { SurfacePolicy } from "./policy.js";
+import { DEFAULT_KEPT_SECTIONS, selectSections } from "./sections.js";
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'ra2yr-agent';
-/** Services required by this plugin. */
-export const inject = ['tools', 'agents', 'sessions', 'systemPrompt'];
-export { ConfigSchema as Config };
-export { readEnvelope } from "./bridge.js";
+/** Services the narrowing is built from; the preset registry is read lazily. */
+export const inject = ['tools', 'agents'];
+/** Schema with the defaults the loader applies before `apply` runs. */
+export const Config = z.object({
+    presetId: z.string().default('ra2yr'),
+    toolPrefix: z.string().default('mcp__ra2yr__'),
+    keepSections: z.array(String).default([...DEFAULT_KEPT_SECTIONS]),
+    repoRoot: z.string().default(''),
+});
+/** Absolute path of the client RPC channel this bundle owns. */
+const CONFIG_CHANNEL = '/api/ra2yr-config';
+/** Endpoint the settings page calls for one read-only snapshot. */
+const STATUS_METHOD = 'ra2yr-config/status';
+/** Endpoint the settings page calls to replace the file. */
+const SAVE_METHOD = 'ra2yr-config/save';
+/** Endpoint that starts one preparation job. */
+const PREPARE_METHOD = 'ra2yr-config/prepare';
+/** Endpoint the page polls for the preparation job. */
+const PREPARE_STATUS_METHOD = 'ra2yr-config/prepare-status';
+/** Hard cap for one preparation run; hashing large artifacts is slow. */
+const PREPARE_TIMEOUT_MS = 600_000;
 /**
- * Connect the MCP server, publish its tools, its instructions and its events.
- *
- * Activation is blocked on the first connection and tool sync so consumers see
- * the tools immediately. Disposal closes the transport, unregisters the tools
- * and drops the prompt section this instance owns.
- * @param ctx - plugin context carrying tools, agents, sessions and the prompt.
- * @param config - resolved server and delivery config.
+ * Keep a preset's Agents on this server's tools and sections, and nothing else.
+ * @param ctx - profile-root plugin context owning the listeners and masks.
+ * @param config - preset identity, surviving tool prefix and section names.
  */
-export async function apply(ctx, config) {
-    const bridge = createBridge(ctx, {
-        serverName: config.serverName,
-        maxPending: config.maxPending,
-        targetSession: config.targetSession,
+export function apply(ctx, config) {
+    const composed = (agent) => ctx.get('agentPresets')?.composedPreset(agent.ctx);
+    const policy = new SurfacePolicy({
+        composedPreset: composed,
+        visibleToolNames: agent => ctx.tools.schemas(agent).map(tool => tool.name),
+        liveAgents: () => ctx.agents.list(),
+    }, config);
+    ctx.on('agent/created', ({ agent }) => {
+        policy.reconcile(agent);
+        return undefined;
     });
-    const connection = await connect(ctx, config, bridge.notify, bridge.setOwner);
-    ctx.effect(() => () => connection.dispose(), 'ra2yr-agent.connection');
-    // Server instructions belong in the system prompt, as the stock bridge does.
-    ctx.effect(() => ctx.systemPrompt.section({
-        name: `mcp:${config.serverName}`,
-        order: ctx.systemPrompt.getSectionOrder('MCP_SERVERS'),
-        interpolate: false,
-        text: () => connection.instructions(),
-    }), 'ra2yr-agent.prompt');
+    ctx.on('agent-preset/selected', () => {
+        policy.reconcileAll();
+        return undefined;
+    });
+    ctx.on('tools/change', () => {
+        policy.reconcileAll();
+        return undefined;
+    });
+    ctx.on('agent/disposed', ({ agent }) => {
+        policy.forget(agent);
+        return undefined;
+    });
+    ctx.effect(() => () => { policy.dispose(); }, 'ra2yr-agent.masks');
+    // Sections are registered by the plugins that own them, so a battle turn
+    // narrows them here; the tool mask above cannot reach this registry.
+    ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
+        const agent = context.agent;
+        if (agent === undefined || composed(agent) !== config.presetId)
+            return next();
+        const upstream = await next();
+        return { ...upstream, sections: selectSections(upstream.sections, config.keepSections) };
+    });
+    // The settings page reads through DSH's authenticated /api bridge: a route
+    // here inherits the browser session auth the carrier already enforces, so the
+    // page needs no separate credential and no Remote code generation.
+    ctx.inject(['connection'], (scoped) => {
+        for (const method of [STATUS_METHOD, SAVE_METHOD, PREPARE_METHOD, PREPARE_STATUS_METHOD]) {
+            scoped.effect(() => scoped.connection.fetch.register({
+                path: `${CONFIG_CHANNEL}/${method.slice('ra2yr-config/'.length)}`,
+                methods: ['POST'],
+                requestBody: 'buffered',
+                fetch: (request) => configResponse(request, config.repoRoot, method),
+            }), `ra2yr-agent: config ${method} route`);
+        }
+    });
+    ctx.effect(() => () => { runner.dispose(); }, 'ra2yr-agent: prepare runner');
+}
+/** One RPC reply in the Connection envelope; failures stay JSON too. */
+function reply(rpcId, result) {
+    return Response.json({ type: 'server-response', rpcId, result });
+}
+/**
+ * Answer one configuration request.
+ * @param request - the authenticated POST the carrier already admitted.
+ * @param repoRoot - configured checkout root, or empty for this module's own.
+ * @param method - endpoint this route owns.
+ * @returns the envelope response, or a bare 4xx for a malformed call.
+ */
+async function configResponse(request, repoRoot, method) {
+    if (request.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() !== 'application/json') {
+        return new Response('content type must be application/json', { status: 415 });
+    }
+    let body;
+    try {
+        body = await request.json();
+    }
+    catch {
+        return new Response('invalid JSON', { status: 400 });
+    }
+    const envelope = body;
+    if (envelope?.type !== 'client-request' || envelope.method !== method
+        || typeof envelope.rpcId !== 'string') {
+        return new Response('invalid RPC envelope', { status: 400 });
+    }
+    const resolved = resolveConfigPath(repoRoot === '' ? defaultRepoRoot() : repoRoot);
+    try {
+        if (method === STATUS_METHOD) {
+            return reply(envelope.rpcId, { ok: true, value: readStatus(resolved.path, resolved.origin) });
+        }
+        if (method === PREPARE_STATUS_METHOD) {
+            return reply(envelope.rpcId, { ok: true, value: runner.snapshot() });
+        }
+        if (method === PREPARE_METHOD) {
+            return reply(envelope.rpcId, prepareReply(resolved.path, repoRoot === '' ? defaultRepoRoot() : repoRoot));
+        }
+        return reply(envelope.rpcId, saveReply(resolved.path, envelope.payload));
+    }
+    catch (error) {
+        if (error instanceof ConfigConflictError) {
+            return reply(envelope.rpcId, {
+                ok: false,
+                error: {
+                    code: 'game-runtime/conflict',
+                    message: error.message,
+                    details: { expected: error.expected, actual: error.actual },
+                },
+            });
+        }
+        return reply(envelope.rpcId, {
+            ok: false,
+            error: { code: 'internal', message: error instanceof Error ? error.message : String(error), details: {} },
+        });
+    }
+}
+/** Reject one save attempt with the issues that blocked it. */
+function invalid(issues) {
+    return {
+        ok: false,
+        error: {
+            code: 'game-runtime/invalid',
+            message: '配置未通过校验',
+            details: { issues: issues.filter(issue => issue.severity === 'error') },
+        },
+    };
+}
+/**
+ * Validate and persist one draft.
+ * @param configPath - absolute config path.
+ * @param payload - `{ content, baseRevision }` from the page.
+ * @returns the RPC result: saved value, invalid issues, or an internal failure.
+ */
+function saveReply(configPath, payload) {
+    const draft = payload;
+    if (typeof draft !== 'object' || draft === null) {
+        return { ok: false, error: { code: 'gateway/bad-request', message: '缺少请求内容', details: {} } };
+    }
+    const { content, baseRevision } = draft;
+    if (typeof content !== 'object' || content === null || Array.isArray(content)) {
+        return { ok: false, error: { code: 'gateway/bad-request', message: 'content 必须是对象', details: {} } };
+    }
+    if (baseRevision !== null && typeof baseRevision !== 'string') {
+        return { ok: false, error: { code: 'gateway/bad-request', message: 'baseRevision 必须是字符串或 null', details: {} } };
+    }
+    const issues = validateConfig(content);
+    if (issues.some(issue => issue.severity === 'error'))
+        return invalid(issues);
+    const saved = saveConfig(configPath, baseRevision, content);
+    return {
+        ok: true,
+        value: {
+            revision: saved.revision,
+            previousRevision: saved.previousRevision,
+            prepare: prepareMode(content),
+            issues,
+        },
+    };
+}
+/** One preparation job per host, shared by every page that asks. */
+const runner = new PrepareRunner();
+/**
+ * Start a preparation run against the file on disk.
+ * @param configPath - absolute config path.
+ * @param repoRoot - checkout root holding `scripts/prepare_game.py`.
+ * @returns the job snapshot, or a refusal when the config cannot be prepared.
+ */
+function prepareReply(configPath, repoRoot) {
+    const status = readStatus(configPath, 'default');
+    if (status.content === null) {
+        return {
+            ok: false,
+            error: { code: 'game-runtime/not-ready', message: '配置不可读取，无法准备', details: {} },
+        };
+    }
+    const { mode, reason } = prepareMode(status.content);
+    if (mode === 'blocked' || reason !== null) {
+        return {
+            ok: false,
+            error: {
+                code: 'game-runtime/not-ready',
+                message: reason ?? '当前状态无法准备',
+                details: { mode },
+            },
+        };
+    }
+    const python = process.env.RA2YR_PYTHON ?? 'python3';
+    const plan = {
+        command: [python, join(repoRoot, 'scripts', 'prepare_game.py'), '--config', configPath,
+            ...(mode === 'update' ? ['--update'] : [])],
+        cwd: repoRoot,
+        timeoutMs: PREPARE_TIMEOUT_MS,
+    };
+    const accepted = runner.start(plan);
+    return { ok: true, value: { accepted, mode, job: runner.snapshot() } };
 }
