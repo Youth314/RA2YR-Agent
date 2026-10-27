@@ -3,7 +3,11 @@
     "target": "es2022",
     "module": "esnext",
     "moduleResolution": "bundler",
-    "lib": ["es2022", "DOM", "DOM.Iterable"],
+    "lib": [
+      "es2022",
+      "DOM",
+      "DOM.Iterable"
+    ],
     "jsx": "react-jsx",
     "strict": true,
     "noUncheckedIndexedAccess": true,
@@ -14,10 +18,21 @@
     "esModuleInterop": true,
     "noEmit": true,
     "paths": {
-      "react": ["/home/youthz/deepseek-harness/node_modules/@types/react/index.d.ts"],
-      "react/jsx-runtime": ["/home/youthz/deepseek-harness/node_modules/@types/react/jsx-runtime.d.ts"],
-      "react-dom": ["/home/youthz/deepseek-harness/node_modules/@types/react-dom/index.d.ts"]
+      "react": [
+        "/home/youthz/deepseek-harness/node_modules/@types/react/index.d.ts"
+      ],
+      "react/jsx-runtime": [
+        "/home/youthz/deepseek-harness/node_modules/@types/react/jsx-runtime.d.ts"
+      ],
+      "react-dom": [
+        "/home/youthz/deepseek-harness/node_modules/@types/react-dom/index.d.ts"
+      ],
+      "@deepseek-ai/dsh-client-ui-primitives": [
+        "/home/youthz/deepseek-harness/packages/client/ui-primitives/lib/types/index.d.ts"
+      ]
     }
   },
-  "include": ["src/client"]
+  "include": [
+    "src/client"
+  ]
 }

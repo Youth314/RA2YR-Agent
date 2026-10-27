@@ -4,6 +4,7 @@ window.__ModuleLoader__.load({
 		var module = { exports: {} };
 		var exports = module.exports;
 		Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+		let _deepseek_ai_dsh_client_ui_primitives = require("@deepseek-ai/dsh-client-ui-primitives");
 		let react = require("react");
 		let react_jsx_runtime = require("react/jsx-runtime");
 		//#region src/client/index.tsx
@@ -16,12 +17,10 @@ window.__ModuleLoader__.load({
 		* Preparation is a separate step: saving a file must not start a multi-gigabyte
 		* directory rewrite.
 		*
-		* Field rules mirror `prepare_game.py` and `game_display.py`, but only for the
-		* shape the page renders; anything about paths existing or digests matching
-		* stays with the preparation step.
-		*
-		* The types here are a deliberate local mirror: importing the host module would
-		* pull `node:fs` into the browser bundle.
+		* Controls follow the DSH primitives so the page matches the surrounding
+		* settings surface. Values the file leaves out are shown as the effective
+		* default via the placeholder, and toggles show the effective state, writing an
+		* explicit value only once touched.
 		*
 		* @module dsh-ra2yr-agent/client
 		*/
@@ -41,7 +40,19 @@ window.__ModuleLoader__.load({
 			["artifacts_dir", "引擎产物目录"],
 			["windows_python", "Windows Python"]
 		];
-		/** `prepare_game.SPAWN_SETTINGS` integer fields. */
+		/** Defaults from `prepare_game.SPAWN_SETTINGS`; shown while a field is unset. */
+		const SPAWN_DEFAULTS = {
+			name: "Agent",
+			color: 1,
+			ai_players: 1,
+			ai_difficulty: 1,
+			credits: 1e4,
+			game_speed: 1,
+			unit_count: 10,
+			tech_level: 10,
+			seed: 1
+		};
+		/** Integer fields, with their limits; `seed` and `tech_level` are advanced. */
 		const SPAWN_INTS = [
 			[
 				"color",
@@ -51,13 +62,13 @@ window.__ModuleLoader__.load({
 			],
 			[
 				"ai_players",
-				"AI 玩家数",
+				"电脑玩家数量",
 				0,
 				7
 			],
 			[
 				"ai_difficulty",
-				"AI 难度",
+				"电脑难度",
 				0,
 				2
 			],
@@ -78,34 +89,74 @@ window.__ModuleLoader__.load({
 				"初始单位数",
 				0,
 				100
-			],
-			[
-				"tech_level",
-				"科技等级",
-				0,
-				10
-			],
-			[
-				"seed",
-				"随机种子",
-				0,
-				2147483647
 			]
 		];
-		/** `prepare_game.SPAWN_SETTINGS` boolean fields. */
+		/** The two integer fields the basic view folds away. */
+		const SPAWN_ADVANCED_INTS = [[
+			"tech_level",
+			"科技等级",
+			0,
+			10
+		], [
+			"seed",
+			"随机种子",
+			0,
+			2147483647
+		]];
+		/** `prepare_game.SPAWN_SETTINGS` switches, with their effective defaults. */
 		const SPAWN_BOOLS = [
-			["short_game", "短局"],
-			["crates", "箱子"],
-			["mcv_redeploy", "基地车可回收"],
-			["multi_engineer", "多工程师"],
-			["build_off_ally", "盟友基地建造"],
-			["bases", "初始基地"],
-			["superweapons", "超级武器"],
-			["harvester_truce", "矿车停战"],
-			["bridge_destroy", "桥可摧毁"],
-			["allies_allowed", "允许结盟"]
+			[
+				"short_game",
+				"快速游戏",
+				true
+			],
+			[
+				"crates",
+				"箱子",
+				false
+			],
+			[
+				"mcv_redeploy",
+				"基地车可重部署",
+				true
+			],
+			[
+				"multi_engineer",
+				"多工程师",
+				true
+			],
+			[
+				"build_off_ally",
+				"盟友基地旁建造",
+				true
+			],
+			[
+				"bases",
+				"初始基地",
+				true
+			],
+			[
+				"superweapons",
+				"超级武器",
+				true
+			],
+			[
+				"harvester_truce",
+				"矿车停战",
+				false
+			],
+			[
+				"bridge_destroy",
+				"桥梁可摧毁",
+				true
+			],
+			[
+				"allies_allowed",
+				"允许结盟",
+				false
+			]
 		];
-		/** cnc-ddraw integer fields, with their defaults. */
+		/** cnc-ddraw integer fields with defaults and limits. */
 		const DISPLAY_INTS = [
 			[
 				"width",
@@ -136,7 +187,7 @@ window.__ModuleLoader__.load({
 				8192
 			]
 		];
-		/** cnc-ddraw boolean fields. */
+		/** cnc-ddraw switches. */
 		const DISPLAY_BOOLS = [
 			["windowed", "窗口化"],
 			["border", "窗口边框"],
@@ -154,75 +205,88 @@ window.__ModuleLoader__.load({
 			if (revision === null) return "—";
 			return revision.length > 19 ? `${revision.slice(0, 19)}…` : revision;
 		}
-		/** One "label: value" row. */
+		/** One `label: value` row. */
 		function Row({ label, value }) {
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 				style: {
 					display: "flex",
 					gap: 12,
-					padding: "2px 0"
+					padding: "2px 0",
+					alignItems: "baseline"
 				},
 				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 					style: {
-						minWidth: 116,
-						opacity: .65
+						minWidth: 104,
+						opacity: .6,
+						flex: "0 0 auto"
 					},
 					children: label
 				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-					style: { wordBreak: "break-all" },
+					style: {
+						wordBreak: "break-all",
+						fontSize: 12
+					},
 					children: value
 				})]
 			});
 		}
-		/** One labelled text input. */
-		function Field({ label, value, onChange }) {
+		/** One labelled text or number field built from the primitive input. */
+		function Field({ label, value, placeholder, numeric, onChange }) {
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
 				style: {
 					display: "flex",
 					flexDirection: "column",
-					gap: 2,
-					minWidth: 200,
-					flex: "1 1 200px"
+					gap: 4,
+					flex: "1 1 200px",
+					minWidth: 180
 				},
 				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 					style: {
 						fontSize: 12,
-						opacity: .7
+						opacity: .65
 					},
 					children: label
-				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
-					type: "text",
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+					type: numeric === true ? "number" : "text",
 					value,
+					...placeholder === void 0 ? {} : { placeholder },
 					onChange: (event) => {
 						onChange(event.target.value);
 					},
-					style: {
-						fontFamily: "monospace",
-						fontSize: 12,
-						padding: 4
-					}
+					style: { width: "100%" }
 				})]
 			});
 		}
-		/** One labelled checkbox. */
-		function Toggle({ label, checked, onChange }) {
-			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
+		/** A titled block that keeps related controls together. */
+		function Panel({ title, hint, children }) {
+			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
 				style: {
+					border: "1px solid rgba(128,128,128,0.25)",
+					borderRadius: 10,
+					padding: "12px 14px",
 					display: "flex",
-					alignItems: "center",
-					gap: 6,
-					minWidth: 150
+					flexDirection: "column",
+					gap: 10
 				},
-				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
-					type: "checkbox",
-					checked,
-					onChange: (event) => {
-						onChange(event.target.checked);
-					}
-				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-					style: { fontSize: 12 },
-					children: label
-				})]
+				children: [
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
+						style: {
+							margin: 0,
+							fontSize: 13,
+							fontWeight: 600
+						},
+						children: title
+					}),
+					hint === void 0 ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+						style: {
+							margin: 0,
+							fontSize: 12,
+							opacity: .6
+						},
+						children: hint
+					}),
+					children
+				]
 			});
 		}
 		/**
@@ -234,6 +298,7 @@ window.__ModuleLoader__.load({
 			const [status, setStatus] = (0, react.useState)(null);
 			const [content, setContent] = (0, react.useState)({});
 			const [draft, setDraft] = (0, react.useState)("");
+			const [advanced, setAdvanced] = (0, react.useState)(false);
 			const [showJson, setShowJson] = (0, react.useState)(false);
 			const [error, setError] = (0, react.useState)(null);
 			const [notice, setNotice] = (0, react.useState)(null);
@@ -311,7 +376,8 @@ window.__ModuleLoader__.load({
 			const toggleJsonView = () => {
 				if (showJson) try {
 					const parsed = JSON.parse(draft);
-					if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) setContent(parsed);
+					if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return;
+					setContent(parsed);
 				} catch {
 					return;
 				}
@@ -397,77 +463,82 @@ window.__ModuleLoader__.load({
 			const display = group(content, "display");
 			const backend = typeof display.backend === "string" ? display.backend : "source";
 			const manifest = status?.manifest ?? null;
+			/** Text shown for one integer field: the stored value, or empty for default. */
+			const intValue = (source, key) => source[key] === void 0 ? "" : String(source[key]);
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
 				style: {
 					display: "flex",
 					flexDirection: "column",
-					gap: 10,
-					fontSize: 13
+					gap: 14,
+					fontSize: 13,
+					maxWidth: 900
 				},
 				children: [
-					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
 						style: {
 							display: "flex",
 							alignItems: "center",
-							gap: 12
+							gap: 8,
+							flexWrap: "wrap"
 						},
 						children: [
 							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
 								style: {
 									margin: 0,
-									fontSize: 15
+									fontSize: 16,
+									fontWeight: 600,
+									marginRight: "auto"
 								},
 								children: "RA2YR 配置"
 							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-								type: "button",
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+								variant: "outline",
+								size: "sm",
 								disabled: busy,
 								onClick: () => {
 									load();
 								},
 								children: busy ? "处理中…" : "重新读取"
 							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-								type: "button",
-								disabled: busy || status === null,
-								onClick: () => {
-									save();
-								},
-								children: "保存"
-							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-								type: "button",
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+								variant: "outline",
+								size: "sm",
 								disabled: busy || status === null || job?.state === "running",
 								onClick: () => {
 									prepare();
 								},
 								children: job?.state === "running" ? "准备中…" : "准备游戏"
 							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-								type: "button",
-								onClick: toggleJsonView,
-								children: showJson ? "表单视图" : "JSON 视图"
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+								variant: "primary",
+								size: "sm",
+								disabled: busy || status === null,
+								onClick: () => {
+									save();
+								},
+								children: "保存"
 							})
 						]
 					}),
 					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 						style: {
 							margin: 0,
-							opacity: .7
+							fontSize: 12,
+							opacity: .6
 						},
 						children: "编辑本机配置文件；派生文件（spawn.ini、ddraw.ini、RA2MD.INI 的显示字段）由准备步骤重写，保存不会触发准备。"
 					}),
 					error !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 						style: {
 							margin: 0,
-							color: "#c0392b"
+							color: "#e5484d"
 						},
 						children: error
 					}),
 					notice !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 						style: {
 							margin: 0,
-							color: "#1e8449"
+							color: "#30a46c"
 						},
 						children: notice
 					}),
@@ -475,20 +546,15 @@ window.__ModuleLoader__.load({
 						style: {
 							margin: 0,
 							paddingLeft: 18,
-							color: "#c0392b"
+							color: "#e5484d"
 						},
 						children: issues.map((issue) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("li", { children: issue.path === "" ? issue.message : `${issue.path}：${issue.message}` }, `${issue.path}:${issue.code}:${issue.message}`))
 					}),
-					job !== null && job.state !== "idle" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-						style: {
-							backgroundColor: "#8881",
-							padding: 8,
-							borderRadius: 6,
-							fontSize: 12
-						},
+					job !== null && job.state !== "idle" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Panel, {
+						title: "准备任务",
 						children: [
 							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
-								label: "准备任务",
+								label: "状态",
 								value: `${job.state}${job.exitCode === null ? "" : `（退出码 ${job.exitCode}）`}${job.durationMs === null ? "" : `，用时 ${Math.round(job.durationMs / 1e3)} 秒`}`
 							}),
 							job.message !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
@@ -506,37 +572,42 @@ window.__ModuleLoader__.load({
 						]
 					}),
 					status !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
-							label: "配置文件",
-							value: status.path
-						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
-							label: "来源",
-							value: status.origin === "env" ? "RA2YR_GAME_CONFIG" : "仓库默认路径"
-						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
-							label: "修订",
-							value: shortRevision(status.revision)
-						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
-							label: "修改时间",
-							value: status.mtimeMs === null ? "—" : new Date(status.mtimeMs).toLocaleString()
-						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
-							label: "可读取",
-							value: status.ready.configLoadable ? "是" : "否"
-						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
-							label: "可启动",
-							value: status.ready.startReady ? "是" : "否"
-						}),
-						status.parseError !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
-							label: "解析错误",
-							value: status.parseError
-						}),
-						manifest !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
-							label: "准备记录",
-							value: manifest.exists ? `${manifest.valid ? "有效" : "无效"}（${manifest.fileCount ?? 0} 个文件，启动器${manifest.launcherExists ? "存在" : "缺失"}）` : "不存在"
+						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Panel, {
+							title: "当前状态",
+							children: [
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
+									label: "配置文件",
+									value: status.path
+								}),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
+									label: "来源",
+									value: status.origin === "env" ? "RA2YR_GAME_CONFIG" : "仓库默认路径"
+								}),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
+									label: "修订",
+									value: shortRevision(status.revision)
+								}),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
+									label: "修改时间",
+									value: status.mtimeMs === null ? "—" : new Date(status.mtimeMs).toLocaleString()
+								}),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
+									label: "可读取",
+									value: status.ready.configLoadable ? "是" : "否"
+								}),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
+									label: "可启动",
+									value: status.ready.startReady ? "是" : "否"
+								}),
+								status.parseError !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
+									label: "解析错误",
+									value: status.parseError
+								}),
+								manifest !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
+									label: "准备记录",
+									value: manifest.exists ? `${manifest.valid ? "有效" : "无效"}（${manifest.fileCount ?? 0} 个文件，启动器${manifest.launcherExists ? "存在" : "缺失"}）` : "不存在"
+								})
+							]
 						}),
 						showJson ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("textarea", {
 							spellCheck: false,
@@ -546,126 +617,116 @@ window.__ModuleLoader__.load({
 							},
 							style: {
 								width: "100%",
-								minHeight: 320,
-								fontFamily: "monospace",
+								minHeight: 340,
+								fontFamily: "ui-monospace, monospace",
 								fontSize: 12,
 								lineHeight: 1.5,
-								padding: 8,
-								boxSizing: "border-box"
+								padding: 10,
+								boxSizing: "border-box",
+								borderRadius: 8
 							}
 						}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
-							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("fieldset", {
-								style: {
-									border: "1px solid #8884",
-									padding: 10,
-									borderRadius: 6
-								},
-								children: [
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("legend", {
-										style: {
-											fontSize: 12,
-											opacity: .8
-										},
-										children: "路径"
-									}),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-										style: {
-											display: "flex",
-											flexWrap: "wrap",
-											gap: 10
-										},
-										children: PATH_FIELDS.map(([key, label]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
-											label,
-											value: typeof content[key] === "string" ? content[key] : "",
-											onChange: (value) => {
-												setAt([key], value);
-											}
-										}, key))
-									}),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-										style: {
-											margin: "8px 0 0",
-											fontSize: 12,
-											opacity: .7
-										},
-										children: "改路径不会迁移已准备的目录；windows_python 会被准备脚本拼进命令执行，改前确认来源可信。"
-									})
-								]
+							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Panel, {
+								title: "对局",
+								hint: "未填写的字段使用准备脚本的默认值。",
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+									style: {
+										display: "flex",
+										flexWrap: "wrap",
+										gap: 12
+									},
+									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
+										label: "玩家名",
+										value: typeof spawn.name === "string" ? spawn.name : "",
+										placeholder: SPAWN_DEFAULTS.name,
+										onChange: (value) => {
+											setAt(["spawn", "name"], value);
+										}
+									}), SPAWN_INTS.map(([key, label, low, high]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
+										numeric: true,
+										label: `${label}（${low}–${high}）`,
+										value: intValue(spawn, key),
+										placeholder: String(SPAWN_DEFAULTS[key]),
+										onChange: (value) => {
+											numberAt(["spawn", key], value);
+										}
+									}, key))]
+								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+									style: {
+										display: "flex",
+										flexWrap: "wrap",
+										gap: "8px 18px"
+									},
+									children: SPAWN_BOOLS.map(([key, label, fallback]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Checkbox, {
+										label,
+										checked: spawn[key] === void 0 ? fallback : spawn[key] === true,
+										onChange: (next) => {
+											setAt(["spawn", key], next);
+										}
+									}, key))
+								})]
 							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("fieldset", {
-								style: {
-									border: "1px solid #8884",
-									padding: 10,
-									borderRadius: 6
-								},
-								children: [
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("legend", {
-										style: {
-											fontSize: 12,
-											opacity: .8
-										},
-										children: "对局（spawn.ini）"
-									}),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Panel, {
+								title: "显示",
+								children: backend === "cnc-ddraw" ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+									style: {
+										display: "flex",
+										flexWrap: "wrap",
+										gap: 12
+									},
+									children: DISPLAY_INTS.map(([key, label, fallback, low, high]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
+										numeric: true,
+										label: `${label}（${low}–${high}）`,
+										value: intValue(display, key),
+										placeholder: String(fallback),
+										onChange: (value) => {
+											numberAt(["display", key], value);
+										}
+									}, key))
+								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+									style: {
+										display: "flex",
+										flexWrap: "wrap",
+										gap: "8px 18px"
+									},
+									children: DISPLAY_BOOLS.map(([key, label]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Checkbox, {
+										label,
+										checked: display[key] !== false,
+										onChange: (next) => {
+											setAt(["display", key], next);
+										}
+									}, key))
+								})] }) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+									style: {
+										margin: 0,
+										opacity: .7
+									},
+									children: "当前沿用安装目录的显示设置。窗口化与分辨率需要切换到 cnc-ddraw 后端，见下方高级配置。"
+								})
+							}),
+							advanced && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Panel, {
+									title: "对局（高级）",
+									children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 										style: {
 											display: "flex",
 											flexWrap: "wrap",
-											gap: 10
+											gap: 12
 										},
-										children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
-											label: "玩家名",
-											value: typeof spawn.name === "string" ? spawn.name : "",
-											onChange: (value) => {
-												setAt(["spawn", "name"], value);
-											}
-										}), SPAWN_INTS.map(([key, label, low, high]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
+										children: SPAWN_ADVANCED_INTS.map(([key, label, low, high]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
+											numeric: true,
 											label: `${label}（${low}–${high}）`,
-											value: spawn[key] === void 0 ? "" : String(spawn[key]),
+											value: intValue(spawn, key),
+											placeholder: String(SPAWN_DEFAULTS[key]),
 											onChange: (value) => {
 												numberAt(["spawn", key], value);
 											}
-										}, key))]
-									}),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-										style: {
-											display: "flex",
-											flexWrap: "wrap",
-											gap: 8,
-											marginTop: 8
-										},
-										children: SPAWN_BOOLS.map(([key, label]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Toggle, {
-											label,
-											checked: spawn[key] === true,
-											onChange: (next) => {
-												setAt(["spawn", key], next);
-											}
 										}, key))
-									}),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-										style: {
-											margin: "8px 0 0",
-											fontSize: 12,
-											opacity: .7
-										},
-										children: "未填写的字段由准备脚本使用默认值；布尔值必须是真正的开关，写成 1 或 “On” 会被拒绝。"
 									})
-								]
-							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("fieldset", {
-								style: {
-									border: "1px solid #8884",
-									padding: 10,
-									borderRadius: 6
-								},
-								children: [
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("legend", {
-										style: {
-											fontSize: 12,
-											opacity: .8
-										},
-										children: "显示（RA2MD.INI 与 ddraw）"
-									}),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
+								}),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Panel, {
+									title: "显示（高级）",
+									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
 										style: {
 											display: "flex",
 											alignItems: "center",
@@ -674,7 +735,7 @@ window.__ModuleLoader__.load({
 										children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 											style: {
 												fontSize: 12,
-												opacity: .7
+												opacity: .65
 											},
 											children: "后端"
 										}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
@@ -690,45 +751,59 @@ window.__ModuleLoader__.load({
 												children: "cnc-ddraw（窗口化）"
 											})]
 										})]
-									}),
-									backend === "cnc-ddraw" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+									}), backend === "cnc-ddraw" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
+										label: "cnc-ddraw 归档路径",
+										value: typeof display.archive === "string" ? display.archive : "",
+										onChange: (value) => {
+											setAt(["display", "archive"], value);
+										}
+									})]
+								}),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Panel, {
+									title: "路径",
+									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 										style: {
 											display: "flex",
 											flexWrap: "wrap",
-											gap: 10,
-											marginTop: 8
+											gap: 12
 										},
-										children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
-											label: "后归档路径",
-											value: typeof display.archive === "string" ? display.archive : "",
-											onChange: (value) => {
-												setAt(["display", "archive"], value);
-											}
-										}), DISPLAY_INTS.map(([key, label, fallback, low, high]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
-											label: `${label}（${low}–${high}）`,
-											value: display[key] === void 0 ? String(fallback) : String(display[key]),
-											onChange: (value) => {
-												numberAt(["display", key], value);
-											}
-										}, key))]
-									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-										style: {
-											display: "flex",
-											flexWrap: "wrap",
-											gap: 8,
-											marginTop: 8
-										},
-										children: DISPLAY_BOOLS.map(([key, label]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Toggle, {
+										children: PATH_FIELDS.map(([key, label]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
 											label,
-											checked: display[key] !== false,
-											onChange: (next) => {
-												setAt(["display", key], next);
+											value: typeof content[key] === "string" ? content[key] : "",
+											onChange: (value) => {
+												setAt([key], value);
 											}
 										}, key))
-									})] })
-								]
-							})
-						] })
+									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+										style: {
+											margin: 0,
+											fontSize: 12,
+											opacity: .6
+										},
+										children: "改路径不会迁移已准备的目录；windows_python 会被准备脚本拼进命令执行，改前确认来源可信。"
+									})]
+								})
+							] })
+						] }),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							style: {
+								display: "flex",
+								gap: 8
+							},
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+								variant: "ghost",
+								size: "sm",
+								onClick: () => {
+									setAdvanced((value) => !value);
+								},
+								children: advanced ? "收起高级配置" : "展开高级配置"
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+								variant: "ghost",
+								size: "sm",
+								onClick: toggleJsonView,
+								children: showJson ? "表单视图" : "JSON 视图"
+							})]
+						})
 					] })
 				]
 			});

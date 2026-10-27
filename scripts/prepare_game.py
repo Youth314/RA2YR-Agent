@@ -250,7 +250,7 @@ def load_context(config, *, existing=False):
 #: ("text", max length). Keys are spelled exactly as the spawner compares them.
 SPAWN_SETTINGS = {
     "name": ("Name", "Agent", ("text", 39)),
-    "color": ("Color", 6, ("int", 0, 8)),
+    "color": ("Color", 1, ("int", 0, 8)),
     "ai_players": ("AIPlayers", 1, ("int", 0, 7)),
     "ai_difficulty": ("AIDifficulty", 1, ("int", 0, 2)),
     "credits": ("Credits", 10000, ("int", 0, 100000)),

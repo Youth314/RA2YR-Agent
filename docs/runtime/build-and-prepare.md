@@ -103,7 +103,7 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 | 键 | 范围 | 默认 | 用途 |
 | --- | --- | --- | --- |
 | `name` | 1–39 字符，单行 | `Agent` | 玩家名 |
-| `color` | 0–8 | 6 | 玩家颜色索引；8 是特殊/随机 |
+| `color` | 0–8 | 1 | 玩家颜色索引；8 是特殊/随机 |
 | `ai_players` | 0–7 | 1 | 电脑对手数量；0 表示只有本机玩家，适合安静地验证操作 |
 | `ai_difficulty` | 0–2 | 1 | 电脑难度档位 |
 | `credits` | 0–100000 | 10000 | 起始资金 |
