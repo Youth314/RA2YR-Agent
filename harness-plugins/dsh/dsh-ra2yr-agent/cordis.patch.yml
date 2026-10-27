@@ -1,14 +1,19 @@
-# Bundle patch: mount the RA2YR MCP bridge in a dsh profile.
+# Bundle patch: put the RA2YR MCP bridge behind a battle Agent preset.
 #
-# This row replaces the stock `@deepseek-ai/dsh-mcp-client` entry for the game
-# server, because that bridge keeps its SDK client private and drops server
-# `notifications/message`. Tool registration is unchanged, so the model still
-# sees `mcp__ra2yr__*` tools with the same names and schemas.
+# The game tools are registered inside the `ra2yr` preset, so a Session that
+# does not select that preset never sees them. `ra2yr-surface` then narrows the
+# preset's Agents to this server's tools: `ctx.tools.restrict()` drops every
+# other inherited tool from the prompt, the lookup and the dispatch table, which
+# is what keeps the profile's GitHub, CodeGraph and generic MCP tooling out of a
+# battle turn.
 #
-# Keep exactly one row for this server: the profile must not also load a stock
-# mcp-client row for `ra2yr`, or the same service gets a second connection.
+# The host row stays listed but disabled: a profile patches a row by id, and
+# moving the row into the preset would otherwise leave that patch without a
+# target. Keep exactly one ENABLED row for this server, or the same MCP service
+# gets a second connection.
 - insert:
     - id: ra2yr-mcp
+      disabled: true
       name: '/home/youthz/ra2yr-agent/harness-plugins/dsh/dsh-ra2yr-agent/lib/index.js'
       config:
         serverName: ra2yr
@@ -16,7 +21,73 @@
         command: !!js process.env.RA2YR_PYTHON || '/usr/bin/python3'
         args: [ 'scripts/run_mcp.py' ]
         cwd: !!js process.env.RA2YR_AGENT_ROOT || '/home/youthz/ra2yr-agent'
-        # Queued events tolerated before the batch is delivered immediately.
         maxPending: 32
-        # Empty discovers the session carrying this server's tools.
         targetSession: ''
+
+    - id: preset-ra2yr
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: ra2yr
+        name: RA2YR 对战
+        description: 只带红警 2 对局工具的对战会话。
+        order: 5
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              # The battle prompt replaces the deployment persona; the harness
+              # identity line and this server's own instructions stay.
+              includeRuntimeContext: false
+              prefix: |-
+                你是《红色警戒 2：尤里的复仇》的对战 Agent。你通过游戏工具观测并操作本机对局；除了调用这些工具，你没有别的能力——不能读写文件、不能执行命令、不能改动这套系统。
+
+                # 目标
+                为当前玩家赢下这一局。你的产出是游戏内实际发生的行动，不是分析文字。
+
+                # 决策循环
+                1. 观测：先读对局信息与己方经济，再按需查询单位、建筑、产线与可建造列表。
+                2. 判断：缺钱、缺电、缺产能，还是有威胁？先补最卡住的那一环。
+                3. 下令：一次调用尽量表达完整意图；建筑先生产，完工后放置。
+                4. 复核：回执只表示命令被接受。关键行动之后用观测确认结果。
+
+                # 纪律
+                - 对象 ID 只在本局当前观测内有效，不要跨局沿用，也不要自己编造。
+                - 不可见的记录是「最后一次看到」的状态，可能已经被摧毁，不能当作实时事实。
+                - 回执不等于效果：接受、排队、派发都不代表已经发生。
+                - 提交结果未知或只有部分操作已派出时，不要整批重发。
+                - 事件通知不是完整快照；收到通知后按需查询当前状态。
+
+                # 节奏
+                - 紧急事件（建筑被袭、矿车被袭、己方失败）优先处理。
+                - 没有新信息时不要空转；该结束回合就结束，让时间推进。
+                - 输出保持简短：说明做了什么和为什么，不要长篇推演。
+
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+
+          - id: ra2yr-mcp
+            name: '/home/youthz/ra2yr-agent/harness-plugins/dsh/dsh-ra2yr-agent/lib/index.js'
+            config:
+              serverName: ra2yr
+              transport: stdio
+              command: !!js process.env.RA2YR_PYTHON || '/usr/bin/python3'
+              args: [ 'scripts/run_mcp.py' ]
+              cwd: !!js process.env.RA2YR_AGENT_ROOT || '/home/youthz/ra2yr-agent'
+              # Queued events tolerated before the batch is delivered immediately.
+              maxPending: 32
+              # Empty discovers the session carrying this server's tools.
+              targetSession: ''
+
+    - id: ra2yr-surface
+      name: '/home/youthz/ra2yr-agent/harness-plugins/dsh/dsh-ra2yr-agent/lib/surface.js'
+      config:
+        presetId: ra2yr
+        toolPrefix: mcp__ra2yr__
