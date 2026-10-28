@@ -17,6 +17,7 @@
 export interface MaskScope {
     restrict(filter: {
         allow?: readonly string[];
+        deny?: readonly string[];
     }): () => void;
 }
 /** The Agent slice this policy needs. */
@@ -48,6 +49,18 @@ export declare class SurfacePolicy<A extends MaskAgent> {
     reconcile(agent: A): void;
     /** Bring every live Agent's mask in line; called when the registry changes. */
     reconcileAll(): void;
+    /**
+     * Lift one Agent's mask without forgetting the preset.
+     *
+     * Used when a finished battle session is granted the profile's editing tools:
+     * the mask is the only thing hiding them, so disposing it re-exposes every
+     * inherited tool and the harness reports the additions for the next request.
+     */
+    release(agent: A): void;
+    /** Put the mask back after a release. */
+    restore(agent: A): void;
+    /** Whether this Agent currently runs without the mask. */
+    isReleased(agent: A): boolean;
     /** Drop one Agent's mask when it is disposed. */
     forget(agent: A): void;
     /** Drop every mask this policy owns. */

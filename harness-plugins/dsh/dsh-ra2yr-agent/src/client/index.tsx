@@ -22,6 +22,8 @@ import { type ReactNode, useCallback, useEffect, useState } from 'react'
 const STATUS_METHOD = 'ra2yr-config/status'
 const SAVE_METHOD = 'ra2yr-config/save'
 const PREPARE_METHOD = 'ra2yr-config/prepare'
+const STATE_METHOD = 'ra2yr-mode/state'
+const GRANT_METHOD = 'ra2yr-mode/grant'
 const PREPARE_STATUS_METHOD = 'ra2yr-config/prepare-status'
 
 /** Section identity shown in the settings navigation. */
@@ -134,6 +136,21 @@ interface ConfigStatus {
   palette: PlayerColor[]
 }
 
+/** The session-projection slice holding each session's composed preset. */
+interface SessionsFace {
+  list: {
+    getSnapshot(): { byId: Record<string, { projectionValues?: Record<string, unknown> } | undefined> }
+    subscribe(listener: () => void): () => void
+  }
+}
+
+/** One Agent's mode, as the in-session button sees it. */
+interface ModeState {
+  live: boolean
+  status: string
+  review: boolean
+}
+
 /** One refused field from the host validator. */
 interface ConfigIssue {
   path: string
@@ -173,7 +190,7 @@ interface ClientRpc {
 }
 
 /** Cordis services this browser half needs. */
-export const inject = ['slots', 'connection']
+export const inject = ['slots', 'connection', 'sessions']
 
 /** Component props injected by the slot registration. */
 interface ConfigSectionProps {
@@ -761,18 +778,95 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
 }
 
 /**
+ * Mode toggle for one battle session, rendered beside the permission control.
+ * @param props - the session it belongs to and the RPC face.
+ * @returns the button, or nothing outside a battle session.
+ */
+function ReviewToggle({ sessionId, rpc, presetOf, subscribe }: {
+  sessionId: string
+  rpc: ClientRpc
+  presetOf: () => string | undefined
+  subscribe: (listener: () => void) => () => void
+}) {
+  const [state, setState] = useState<ModeState | null>(null)
+  const [preset, setPreset] = useState<string | undefined>(() => presetOf())
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  // The session header records the preset it was created with; the projection
+  // is what follows a later switch, so the button reads that instead.
+  useEffect(() => {
+    setPreset(presetOf())
+    return subscribe(() => { setPreset(presetOf()) })
+  }, [presetOf, subscribe])
+
+  const refresh = useCallback(async () => {
+    const result = await rpc.call('/api', STATE_METHOD, { sessionId })
+    if (result?.ok) setState(result.value as ModeState)
+  }, [rpc, sessionId])
+
+  useEffect(() => { void refresh() }, [refresh])
+
+  const toggle = useCallback(async () => {
+    if (state === null) return
+    setBusy(true)
+    try {
+      const result = await rpc.call('/api', GRANT_METHOD, { sessionId, review: !state.review })
+      setError(result?.ok ? null : `${result?.error?.code ?? 'error'}`)
+      await refresh()
+    } finally {
+      setBusy(false)
+    }
+  }, [refresh, rpc, sessionId, state])
+
+  if (state === null || preset !== 'ra2yr') return null
+  if (error !== null) {
+    return <Button variant="ghost" size="sm" disabled>{`失败:${error}`}</Button>
+  }
+  return (
+    <Button variant="ghost" size="sm" disabled={busy} onClick={() => { void toggle() }}
+      title={state.live
+        ? (state.review ? '当前为复盘模式，点击恢复对战' : '当前为对战模式，点击放开编辑工具')
+        : '会话空闲：选择会记账，下一轮生效'}>
+      {state.review ? '复盘' : '对战'}
+    </Button>
+  )
+}
+
+/**
  * Register the settings card.
  * @param ctx - browser plugin context carrying slots and the RPC connection.
  */
 export function apply(ctx: {
   slots: {
     inject(name: string, register: () => () => void): void
-    register(options: Record<string, unknown>, component: typeof ConfigSection): () => void
+    register<P>(options: Record<string, unknown>, component: (props: P) => ReactNode): () => void
   }
   get(name: string): unknown
 }): void {
   const connection = ctx.get('connection') as { rpc: ClientRpc } | undefined
   if (connection === undefined) return
+  // The permission control owns its own single slot; this list sits right after
+  // it in the composer tool row, so the toggle lands beside it.
+  const sessions = ctx.get('sessions') as SessionsFace | undefined
+  const presetOf = (sessionId: string): string | undefined => {
+    const summary = sessions?.list.getSnapshot().byId[sessionId]
+    const value = summary?.projectionValues?.agentPreset
+    return typeof value === 'string' ? value : undefined
+  }
+
+  ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
+    name: 'conversation.input.left',
+    id: 'ra2yr-review',
+    order: 10,
+    inject: (sessionId: string) => ({
+      sessionId,
+      rpc: connection.rpc,
+      presetOf: () => presetOf(sessionId),
+      subscribe: (listener: () => void) => sessions?.list.subscribe(listener) ?? (() => {}),
+    }),
+  }, ReviewToggle))
+
   ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section',
     id: SECTION_ID,

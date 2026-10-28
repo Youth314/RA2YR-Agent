@@ -36,6 +36,17 @@ bundle 补丁同时声明 `ra2yr` 对战预设：游戏工具只在选择该预�
 
 预设的 persona 只声明身份；工具能力与结果语义属于服务端下发的 `mcp:ra2yr`，怎么打属于 Agent 自己，两者都不在 persona 里重复。persona 行还负责 `includeRuntimeContext: false`：工作目录、沙箱、审批与 URL 快照因此不进入对战请求。
 
+## 复盘模式
+
+对战会话可以在输入框左侧把当前会话切到复盘模式。切换只改这一个 Agent 的工具面与提示词，不改预设：
+
+- 对战：`restrict({allow})` 只保留本服务的工具；
+- 复盘：撤掉对战掩码，换成只保留非游戏工具的 allow 列表，编辑工具因此可见，并跳过段落过滤。
+
+预设必须自己挂载 bash、文件与 skill 插件：预设是隔离的，宿主根层注册的工具插件不会被继承，不挂就没有可放开的工具。persona 行的 `includeRuntimeContext: false` 让复盘请求缺少目录快照，所以复盘模式的运行时上下文自己声明工作目录。
+
+切换意图按会话记录：会话有运行中的 Agent 时立即生效，否则先记账，在该会话下一次 `agent/created` 时应用。工具面在每次模型请求时快照，所以切换在下一轮请求才体现。
+
 ## 设置页
 
 bundle 的根入口同时提供一张设置页（`settings.section`，标题「RA2YR 配置」），只编辑本机的 `config/game-runtime.local.json`；派生文件不在页面上编辑。
