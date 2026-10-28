@@ -1033,6 +1033,16 @@ class SpawnSettingsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             prepare_game.spawn_settings({"spawn": []})
 
+    def test_credits_and_unit_count_stay_inside_the_offered_ranges(self):
+        for name, value in (("credits", 5000), ("credits", 30000),
+                            ("unit_count", 1), ("unit_count", 10)):
+            with self.subTest(name=name, value=value):
+                self.assertEqual(prepare_game.spawn_settings({"spawn": {name: value}})[name], value)
+        for name, value in (("credits", 0), ("credits", 4999), ("credits", 30001),
+                            ("credits", 100000), ("unit_count", 0), ("unit_count", 11)):
+            with self.subTest(name=name, value=value), self.assertRaises(ValueError):
+                prepare_game.spawn_settings({"spawn": {name: value}})
+
     def test_rendered_ini_reflects_the_settings(self):
         ini = prepare_game.spawn_config({"spawn": {"ai_players": 0, "game_speed": 2}})
         self.assertIn("AIPlayers=0", ini)

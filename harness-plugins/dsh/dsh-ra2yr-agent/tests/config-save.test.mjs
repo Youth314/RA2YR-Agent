@@ -6,6 +6,9 @@ import { test } from 'node:test'
 
 import { ConfigConflictError, prepareMode, revisionOf, saveConfig } from '../lib/config-surface.js'
 import { renderConfig, validateConfig } from '../lib/config-validate.js'
+import { SPAWN_FIELDS } from '../lib/spawn-fields.generated.js'
+
+const field = name => SPAWN_FIELDS.find(entry => entry.name === name)
 
 const scratch = () => {
   const root = mkdtempSync(join(tmpdir(), 'ra2yr-save-'))
@@ -78,11 +81,31 @@ test('display rules follow the backend', () => {
 
 test('spawn rules mirror the preparation step', () => {
   assert.equal(errors(validateConfig({ ...base, spawn: { unknown: 1 } }))[0]?.code, 'unknown-key')
-  assert.equal(errors(validateConfig({ ...base, spawn: { credits: -1 } }))[0]?.code, 'range')
   assert.equal(errors(validateConfig({ ...base, spawn: { credits: 1.5 } }))[0]?.code, 'type')
   assert.equal(errors(validateConfig({ ...base, spawn: { crates: 1 } }))[0]?.code, 'type')
   assert.equal(errors(validateConfig({ ...base, spawn: { name: 'x'.repeat(40) } }))[0]?.code, 'length')
   assert.equal(errors(validateConfig({ ...base, spawn: { name: 'a\nb' } }))[0]?.code, 'newline')
+})
+
+test('credits and starting units stay inside the offered ranges', () => {
+  assert.deepEqual([field('credits')?.low, field('credits')?.high, field('credits')?.step],
+    [5000, 30000, 1000])
+  assert.deepEqual([field('unit_count')?.low, field('unit_count')?.high], [1, 10])
+  assert.equal(field('credits')?.default, 10000)
+  assert.equal(field('unit_count')?.default, 10)
+  const spawn = value => validateConfig({ ...base, spawn: value })
+  for (const credits of [5000, 10000, 30000, undefined]) {
+    assert.deepEqual(errors(spawn({ credits })), [], `credits ${String(credits)}`)
+  }
+  for (const credits of [0, 4999, 30001, 100000]) {
+    assert.equal(errors(spawn({ credits }))[0]?.code, 'range', `credits ${credits}`)
+  }
+  for (const unit_count of [1, 5, 10, undefined]) {
+    assert.deepEqual(errors(spawn({ unit_count })), [], `unit_count ${String(unit_count)}`)
+  }
+  for (const unit_count of [0, 11, 100]) {
+    assert.equal(errors(spawn({ unit_count }))[0]?.code, 'range', `unit_count ${unit_count}`)
+  }
 })
 
 test('the slot list is validated like the preparation step', () => {

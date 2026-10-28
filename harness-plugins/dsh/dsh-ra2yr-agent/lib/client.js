@@ -578,8 +578,8 @@ window.__ModuleLoader__.load({
 				default: 1e4,
 				label: "初始资金",
 				widget: "slider",
-				low: 0,
-				high: 1e5,
+				low: 5e3,
+				high: 3e4,
 				step: 1e3,
 				advanced: false,
 				legacy: false
@@ -591,8 +591,8 @@ window.__ModuleLoader__.load({
 				default: 10,
 				label: "初始单位数",
 				widget: "slider",
-				low: 0,
-				high: 100,
+				low: 1,
+				high: 10,
 				advanced: false,
 				legacy: false
 			},
@@ -862,6 +862,12 @@ window.__ModuleLoader__.load({
 		const MAP_METHOD = "ra2yr-config/map";
 		/** Section identity shown in the settings navigation. */
 		const SECTION_ID = "ra2yr-config";
+		/** Form tabs; the JSON view bypasses them and shows the whole document. */
+		const FORM_TABS = [
+			["match", "对局"],
+			["map", "地图"],
+			["display", "显示"]
+		];
 		/** Path fields; editable, but only a re-prepared directory picks them up. */
 		const PATH_FIELDS = [
 			["source_dir", "游戏源目录"],
@@ -1343,6 +1349,7 @@ window.__ModuleLoader__.load({
 			const [busy, setBusy] = (0, react.useState)(false);
 			const [job, setJob] = (0, react.useState)(null);
 			const [showStatus, setShowStatus] = (0, react.useState)(false);
+			const [tab, setTab] = (0, react.useState)("match");
 			const adopt = (0, react.useCallback)((next) => {
 				setStatus(next);
 				setContent(next.content ?? {});
@@ -1698,162 +1705,197 @@ window.__ModuleLoader__.load({
 							boxSizing: "border-box",
 							borderRadius: 8
 						}
-					}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Panel, {
-							title: "地图",
-							hint: "选择只修改草稿；请先保存，再准备游戏。",
-							children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(MapSelector, {
-								rpc,
-								directory: typeof content.maps_dir === "string" ? content.maps_dir : "",
-								mapPath,
-								onDirectoryChange: (value) => {
-									setAt(["maps_dir"], value === "" ? void 0 : value);
-								},
-								onSelect: (value) => {
-									setAt(["map_file"], value);
-								}
-							})
-						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Panel, {
-							title: "对局",
-							hint: "未填写的字段使用准备脚本的默认值。",
-							children: [
-								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+					}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+						role: "tablist",
+						"aria-label": "设置分区",
+						style: {
+							display: "flex",
+							gap: 4,
+							borderBottom: "1px solid rgba(128,128,128,0.2)"
+						},
+						children: FORM_TABS.map(([id, label]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+							type: "button",
+							role: "tab",
+							id: `ra2yr-tab-${id}`,
+							"aria-selected": tab === id,
+							"aria-controls": "ra2yr-form-panel",
+							onClick: () => {
+								setTab(id);
+							},
+							style: {
+								appearance: "none",
+								background: "none",
+								cursor: "pointer",
+								fontSize: 13,
+								border: "none",
+								marginBottom: -1,
+								padding: "6px 10px",
+								borderBottom: tab === id ? "2px solid #3b82f6" : "2px solid transparent",
+								color: "inherit",
+								opacity: tab === id ? 1 : .65,
+								fontWeight: tab === id ? 600 : 400
+							},
+							children: label
+						}, id))
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						role: "tabpanel",
+						id: "ra2yr-form-panel",
+						"aria-labelledby": `ra2yr-tab-${tab}`,
+						style: {
+							display: "flex",
+							flexDirection: "column",
+							gap: 14
+						},
+						children: [
+							tab === "match" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Panel, {
+								title: "玩家槽位",
+								hint: mapSlots === null || mapSlots.startingPoints === 0 ? "还没读到地图的出生点数量，先按 8 个槽位显示。" : `这张地图能放 ${mapSlots.startingPoints} 名玩家；超出的行置灰。`,
+								children: [slotsMismatch && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+									role: "alert",
 									style: {
 										display: "flex",
 										flexWrap: "wrap",
-										gap: 12
+										gap: 8,
+										alignItems: "center"
 									},
-									children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
-										label: "玩家名",
-										value: typeof spawn.name === "string" ? spawn.name : "",
-										placeholder: String(SPAWN_DEFAULTS.name),
-										onChange: (value) => {
-											setAt(["spawn", "name"], value);
-										}
-									})
-								}),
-								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-									style: {
-										display: "flex",
-										flexWrap: "wrap",
-										gap: 12
-									},
-									children: SPAWN_SLIDERS.map(([key, label, fallback, low, high, step]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(SliderField, {
-										label: `${label}（${low}–${high}）`,
-										value: intValue(spawn, key),
-										fallback,
-										min: low,
-										max: high,
-										...step === void 0 ? {} : { step },
-										onChange: (value) => {
-											numberAt(["spawn", key], value);
-										}
-									}, key))
-								}),
-								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-									style: {
-										display: "grid",
-										gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))",
-										gap: "8px 16px"
-									},
-									children: SPAWN_BOOLS.map(([key, label, fallback]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Checkbox, {
-										label,
-										checked: spawn[key] === void 0 ? fallback : spawn[key] === true,
-										onChange: (next) => {
-											setAt(["spawn", key], next);
-										}
-									}, key))
-								})
-							]
-						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Panel, {
-							title: "玩家槽位",
-							hint: mapSlots === null || mapSlots.startingPoints === 0 ? "还没读到地图的出生点数量，先按 8 个槽位显示。" : `这张地图能放 ${mapSlots.startingPoints} 名玩家；超出的行置灰。`,
-							children: [slotsMismatch && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-								role: "alert",
-								style: {
-									display: "flex",
-									flexWrap: "wrap",
-									gap: 8,
-									alignItems: "center"
-								},
-								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-									style: { color: "#e5484d" },
-									children: "已有玩家超出地图容量或出生点无效，准备前请调整。"
-								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-									variant: "outline",
-									size: "sm",
-									onClick: () => {
-										writeSlots(fitSlotsToMap(playerRows, mapSlots.waypoints));
-									},
-									children: "清空超额槽位并重排出生点"
+									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+										style: { color: "#e5484d" },
+										children: "已有玩家超出地图容量或出生点无效，准备前请调整。"
+									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+										variant: "outline",
+										size: "sm",
+										onClick: () => {
+											writeSlots(fitSlotsToMap(playerRows, mapSlots.waypoints));
+										},
+										children: "清空超额槽位并重排出生点"
+									})]
+								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(PlayerSlotsEditor, {
+									slots: playerRows,
+									mapSlots,
+									onChange: writeSlots
 								})]
-							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(PlayerSlotsEditor, {
-								slots: playerRows,
-								mapSlots,
-								onChange: writeSlots
-							})]
-						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Panel, {
-							title: "显示",
-							children: backend === "cnc-ddraw" ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-								style: {
-									display: "flex",
-									flexWrap: "wrap",
-									gap: 12
-								},
-								children: DISPLAY_INTS.map(([key, label, fallback, low, high]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
-									numeric: true,
-									label: `${label}（${low}–${high}）`,
-									value: intValue(display, key),
-									placeholder: String(displayDefault(key, display, fallback)),
-									onChange: (value) => {
-										numberAt(["display", key], value);
-									}
-								}, key))
-							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-								style: {
-									display: "grid",
-									gridTemplateColumns: "repeat(auto-fill, minmax(160px, 1fr))",
-									gap: "8px 16px"
-								},
-								children: DISPLAY_BOOLS.map(([key, label]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Checkbox, {
-									label,
-									checked: display[key] !== false,
-									onChange: (next) => {
-										setAt(["display", key], next);
-									}
-								}, key))
-							})] }) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-								style: {
-									margin: 0,
-									opacity: .7
-								},
-								children: "当前沿用安装目录的显示设置。窗口化与分辨率需要切换到 cnc-ddraw 后端，见下方高级配置。"
-							})
-						}),
-						advanced && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Panel, {
-								title: "对局（高级）",
-								children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-									style: {
-										display: "flex",
-										flexWrap: "wrap",
-										gap: 12
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Panel, {
+								title: "对局",
+								hint: "未填写的字段使用准备脚本的默认值。",
+								children: [
+									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+										style: {
+											display: "flex",
+											flexWrap: "wrap",
+											gap: 12
+										},
+										children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
+											label: "玩家名",
+											value: typeof spawn.name === "string" ? spawn.name : "",
+											placeholder: String(SPAWN_DEFAULTS.name),
+											onChange: (value) => {
+												setAt(["spawn", "name"], value);
+											}
+										})
+									}),
+									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+										style: {
+											display: "flex",
+											flexWrap: "wrap",
+											gap: 12
+										},
+										children: SPAWN_SLIDERS.map(([key, label, fallback, low, high, step]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(SliderField, {
+											label: `${label}（${low}–${high}）`,
+											value: intValue(spawn, key),
+											fallback,
+											min: low,
+											max: high,
+											...step === void 0 ? {} : { step },
+											onChange: (value) => {
+												numberAt(["spawn", key], value);
+											}
+										}, key))
+									}),
+									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+										style: {
+											display: "grid",
+											gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))",
+											gap: "8px 16px"
+										},
+										children: SPAWN_BOOLS.map(([key, label, fallback]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Checkbox, {
+											label,
+											checked: spawn[key] === void 0 ? fallback : spawn[key] === true,
+											onChange: (next) => {
+												setAt(["spawn", key], next);
+											}
+										}, key))
+									}),
+									advanced && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+										style: {
+											display: "flex",
+											flexWrap: "wrap",
+											gap: 12
+										},
+										children: SPAWN_ADVANCED_INTS.map(([key, label, low, high]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
+											numeric: true,
+											label: `${label}（${low}–${high}）`,
+											value: intValue(spawn, key),
+											placeholder: String(SPAWN_DEFAULTS[key]),
+											onChange: (value) => {
+												numberAt(["spawn", key], value);
+											}
+										}, key))
+									})
+								]
+							})] }),
+							tab === "map" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Panel, {
+								title: "地图",
+								hint: "选择只修改草稿；请先保存，再准备游戏。",
+								children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(MapSelector, {
+									rpc,
+									directory: typeof content.maps_dir === "string" ? content.maps_dir : "",
+									mapPath,
+									onDirectoryChange: (value) => {
+										setAt(["maps_dir"], value === "" ? void 0 : value);
 									},
-									children: SPAWN_ADVANCED_INTS.map(([key, label, low, high]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
-										numeric: true,
-										label: `${label}（${low}–${high}）`,
-										value: intValue(spawn, key),
-										placeholder: String(SPAWN_DEFAULTS[key]),
-										onChange: (value) => {
-											numberAt(["spawn", key], value);
-										}
-									}, key))
+									onSelect: (value) => {
+										setAt(["map_file"], value);
+									}
 								})
 							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Panel, {
+							tab === "display" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Panel, {
+								title: "显示",
+								children: backend === "cnc-ddraw" ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+									style: {
+										display: "flex",
+										flexWrap: "wrap",
+										gap: 12
+									},
+									children: DISPLAY_INTS.map(([key, label, fallback, low, high]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
+										numeric: true,
+										label: `${label}（${low}–${high}）`,
+										value: intValue(display, key),
+										placeholder: String(displayDefault(key, display, fallback)),
+										onChange: (value) => {
+											numberAt(["display", key], value);
+										}
+									}, key))
+								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+									style: {
+										display: "grid",
+										gridTemplateColumns: "repeat(auto-fill, minmax(160px, 1fr))",
+										gap: "8px 16px"
+									},
+									children: DISPLAY_BOOLS.map(([key, label]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Checkbox, {
+										label,
+										checked: display[key] !== false,
+										onChange: (next) => {
+											setAt(["display", key], next);
+										}
+									}, key))
+								})] }) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+									style: {
+										margin: 0,
+										opacity: .7
+									},
+									children: "当前沿用安装目录的显示设置。窗口化与分辨率需要切换到 cnc-ddraw 后端，展开高级配置后修改后端。"
+								})
+							}), advanced && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Panel, {
 								title: "显示（高级）",
 								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
 									style: {
@@ -1887,8 +1929,7 @@ window.__ModuleLoader__.load({
 										setAt(["display", "archive"], value);
 									}
 								})]
-							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Panel, {
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Panel, {
 								title: "路径",
 								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 									style: {
@@ -1911,9 +1952,9 @@ window.__ModuleLoader__.load({
 									},
 									children: "改路径不会迁移已准备的目录；windows_python 会被准备脚本拼进命令执行，改前确认来源可信。"
 								})]
-							})
-						] })
-					] })] }),
+							})] })] })
+						]
+					})] })] }),
 					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("footer", {
 						style: {
 							display: "flex",

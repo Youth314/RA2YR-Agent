@@ -38,6 +38,13 @@ const MAP_METHOD = 'ra2yr-config/map'
 /** Section identity shown in the settings navigation. */
 const SECTION_ID = 'ra2yr-config'
 
+/** Form tabs; the JSON view bypasses them and shows the whole document. */
+const FORM_TABS: ReadonlyArray<readonly [TabId, string]> = [
+  ['match', '对局'], ['map', '地图'], ['display', '显示'],
+]
+
+type TabId = 'match' | 'map' | 'display'
+
 /** Path fields; editable, but only a re-prepared directory picks them up. */
 const PATH_FIELDS: Array<[string, string]> = [
   ['source_dir', '游戏源目录'],
@@ -533,6 +540,7 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
   const [busy, setBusy] = useState(false)
   const [job, setJob] = useState<PrepareSnapshot | null>(null)
   const [showStatus, setShowStatus] = useState(false)
+  const [tab, setTab] = useState<TabId>('match')
 
   const adopt = useCallback((next: ConfigStatus) => {
     setStatus(next)
@@ -825,163 +833,205 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
               )
             : (
                 <>
-                  <Panel title="地图" hint="选择只修改草稿；请先保存，再准备游戏。">
-                    <MapSelector
-                      rpc={rpc}
-                      directory={typeof content.maps_dir === 'string' ? content.maps_dir : ''}
-                      mapPath={mapPath}
-                      onDirectoryChange={value => { setAt(['maps_dir'], value === '' ? undefined : value) }}
-                      onSelect={value => { setAt(['map_file'], value) }}
-                    />
-                  </Panel>
-                  <Panel title="对局" hint="未填写的字段使用准备脚本的默认值。">
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
-                      <Field
-                        label="玩家名"
-                        value={typeof spawn.name === 'string' ? spawn.name : ''}
-                        placeholder={String(SPAWN_DEFAULTS.name)}
-                        onChange={value => { setAt(['spawn', 'name'], value) }}
-                      />
-                    </div>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
-                      {SPAWN_SLIDERS.map(([key, label, fallback, low, high, step]) => (
-                        <SliderField
-                          key={key}
-                          label={`${label}（${low}–${high}）`}
-                          value={intValue(spawn, key)}
-                          fallback={fallback}
-                          min={low}
-                          max={high}
-                          {...step === undefined ? {} : { step }}
-                          onChange={value => { numberAt(['spawn', key], value) }}
-                        />
-                      ))}
-                    </div>
-                    <div style={{
-                      display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))',
-                      gap: '8px 16px',
-                    }}>
-                      {SPAWN_BOOLS.map(([key, label, fallback]) => (
-                        <Checkbox
-                          key={key}
-                          label={label}
-                          checked={spawn[key] === undefined ? fallback : spawn[key] === true}
-                          onChange={next => { setAt(['spawn', key], next) }}
-                        />
-                      ))}
-                    </div>
-                  </Panel>
+                  <div role="tablist" aria-label="设置分区" style={{
+                    display: 'flex', gap: 4, borderBottom: '1px solid rgba(128,128,128,0.2)',
+                  }}>
+                    {FORM_TABS.map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        role="tab"
+                        id={`ra2yr-tab-${id}`}
+                        aria-selected={tab === id}
+                        aria-controls="ra2yr-form-panel"
+                        onClick={() => { setTab(id) }}
+                        style={{
+                          appearance: 'none', background: 'none', cursor: 'pointer', fontSize: 13,
+                          border: 'none', marginBottom: -1, padding: '6px 10px',
+                          borderBottom: tab === id ? '2px solid #3b82f6' : '2px solid transparent',
+                          color: 'inherit', opacity: tab === id ? 1 : 0.65,
+                          fontWeight: tab === id ? 600 : 400,
+                        }}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
 
-                  <Panel
-                    title="玩家槽位"
-                    hint={mapSlots === null || mapSlots.startingPoints === 0
-                      ? '还没读到地图的出生点数量，先按 8 个槽位显示。'
-                      : `这张地图能放 ${mapSlots.startingPoints} 名玩家；超出的行置灰。`}
+                  <div
+                    role="tabpanel"
+                    id="ra2yr-form-panel"
+                    aria-labelledby={`ra2yr-tab-${tab}`}
+                    style={{ display: 'flex', flexDirection: 'column', gap: 14 }}
                   >
-                    {slotsMismatch && (
-                      <div role="alert" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-                        <span style={{ color: '#e5484d' }}>已有玩家超出地图容量或出生点无效，准备前请调整。</span>
-                        <Button variant="outline" size="sm" onClick={() => {
-                          writeSlots(fitSlotsToMap(playerRows, mapSlots!.waypoints))
-                        }}>清空超额槽位并重排出生点</Button>
-                      </div>
-                    )}
-                    <PlayerSlotsEditor
-                      slots={playerRows}
-                      mapSlots={mapSlots}
-                      onChange={writeSlots}
-                    />
-                  </Panel>
+                    {tab === 'match' && (
+                      <>
+                        <Panel
+                          title="玩家槽位"
+                          hint={mapSlots === null || mapSlots.startingPoints === 0
+                            ? '还没读到地图的出生点数量，先按 8 个槽位显示。'
+                            : `这张地图能放 ${mapSlots.startingPoints} 名玩家；超出的行置灰。`}
+                        >
+                          {slotsMismatch && (
+                            <div role="alert" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+                              <span style={{ color: '#e5484d' }}>已有玩家超出地图容量或出生点无效，准备前请调整。</span>
+                              <Button variant="outline" size="sm" onClick={() => {
+                                writeSlots(fitSlotsToMap(playerRows, mapSlots!.waypoints))
+                              }}>清空超额槽位并重排出生点</Button>
+                            </div>
+                          )}
+                          <PlayerSlotsEditor
+                            slots={playerRows}
+                            mapSlots={mapSlots}
+                            onChange={writeSlots}
+                          />
+                        </Panel>
 
-                  <Panel title="显示">
-                    {backend === 'cnc-ddraw'
-                      ? (
-                          <>
+                        <Panel title="对局" hint="未填写的字段使用准备脚本的默认值。">
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+                            <Field
+                              label="玩家名"
+                              value={typeof spawn.name === 'string' ? spawn.name : ''}
+                              placeholder={String(SPAWN_DEFAULTS.name)}
+                              onChange={value => { setAt(['spawn', 'name'], value) }}
+                            />
+                          </div>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+                            {SPAWN_SLIDERS.map(([key, label, fallback, low, high, step]) => (
+                              <SliderField
+                                key={key}
+                                label={`${label}（${low}–${high}）`}
+                                value={intValue(spawn, key)}
+                                fallback={fallback}
+                                min={low}
+                                max={high}
+                                {...step === undefined ? {} : { step }}
+                                onChange={value => { numberAt(['spawn', key], value) }}
+                              />
+                            ))}
+                          </div>
+                          <div style={{
+                            display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))',
+                            gap: '8px 16px',
+                          }}>
+                            {SPAWN_BOOLS.map(([key, label, fallback]) => (
+                              <Checkbox
+                                key={key}
+                                label={label}
+                                checked={spawn[key] === undefined ? fallback : spawn[key] === true}
+                                onChange={next => { setAt(['spawn', key], next) }}
+                              />
+                            ))}
+                          </div>
+                          {advanced && (
                             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
-                              {DISPLAY_INTS.map(([key, label, fallback, low, high]) => (
+                              {SPAWN_ADVANCED_INTS.map(([key, label, low, high]) => (
                                 <Field
                                   key={key}
                                   numeric
                                   label={`${label}（${low}–${high}）`}
-                                  value={intValue(display, key)}
-                                  placeholder={String(displayDefault(key, display, fallback))}
-                                  onChange={value => { numberAt(['display', key], value) }}
+                                  value={intValue(spawn, key)}
+                                  placeholder={String(SPAWN_DEFAULTS[key])}
+                                  onChange={value => { numberAt(['spawn', key], value) }}
                                 />
                               ))}
                             </div>
-                            <div style={{
-                              display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))',
-                              gap: '8px 16px',
-                            }}>
-                              {DISPLAY_BOOLS.map(([key, label]) => (
-                                <Checkbox
-                                  key={key}
-                                  label={label}
-                                  checked={display[key] !== false}
-                                  onChange={next => { setAt(['display', key], next) }}
+                          )}
+                        </Panel>
+                      </>
+                    )}
+
+                    {tab === 'map' && (
+                      <Panel title="地图" hint="选择只修改草稿；请先保存，再准备游戏。">
+                        <MapSelector
+                          rpc={rpc}
+                          directory={typeof content.maps_dir === 'string' ? content.maps_dir : ''}
+                          mapPath={mapPath}
+                          onDirectoryChange={value => { setAt(['maps_dir'], value === '' ? undefined : value) }}
+                          onSelect={value => { setAt(['map_file'], value) }}
+                        />
+                      </Panel>
+                    )}
+
+                    {tab === 'display' && (
+                      <>
+                        <Panel title="显示">
+                          {backend === 'cnc-ddraw'
+                            ? (
+                                <>
+                                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+                                    {DISPLAY_INTS.map(([key, label, fallback, low, high]) => (
+                                      <Field
+                                        key={key}
+                                        numeric
+                                        label={`${label}（${low}–${high}）`}
+                                        value={intValue(display, key)}
+                                        placeholder={String(displayDefault(key, display, fallback))}
+                                        onChange={value => { numberAt(['display', key], value) }}
+                                      />
+                                    ))}
+                                  </div>
+                                  <div style={{
+                                    display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))',
+                                    gap: '8px 16px',
+                                  }}>
+                                    {DISPLAY_BOOLS.map(([key, label]) => (
+                                      <Checkbox
+                                        key={key}
+                                        label={label}
+                                        checked={display[key] !== false}
+                                        onChange={next => { setAt(['display', key], next) }}
+                                      />
+                                    ))}
+                                  </div>
+                                </>
+                              )
+                            : (
+                                <p style={{ margin: 0, opacity: 0.7 }}>
+                                  当前沿用安装目录的显示设置。窗口化与分辨率需要切换到 cnc-ddraw 后端，展开高级配置后修改后端。
+                                </p>
+                              )}
+                        </Panel>
+
+                        {advanced && (
+                          <>
+                            <Panel title="显示（高级）">
+                              <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                <span style={{ fontSize: 12, opacity: 0.65 }}>后端</span>
+                                <select value={backend} onChange={event => { switchBackend(event.target.value) }}>
+                                  <option value="source">source（沿用安装目录）</option>
+                                  <option value="cnc-ddraw">cnc-ddraw（窗口化）</option>
+                                </select>
+                              </label>
+                              {backend === 'cnc-ddraw' && (
+                                <Field
+                                  label="cnc-ddraw 归档路径"
+                                  value={typeof display.archive === 'string' ? display.archive : ''}
+                                  onChange={value => { setAt(['display', 'archive'], value) }}
                                 />
-                              ))}
-                            </div>
+                              )}
+                            </Panel>
+
+                            <Panel title="路径">
+                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+                                {PATH_FIELDS.map(([key, label]) => (
+                                  <Field
+                                    key={key}
+                                    label={label}
+                                    value={typeof content[key] === 'string' ? content[key] as string : ''}
+                                    onChange={value => { setAt([key], value) }}
+                                  />
+                                ))}
+                              </div>
+                              <p style={{ margin: 0, fontSize: 12, opacity: 0.6 }}>
+                                改路径不会迁移已准备的目录；windows_python 会被准备脚本拼进命令执行，改前确认来源可信。
+                              </p>
+                            </Panel>
                           </>
-                        )
-                      : (
-                          <p style={{ margin: 0, opacity: 0.7 }}>
-                            当前沿用安装目录的显示设置。窗口化与分辨率需要切换到 cnc-ddraw 后端，见下方高级配置。
-                          </p>
                         )}
-                  </Panel>
-
-                  {advanced && (
-                    <>
-                      <Panel title="对局（高级）">
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
-                          {SPAWN_ADVANCED_INTS.map(([key, label, low, high]) => (
-                            <Field
-                              key={key}
-                              numeric
-                              label={`${label}（${low}–${high}）`}
-                              value={intValue(spawn, key)}
-                              placeholder={String(SPAWN_DEFAULTS[key])}
-                              onChange={value => { numberAt(['spawn', key], value) }}
-                            />
-                          ))}
-                        </div>
-                      </Panel>
-
-                      <Panel title="显示（高级）">
-                        <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <span style={{ fontSize: 12, opacity: 0.65 }}>后端</span>
-                          <select value={backend} onChange={event => { switchBackend(event.target.value) }}>
-                            <option value="source">source（沿用安装目录）</option>
-                            <option value="cnc-ddraw">cnc-ddraw（窗口化）</option>
-                          </select>
-                        </label>
-                        {backend === 'cnc-ddraw' && (
-                          <Field
-                            label="cnc-ddraw 归档路径"
-                            value={typeof display.archive === 'string' ? display.archive : ''}
-                            onChange={value => { setAt(['display', 'archive'], value) }}
-                          />
-                        )}
-                      </Panel>
-
-                      <Panel title="路径">
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
-                          {PATH_FIELDS.map(([key, label]) => (
-                            <Field
-                              key={key}
-                              label={label}
-                              value={typeof content[key] === 'string' ? content[key] as string : ''}
-                              onChange={value => { setAt([key], value) }}
-                            />
-                          ))}
-                        </div>
-                        <p style={{ margin: 0, fontSize: 12, opacity: 0.6 }}>
-                          改路径不会迁移已准备的目录；windows_python 会被准备脚本拼进命令执行，改前确认来源可信。
-                        </p>
-                      </Panel>
-                    </>
-                  )}
+                      </>
+                    )}
+                  </div>
                 </>
               )}
 
