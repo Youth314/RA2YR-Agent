@@ -94,7 +94,15 @@ class RA2YRCppClient:
                 if length is not None and int(length) > MAX_RESPONSE_BYTES:
                     raise RA2YRCppError("RA2YRCpp response exceeds the size limit")
                 payload = response.read(MAX_RESPONSE_BYTES + 1)
-        except (HTTPError, URLError, TimeoutError, OSError, ValueError) as exc:
+        except HTTPError as exc:
+            raise RA2YRCppError(f"RA2YRCpp returned HTTP status {exc.code}") from exc
+        except (URLError, TimeoutError, OSError) as exc:
+            # The usual cause is a game that is not running; say what to do
+            # instead of surfacing a bare socket error to the model.
+            raise RA2YRCppError(
+                "游戏没有在运行。先调用 start_game 启动游戏，再用 connect_game 建立连接。"
+                f"（{exc}）") from exc
+        except ValueError as exc:
             raise RA2YRCppError(f"RA2YRCpp request failed: {exc}") from exc
 
         if len(payload) > MAX_RESPONSE_BYTES:

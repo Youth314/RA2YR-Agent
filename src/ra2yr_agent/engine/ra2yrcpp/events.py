@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import socket
 from threading import Event, Lock, Thread, current_thread
 from typing import Any, Callable
 
@@ -12,6 +13,15 @@ from .websocket import WebSocketConnection, WebSocketError
 
 LOG = logging.getLogger(__name__)
 MAX_EVENT_BYTES = 64 * 1024
+
+
+def port_open(host: str, port: int, *, timeout: float = 0.2) -> bool:
+    """Whether the game bridge accepts connections right now."""
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
 
 
 class EventStreamClient:
@@ -24,11 +34,13 @@ class EventStreamClient:
     """
 
     def __init__(self, host: str, port: int, sink: Callable[[dict[str, Any]], None],
-                 *, timeout: float = 2.0, retry_delay: float = 1.0) -> None:
+                 *, timeout: float = 2.0, retry_delay: float = 1.0,
+                 port_poll: float = 0.5) -> None:
         validated = RA2YRCppClient(host=host, port=port, timeout=timeout)
         self._host, self._port = validated.host, validated.port
         self._timeout = timeout
         self._retry_delay = retry_delay
+        self._port_poll = port_poll
         self._sink = sink
         self._stop = Event()
         self._lock = Lock()
@@ -141,10 +153,25 @@ class EventStreamClient:
             self._deliver({"event": event.event, "frame": int(event.frame),
                            "data": data, "interrupt": bool(event.interrupt)})
 
+    def _wait_for_game(self) -> bool:
+        """Block until the bridge accepts a connection, or the receiver stops.
+
+        The game is the authority on liveness: without it there is nothing to
+        stream, and a failed connect only produces noise.
+        """
+        while not self._stop.is_set():
+            if port_open(self._host, self._port):
+                return True
+            self._stop.wait(self._port_poll)
+        return False
+
     def _run(self) -> None:
         last_error: str | None = None
         while not self._stop.is_set():
+            if not self._wait_for_game():
+                return
             connection: WebSocketConnection | None = None
+            connected = False
             try:
                 core = load_protocol().core
                 if not hasattr(core, "EventStreamMessage"):
@@ -155,6 +182,9 @@ class EventStreamClient:
                 with self._lock:
                     self._connection = connection
                 connection.connect()
+                connected = True
+                last_error = None
+                LOG.info("RA2YR event stream connected to %s:%s", self._host, self._port)
                 if not self._stop.is_set():
                     self._receive(connection, core)
             except Exception as exc:
@@ -166,5 +196,7 @@ class EventStreamClient:
                     connection.abort()
                 with self._lock:
                     self._connection = None
+                if connected and not self._stop.is_set():
+                    LOG.info("RA2YR event stream disconnected; waiting for the game")
             if self._stop.wait(self._retry_delay):
                 break
