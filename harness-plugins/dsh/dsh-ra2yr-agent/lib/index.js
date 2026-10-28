@@ -36,6 +36,7 @@ export const Config = z.object({
     toolPrefix: z.string().default('mcp__ra2yr__'),
     keepSections: z.array(String).default([...DEFAULT_KEPT_SECTIONS]),
     repoRoot: z.string().default(''),
+    dropSources: z.array(String).default(['plugin:dsh-codegraph']),
 });
 /** Absolute path of the client RPC channel this bundle owns. */
 const CONFIG_CHANNEL = '/api/ra2yr-config';
@@ -68,24 +69,35 @@ export function apply(ctx, config) {
         presetIds: [config.presetId, config.hostPresetId].filter(id => id !== ''),
         toolPrefix: config.toolPrefix,
     });
-    // A teammate's per-turn settlement notice is noise for the host: players are
-    // spawned by it, and "background subagent X finished" would wake it on every
-    // idle. Reject the step when the batch holds nothing else; mixed batches are
-    // left alone so a real message is never dropped.
+    const sourceKind = (message) => message?.source?.kind;
+    const dropped = new Set(config.dropSources.filter(kind => kind !== ''));
+    // Two kinds of injection are noise inside a game room: another plugin's
+    // automatic context (CodeGraph front-loads a structural excerpt into every
+    // user prompt) and, for the host, a teammate's per-turn settlement notice
+    // ("background subagent X finished") that would wake it on every idle.
     ctx.on('agent/pre-step', async (payload, next) => {
-        if (config.hostPresetId === '' || composed(payload.agent) !== config.hostPresetId) {
+        const preset = composed(payload.agent);
+        const host = config.hostPresetId !== '' && preset === config.hostPresetId;
+        const room = host || (preset !== undefined && preset === config.presetId);
+        if (!room)
             return next();
+        if (host && payload.messages.length > 0
+            && payload.messages.every(message => sourceKind(message) === 'subagent-settled')) {
+            ctx.logger.info(`dsh-ra2yr-agent: host ignored ${String(payload.messages.length)} player settlement notice(s)`);
+            return { kind: 'reject' };
         }
-        if (payload.messages.length === 0)
-            return next();
-        const settlementsOnly = payload.messages.every((message) => {
-            const source = message.source;
-            return source?.kind === 'subagent-settled';
+        const decision = await next();
+        if (decision.kind !== 'enter' || dropped.size === 0)
+            return decision;
+        const kept = decision.messages.filter(message => {
+            const kind = sourceKind(message);
+            return kind === undefined || !dropped.has(kind);
         });
-        if (!settlementsOnly)
-            return next();
-        ctx.logger.info(`dsh-ra2yr-agent: host ignored ${String(payload.messages.length)} player settlement notice(s)`);
-        return { kind: 'reject' };
+        if (kept.length === decision.messages.length)
+            return decision;
+        ctx.logger.info(`dsh-ra2yr-agent: dropped ${String(decision.messages.length - kept.length)} injected message(s)`);
+        // An empty step would still cost a model call answering nothing.
+        return kept.length === 0 ? { kind: 'reject' } : { ...decision, messages: kept };
     });
     ctx.on('agent/created', ({ agent }) => {
         policy.reconcile(agent);
