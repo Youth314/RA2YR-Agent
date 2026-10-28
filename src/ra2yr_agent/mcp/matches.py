@@ -121,6 +121,7 @@ class MatchRegistry:
     def __init__(self, *, manager_factory=None, engine_factory=None) -> None:
         self._matches: dict[str, Match] = {}
         self._audit: list[dict] = []
+        self._host: str | None = None
         self._manager = manager_factory or (lambda target: GameProcessManager(target=target))
         self._engine_factory = engine_factory or self._default_engine
 
@@ -158,6 +159,34 @@ class MatchRegistry:
         self._matches[match.id] = match
         return match
 
+    def start(self, match_id) -> dict:
+        """Start every seat of one match and report each result."""
+        match = self.get(match_id)
+        results = []
+        for seat in match.seats:
+            try:
+                results.append({"seat": seat.index, **seat.manager.start()})
+            except (GameProcessError, OSError) as error:
+                results.append({"seat": seat.index, "state": "error", "message": str(error)})
+        return {"match": match.id, "seats": results}
+
+    def stop(self, match_id, *, force=False) -> dict:
+        """Stop every running seat of one match."""
+        match = self.get(match_id)
+        results = []
+        for seat in match.seats:
+            try:
+                status = seat.manager.status()
+                game = status.get("game")
+                if game is None:
+                    results.append({"seat": seat.index, "state": "stopped"})
+                    continue
+                results.append({"seat": seat.index,
+                                **seat.manager.stop(game["game_id"], force=force)})
+            except (GameProcessError, OSError) as error:
+                results.append({"seat": seat.index, "state": "error", "message": str(error)})
+        return {"match": match.id, "seats": results}
+
     def get(self, match_id) -> Match:
         match = self._matches.get(match_id)
         if match is None:
@@ -180,6 +209,25 @@ class MatchRegistry:
             if not any(digest == seat.binding.key_hash or digest in seat.binding.revoked
                        for seat in self.seats()):
                 return candidate
+
+    # -- host --------------------------------------------------------------
+
+    @property
+    def host(self) -> str | None:
+        return self._host
+
+    def claim_host(self, client) -> None:
+        """Lifecycle operations require the host; the first caller becomes it."""
+        if not isinstance(client, str) or not client:
+            raise MatchError("this operation needs a caller identity")
+        if self._host is None:
+            self._host = client
+            self._audit.append({"action": "host", "client": client, "seat": None,
+                                "match": "", "epoch": 0,
+                                "at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+            return
+        if self._host != client:
+            raise MatchError("only the host session may change matches")
 
     def issue_key(self, seat: Seat) -> str:
         """Rotate one seat's key without taking control of it (host operation)."""

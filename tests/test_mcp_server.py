@@ -206,6 +206,35 @@ class SeatRoutingTest(unittest.TestCase):
         self.assertTrue(unbound["result"]["isError"])
         self.assertIn("does not control a seat", unbound["result"]["content"][0]["text"])
 
+    def test_the_first_lifecycle_caller_becomes_host(self):
+        second = self.root / "c"
+        second.mkdir()
+        (second / "game-runtime-manifest.json").write_text("{\"files\": []}")
+        (second / "instance.json").write_text('{"schema": 1, "seat": 0, "name": "c", "port": 14523}')
+
+        created = self._call("create_match", {"targets": [str(second)], "name": "other"}, "host")
+        self.assertFalse(created["result"].get("isError", False), created)
+        value = created["result"]["structuredContent"]
+        self.assertEqual(len(value["keys"]), 1)
+
+        denied = self._call("start_match", {"match": value["match"]}, "intruder")
+        self.assertTrue(denied["result"]["isError"])
+        self.assertIn("only the host", denied["result"]["content"][0]["text"])
+
+        listed = self._call("list_matches", {}, "intruder")
+        self.assertFalse(listed["result"]["isError"])
+        self.assertEqual(len(listed["result"]["structuredContent"]["matches"]), 2)
+
+    def test_rotate_seat_returns_a_working_key(self):
+        rotated = self._call("rotate_seat",
+                             {"match": self.registry.match_of(self.match.seats[0]), "seat": 0},
+                             "host")
+        self.assertFalse(rotated["result"].get("isError", False), rotated)
+        key = rotated["result"]["structuredContent"]["key"]
+        claimed = self._call("connect_seat", {"key": key}, "s1")
+        self.assertFalse(claimed["result"].get("isError", False), claimed)
+        self.assertEqual(claimed["result"]["structuredContent"]["seat"], 0)
+
     def test_notices_carry_the_holder_and_stop_after_a_transfer(self):
         self._call("connect_seat", {"key": self.match.keys[0]}, "s1")
         # The connection is created on first use, not on the claim itself.

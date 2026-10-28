@@ -36,8 +36,8 @@ export interface PolicyEnvironment<A extends MaskAgent> {
 
 /** Policy configuration resolved from the plugin row. */
 export interface PolicyConfig {
-  /** Preset whose Agents keep only this server's tools. */
-  readonly presetId: string
+  /** Presets whose Agents keep only this server's tools. */
+  readonly presetIds: readonly string[]
   /** Model-facing name prefix that identifies this server's tools. */
   readonly toolPrefix: string
 }
@@ -174,7 +174,8 @@ export class SurfacePolicy<A extends MaskAgent> {
     // Read the registry only after dropping the previous mask: a review mask
     // hides this server's tools, so filtering the masked view would produce an
     // empty battle list and leave the Agent unmasked.
-    const composed = this.#environment.composedPreset(agent) === this.#config.presetId
+    const preset = this.#environment.composedPreset(agent)
+    const composed = preset !== undefined && this.#config.presetIds.includes(preset)
     const allow = composed
       ? this.#environment.visibleToolNames(agent)
           .filter(name => name.startsWith(this.#config.toolPrefix))

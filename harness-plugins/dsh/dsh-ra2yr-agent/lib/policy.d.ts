@@ -37,8 +37,8 @@ export interface PolicyEnvironment<A extends MaskAgent> {
 }
 /** Policy configuration resolved from the plugin row. */
 export interface PolicyConfig {
-    /** Preset whose Agents keep only this server's tools. */
-    readonly presetId: string;
+    /** Presets whose Agents keep only this server's tools. */
+    readonly presetIds: readonly string[];
     /** Model-facing name prefix that identifies this server's tools. */
     readonly toolPrefix: string;
 }

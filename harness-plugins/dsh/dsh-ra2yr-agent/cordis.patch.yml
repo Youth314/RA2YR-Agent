@@ -82,10 +82,40 @@
               # Empty publishes every tool the server listed.
               tools: []
 
+    - id: preset-ra2yr-host
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: ra2yr-host
+        name: RA2YR 主持
+        description: 只带对局生命周期工具的主持会话。
+        order: 6
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              includeRuntimeContext: false
+              prefix: 你是《红色警戒 2：尤里的复仇》的主持 Agent：建立对局、把席位钥匙交给对战会话、启动与关闭实例，自己不操作部队。
+
+          - id: ra2yr-tools
+            name: 'dsh-ra2yr-agent/tools'
+            config:
+              serverName: ra2yr
+              # Hosts change matches; unit orders stay with the players.
+              tools:
+                - create_match
+                - list_matches
+                - start_match
+                - stop_match
+                - rotate_seat
+                - start_game
+                - get_game_status
+                - stop_game
+
     - id: ra2yr-agent
       name: 'dsh-ra2yr-agent'
       config:
         presetId: ra2yr
+        hostPresetId: ra2yr-host
         toolPrefix: mcp__ra2yr__
         # Every other section belongs to a plugin this preset does not carry:
         # CodeGraph, the GitHub MCP server, MCP resources, deliverable and

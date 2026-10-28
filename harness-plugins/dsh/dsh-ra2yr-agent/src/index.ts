@@ -45,6 +45,8 @@ export const inject = ['tools', 'agents']
 export interface Config {
   /** Preset whose Agents keep only this server's tools and sections. */
   presetId: string
+  /** Preset that only runs the match lifecycle. */
+  hostPresetId: string
   /** Model-facing name prefix that identifies this server's tools. */
   toolPrefix: string
   /** Exact system-prompt section names this preset's Agents may carry. */
@@ -56,6 +58,7 @@ export interface Config {
 /** Schema with the defaults the loader applies before `apply` runs. */
 export const Config = z.object({
   presetId: z.string().default('ra2yr'),
+  hostPresetId: z.string().default('ra2yr-host'),
   toolPrefix: z.string().default('mcp__ra2yr__'),
   keepSections: z.array(String).default([...DEFAULT_KEPT_SECTIONS]),
   repoRoot: z.string().default(''),
@@ -103,7 +106,10 @@ export function apply(ctx: Context, config: Config): void {
     composedPreset: composed,
     visibleToolNames: agent => ctx.tools.schemas(agent).map(tool => tool.name),
     liveAgents: () => ctx.agents.list(),
-  }, config)
+  }, {
+    presetIds: [config.presetId, config.hostPresetId].filter(id => id !== ''),
+    toolPrefix: config.toolPrefix,
+  })
 
   ctx.on('agent/created', ({ agent }): undefined => {
     policy.reconcile(agent)
@@ -132,7 +138,9 @@ export function apply(ctx: Context, config: Config): void {
   // narrows them here; the tool mask above cannot reach this registry.
   ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
     const agent = context.agent
-    if (agent === undefined || composed(agent) !== config.presetId) return next()
+    if (agent === undefined) return next()
+    const preset = composed(agent)
+    if (preset !== config.presetId && preset !== config.hostPresetId) return next()
     // Review mode is an ordinary editing session with the game tools removed,
     // so it keeps the sections the mounted tool plugins registered.
     if (policy.isReleased(agent)) return next()

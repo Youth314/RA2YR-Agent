@@ -136,7 +136,8 @@ export class SurfacePolicy {
         // Read the registry only after dropping the previous mask: a review mask
         // hides this server's tools, so filtering the masked view would produce an
         // empty battle list and leave the Agent unmasked.
-        const composed = this.#environment.composedPreset(agent) === this.#config.presetId;
+        const preset = this.#environment.composedPreset(agent);
+        const composed = preset !== undefined && this.#config.presetIds.includes(preset);
         const allow = composed
             ? this.#environment.visibleToolNames(agent)
                 .filter(name => name.startsWith(this.#config.toolPrefix))

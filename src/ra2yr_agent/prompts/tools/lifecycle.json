@@ -27,5 +27,36 @@
     "parameters": {
       "key": "席位钥匙，由主持或上一位持钥者提供。作废或未知的钥匙会被拒绝。"
     }
+  },
+  "create_match": {
+    "description": "用一组已准备好的实例目录建立一场对局，并登记其中的席位。返回对局标识、席位与每个席位初始的钥匙；钥匙只在创建时返回一次，请转交给对应席位。创建者成为主持。",
+    "parameters": {
+      "targets": "已准备好的游戏目录绝对路径列表，每个目录代表一个席位。",
+      "name": "对局显示名，便于之后识别；可省略。"
+    }
+  },
+  "list_matches": {
+    "description": "列出当前进程登记的对局、席位、服务端口与各席位的持有状态。只读。",
+    "parameters": {}
+  },
+  "start_match": {
+    "description": "启动一场对局的所有实例，并逐个报告结果。需要主持身份。",
+    "parameters": {
+      "match": "对局标识，来自 create_match 或 list_matches。"
+    }
+  },
+  "stop_match": {
+    "description": "关闭一场对局的所有实例。需要主持身份。",
+    "parameters": {
+      "match": "对局标识，来自 create_match 或 list_matches。",
+      "force": "true 直接强制终止，false 先请求正常关闭再终止。"
+    }
+  },
+  "rotate_seat": {
+    "description": "为某个席位换发新钥匙并作废旧钥匙，用于钥匙丢失或原持有者消失。席位当前持有者会被保留，只换钥匙；需要主持身份。",
+    "parameters": {
+      "match": "对局标识。",
+      "seat": "席位序号，来自 create_match 或 list_matches。"
+    }
   }
 }

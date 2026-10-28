@@ -231,10 +231,25 @@ class MCPServer:
             "isError": False,
         }
 
+    #: Operations only the host session may start.
+    HOST_ONLY = frozenset({"create_match", "start_match", "stop_match",
+                           "rotate_seat", "start_game", "stop_game", "connect_game"})
+
+    def _require_host(self, client: str | None) -> None:
+        """Lifecycle changes belong to the host; the first caller becomes it."""
+        if self._registry is None or client is None:
+            return
+        self._registry.claim_host(client)
+
     def _lifecycle(self, name: str, arguments: Mapping[str, Any],
                    client: str | None = None) -> dict[str, Any]:
         if name == "connect_seat":
             return self._connect_seat(arguments, client)
+        if name in ("create_match", "start_match", "stop_match", "rotate_seat",
+                    "list_matches"):
+            return self._match_lifecycle(name, arguments, client)
+        if name in self.HOST_ONLY:
+            self._require_host(client)
         manager = self._games()
         if name == "start_game":
             return manager.start()
@@ -258,6 +273,36 @@ class MCPServer:
         if not isinstance(force, bool):
             raise ValueError("force must be a boolean")
         return manager.stop(game_id, force=force)
+
+    def _match_lifecycle(self, name: str, arguments: Mapping[str, Any],
+                         client: str | None) -> dict[str, Any]:
+        if self._registry is None:
+            raise GameProcessError("no match registry is available in this process")
+        if name == "list_matches":
+            return {"matches": [{"match": match.id, "name": match.name,
+                                 "seats": [seat.to_dict() for seat in match.seats]}
+                                for match in self._registry.matches()]}
+        self._require_host(client)
+        if name == "create_match":
+            targets = arguments["targets"]
+            if not isinstance(targets, list) or not targets:
+                raise ValueError("targets must be a nonempty list of prepared directories")
+            match = self._registry.create(targets, name=arguments.get("name", ""))
+            return {"match": match.id, "name": match.name,
+                    "seats": [seat.to_dict() for seat in match.seats],
+                    "keys": list(match.keys)}
+        match_id = arguments["match"]
+        if name == "start_match":
+            return self._registry.start(match_id)
+        if name == "stop_match":
+            return self._registry.stop(match_id, force=bool(arguments.get("force", False)))
+        seat_index = arguments["seat"]
+        seat = next((seat for seat in self._registry.get(match_id).seats
+                     if seat.index == seat_index), None)
+        if seat is None:
+            raise ValueError(f"match {match_id} has no seat {seat_index}")
+        return {"match": match_id, "seat": seat.index,
+                "key": self._registry.issue_key(seat)}
 
     def _connect_seat(self, arguments: Mapping[str, Any], client: str | None) -> dict[str, Any]:
         """Bind the caller to the seat its key opens, returning a fresh key."""

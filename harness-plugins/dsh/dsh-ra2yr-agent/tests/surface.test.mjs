@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { SurfacePolicy } from '../lib/policy.js'
 
 const PREFIX = 'mcp__ra2yr__'
-const CONFIG = { presetId: 'ra2yr', toolPrefix: PREFIX }
+const CONFIG = { presetIds: ['ra2yr'], toolPrefix: PREFIX }
 
 /** Agent stand-in recording every restriction with its own disposal state. */
 const fakeAgent = (record, onRestrict) => {

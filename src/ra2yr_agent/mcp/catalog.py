@@ -18,6 +18,63 @@ from .config import ToolSettings, load_settings
 
 LIFECYCLE_TOOLS: tuple[dict[str, Any], ...] = (
     {
+        "name": "create_match",
+        "description": tool_description("create_match"),
+        "inputSchema": tool_input_schema("create_match", {
+            "type": "object",
+            "properties": {
+                "targets": {"type": "array", "minItems": 1,
+                            "items": {"type": "string", "minLength": 1}},
+                "name": {"type": "string"},
+            },
+            "required": ["targets"],
+            "additionalProperties": False,
+        }),
+    },
+    {
+        "name": "list_matches",
+        "description": tool_description("list_matches"),
+        "inputSchema": tool_input_schema("list_matches", {
+            "type": "object", "properties": {}, "additionalProperties": False,
+        }),
+    },
+    {
+        "name": "start_match",
+        "description": tool_description("start_match"),
+        "inputSchema": tool_input_schema("start_match", {
+            "type": "object",
+            "properties": {"match": {"type": "string", "minLength": 1}},
+            "required": ["match"],
+            "additionalProperties": False,
+        }),
+    },
+    {
+        "name": "stop_match",
+        "description": tool_description("stop_match"),
+        "inputSchema": tool_input_schema("stop_match", {
+            "type": "object",
+            "properties": {
+                "match": {"type": "string", "minLength": 1},
+                "force": {"type": "boolean", "default": False},
+            },
+            "required": ["match"],
+            "additionalProperties": False,
+        }),
+    },
+    {
+        "name": "rotate_seat",
+        "description": tool_description("rotate_seat"),
+        "inputSchema": tool_input_schema("rotate_seat", {
+            "type": "object",
+            "properties": {
+                "match": {"type": "string", "minLength": 1},
+                "seat": {"type": "integer", "minimum": 0},
+            },
+            "required": ["match", "seat"],
+            "additionalProperties": False,
+        }),
+    },
+    {
         "name": "start_game",
         "description": tool_description("start_game"),
         "inputSchema": tool_input_schema("start_game", {

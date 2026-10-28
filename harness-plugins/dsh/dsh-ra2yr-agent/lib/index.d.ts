@@ -23,6 +23,8 @@ export declare const inject: string[];
 export interface Config {
     /** Preset whose Agents keep only this server's tools and sections. */
     presetId: string;
+    /** Preset that only runs the match lifecycle. */
+    hostPresetId: string;
     /** Model-facing name prefix that identifies this server's tools. */
     toolPrefix: string;
     /** Exact system-prompt section names this preset's Agents may carry. */
