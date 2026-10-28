@@ -55,6 +55,8 @@ export interface Config {
   repoRoot: string
   /** Injected message source kinds that a RA2YR turn drops instead of reading. */
   dropSources: string[]
+  /** Tools the host preset may not call; picking a wrong spawner is the real risk. */
+  denyInHost: string[]
 }
 
 /** Schema with the defaults the loader applies before `apply` runs. */
@@ -65,6 +67,7 @@ export const Config = z.object({
   keepSections: z.array(String).default([...DEFAULT_KEPT_SECTIONS]),
   repoRoot: z.string().default(''),
   dropSources: z.array(String).default(['plugin:dsh-codegraph']),
+  denyInHost: z.array(String).default(['spawn_teammate']),
 }) as unknown as z<Partial<Config>, Config>
 
 /** Absolute path of the client RPC channel this bundle owns. */
@@ -112,6 +115,19 @@ export function apply(ctx: Context, config: Config): void {
   }, {
     presetIds: [config.presetId, config.hostPresetId].filter(id => id !== ''),
     toolPrefix: config.toolPrefix,
+  })
+
+  // Agent-scoped tools (the Team plugin registers them per Agent) are out of
+  // reach of the mask, so the host's forbidden calls are refused at dispatch:
+  // a teammate would inherit the host preset instead of composing the battle one.
+  const denyInHost = new Set(config.denyInHost.filter(name => name !== ''))
+  ctx.on('tools/pre-execute', async (exec, next) => {
+    const agent = exec.agent as Agent | undefined
+    if (agent !== undefined && denyInHost.has(exec.name)
+        && composed(agent) === config.hostPresetId) {
+      return { kind: 'deny', reason: `主持会话不使用 ${exec.name}；派生玩家请用 spawn_player。` }
+    }
+    return next()
   })
 
   const sourceKind = (message: unknown): string | undefined =>

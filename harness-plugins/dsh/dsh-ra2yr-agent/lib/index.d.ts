@@ -33,6 +33,8 @@ export interface Config {
     repoRoot: string;
     /** Injected message source kinds that a RA2YR turn drops instead of reading. */
     dropSources: string[];
+    /** Tools the host preset may not call; picking a wrong spawner is the real risk. */
+    denyInHost: string[];
 }
 /** Schema with the defaults the loader applies before `apply` runs. */
 export declare const Config: z<Partial<Config>, Config>;

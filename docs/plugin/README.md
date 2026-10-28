@@ -54,6 +54,8 @@ dsh plugin add /home/youthz/ra2yr-agent/harness-plugins/dsh/dsh-ra2yr-agent --pr
 
 用 `spawn_player` 派生玩家时，子会话默认组合对战预设（`agentPreset: ra2yr`），因此拿到的是完整游戏工具；主持要在提示词里把席位钥匙交给它，子会话用 `connect_seat` 接管席位。子会话之间目前不能直接通信，消息要经主持转达。
 
+团队工具由团队插件按 Agent 注册，掩码管不到，所以主持预设用分发表单拒绝 `spawn_teammate`（它会继承主持预设、拿到没有意义的工具面）；`send_message`、`list_agents`、`wait_agent` 保留，用来驱动派生出来的玩家。
+
 ## 对战预设
 
 新建会话时选择「RA2YR 对战」（`id: ra2yr`）。该会话的工具集由本包根行 `dsh-ra2yr-agent` 收敛到 `mcp__ra2yr__` 前缀的工具：profile 里其他 MCP 与插件注册的工具不进入请求、不参与查找，也无法执行。
