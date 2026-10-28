@@ -67,6 +67,29 @@ test('spawn rules mirror the preparation step', () => {
   assert.equal(errors(validateConfig({ ...base, spawn: { name: 'a\nb' } }))[0]?.code, 'newline')
 })
 
+test('the slot list is validated like the preparation step', () => {
+  const slots = (...entries) => ({ ...base, spawn: { players: entries } })
+  const agent = { type: 'agent', color: 0, start: 0 }
+  const computer = { type: 'computer', color: 1, start: 1, difficulty: 2 }
+
+  assert.deepEqual(errors(validateConfig(slots(agent, computer))), [])
+  assert.deepEqual(errors(validateConfig(slots(agent, { type: 'empty' }))), [])
+
+  const twoAgents = errors(validateConfig(slots(agent, { ...computer, type: 'agent' })))
+  assert.equal(twoAgents[0]?.code, 'count')
+  assert.equal(errors(validateConfig(slots(computer)))[0]?.code, 'count')
+
+  const duplicateColor = errors(validateConfig(slots(agent, { ...computer, color: 0 })))
+  assert.equal(duplicateColor[0]?.code, 'duplicate')
+  const duplicateStart = errors(validateConfig(slots(agent, { ...computer, start: 0 })))
+  assert.equal(duplicateStart[0]?.code, 'duplicate')
+
+  assert.equal(errors(validateConfig(slots(agent, { ...computer, type: 'player' })))[0]?.code, 'value')
+  assert.equal(errors(validateConfig(slots(agent, { ...computer, color: 8 })))[0]?.code, 'range')
+  assert.equal(errors(validateConfig(slots(agent, { ...computer, extra: 1 })))[0]?.code, 'unknown-key')
+  assert.equal(errors(validateConfig(slots(agent, ...Array.from({ length: 8 }, () => ({ type: 'empty' })))))[0]?.code, 'count')
+})
+
 test('renderConfig writes two-space JSON with a trailing newline', () => {
   assert.equal(renderConfig({ a: 1 }), '{\n  "a": 1\n}\n')
 })

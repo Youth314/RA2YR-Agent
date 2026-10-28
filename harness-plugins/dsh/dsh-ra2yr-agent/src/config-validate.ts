@@ -137,13 +137,103 @@ function checkDisplay(value: unknown, issues: ConfigIssue[]): void {
   }
 }
 
+/** Slot kinds and field limits; mirrors `prepare_game._check_slot`. */
+const SLOT_KINDS = ['agent', 'computer', 'empty'] as const
+const SLOT_INTS: Record<string, [number, number]> = {
+  country: [0, 9], color: [0, 7], team: [0, 4], start: [0, 65535], difficulty: [0, 2],
+}
+const SLOT_KEYS = new Set<string>(['type', ...Object.keys(SLOT_INTS)])
+const MAX_SLOTS = 8
+
+/** Validate the explicit slot list; `prepare_game.spawn_players`. */
+function checkPlayers(value: unknown, issues: ConfigIssue[]): void {
+  if (!Array.isArray(value)) {
+    issues.push({
+      path: 'spawn.players', code: 'type', severity: 'error',
+      message: 'spawn.players 必须是数组',
+    })
+    return
+  }
+  if (value.length === 0 || value.length > MAX_SLOTS) {
+    issues.push({
+      path: 'spawn.players', code: 'count', severity: 'error',
+      message: `spawn.players 需要 1 到 ${MAX_SLOTS} 个槽位`,
+    })
+  }
+  const seen: Record<'color' | 'start', Map<number, number>> = {
+    color: new Map(), start: new Map(),
+  }
+  let agents = 0
+  value.forEach((entry, index) => {
+    const at = `spawn.players[${index}]`
+    if (!isPlainObject(entry)) {
+      issues.push({ path: at, code: 'type', severity: 'error', message: `${at} 必须是对象` })
+      return
+    }
+    for (const key of Object.keys(entry)) {
+      if (!SLOT_KEYS.has(key)) {
+        issues.push({
+          path: `${at}.${key}`, code: 'unknown-key', severity: 'error',
+          message: `${at} 不支持字段 ${key}`,
+        })
+      }
+    }
+    const kind = entry.type ?? 'computer'
+    if (typeof kind !== 'string' || !(SLOT_KINDS as readonly string[]).includes(kind)) {
+      issues.push({
+        path: `${at}.type`, code: 'value', severity: 'error',
+        message: `${at}.type 只能是 ${SLOT_KINDS.join(' / ')}`,
+      })
+      return
+    }
+    if (kind === 'agent') agents += 1
+    for (const [key, [low, high]] of Object.entries(SLOT_INTS)) {
+      const number = entry[key]
+      if (number === undefined) continue
+      if (!isInteger(number)) {
+        issues.push({
+          path: `${at}.${key}`, code: 'type', severity: 'error',
+          message: `${at}.${key} 必须是整数`,
+        })
+      } else if (number < low || number > high) {
+        issues.push({
+          path: `${at}.${key}`, code: 'range', severity: 'error',
+          message: `${at}.${key} 必须在 ${low} 到 ${high} 之间`,
+        })
+      }
+    }
+    if (kind === 'empty') return
+    for (const name of ['color', 'start'] as const) {
+      const raw = entry[name]
+      // The preparation step defaults a missing value before checking uniqueness.
+      const effective = isInteger(raw) ? raw : 0
+      const holder = seen[name].get(effective)
+      if (holder !== undefined) {
+        issues.push({
+          path: `${at}.${name}`, code: 'duplicate', severity: 'error',
+          message: `${at}.${name} 与 spawn.players[${holder}] 重复`,
+        })
+      } else {
+        seen[name].set(effective, index)
+      }
+    }
+  })
+  if (agents !== 1) {
+    issues.push({
+      path: 'spawn.players', code: 'count', severity: 'error',
+      message: 'spawn.players 必须恰好包含一个 agent 槽位',
+    })
+  }
+}
+
 /** Validate the `spawn` block; `prepare_game.spawn_settings`. */
 function checkSpawn(value: unknown, issues: ConfigIssue[]): void {
   if (!isPlainObject(value)) {
     issues.push({ path: 'spawn', code: 'type', severity: 'error', message: 'spawn 必须是对象' })
     return
   }
-  const known = new Set<string>([...Object.keys(SPAWN_INT), ...SPAWN_BOOL, ...Object.keys(SPAWN_TEXT)])
+  const known = new Set<string>([...Object.keys(SPAWN_INT), ...SPAWN_BOOL,
+    ...Object.keys(SPAWN_TEXT), 'players'])
   for (const key of Object.keys(value)) {
     if (!known.has(key)) {
       issues.push({
@@ -176,6 +266,7 @@ function checkSpawn(value: unknown, issues: ConfigIssue[]): void {
       })
     }
   }
+  if (value.players !== undefined) checkPlayers(value.players, issues)
   for (const [key, limit] of Object.entries(SPAWN_TEXT)) {
     const text = value[key]
     if (text === undefined) continue
