@@ -114,7 +114,6 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 | `short_game` | 布尔 | `true` | 残局速战：关键建筑被毁即判负 |
 | `bases` | 布尔 | `true` | 开局是否带基地 |
 
-除上表字段外，准备脚本按 CnCNet 客户端的写法补全玩家槽位：`[Settings]` 写入 `PlayerCount` 与客户端恒写的键（`SidebarHack`、`ReconnectTimeout`、`Protocol`、`FrameSendRate`、`AINamesByDifficulty`、`Observer.ShowAIOnSidebar`、`SpecialHouseIsAlly`、`DefeatedBecomesObserver`）；每个 AI 槽在 `[HouseHandicaps]`、`[HouseCountries]`、`[HouseColors]` 各有一条 `MultiN`，槽位号是「人类数 + i + 1」；并按地图 `NumberStartingPoints` 与 `[Waypoints]` 为每个玩家写 `[SpawnLocations] MultiN`。这几段决定电脑玩家能否出现在对局里，手工删掉会让 AI 消失。
 | `mcv_redeploy` | 布尔 | `true` | 基地车可回收；关闭后 `redeploy_building` 会失效 |
 | `build_off_ally` | 布尔 | `true` | 允许在盟友建筑旁建造 |
 | `crates` | 布尔 | `false` | 地图上是否生成箱子 |
@@ -124,7 +123,32 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 | `bridge_destroy` | 布尔 | `true` | 桥梁是否可被摧毁 |
 | `allies_allowed` | 布尔 | `false` | 是否允许结盟 |
 
-`spawn.ini` 为每个电脑玩家写一条 `[HouseHandicaps] MultiN=<难度>`，`N` 从 2 开始（槽位 1 是本地真人），数量等于 `ai_players`；`ai_players` 为 0 时不写这一段。电脑的国家、颜色与出生点不写入，出生程序按 `-1` 视为随机。逐槽的 `[HouseCountries]`、`[HouseColors]`、`[SpawnLocations]` 与 `MultiN_Alliances` 出生程序都支持，但当前配置不暴露，需要时手工追加。
+### 玩家槽位
+
+`spawn.players` 描述每个座位，最多 8 个，第一个必须是 agent：
+
+```json
+"spawn": {
+  "players": [
+    { "type": "agent",    "country": 1, "color": 0, "team": 1, "start": 0 },
+    { "type": "computer", "country": 8, "color": 1, "team": 2, "start": 1, "difficulty": 0 },
+    { "type": "empty" }
+  ]
+}
+```
+
+| 字段 | 范围 | 说明 |
+| --- | --- | --- |
+| `type` | `agent` / `computer` / `empty` | 只有一个 agent；空槽位不占槽位号 |
+| `country` | 0–9 | 地图 `[Houses]` 顺序：美国、韩国、法国、德国、英国、利比亚、伊拉克、古巴、俄罗斯、尤里 |
+| `color` | 0–7 | 大厅颜色；非空槽位之间不能重复 |
+| `team` | 0–4 | 0 表示不组队；同队成员互相写入 `[MultiN_Alliances]` |
+| `start` | 地图出生点 | 地图实际定义的 waypoint 序号；非空槽位之间不能重复 |
+| `difficulty` | 0–2 | 只对 computer 有意义：0 困难，1 普通，2 简单 |
+
+槽位号按顺序分配：agent 是 `Multi1`，电脑依次 `Multi2`、`Multi3`……空槽位不占号。给出 `players` 时，`color`、`ai_players`、`ai_difficulty` 三个扁平字段不再参与渲染，设置页保存槽位表时会把它们移除；没有 `players` 的老配置仍按这三个字段合成同样的槽位。
+
+准备脚本另外按 CnCNet 客户端的写法补全 `[Settings]` 里恒写的键（`PlayerCount`、`SidebarHack`、`ReconnectTimeout`、`Protocol`、`FrameSendRate`、`AINamesByDifficulty`、`Observer.ShowAIOnSidebar`、`SpecialHouseIsAlly`、`DefeatedBecomesObserver`），并为每个非空槽位写 `[HouseHandicaps]`、`[HouseCountries]`、`[HouseColors]` 与 `[SpawnLocations]`。这些段落决定电脑玩家能否出现在对局里，手工删掉会让 AI 消失。
 
 布尔值必须写成 JSON 的 `true` / `false`。出生程序会识别 `True`/`False`、`Yes`/`No`、`T`/`F` 和 `1`/`0`，但写成 `"Off"` 之类的字符串会被静默忽略并退回默认值，因此这里直接拒绝。
 

@@ -25,7 +25,7 @@ import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
-import { ConfigConflictError, defaultRepoRoot, prepareMode, readStatus, resolveConfigPath, saveConfig } from './config-surface.ts'
+import { ConfigConflictError, defaultRepoRoot, prepareMode, readMapSlots, readStatus, resolveConfigPath, saveConfig } from './config-surface.ts'
 import { type ConfigIssue, validateConfig } from './config-validate.ts'
 import { announceMode, registerModeContext } from './mode.ts'
 import { type PreparePlan, PrepareRunner } from './prepare-runner.ts'
@@ -72,6 +72,8 @@ const PREPARE_METHOD = 'ra2yr-config/prepare'
 
 /** Endpoint the page polls for the preparation job. */
 const PREPARE_STATUS_METHOD = 'ra2yr-config/prepare-status'
+/** Reports how many player slots the configured map can seat. */
+const MAP_METHOD = 'ra2yr-config/map'
 
 /** Endpoint reporting one Agent's mode, for the button inside its session. */
 const MODE_STATE_METHOD = 'ra2yr-mode/state'
@@ -233,6 +235,11 @@ async function configResponse(request: Request, repoRoot: string, method: string
     const resolved = resolveConfigPath(repoRoot === '' ? defaultRepoRoot() : repoRoot)
     if (method === STATUS_METHOD) {
       return { ok: true, value: readStatus(resolved.path, resolved.origin) }
+    }
+    if (method === MAP_METHOD) {
+      const status = readStatus(resolved.path, resolved.origin)
+      const mapFile = typeof status.content?.map_file === 'string' ? status.content.map_file : ''
+      return { ok: true, value: readMapSlots(mapFile) }
     }
     if (method === PREPARE_STATUS_METHOD) {
       return { ok: true, value: runner.snapshot() }

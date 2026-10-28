@@ -167,6 +167,60 @@ class PrepareSafetyTests(unittest.TestCase):
         # No map data at all means the game picks the positions itself.
         self.assertNotIn("[SpawnLocations]", prepare_game.spawn_config({}))
 
+    def test_explicit_slots_render_houses_spawns_and_teams(self):
+        config = {"spawn": {"players": [
+            {"type": "agent", "country": 0, "color": 3, "team": 1, "start": 0},
+            {"type": "computer", "country": 8, "color": 4, "team": 1,
+             "start": 1, "difficulty": 0},
+            {"type": "empty"},
+            {"type": "computer", "country": 9, "color": 5, "team": 2,
+             "start": 2, "difficulty": 2},
+        ]}}
+        map_bytes = (b"[Header]\nNumberStartingPoints=3\n\n"
+                     b"[Waypoints]\n0=1\n1=2\n2=3\n")
+        text = prepare_game.spawn_config(config, map_bytes)
+        self.assertIn("PlayerCount=1\n", text)
+        self.assertIn("AIPlayers=2\n", text)
+        self.assertIn("Side=0\n", text)
+        self.assertIn("Color=3\n", text)
+        self.assertIn("[HouseHandicaps]\nMulti2=0\nMulti3=2\n", text)
+        self.assertIn("[HouseCountries]\nMulti2=8\nMulti3=9\n", text)
+        self.assertIn("[HouseColors]\nMulti2=4\nMulti3=5\n", text)
+        # The empty slot takes no id, so the second computer is Multi3.
+        self.assertIn("[SpawnLocations]\nMulti1=0\nMulti2=1\nMulti3=2\n", text)
+        self.assertIn("[Multi1_Alliances]\nHouseAllyOne=1\n", text)
+        self.assertIn("[Multi2_Alliances]\nHouseAllyOne=0\n", text)
+        self.assertNotIn("[Multi3_Alliances]", text)
+
+    def test_slot_list_is_validated(self):
+        def players(*entries):
+            return {"spawn": {"players": list(entries)}}
+
+        agent = {"type": "agent"}
+        computer = {"type": "computer", "color": 1, "start": 1}
+        cases = [
+            (players(), "nonempty"),
+            (players(computer), "exactly one agent"),
+            (players(agent, {"type": "agent", "color": 1, "start": 1}),
+             "exactly one agent"),
+            (players(agent, dict(computer, color=0)), "duplicate color"),
+            (players(agent, dict(computer, start=0)), "duplicate start"),
+            (players(agent, {"type": "player"}), "type must be one of"),
+            (players(agent, dict(computer, country=10)), "country must be an integer"),
+            (players(agent, dict(computer, color=8)), "color must be an integer"),
+            (players(agent, dict(computer, team=5)), "team must be an integer"),
+            (players(agent, dict(computer, difficulty=3)), "difficulty must be an integer"),
+            (players(agent, {"type": "computer", "colour": 1}), "unknown field"),
+        ]
+        for config, message in cases:
+            with self.subTest(message=message), \
+                    self.assertRaisesRegex(ValueError, message):
+                prepare_game.spawn_players(config)
+
+        too_many = players(agent, *[{"type": "empty"} for _ in range(8)])
+        with self.assertRaisesRegex(ValueError, "at most 8"):
+            prepare_game.spawn_players(too_many)
+
     def test_spawn_overrides_apply_to_bools_text_and_integers(self):
         text = prepare_game.spawn_config({"spawn": {
             "name": "Tester", "color": 3, "seed": 42, "bases": False,

@@ -287,8 +287,6 @@ SPAWN_FORCED = {
     "SpecialHouseIsAlly": "No",
     "DefeatedBecomesObserver": "Yes",
 }
-#: Humans in the match. Every house-section slot number depends on it.
-SPAWN_HUMANS = 1
 #: Render order, so the generated file stays diffable between runs.
 SPAWN_ORDER = ("Name", "Scenario", "PlayerCount", "Side", "Color", "AIPlayers",
                "AIDifficulty", "Seed", "ShortGame", "Bases", "MCVRedeploy",
@@ -303,7 +301,7 @@ def spawn_settings(config):
     raw = config.get("spawn", {})
     if not isinstance(raw, dict):
         raise ValueError("spawn must be an object")
-    unknown = set(raw) - set(SPAWN_SETTINGS)
+    unknown = set(raw) - set(SPAWN_SETTINGS) - {PLAYERS_KEY}
     if unknown:
         raise ValueError(f"unknown spawn setting(s): {', '.join(sorted(unknown))}")
     settings = {}
@@ -340,23 +338,101 @@ def _check_spawn_value(name, value, kind):
     raise ValueError(f"spawn.{name} has no supported type")
 
 
-def spawn_config(config, map_bytes=b""):
-    """Render spawn.ini from the fixed header, the overrides and the map."""
-    settings = spawn_settings(config)
-    values = dict(SPAWN_HEADER)
-    values.update(SPAWN_FORCED)
-    values["PlayerCount"] = str(SPAWN_HUMANS)
-    for setting, (key, _, _) in SPAWN_SETTINGS.items():
-        values[key] = str(settings[setting])
-    lines = ["[Settings]"]
-    for key in SPAWN_ORDER:
-        lines.append(f"{key}={values[key]}")
-    return "\n".join(lines) + "\n" + spawn_footer(settings, starting_waypoints(map_bytes))
-
-
 #: Country index written for every AI slot. The spawner builds an AI player from
 #: the house sections, so a slot without a country does not appear in the match.
 AI_COUNTRY = 1
+
+
+#: Slots a single-player match can describe, including the agent.
+SPAWN_SLOTS = 8
+#: Config key holding the explicit slot list.
+PLAYERS_KEY = "players"
+#: Kinds one slot can have; only the agent slot is human-controlled.
+SLOT_AGENT, SLOT_COMPUTER, SLOT_EMPTY = "agent", "computer", "empty"
+SLOT_KINDS = (SLOT_AGENT, SLOT_COMPUTER, SLOT_EMPTY)
+#: Countries in the order the map lists its houses.
+SPAWN_COUNTRIES = 10
+#: Teams the lobby offers; 0 means the slot fights alone.
+SPAWN_TEAMS = 4
+
+
+def _slot(kind, *, country=AI_COUNTRY, color=0, team=0, start=0, difficulty=1):
+    return {"type": kind, "country": country, "color": color, "team": team,
+            "start": start, "difficulty": difficulty}
+
+
+def _check_slot(index, entry):
+    """Validate one slot before it can reach the spawner."""
+    if not isinstance(entry, dict):
+        raise ValueError(f"spawn.players[{index}] must be an object")
+    unknown = set(entry) - {"type", "country", "color", "team", "start", "difficulty"}
+    if unknown:
+        raise ValueError(f"spawn.players[{index}] has unknown field(s): "
+                         + ", ".join(sorted(unknown)))
+    slot = _slot(entry.get("type", SLOT_COMPUTER))
+    if slot["type"] not in SLOT_KINDS:
+        raise ValueError(f"spawn.players[{index}].type must be one of "
+                         + ", ".join(SLOT_KINDS))
+    for name, limit in (("country", SPAWN_COUNTRIES), ("color", SPAWN_COLORS),
+                        ("difficulty", 3), ("start", 1 << 16),
+                        ("team", SPAWN_TEAMS + 1)):
+        value = entry.get(name, slot[name])
+        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value < limit:
+            raise ValueError(f"spawn.players[{index}].{name} must be an integer "
+                             f"from 0 to {limit - 1}")
+        slot[name] = value
+    return slot
+
+
+def spawn_players(config):
+    """The match slots in order: one agent, then the configured computers.
+
+    Without an explicit ``players`` list the flat settings describe the same
+    shape, so a configuration written before slot lists still renders.
+    """
+    raw = config.get("spawn", {})
+    entries = raw.get(PLAYERS_KEY) if isinstance(raw, dict) else None
+    if entries is None:
+        settings = spawn_settings(config)
+        slots = [_slot(SLOT_AGENT, country=AI_COUNTRY, color=settings["color"])]
+        for index, color in enumerate(ai_colors(settings["color"], settings["ai_players"])):
+            slots.append(_slot(SLOT_COMPUTER, color=color, start=index + 1,
+                               difficulty=settings["ai_difficulty"]))
+        return slots
+    if not isinstance(entries, list) or not entries:
+        raise ValueError("spawn.players must be a nonempty list")
+    if len(entries) > SPAWN_SLOTS:
+        raise ValueError(f"spawn.players may describe at most {SPAWN_SLOTS} slots")
+    slots = [_check_slot(index, entry) for index, entry in enumerate(entries)]
+    agents = [slot for slot in slots if slot["type"] == SLOT_AGENT]
+    if len(agents) != 1:
+        raise ValueError("spawn.players must contain exactly one agent slot")
+    played = [slot for slot in slots if slot["type"] != SLOT_EMPTY]
+    for name in ("color", "start"):
+        values = [slot[name] for slot in played]
+        if len(set(values)) != len(values):
+            raise ValueError(f"spawn.players has duplicate {name} values")
+    return slots
+
+
+def spawn_config(config, map_bytes=b""):
+    """Render spawn.ini from the fixed header, the overrides and the slots."""
+    settings = spawn_settings(config)
+    players = spawn_players(config)
+    agent = next(slot for slot in players if slot["type"] == SLOT_AGENT)
+    values = dict(SPAWN_HEADER)
+    values.update(SPAWN_FORCED)
+    for setting, (key, _, _) in SPAWN_SETTINGS.items():
+        values[key] = str(settings[setting])
+    # The slot list decides these three, whatever the flat fields say.
+    values["PlayerCount"] = str(sum(1 for slot in players if slot["type"] == SLOT_AGENT))
+    values["Side"] = str(agent["country"])
+    values["Color"] = str(agent["color"])
+    values["AIPlayers"] = str(sum(1 for slot in players if slot["type"] == SLOT_COMPUTER))
+    lines = ["[Settings]"]
+    for key in SPAWN_ORDER:
+        lines.append(f"{key}={values[key]}")
+    return "\n".join(lines) + "\n" + spawn_footer(players, starting_waypoints(map_bytes))
 
 
 #: Colour indexes the lobby offers; the client writes one per player.
@@ -409,28 +485,71 @@ def starting_waypoints(map_bytes):
     return [index for index in range(declared) if index in defined]
 
 
-def spawn_footer(settings, waypoints=()):
-    """Describe every player slot the spawner builds from house sections.
+#: Alliance key suffixes, in the order the spawner numbers allies.
+TEAM_WORDS = ("One", "Two", "Three", "Four", "Five", "Six", "Seven")
 
-    Slot 1 is the local human, so AI *i* is `Multi{i + 1}`. The spawner reads the
-    AI count, handicap, country and colour from these sections; the starting
-    locations cover the human as well, so neither side is left without a base.
-    """
-    ais = settings["ai_players"]
-    slots = list(range(2, SPAWN_HUMANS + ais + 1))
+
+def slot_ids(players):
+    """Multi slot id per position; empty slots take no id."""
+    ids = {}
+    next_id = 1
+    for index, slot in enumerate(players):
+        if slot["type"] == SLOT_EMPTY:
+            continue
+        ids[index] = next_id
+        next_id += 1
+    return ids
+
+
+def alliance_sections(players, ids):
+    """One section per team member listing every other member as an ally."""
+    teams = {}
+    for index, slot in enumerate(players):
+        if slot["type"] == SLOT_EMPTY or slot["team"] <= 0:
+            continue
+        teams.setdefault(slot["team"], []).append(ids[index])
     lines = []
-    if ais:
+    for members in teams.values():
+        if len(members) < 2:
+            continue
+        for house in members:
+            lines.append(f"[Multi{house}_Alliances]")
+            word = 0
+            for ally in members:
+                if ally == house:
+                    continue
+                lines.append(f"HouseAlly{TEAM_WORDS[word]}={ally - 1}")
+                word += 1
+    return lines
+
+
+def spawn_footer(players, waypoints=()):
+    """Describe every slot the spawner builds from house sections.
+
+    Slot 1 is the agent, so computer *i* is `Multi{i + 2}`. The spawner reads the
+    AI count, handicap, country and colour from these sections, and the starting
+    locations cover the agent too, so neither side is left without a base.
+    """
+    ids = slot_ids(players)
+    computers = [(ids[index], slot) for index, slot in enumerate(players)
+                 if slot["type"] == SLOT_COMPUTER]
+    lines = []
+    if computers:
         lines.append("[HouseHandicaps]")
-        lines.extend(f"Multi{slot}={settings['ai_difficulty']}" for slot in slots)
+        lines.extend(f"Multi{slot_id}={slot['difficulty']}" for slot_id, slot in computers)
         lines.append("[HouseCountries]")
-        lines.extend(f"Multi{slot}={AI_COUNTRY}" for slot in slots)
+        lines.extend(f"Multi{slot_id}={slot['country']}" for slot_id, slot in computers)
         lines.append("[HouseColors]")
-        lines.extend(f"Multi{slot}={color}"
-                     for slot, color in zip(slots, ai_colors(settings["color"], ais)))
-    placements = list(enumerate(waypoints[:SPAWN_HUMANS + ais], start=1))
-    if placements:
+        lines.extend(f"Multi{slot_id}={slot['color']}" for slot_id, slot in computers)
+    # A position the map does not define is left out: the game then picks one
+    # itself instead of being handed an index with no cell behind it.
+    available = set(waypoints)
+    placed = [(ids[index], slot["start"]) for index, slot in enumerate(players)
+              if slot["type"] != SLOT_EMPTY and slot["start"] in available]
+    if placed:
         lines.append("[SpawnLocations]")
-        lines.extend(f"Multi{slot}={waypoint}" for slot, waypoint in placements)
+        lines.extend(f"Multi{slot_id}={start}" for slot_id, start in placed)
+    lines.extend(alliance_sections(players, ids))
     return "\n".join(lines) + "\n" if lines else ""
 
 

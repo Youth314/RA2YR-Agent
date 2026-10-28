@@ -25,6 +25,7 @@ const PREPARE_METHOD = 'ra2yr-config/prepare'
 const STATE_METHOD = 'ra2yr-mode/state'
 const GRANT_METHOD = 'ra2yr-mode/grant'
 const PREPARE_STATUS_METHOD = 'ra2yr-config/prepare-status'
+const MAP_METHOD = 'ra2yr-config/map'
 
 /** Section identity shown in the settings navigation. */
 const SECTION_ID = 'ra2yr-config'
@@ -55,6 +56,78 @@ const SPAWN_DEFAULTS = {
 type SpawnIntKey = 'color' | 'ai_players' | 'ai_difficulty' | 'credits' | 'game_speed'
   | 'unit_count' | 'tech_level' | 'seed'
 
+/** Starting positions the configured map declares. */
+interface MapSlots {
+  startingPoints: number
+  waypoints: number[]
+}
+
+/** Rows the slot table always shows; the map decides how many are usable. */
+const SLOT_ROWS = 8
+
+/** Countries in the order the map lists its houses. */
+const COUNTRY_NAMES = ['美国', '韩国', '法国', '德国', '英国', '利比亚', '伊拉克',
+  '古巴', '俄罗斯', '尤里']
+
+/** Lobby colours, matching the game's multiplayer colour list. */
+const COLOR_NAMES = ['黄', '红', '蓝', '绿', '橙', '青', '紫', '粉']
+
+/** Teams the lobby offers; index 0 means the slot fights alone. */
+const TEAM_NAMES = ['无', 'A', 'B', 'C', 'D']
+
+/** One row of the slot table. */
+interface PlayerSlot {
+  type: 'agent' | 'computer' | 'empty'
+  country: number
+  color: number
+  team: number
+  start: number
+  difficulty: number
+}
+
+/** A fresh row for one table position. */
+function emptySlot(index: number): PlayerSlot {
+  return {
+    type: index === 0 ? 'agent' : 'empty',
+    country: 1, color: index, team: 0, start: index, difficulty: 1,
+  }
+}
+
+/** Colours for the computer rows, skipping the one the agent took. */
+function freeColors(human: number, count: number): number[] {
+  const colors: number[] = []
+  for (let color = 0; color < 8 && colors.length < count; color += 1) {
+    if (color !== human) colors.push(color)
+  }
+  return colors
+}
+
+/** Read the table rows, synthesizing them from the flat fields when absent. */
+function slotsOf(spawn: Record<string, unknown>, count: number): PlayerSlot[] {
+  const stored = Array.isArray(spawn.players) ? spawn.players as Partial<PlayerSlot>[] : null
+  if (stored === null) {
+    const color = typeof spawn.color === 'number' ? spawn.color : SPAWN_DEFAULTS.color
+    const ais = typeof spawn.ai_players === 'number' ? spawn.ai_players : SPAWN_DEFAULTS.ai_players
+    const difficulty = typeof spawn.ai_difficulty === 'number'
+      ? spawn.ai_difficulty
+      : SPAWN_DEFAULTS.ai_difficulty
+    const colors = freeColors(color, SLOT_ROWS)
+    return Array.from({ length: count }, (_unused, index) => {
+      if (index === 0) return { ...emptySlot(0), country: 1, color }
+      if (index <= ais) {
+        return {
+          ...emptySlot(index), type: 'computer' as const,
+          color: colors[index - 1] ?? index, difficulty,
+        }
+      }
+      return { ...emptySlot(index), color: colors[index - 1] ?? index }
+    })
+  }
+  return Array.from({ length: count }, (_unused, index) => ({
+    ...emptySlot(index), ...(stored[index] ?? {}),
+  }))
+}
+
 /** One lobby colour offered for `spawn.color`. */
 interface PlayerColor {
   index: number
@@ -62,21 +135,138 @@ interface PlayerColor {
   scheme: number
 }
 
-/** The spawner's random/special colour entry, which has no scheme. */
-const RANDOM_COLOR = 8
-
-/** Integer fields, with their limits; `seed` and `tech_level` are advanced. */
-const SPAWN_INTS: Array<[SpawnIntKey, string, number, number]> = [
-  ['ai_players', '电脑玩家数量', 0, 7],
-  ['ai_difficulty', '电脑难度', 0, 2],
-]
-
 /** Integer fields with a wide range: a slider and an exact box side by side. */
 const SPAWN_SLIDERS: Array<[SpawnIntKey, string, number, number, number, number?]> = [
   ['credits', '初始资金', 10000, 0, 100000, 1000],
   ['unit_count', '初始单位数', 10, 0, 100],
   ['game_speed', '游戏速度（越大越慢）', 1, 0, 6],
 ]
+
+/** Slot table: one row per seat, greyed out past what the map can hold. */
+function PlayerSlotsEditor({
+  slots, mapSlots, onChange,
+}: {
+  slots: PlayerSlot[]
+  mapSlots: MapSlots | null
+  onChange: (slots: PlayerSlot[]) => void
+}): ReactNode {
+  const usable = mapSlots === null || mapSlots.startingPoints === 0
+    ? SLOT_ROWS
+    : Math.min(SLOT_ROWS, mapSlots.startingPoints)
+  const positions = mapSlots !== null && mapSlots.waypoints.length > 0
+    ? mapSlots.waypoints
+    : Array.from({ length: SLOT_ROWS }, (_unused, index) => index)
+  const update = (index: number, patch: Partial<PlayerSlot>): void => {
+    onChange(slots.map((slot, position) => (position === index ? { ...slot, ...patch } : slot)))
+  }
+  const cell = { padding: '4px 8px', textAlign: 'left' as const, verticalAlign: 'middle' as const }
+  const head = { ...cell, fontWeight: 500, opacity: 0.7 }
+  const pick = {
+    background: 'transparent', color: 'inherit', fontSize: 12, padding: '2px 4px',
+    border: '1px solid rgba(128,128,128,0.4)', borderRadius: 6,
+  }
+
+  return (
+    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+      <thead>
+        <tr>
+          {['位置', '类型', '国家', '颜色', '队伍', '起始点', '难度'].map(label => (
+            <th key={label} style={head}>{label}</th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {slots.map((slot, index) => {
+          const enabled = index < usable
+          const kind = enabled ? slot.type : 'empty'
+          const idle = kind === 'empty'
+          return (
+            <tr key={index} style={{ opacity: enabled ? 1 : 0.4 }}>
+              <td style={cell}>{index + 1}</td>
+              <td style={cell}>
+                {index === 0
+                  ? 'Agent'
+                  : (
+                      <select
+                        style={pick}
+                        value={kind}
+                        disabled={!enabled}
+                        onChange={event => {
+                          update(index, { type: event.target.value as PlayerSlot['type'] })
+                        }}
+                      >
+                        <option value="computer">电脑</option>
+                        <option value="empty">空</option>
+                      </select>
+                    )}
+              </td>
+              <td style={cell}>
+                <select
+                  style={pick}
+                  value={slot.country}
+                  disabled={idle || !enabled}
+                  onChange={event => { update(index, { country: Number(event.target.value) }) }}
+                >
+                  {COUNTRY_NAMES.map((name, value) => (
+                    <option key={name} value={value}>{name}</option>
+                  ))}
+                </select>
+              </td>
+              <td style={cell}>
+                <select
+                  style={pick}
+                  value={slot.color}
+                  disabled={idle || !enabled}
+                  onChange={event => { update(index, { color: Number(event.target.value) }) }}
+                >
+                  {COLOR_NAMES.map((name, value) => (
+                    <option key={name} value={value}>{name}</option>
+                  ))}
+                </select>
+              </td>
+              <td style={cell}>
+                <select
+                  style={pick}
+                  value={slot.team}
+                  disabled={idle || !enabled}
+                  onChange={event => { update(index, { team: Number(event.target.value) }) }}
+                >
+                  {TEAM_NAMES.map((name, value) => (
+                    <option key={name} value={value}>{name}</option>
+                  ))}
+                </select>
+              </td>
+              <td style={cell}>
+                <select
+                  style={pick}
+                  value={slot.start}
+                  disabled={idle || !enabled}
+                  onChange={event => { update(index, { start: Number(event.target.value) }) }}
+                >
+                  {positions.map(position => (
+                    <option key={position} value={position}>{position + 1}</option>
+                  ))}
+                </select>
+              </td>
+              <td style={cell}>
+                <select
+                  style={pick}
+                  value={slot.difficulty}
+                  disabled={kind !== 'computer' || !enabled}
+                  onChange={event => { update(index, { difficulty: Number(event.target.value) }) }}
+                >
+                  {['困难', '普通', '简单'].map((name, value) => (
+                    <option key={name} value={value}>{name}</option>
+                  ))}
+                </select>
+              </td>
+            </tr>
+          )
+        })}
+      </tbody>
+    </table>
+  )
+}
 
 /** The two integer fields the basic view folds away. */
 const SPAWN_ADVANCED_INTS: Array<[SpawnIntKey, string, number, number]> = [
@@ -297,30 +487,6 @@ function SliderField({ label, value, fallback, min, max, step = 1, onChange }: {
   )
 }
 
-/** The lobby colour selector, labelled with the colour name. */
-function ColorField({ value, palette, onChange }: {
-  value: number
-  palette: PlayerColor[]
-  onChange: (next: number) => void
-}) {
-  const random = palette.some(color => color.index === RANDOM_COLOR)
-  return (
-    <label style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: '1 1 200px', minWidth: 180 }}>
-      <span style={{ fontSize: 12, opacity: 0.65 }}>颜色</span>
-      <select
-        value={String(value)}
-        onChange={(event) => { onChange(Number(event.target.value)) }}
-        style={{ padding: '6px 8px', borderRadius: 8, border: '1px solid rgba(128,128,128,0.35)', fontSize: 13 }}
-      >
-        {palette.map(color => (
-          <option key={color.index} value={String(color.index)}>{`${color.index} · ${color.name}`}</option>
-        ))}
-        {random ? null : <option value={String(RANDOM_COLOR)}>{`${RANDOM_COLOR} · 随机/特殊`}</option>}
-      </select>
-    </label>
-  )
-}
-
 /** A titled block that keeps related controls together. */
 function Panel({ title, hint, children }: {
   title: string
@@ -346,6 +512,7 @@ function Panel({ title, hint, children }: {
  */
 function ConfigSection({ rpc }: ConfigSectionProps) {
   const [status, setStatus] = useState<ConfigStatus | null>(null)
+  const [mapSlots, setMapSlots] = useState<MapSlots | null>(null)
   const [content, setContent] = useState<Draft>({})
   const [draft, setDraft] = useState('')
   const [advanced, setAdvanced] = useState(false)
@@ -379,6 +546,15 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
   }, [adopt, rpc])
 
   useEffect(() => { void load() }, [load])
+
+  useEffect(() => {
+    void rpc.call('/api', MAP_METHOD, {}).then((result) => {
+      const value = (result as { value?: MapSlots } | undefined)?.value
+      if (value !== undefined) setMapSlots(value)
+    }).catch(() => {
+      // Without the map the table falls back to eight slots.
+    })
+  }, [rpc])
 
   // Preparation is a background job: poll while it runs and refresh the status
   // once it settles, since the prepared directory is what the status describes.
@@ -416,6 +592,16 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
       else cursor[last] = value
       return next
     })
+  }
+
+  const writeSlots = (next: PlayerSlot[]) => {
+    const rows = next.map(slot => ({ ...slot }))
+    // Trailing empty rows carry no information; a middle one keeps the table stable.
+    while (rows.length > 1 && rows[rows.length - 1]!.type === 'empty') rows.pop()
+    rows[0] = { ...rows[0]!, type: 'agent' }
+    setAt(['spawn', 'players'], rows)
+    // The slot list supersedes these three flat fields.
+    for (const key of ['color', 'ai_players', 'ai_difficulty']) setAt(['spawn', key], undefined)
   }
 
   const numberAt = (path: string[], raw: string) => {
@@ -616,21 +802,6 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
                         placeholder={SPAWN_DEFAULTS.name}
                         onChange={value => { setAt(['spawn', 'name'], value) }}
                       />
-                      <ColorField
-                        value={typeof spawn.color === 'number' ? spawn.color : SPAWN_DEFAULTS.color}
-                        palette={status.palette ?? []}
-                        onChange={next => { setAt(['spawn', 'color'], next) }}
-                      />
-                      {SPAWN_INTS.map(([key, label, low, high]) => (
-                        <Field
-                          key={key}
-                          numeric
-                          label={`${label}（${low}–${high}）`}
-                          value={intValue(spawn, key)}
-                          placeholder={String(SPAWN_DEFAULTS[key])}
-                          onChange={value => { numberAt(['spawn', key], value) }}
-                        />
-                      ))}
                     </div>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
                       {SPAWN_SLIDERS.map(([key, label, fallback, low, high, step]) => (
@@ -659,6 +830,19 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
                         />
                       ))}
                     </div>
+                  </Panel>
+
+                  <Panel
+                    title="玩家槽位"
+                    hint={mapSlots === null || mapSlots.startingPoints === 0
+                      ? '还没读到地图的出生点数量，先按 8 个槽位显示。'
+                      : `这张地图能放 ${mapSlots.startingPoints} 名玩家；超出的行置灰。`}
+                  >
+                    <PlayerSlotsEditor
+                      slots={slotsOf(spawn, SLOT_ROWS)}
+                      mapSlots={mapSlots}
+                      onChange={writeSlots}
+                    />
                   </Panel>
 
                   <Panel title="显示">

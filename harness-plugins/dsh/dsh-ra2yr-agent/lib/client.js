@@ -31,6 +31,7 @@ window.__ModuleLoader__.load({
 		const STATE_METHOD = "ra2yr-mode/state";
 		const GRANT_METHOD = "ra2yr-mode/grant";
 		const PREPARE_STATUS_METHOD = "ra2yr-config/prepare-status";
+		const MAP_METHOD = "ra2yr-config/map";
 		/** Section identity shown in the settings navigation. */
 		const SECTION_ID = "ra2yr-config";
 		/** Path fields; editable, but only a re-prepared directory picks them up. */
@@ -54,20 +55,88 @@ window.__ModuleLoader__.load({
 			tech_level: 10,
 			seed: 1
 		};
-		/** The spawner's random/special colour entry, which has no scheme. */
-		const RANDOM_COLOR = 8;
-		/** Integer fields, with their limits; `seed` and `tech_level` are advanced. */
-		const SPAWN_INTS = [[
-			"ai_players",
-			"电脑玩家数量",
-			0,
-			7
-		], [
-			"ai_difficulty",
-			"电脑难度",
-			0,
-			2
-		]];
+		/** Rows the slot table always shows; the map decides how many are usable. */
+		const SLOT_ROWS = 8;
+		/** Countries in the order the map lists its houses. */
+		const COUNTRY_NAMES = [
+			"美国",
+			"韩国",
+			"法国",
+			"德国",
+			"英国",
+			"利比亚",
+			"伊拉克",
+			"古巴",
+			"俄罗斯",
+			"尤里"
+		];
+		/** Lobby colours, matching the game's multiplayer colour list. */
+		const COLOR_NAMES = [
+			"黄",
+			"红",
+			"蓝",
+			"绿",
+			"橙",
+			"青",
+			"紫",
+			"粉"
+		];
+		/** Teams the lobby offers; index 0 means the slot fights alone. */
+		const TEAM_NAMES = [
+			"无",
+			"A",
+			"B",
+			"C",
+			"D"
+		];
+		/** A fresh row for one table position. */
+		function emptySlot(index) {
+			return {
+				type: index === 0 ? "agent" : "empty",
+				country: 1,
+				color: index,
+				team: 0,
+				start: index,
+				difficulty: 1
+			};
+		}
+		/** Colours for the computer rows, skipping the one the agent took. */
+		function freeColors(human, count) {
+			const colors = [];
+			for (let color = 0; color < 8 && colors.length < count; color += 1) if (color !== human) colors.push(color);
+			return colors;
+		}
+		/** Read the table rows, synthesizing them from the flat fields when absent. */
+		function slotsOf(spawn, count) {
+			const stored = Array.isArray(spawn.players) ? spawn.players : null;
+			if (stored === null) {
+				const color = typeof spawn.color === "number" ? spawn.color : SPAWN_DEFAULTS.color;
+				const ais = typeof spawn.ai_players === "number" ? spawn.ai_players : SPAWN_DEFAULTS.ai_players;
+				const difficulty = typeof spawn.ai_difficulty === "number" ? spawn.ai_difficulty : SPAWN_DEFAULTS.ai_difficulty;
+				const colors = freeColors(color, SLOT_ROWS);
+				return Array.from({ length: count }, (_unused, index) => {
+					if (index === 0) return {
+						...emptySlot(0),
+						country: 1,
+						color
+					};
+					if (index <= ais) return {
+						...emptySlot(index),
+						type: "computer",
+						color: colors[index - 1] ?? index,
+						difficulty
+					};
+					return {
+						...emptySlot(index),
+						color: colors[index - 1] ?? index
+					};
+				});
+			}
+			return Array.from({ length: count }, (_unused, index) => ({
+				...emptySlot(index),
+				...stored[index] ?? {}
+			}));
+		}
 		/** Integer fields with a wide range: a slider and an exact box side by side. */
 		const SPAWN_SLIDERS = [
 			[
@@ -93,6 +162,164 @@ window.__ModuleLoader__.load({
 				6
 			]
 		];
+		/** Slot table: one row per seat, greyed out past what the map can hold. */
+		function PlayerSlotsEditor({ slots, mapSlots, onChange }) {
+			const usable = mapSlots === null || mapSlots.startingPoints === 0 ? SLOT_ROWS : Math.min(SLOT_ROWS, mapSlots.startingPoints);
+			const positions = mapSlots !== null && mapSlots.waypoints.length > 0 ? mapSlots.waypoints : Array.from({ length: SLOT_ROWS }, (_unused, index) => index);
+			const update = (index, patch) => {
+				onChange(slots.map((slot, position) => position === index ? {
+					...slot,
+					...patch
+				} : slot));
+			};
+			const cell = {
+				padding: "4px 8px",
+				textAlign: "left",
+				verticalAlign: "middle"
+			};
+			const head = {
+				...cell,
+				fontWeight: 500,
+				opacity: .7
+			};
+			const pick = {
+				background: "transparent",
+				color: "inherit",
+				fontSize: 12,
+				padding: "2px 4px",
+				border: "1px solid rgba(128,128,128,0.4)",
+				borderRadius: 6
+			};
+			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("table", {
+				style: {
+					width: "100%",
+					borderCollapse: "collapse",
+					fontSize: 12
+				},
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("thead", { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("tr", { children: [
+					"位置",
+					"类型",
+					"国家",
+					"颜色",
+					"队伍",
+					"起始点",
+					"难度"
+				].map((label) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("th", {
+					style: head,
+					children: label
+				}, label)) }) }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("tbody", { children: slots.map((slot, index) => {
+					const enabled = index < usable;
+					const kind = enabled ? slot.type : "empty";
+					const idle = kind === "empty";
+					return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("tr", {
+						style: { opacity: enabled ? 1 : .4 },
+						children: [
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
+								style: cell,
+								children: index + 1
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
+								style: cell,
+								children: index === 0 ? "Agent" : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
+									style: pick,
+									value: kind,
+									disabled: !enabled,
+									onChange: (event) => {
+										update(index, { type: event.target.value });
+									},
+									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+										value: "computer",
+										children: "电脑"
+									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+										value: "empty",
+										children: "空"
+									})]
+								})
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
+								style: cell,
+								children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("select", {
+									style: pick,
+									value: slot.country,
+									disabled: idle || !enabled,
+									onChange: (event) => {
+										update(index, { country: Number(event.target.value) });
+									},
+									children: COUNTRY_NAMES.map((name, value) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+										value,
+										children: name
+									}, name))
+								})
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
+								style: cell,
+								children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("select", {
+									style: pick,
+									value: slot.color,
+									disabled: idle || !enabled,
+									onChange: (event) => {
+										update(index, { color: Number(event.target.value) });
+									},
+									children: COLOR_NAMES.map((name, value) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+										value,
+										children: name
+									}, name))
+								})
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
+								style: cell,
+								children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("select", {
+									style: pick,
+									value: slot.team,
+									disabled: idle || !enabled,
+									onChange: (event) => {
+										update(index, { team: Number(event.target.value) });
+									},
+									children: TEAM_NAMES.map((name, value) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+										value,
+										children: name
+									}, name))
+								})
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
+								style: cell,
+								children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("select", {
+									style: pick,
+									value: slot.start,
+									disabled: idle || !enabled,
+									onChange: (event) => {
+										update(index, { start: Number(event.target.value) });
+									},
+									children: positions.map((position) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+										value: position,
+										children: position + 1
+									}, position))
+								})
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
+								style: cell,
+								children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("select", {
+									style: pick,
+									value: slot.difficulty,
+									disabled: kind !== "computer" || !enabled,
+									onChange: (event) => {
+										update(index, { difficulty: Number(event.target.value) });
+									},
+									children: [
+										"困难",
+										"普通",
+										"简单"
+									].map((name, value) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+										value,
+										children: name
+									}, name))
+								})
+							})
+						]
+					}, index);
+				}) })]
+			});
+		}
 		/** The two integer fields the basic view folds away. */
 		const SPAWN_ADVANCED_INTS = [[
 			"tech_level",
@@ -327,44 +554,6 @@ window.__ModuleLoader__.load({
 				})]
 			});
 		}
-		/** The lobby colour selector, labelled with the colour name. */
-		function ColorField({ value, palette, onChange }) {
-			const random = palette.some((color) => color.index === RANDOM_COLOR);
-			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
-				style: {
-					display: "flex",
-					flexDirection: "column",
-					gap: 4,
-					flex: "1 1 200px",
-					minWidth: 180
-				},
-				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-					style: {
-						fontSize: 12,
-						opacity: .65
-					},
-					children: "颜色"
-				}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
-					value: String(value),
-					onChange: (event) => {
-						onChange(Number(event.target.value));
-					},
-					style: {
-						padding: "6px 8px",
-						borderRadius: 8,
-						border: "1px solid rgba(128,128,128,0.35)",
-						fontSize: 13
-					},
-					children: [palette.map((color) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
-						value: String(color.index),
-						children: `${color.index} · ${color.name}`
-					}, color.index)), random ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
-						value: String(RANDOM_COLOR),
-						children: `${RANDOM_COLOR} · 随机/特殊`
-					})]
-				})]
-			});
-		}
 		/** A titled block that keeps related controls together. */
 		function Panel({ title, hint, children }) {
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
@@ -404,6 +593,7 @@ window.__ModuleLoader__.load({
 		*/
 		function ConfigSection({ rpc }) {
 			const [status, setStatus] = (0, react.useState)(null);
+			const [mapSlots, setMapSlots] = (0, react.useState)(null);
 			const [content, setContent] = (0, react.useState)({});
 			const [draft, setDraft] = (0, react.useState)("");
 			const [advanced, setAdvanced] = (0, react.useState)(false);
@@ -436,6 +626,12 @@ window.__ModuleLoader__.load({
 			(0, react.useEffect)(() => {
 				load();
 			}, [load]);
+			(0, react.useEffect)(() => {
+				rpc.call("/api", MAP_METHOD, {}).then((result) => {
+					const value = result?.value;
+					if (value !== void 0) setMapSlots(value);
+				}).catch(() => {});
+			}, [rpc]);
 			(0, react.useEffect)(() => {
 				if (job?.state !== "running") return void 0;
 				const timer = setInterval(() => {
@@ -472,6 +668,20 @@ window.__ModuleLoader__.load({
 					else cursor[last] = value;
 					return next;
 				});
+			};
+			const writeSlots = (next) => {
+				const rows = next.map((slot) => ({ ...slot }));
+				while (rows.length > 1 && rows[rows.length - 1].type === "empty") rows.pop();
+				rows[0] = {
+					...rows[0],
+					type: "agent"
+				};
+				setAt(["spawn", "players"], rows);
+				for (const key of [
+					"color",
+					"ai_players",
+					"ai_difficulty"
+				]) setAt(["spawn", key], void 0);
 			};
 			const numberAt = (path, raw) => {
 				if (raw.trim() === "") {
@@ -728,38 +938,20 @@ window.__ModuleLoader__.load({
 							title: "对局",
 							hint: "未填写的字段使用准备脚本的默认值。",
 							children: [
-								/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 									style: {
 										display: "flex",
 										flexWrap: "wrap",
 										gap: 12
 									},
-									children: [
-										/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
-											label: "玩家名",
-											value: typeof spawn.name === "string" ? spawn.name : "",
-											placeholder: SPAWN_DEFAULTS.name,
-											onChange: (value) => {
-												setAt(["spawn", "name"], value);
-											}
-										}),
-										/* @__PURE__ */ (0, react_jsx_runtime.jsx)(ColorField, {
-											value: typeof spawn.color === "number" ? spawn.color : SPAWN_DEFAULTS.color,
-											palette: status.palette ?? [],
-											onChange: (next) => {
-												setAt(["spawn", "color"], next);
-											}
-										}),
-										SPAWN_INTS.map(([key, label, low, high]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
-											numeric: true,
-											label: `${label}（${low}–${high}）`,
-											value: intValue(spawn, key),
-											placeholder: String(SPAWN_DEFAULTS[key]),
-											onChange: (value) => {
-												numberAt(["spawn", key], value);
-											}
-										}, key))
-									]
+									children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
+										label: "玩家名",
+										value: typeof spawn.name === "string" ? spawn.name : "",
+										placeholder: SPAWN_DEFAULTS.name,
+										onChange: (value) => {
+											setAt(["spawn", "name"], value);
+										}
+									})
 								}),
 								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 									style: {
@@ -794,6 +986,15 @@ window.__ModuleLoader__.load({
 									}, key))
 								})
 							]
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Panel, {
+							title: "玩家槽位",
+							hint: mapSlots === null || mapSlots.startingPoints === 0 ? "还没读到地图的出生点数量，先按 8 个槽位显示。" : `这张地图能放 ${mapSlots.startingPoints} 名玩家；超出的行置灰。`,
+							children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(PlayerSlotsEditor, {
+								slots: slotsOf(spawn, SLOT_ROWS),
+								mapSlots,
+								onChange: writeSlots
+							})
 						}),
 						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Panel, {
 							title: "显示",

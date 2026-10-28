@@ -70,6 +70,19 @@ export declare function resolveConfigPath(repoRoot: string, env?: NodeJS.Process
  * @param origin - which source selected that path.
  * @returns the page's read-only view; never throws for a missing or broken file.
  */
+/** Starting positions a map declares, for the player-slot table. */
+export interface MapSlots {
+    /** How many slots the map can seat, agent included. */
+    startingPoints: number;
+    /** Waypoint indexes behind those slots, in spawn order. */
+    waypoints: number[];
+}
+/**
+ * Read the starting positions of a map file.
+ * @param mapFile - path to the map's ini, missing or unreadable is not an error.
+ * @returns declared slots; an unknown map yields zero slots so the page stays usable.
+ */
+export declare function readMapSlots(mapFile: string): MapSlots;
 export declare function readStatus(configPath: string, origin: ConfigOrigin): ConfigStatus;
 /** How the preparation step would run against the current target state. */
 export type PrepareMode = 'create' | 'update' | 'blocked';

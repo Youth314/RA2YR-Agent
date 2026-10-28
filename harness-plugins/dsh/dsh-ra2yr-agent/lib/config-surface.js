@@ -81,11 +81,54 @@ function readManifest(targetDir) {
     };
 }
 /**
- * Read one status snapshot.
- * @param configPath - absolute config path.
- * @param origin - which source selected that path.
- * @returns the page's read-only view; never throws for a missing or broken file.
+ * Read the starting positions of a map file.
+ * @param mapFile - path to the map's ini, missing or unreadable is not an error.
+ * @returns declared slots; an unknown map yields zero slots so the page stays usable.
  */
+export function readMapSlots(mapFile) {
+    let text;
+    try {
+        text = readFileSync(mapFile, 'latin1');
+    }
+    catch {
+        return { startingPoints: 0, waypoints: [] };
+    }
+    let section = '';
+    let declared = 0;
+    const defined = new Set();
+    for (const raw of text.split('\n')) {
+        const line = raw.trim();
+        if (line === '' || line.startsWith(';'))
+            continue;
+        if (line.startsWith('[') && line.endsWith(']')) {
+            section = line.slice(1, -1).trim().toLowerCase();
+            continue;
+        }
+        const separator = line.indexOf('=');
+        if (separator < 0)
+            continue;
+        const key = line.slice(0, separator).trim();
+        const value = line.slice(separator + 1).trim();
+        if (key.toLowerCase() === 'numberstartingpoints') {
+            const parsed = Number.parseInt(value, 10);
+            declared = Number.isFinite(parsed) ? parsed : 0;
+        }
+        else if (section === 'waypoints') {
+            const parsed = Number.parseInt(key, 10);
+            if (Number.isFinite(parsed))
+                defined.add(parsed);
+        }
+    }
+    if (declared <= 0) {
+        declared = defined.size === 0 ? 0 : Math.max(...defined) + 1;
+    }
+    const waypoints = [];
+    for (let index = 0; index < declared; index += 1) {
+        if (defined.has(index))
+            waypoints.push(index);
+    }
+    return { startingPoints: waypoints.length, waypoints };
+}
 export function readStatus(configPath, origin) {
     let bytes;
     try {
