@@ -68,6 +68,25 @@ export function apply(ctx, config) {
         presetIds: [config.presetId, config.hostPresetId].filter(id => id !== ''),
         toolPrefix: config.toolPrefix,
     });
+    // A teammate's per-turn settlement notice is noise for the host: players are
+    // spawned by it, and "background subagent X finished" would wake it on every
+    // idle. Reject the step when the batch holds nothing else; mixed batches are
+    // left alone so a real message is never dropped.
+    ctx.on('agent/pre-step', async (payload, next) => {
+        if (config.hostPresetId === '' || composed(payload.agent) !== config.hostPresetId) {
+            return next();
+        }
+        if (payload.messages.length === 0)
+            return next();
+        const settlementsOnly = payload.messages.every((message) => {
+            const source = message.source;
+            return source?.kind === 'subagent-settled';
+        });
+        if (!settlementsOnly)
+            return next();
+        ctx.logger.info(`dsh-ra2yr-agent: host ignored ${String(payload.messages.length)} player settlement notice(s)`);
+        return { kind: 'reject' };
+    });
     ctx.on('agent/created', ({ agent }) => {
         policy.reconcile(agent);
         const pending = pendingModes.get(String(agent.session.id));
