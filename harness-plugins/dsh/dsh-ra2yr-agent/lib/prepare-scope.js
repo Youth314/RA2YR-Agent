@@ -24,11 +24,13 @@ function sectionDigest(value) {
 /** Only game preparation inputs contribute; maps_dir is a browsing preference. */
 export function prepareSections(script, content) {
     const mapFile = typeof content.map_file === 'string' ? content.map_file : '';
-    const paths = ['source_dir', 'target_dir', 'spawner_archive', 'artifacts_dir', 'windows_python']
+    const paths = ['source_dir', 'target_dir', 'spawner_archive', 'artifacts_dir',
+        'windows_python', 'port']
         .map(key => `${key}=${String(content[key] ?? '')}`).join('|');
     return {
         map: `${mapFile}|${fileDigest(mapFile)}`,
-        spawn: sectionDigest(content.spawn),
+        // The seat decides which agent slot this instance plays, so it changes spawn.ini only.
+        spawn: sectionDigest({ spawn: content.spawn, seat: content.seat }),
         display: sectionDigest(content.display),
         runtime: `${fileDigest(script)}|${paths}`,
     };

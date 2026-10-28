@@ -28,6 +28,21 @@ from .groups import GroupRegistry, validate_group_name
 
 LOG = logging.getLogger(__name__)
 
+#: Values used when a caller does not name the connection itself.
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_PORT = 14521
+DEFAULT_TIMEOUT = 5.0
+
+
+def connect_settings(*, host: str | None = None, port: int | None = None,
+                     timeout: float | None = None) -> tuple[str, int, float]:
+    """Resolve the connection target: explicit arguments win over the environment."""
+    return (
+        host if host is not None else os.environ.get("RA2YR_HOST", DEFAULT_HOST),
+        int(port if port is not None else os.environ.get("RA2YR_PORT", DEFAULT_PORT)),
+        float(timeout if timeout is not None else os.environ.get("RA2YR_TIMEOUT", DEFAULT_TIMEOUT)),
+    )
+
 #: How long a command may wait for the engine to show its effect.
 COMMAND_TIMEOUT = 6.0
 PRODUCTION_ACTIONS = ("suspend", "resume", "cancel_current", "remove_queued")
@@ -53,15 +68,15 @@ class EnginePort:
 
     def __init__(self, reader: RA2YRCppObservationReader | None = None,
                  commands: RA2YRCppGameCommands | None = None,
-                 notice_sink: Callable[[dict[str, Any]], None] | None = None) -> None:
+                 notice_sink: Callable[[dict[str, Any]], None] | None = None,
+                 *, host: str | None = None, port: int | None = None,
+                 timeout: float | None = None) -> None:
         if notice_sink is not None and not callable(notice_sink):
             raise ValueError("notice sink must be callable")
         self._notice_sink = notice_sink
         self._link: GameLink | None = None
         if reader is None:
-            host = os.environ.get("RA2YR_HOST", "127.0.0.1")
-            port = int(os.environ.get("RA2YR_PORT", "14521"))
-            timeout = float(os.environ.get("RA2YR_TIMEOUT", "5"))
+            host, port, timeout = connect_settings(host=host, port=port, timeout=timeout)
             client = RA2YRCppClient(host=host, port=port, timeout=timeout)
             self._link = GameLink(client)
             reader = RA2YRCppObservationReader(

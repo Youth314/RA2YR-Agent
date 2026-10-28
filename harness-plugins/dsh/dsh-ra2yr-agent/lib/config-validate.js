@@ -20,7 +20,7 @@ export const REQUIRED_KEYS = [
     'windows_python',
 ];
 /** Optional top-level keys. */
-export const OPTIONAL_KEYS = ['display', 'spawn', 'maps_dir'];
+export const OPTIONAL_KEYS = ['display', 'spawn', 'maps_dir', 'port', 'seat'];
 /** The authoritative field list, generated from the Python schema. */
 const SPAWN_INT = Object.fromEntries(SPAWN_FIELDS.filter(field => field.kind === 'int')
     .map(field => [field.name, [field.low ?? 0, field.high ?? 0]]));
@@ -274,7 +274,7 @@ export function validateConfig(value) {
         if (!allowed.has(key)) {
             issues.push({
                 path: key, code: 'unknown-key', severity: 'error',
-                message: `不支持顶层字段 ${key}（只允许六个必填路径字段与 display、spawn、maps_dir）`,
+                message: `不支持顶层字段 ${key}（只允许六个必填路径字段与 display、spawn、maps_dir、port、seat）`,
             });
         }
     }
@@ -314,6 +314,18 @@ export function validateConfig(value) {
                 path: 'maps_dir', code: 'not-absolute', severity: 'error',
                 message: 'maps_dir 必须是绝对 WSL 路径',
             });
+        }
+    }
+    if (Object.prototype.hasOwnProperty.call(value, 'port')) {
+        const field = value.port;
+        if (typeof field !== 'number' || !Number.isInteger(field) || field < 1 || field > 65535) {
+            issues.push({ path: 'port', code: 'type', severity: 'error', message: 'port 必须是 1 到 65535 的整数' });
+        }
+    }
+    if (Object.prototype.hasOwnProperty.call(value, 'seat')) {
+        const field = value.seat;
+        if (typeof field !== 'number' || !Number.isInteger(field) || field < 0 || field > 7) {
+            issues.push({ path: 'seat', code: 'type', severity: 'error', message: 'seat 必须是 0 到 7 的整数' });
         }
     }
     if (value.display !== undefined)

@@ -12,6 +12,29 @@ import zipfile
 from scripts import game_display, prepare_game
 
 
+def _pe_blob(mutex_bytes=None):
+    """A minimal PE whose section table maps the mutex address to a real offset."""
+    if mutex_bytes is None:
+        mutex_bytes = prepare_game.MUTEX_ORIGINAL
+    raw_pointer, virtual_address, size = 0x400, 0x1000, 0x300000
+    blob = bytearray(raw_pointer + size)
+    blob[0:2] = b"MZ"
+    header = 0x80
+    blob[0x3C:0x40] = header.to_bytes(4, "little")
+    blob[header:header + 4] = b"PE\0\0"
+    blob[header + 6:header + 8] = (1).to_bytes(2, "little")
+    blob[header + 20:header + 22] = (0xE0).to_bytes(2, "little")
+    table = header + 24 + 0xE0
+    blob[table + 8:table + 12] = size.to_bytes(4, "little")
+    blob[table + 12:table + 16] = virtual_address.to_bytes(4, "little")
+    blob[table + 16:table + 20] = size.to_bytes(4, "little")
+    blob[table + 20:table + 24] = raw_pointer.to_bytes(4, "little")
+    offset = raw_pointer + (prepare_game.MUTEX_JUMP_RVA - virtual_address)
+    blob[offset:offset + len(mutex_bytes)] = mutex_bytes
+    return bytes(blob)
+
+
+
 class PrepareSafetyTests(unittest.TestCase):
     def test_existing_target_is_preserved(self):
         with tempfile.TemporaryDirectory() as root:
@@ -178,6 +201,69 @@ class PrepareSafetyTests(unittest.TestCase):
             with self.subTest(key=key):
                 self.assertIn(key + "\n", text)
 
+    def test_agent_seats_render_symmetric_multiplayer_ini(self):
+        players = [
+            {"type": "agent", "name": "Alpha", "country": 0, "color": 0, "start": 0},
+            {"type": "agent", "name": "Beta", "country": 1, "color": 1, "start": 1},
+        ]
+        first = prepare_game.spawn_config({"seat": 0, "spawn": {"players": players}})
+        second = prepare_game.spawn_config({"seat": 1, "spawn": {"players": players}})
+
+        self.assertIn("Name=Alpha\n", first)
+        self.assertIn("Side=0\n", first)
+        self.assertIn("Color=0\n", first)
+        self.assertIn("Port=1234\n", first)
+        self.assertIn("[Other1]\nName=Beta\nSide=1\nColor=1\nIsSpectator=No\n"
+                      "Ip=127.0.0.1\nPort=1235\n", first)
+        self.assertIn("PlayerCount=2\n", first)
+        self.assertNotIn("Name=Agent\n", first)
+
+        self.assertIn("Name=Beta\n", second)
+        self.assertIn("Port=1235\n", second)
+        self.assertIn("[Other1]\nName=Alpha\nSide=0\nColor=0\nIsSpectator=No\n"
+                      "Ip=127.0.0.1\nPort=1234\n", second)
+
+    def test_explicit_udp_ports_and_seat_bounds_are_enforced(self):
+        players = [
+            {"type": "agent", "name": "Alpha", "color": 0, "start": 0, "udp_port": 5000},
+            {"type": "agent", "name": "Beta", "color": 1, "start": 1, "udp_port": 5001},
+        ]
+        text = prepare_game.spawn_config({"seat": 0, "spawn": {"players": players}})
+        self.assertIn("Port=5000\n", text)
+        self.assertIn("Port=5001\n", text)
+        with self.assertRaisesRegex(ValueError, "out of range"):
+            prepare_game.spawn_config({"seat": 2, "spawn": {"players": players}})
+        with self.assertRaisesRegex(ValueError, "udp_port must be an integer"):
+            prepare_game.spawn_players({"spawn": {"players": [
+                {"type": "agent", "udp_port": 0}]}})
+
+    def test_config_accepts_service_port_and_seat(self):
+        config = {"source_dir": "/tmp/source", "target_dir": "/tmp/target",
+                  "spawner_archive": "/tmp/spawner.zip", "map_file": "/tmp/map.ini",
+                  "artifacts_dir": "/tmp/artifacts", "windows_python": "unused"}
+        config["port"] = 14522
+        config["seat"] = 1
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as handle:
+            json.dump(config, handle)
+            path = Path(handle.name)
+        self.addCleanup(path.unlink)
+        loaded = prepare_game.read_config(path)
+        self.assertEqual(loaded["port"], 14522)
+        self.assertEqual(loaded["seat"], 1)
+        for bad in ({"port": 0}, {"port": True}, {"seat": -1}, {"seat": 8}):
+            with self.subTest(bad=bad):
+                broken = dict(config, **bad)
+                with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as handle:
+                    json.dump(broken, handle)
+                    bad_path = Path(handle.name)
+                self.addCleanup(bad_path.unlink)
+                with self.assertRaises(ValueError):
+                    prepare_game.read_config(bad_path)
+
+    def test_probe_config_carries_the_requested_port(self):
+        self.assertIn('"port": 14521', prepare_game.probe_config())
+        self.assertIn('"port": 14522', prepare_game.probe_config(14522))
+
     def test_spawn_writes_one_handicap_slot_per_ai(self):
         text = prepare_game.spawn_config({"spawn": {"ai_players": 3, "ai_difficulty": 0}})
         self.assertTrue(text.endswith("[HouseHandicaps]\nMulti2=0\nMulti3=0\nMulti4=0\n"
@@ -238,9 +324,11 @@ class PrepareSafetyTests(unittest.TestCase):
         computer = {"type": "computer", "color": 1, "start": 1}
         cases = [
             (players(), "nonempty"),
-            (players(computer), "exactly one agent"),
-            (players(agent, {"type": "agent", "color": 1, "start": 1}),
-             "exactly one agent"),
+            (players(computer), "at least one agent"),
+            (players(agent, {"type": "agent", "color": 1, "start": 1,
+                             "udp_port": 1234}, {"type": "agent", "color": 2,
+                                                 "start": 2, "udp_port": 1234}),
+             "duplicate udp_port"),
             (players(agent, dict(computer, color=0)), "duplicate color"),
             (players(agent, dict(computer, start=0)), "duplicate start"),
             (players(agent, {"type": "player"}), "type must be one of"),
@@ -712,12 +800,14 @@ class PrepareSafetyTests(unittest.TestCase):
             target, record = self._launcher_directory(Path(root))
             (target / "addscn.exe").write_bytes(b"new addscn")
             writer = prepare_game.TargetWriter(target, replace=True)
-            produced = b"re-patched spawner"
+            produced = _pe_blob()
             with patch.object(prepare_game, "patch_loader",
                               side_effect=lambda ctx, output: output.write_bytes(produced)) as patched:
                 entry = prepare_game.loader_entry({"target": target}, writer, record)
             patched.assert_called_once()
-            self.assertEqual((target / prepare_game.LAUNCHER).read_bytes(), produced)
+            final = (target / prepare_game.LAUNCHER).read_bytes()
+            self.assertEqual(len(final), len(produced))
+            self.assertNotEqual(final, produced)
             self.assertEqual(entry["sha256"], prepare_game.sha256(target / prepare_game.LAUNCHER))
             self.assertNotEqual(entry["inputs"], record["files"][0]["inputs"])
             self.assertEqual(writer.replaced, [prepare_game.LAUNCHER])
@@ -750,7 +840,7 @@ class PrepareSafetyTests(unittest.TestCase):
     @staticmethod
     def _fake_loader(ctx, output):
         """Stands in for the patch tool, which also writes its logs into `_setup`."""
-        output.write_bytes(b"patched" * 4)
+        output.write_bytes(_pe_blob())
         setup = ctx["target"] / "_setup"
         (setup / "patch.stdout.txt").write_bytes(b"")
         (setup / "patch.stderr.txt").write_bytes(b"mocked stderr")
@@ -1077,3 +1167,29 @@ class SpawnSettingsTests(unittest.TestCase):
         ini = prepare_game.spawn_config({"spawn": {"ai_players": 0, "game_speed": 2}})
         self.assertIn("AIPlayers=0", ini)
         self.assertIn("GameSpeed=2", ini)
+
+
+class MutexSkipTests(unittest.TestCase):
+    """The launcher patch is applied to a PE file, not to a guessed offset."""
+
+    def test_the_jump_replaces_the_mutex_check_in_place(self):
+        blob = _pe_blob()
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "launcher.exe"
+            path.write_bytes(blob)
+            prepare_game.apply_mutex_skip(path)
+            patched = path.read_bytes()
+        self.assertEqual(len(patched), len(blob))
+        offset = 0x400 + (prepare_game.MUTEX_JUMP_RVA - 0x1000)
+        self.assertEqual(patched[offset:offset + 5], b"\xe9\x88\x00\x00\x00")
+        # The fifth byte was already zero, so only four bytes really change.
+        changed = [i for i, (a, b) in enumerate(zip(blob, patched)) if a != b]
+        self.assertEqual(changed, list(range(offset, offset + 4)))
+
+    def test_an_unexpected_layout_is_refused(self):
+        blob = _pe_blob(b"\x90" * 5)
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "launcher.exe"
+            path.write_bytes(blob)
+            with self.assertRaisesRegex(ValueError, "expected mutex check"):
+                prepare_game.apply_mutex_skip(path)

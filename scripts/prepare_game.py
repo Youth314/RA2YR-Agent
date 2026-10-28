@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import time
@@ -122,16 +123,24 @@ def validate_target(source, target, protected=(), *, existing=False):
 def read_config(path):
     data = json.loads(path.read_text())
     required = {"source_dir", "target_dir", "spawner_archive", "map_file", "artifacts_dir", "windows_python"}
-    optional = {"display", "spawn", "maps_dir"}
+    optional = {"display", "spawn", "maps_dir", "port", "seat"}
     if not isinstance(data, dict) or not required <= set(data) or set(data) - required - optional:
         raise ValueError(
             f"Config requires {', '.join(sorted(required))}; "
-            "only display, spawn and maps_dir are optional")
+            "only display, spawn, maps_dir, port and seat are optional")
     if any(not isinstance(data[key], str) or not data[key] for key in required):
         raise ValueError("All config values must be nonempty strings")
     for key in required - {"windows_python"}:
         if not Path(data[key]).is_absolute():
             raise ValueError(f"Use an absolute WSL path for {key}")
+    if "port" in data:
+        port = data["port"]
+        if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+            raise ValueError("port must be an integer from 1 to 65535")
+    if "seat" in data:
+        seat = data["seat"]
+        if isinstance(seat, bool) or not isinstance(seat, int) or not 0 <= seat < SPAWN_SLOTS:
+            raise ValueError(f"seat must be an integer from 0 to {SPAWN_SLOTS - 1}")
     if "maps_dir" in data:
         maps_dir = data["maps_dir"]
         if not isinstance(maps_dir, str):
@@ -432,9 +441,13 @@ AI_COUNTRY = 1
 
 #: Slots a single-player match can describe, including the agent.
 SPAWN_SLOTS = 8
+#: First UDP port a human seat listens on when the slot does not name one.
+DEFAULT_UDP_PORT = 1234
+#: RA2YRCPP service port when the config does not name one.
+DEFAULT_SERVICE_PORT = 14521
 #: Config key holding the explicit slot list.
 PLAYERS_KEY = "players"
-#: Kinds one slot can have; only the agent slot is human-controlled.
+#: Kinds one slot can have; every agent slot is a human player of the match.
 SLOT_AGENT, SLOT_COMPUTER, SLOT_EMPTY = "agent", "computer", "empty"
 SLOT_KINDS = (SLOT_AGENT, SLOT_COMPUTER, SLOT_EMPTY)
 #: Countries in the order the map lists its houses.
@@ -443,16 +456,19 @@ SPAWN_COUNTRIES = 10
 SPAWN_TEAMS = 4
 
 
-def _slot(kind, *, country=AI_COUNTRY, color=0, team=0, start=0, difficulty=1):
+def _slot(kind, *, country=AI_COUNTRY, color=0, team=0, start=0, difficulty=1,
+          udp_port=None, name=None):
     return {"type": kind, "country": country, "color": color, "team": team,
-            "start": start, "difficulty": difficulty}
+            "start": start, "difficulty": difficulty, "udp_port": udp_port,
+            "name": name}
 
 
 def _check_slot(index, entry):
     """Validate one slot before it can reach the spawner."""
     if not isinstance(entry, dict):
         raise ValueError(f"spawn.players[{index}] must be an object")
-    unknown = set(entry) - {"type", "country", "color", "team", "start", "difficulty"}
+    unknown = set(entry) - {"type", "country", "color", "team", "start",
+                            "difficulty", "udp_port", "name"}
     if unknown:
         raise ValueError(f"spawn.players[{index}] has unknown field(s): "
                          + ", ".join(sorted(unknown)))
@@ -468,11 +484,23 @@ def _check_slot(index, entry):
             raise ValueError(f"spawn.players[{index}].{name} must be an integer "
                              f"from 0 to {limit - 1}")
         slot[name] = value
+    if "udp_port" in entry:
+        port = entry["udp_port"]
+        if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+            raise ValueError(f"spawn.players[{index}].udp_port must be an integer "
+                             "from 1 to 65535")
+        slot["udp_port"] = port
+    if "name" in entry:
+        name = entry["name"]
+        if not isinstance(name, str) or not name.strip() or len(name) > 39:
+            raise ValueError(f"spawn.players[{index}].name must be a nonempty string "
+                             "of at most 39 characters")
+        slot["name"] = name
     return slot
 
 
 def spawn_players(config):
-    """The match slots in order: one agent, then the configured computers.
+    """The match slots in order: one or more agents, then the configured computers.
 
     Without an explicit ``players`` list the flat settings describe the same
     shape, so a configuration written before slot lists still renders.
@@ -492,33 +520,70 @@ def spawn_players(config):
         raise ValueError(f"spawn.players may describe at most {SPAWN_SLOTS} slots")
     slots = [_check_slot(index, entry) for index, entry in enumerate(entries)]
     agents = [slot for slot in slots if slot["type"] == SLOT_AGENT]
-    if len(agents) != 1:
-        raise ValueError("spawn.players must contain exactly one agent slot")
+    if not agents:
+        raise ValueError("spawn.players must contain at least one agent slot")
     played = [slot for slot in slots if slot["type"] != SLOT_EMPTY]
     for name in ("color", "start"):
         values = [slot[name] for slot in played]
         if len(set(values)) != len(values):
             raise ValueError(f"spawn.players has duplicate {name} values")
+    ports = [slot["udp_port"] for slot in agents if slot["udp_port"] is not None]
+    if len(set(ports)) != len(ports):
+        raise ValueError("spawn.players has duplicate udp_port values")
     return slots
 
 
+def seat_agents(players):
+    """Human seats in slot order; the seat index is a position in this list."""
+    return [slot for slot in players if slot["type"] == SLOT_AGENT]
+
+
+def seat_port(seat, index):
+    """UDP listen port for one agent seat; explicit values win."""
+    return seat["udp_port"] if seat["udp_port"] is not None else DEFAULT_UDP_PORT + index
+
+
 def spawn_config(config, map_bytes=b""):
-    """Render spawn.ini from the fixed header, the overrides and the slots."""
+    """Render this instance's spawn.ini from the fixed header, overrides and slots."""
     settings = spawn_settings(config)
     players = spawn_players(config)
-    agent = next(slot for slot in players if slot["type"] == SLOT_AGENT)
+    agents = seat_agents(players)
+    seat = config.get("seat", 0)
+    if seat >= len(agents):
+        raise ValueError(f"seat {seat} is out of range; the match has "
+                         f"{len(agents)} agent slot(s)")
+    local = agents[seat]
     values = dict(SPAWN_HEADER)
     values.update(SPAWN_FORCED)
     for setting, (key, _, _) in SPAWN_SETTINGS.items():
         values[key] = str(settings[setting])
-    # The slot list decides these three, whatever the flat fields say.
-    values["PlayerCount"] = str(sum(1 for slot in players if slot["type"] == SLOT_AGENT))
-    values["Side"] = str(agent["country"])
-    values["Color"] = str(agent["color"])
+    # The slot list decides these, whatever the flat fields say.
+    values["Name"] = local.get("name") or settings["name"]
+    values["PlayerCount"] = str(len(agents))
+    values["Side"] = str(local["country"])
+    values["Color"] = str(local["color"])
+    values["Port"] = str(seat_port(local, seat))
     values["AIPlayers"] = str(sum(1 for slot in players if slot["type"] == SLOT_COMPUTER))
     lines = ["[Settings]"]
-    for key in SPAWN_ORDER:
+    seen = set()
+    for key in (*SPAWN_ORDER, "Port"):
+        if key in seen:
+            continue
+        seen.add(key)
         lines.append(f"{key}={values[key]}")
+    for index, slot in enumerate(agents):
+        if index == seat:
+            continue
+        node = index + 1 if index < seat else index
+        lines.extend((
+            f"[Other{node}]",
+            f"Name={slot.get('name') or f'Player{node + 1}'}",
+            f"Side={slot['country']}",
+            f"Color={slot['color']}",
+            "IsSpectator=No",
+            "Ip=127.0.0.1",
+            f"Port={seat_port(slot, index)}",
+        ))
     return "\n".join(lines) + "\n" + spawn_footer(players, starting_waypoints(map_bytes))
 
 
@@ -640,8 +705,8 @@ def spawn_footer(players, waypoints=()):
     return "\n".join(lines) + "\n" if lines else ""
 
 
-def probe_config():
-    return json.dumps({"port": 14521, "allowedHostsRegex": "127\\.0\\.0\\.1",
+def probe_config(port=DEFAULT_SERVICE_PORT):
+    return json.dumps({"port": port, "allowedHostsRegex": "127\\.0\\.0\\.1",
                        "logFilename": "ra2yrcpp.log"}, indent=2) + "\n"
 
 
@@ -656,6 +721,51 @@ def patch_loader(ctx, output):
     result = powershell(command)
     (setup / LOADER_LOGS[0]).write_text(result.stdout)
     (setup / LOADER_LOGS[1]).write_text(result.stderr)
+
+
+#: WinMain creates a named mutex and exits when another instance already owns it.
+#: Upstream skips the same call from a hook at this address; a jump to the
+#: instruction after the mutex block is the static equivalent. Both values are
+#: relative to the image base, because the launcher is rebased during patching.
+MUTEX_JUMP_RVA = 0x2BBE56
+MUTEX_SKIP_RVA = 0x2BBEE3
+MUTEX_ORIGINAL = bytes.fromhex("68140f8400")
+
+
+def _file_offset_for_va(blob, va):
+    """Map a virtual address to a file offset using the PE section table."""
+    if len(blob) < 0x40 or blob[:2] != b"MZ":
+        raise ValueError("launcher is not a PE file")
+    header = struct.unpack_from("<I", blob, 0x3C)[0]
+    if blob[header:header + 4] != b"PE\0\0":
+        raise ValueError("launcher has no PE signature")
+    sections = struct.unpack_from("<H", blob, header + 6)[0]
+    optional = struct.unpack_from("<H", blob, header + 20)[0]
+    table = header + 24 + optional
+    for index in range(sections):
+        entry = table + index * 40
+        virtual_size, virtual_address, raw_size, raw_pointer = struct.unpack_from(
+            "<IIII", blob, entry + 8)
+        span = max(virtual_size, raw_size)
+        if virtual_address <= va < virtual_address + span:
+            return raw_pointer + (va - virtual_address)
+    raise ValueError(f"address {va:#x} is outside every PE section")
+
+
+def apply_mutex_skip(path):
+    """Let a second game instance start by skipping the application mutex.
+
+    The jump keeps the launcher's size, so every recorded hash still describes
+    the file that runs; a changed instruction layout is refused rather than
+    patched blindly.
+    """
+    blob = bytearray(path.read_bytes())
+    offset = _file_offset_for_va(blob, MUTEX_JUMP_RVA)
+    if bytes(blob[offset:offset + len(MUTEX_ORIGINAL)]) != MUTEX_ORIGINAL:
+        raise ValueError("launcher does not contain the expected mutex check")
+    displacement = MUTEX_SKIP_RVA - (MUTEX_JUMP_RVA + 5)
+    blob[offset:offset + 5] = b"\xe9" + struct.pack("<i", displacement)
+    path.write_bytes(blob)
 
 
 def previous_entry(record, name):
@@ -679,12 +789,14 @@ def loader_entry(ctx, writer, previous):
     else:
         for name in LOADER_LOGS:
             writer.digests.invalidate(setup / name)
-        writer.generate(LAUNCHER, lambda temp: patch_loader(ctx, temp))
+        writer.generate(LAUNCHER, lambda temp: (patch_loader(ctx, temp),
+                                                apply_mutex_skip(temp)))
     if not output.is_file() or output.stat().st_size <= (target / "gamemd-spawn.exe").stat().st_size:
         raise ValueError("Loader patch did not produce the expected new executable")
     return {"file": LAUNCHER, "role": "game-launcher", "method": "generated",
             "source": "pinned patch_gamemd.py + patches.txt + addscn + spawner",
-            "inputs": inputs, "sha256": writer.digests.digest(output)}
+            "patches": ["mutex-skip"], "inputs": inputs,
+            "sha256": writer.digests.digest(output)}
 
 
 def build_target(ctx, writer, previous=None, only=None):
@@ -746,7 +858,8 @@ def build_target(ctx, writer, previous=None, only=None):
         generated["spawn.ini"] = writer.bytes(
             "spawn.ini", spawn_config(ctx["config"], ctx["map_data"]).replace("\n", "\r\n").encode())
     if wanted("ra2yrcpp.json"):
-        generated["ra2yrcpp.json"] = writer.bytes("ra2yrcpp.json", probe_config().encode())
+        generated["ra2yrcpp.json"] = writer.bytes(
+            "ra2yrcpp.json", probe_config(ctx["config"].get("port", DEFAULT_SERVICE_PORT)).encode())
     for name, digest in generated.items():
         entries.append({"file": name, "role": "runtime-config", "method": "generated",
                         "sha256": digest})

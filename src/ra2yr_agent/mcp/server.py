@@ -228,7 +228,22 @@ class MCPServer:
                     self._output = None
 
 
-def main() -> None:
+def server_for_config(config_path) -> MCPServer:
+    """One server bound to the instance described by ``config_path``.
+
+    The service port comes from that instance's ``ra2yrcpp.json``, so the
+    process manager and the tool connection always agree on the target.
+    """
+    from ra2yr_agent.engine_port import EnginePort
+    from ra2yr_agent.runtime import GameProcessManager, load_config, target_directory
+    from ra2yr_agent.runtime.process import service_port
+
+    target, _ = target_directory(load_config(config_path))
+    return MCPServer(engine_port=EnginePort(port=service_port(target)),
+                     game_manager=GameProcessManager(config_path))
+
+
+def main(config_path=None) -> None:
     """Serve the stdio stream until the client closes it or the user stops us.
 
     Ctrl+C in a foreground run and a client that disappeared mid-reply are both
@@ -236,7 +251,7 @@ def main() -> None:
     and the catalog on its way out.
     """
     try:
-        MCPServer().run()
+        (server_for_config(config_path) if config_path is not None else MCPServer()).run()
     except KeyboardInterrupt:
         pass
     except BrokenPipeError:
