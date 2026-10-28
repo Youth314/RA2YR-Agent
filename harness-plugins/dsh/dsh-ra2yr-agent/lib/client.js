@@ -162,6 +162,74 @@ window.__ModuleLoader__.load({
 				6
 			]
 		];
+		/** How the type cell reads: one choice per row, difficulty folded in. */
+		const SLOT_KINDS = [
+			{
+				id: "agent",
+				label: "Agent",
+				type: "agent",
+				difficulty: 1
+			},
+			{
+				id: "easy",
+				label: "简单电脑",
+				type: "computer",
+				difficulty: 2
+			},
+			{
+				id: "normal",
+				label: "普通电脑",
+				type: "computer",
+				difficulty: 1
+			},
+			{
+				id: "hard",
+				label: "困难电脑",
+				type: "computer",
+				difficulty: 0
+			},
+			{
+				id: "empty",
+				label: "空",
+				type: "empty",
+				difficulty: 1
+			}
+		];
+		/** The kind id a stored slot currently reads as. */
+		function kindOf(slot) {
+			return SLOT_KINDS.find((kind) => kind.type === slot.type && (slot.type !== "computer" || kind.difficulty === slot.difficulty))?.id ?? "empty";
+		}
+		/** A dropdown that matches the surrounding DSH controls. */
+		function Picker({ value, label, options, disabled, onChange }) {
+			const [open, setOpen] = (0, react.useState)(false);
+			return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Menu, {
+				open,
+				onClose: () => {
+					setOpen(false);
+				},
+				anchor: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+					variant: "ghost",
+					size: "sm",
+					disabled,
+					onClick: () => {
+						setOpen((next) => !next);
+					},
+					children: [label, /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconChevronDownOutlineRegular, {})]
+				}),
+				items: options.map((option) => ({
+					id: option.id,
+					label: option.label
+				})),
+				selectedId: value,
+				onSelect: (id) => {
+					onChange(id);
+					setOpen(false);
+				},
+				dense: true,
+				compact: true,
+				portal: true
+			});
+		}
 		/** Slot table: one row per seat, greyed out past what the map can hold. */
 		function PlayerSlotsEditor({ slots, mapSlots, onChange }) {
 			const usable = mapSlots === null || mapSlots.startingPoints === 0 ? SLOT_ROWS : Math.min(SLOT_ROWS, mapSlots.startingPoints);
@@ -173,7 +241,7 @@ window.__ModuleLoader__.load({
 				} : slot));
 			};
 			const cell = {
-				padding: "4px 8px",
+				padding: "4px 6px",
 				textAlign: "left",
 				verticalAlign: "middle"
 			};
@@ -182,19 +250,11 @@ window.__ModuleLoader__.load({
 				fontWeight: 500,
 				opacity: .7
 			};
-			const pick = {
-				background: "transparent",
-				color: "inherit",
-				fontSize: 12,
-				padding: "2px 4px",
-				border: "1px solid rgba(128,128,128,0.4)",
-				borderRadius: 6
-			};
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("table", {
 				style: {
 					width: "100%",
 					borderCollapse: "collapse",
-					fontSize: 12
+					fontSize: 13
 				},
 				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("thead", { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("tr", { children: [
 					"位置",
@@ -202,15 +262,24 @@ window.__ModuleLoader__.load({
 					"国家",
 					"颜色",
 					"队伍",
-					"起始点",
-					"难度"
+					"起始点"
 				].map((label) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("th", {
 					style: head,
 					children: label
 				}, label)) }) }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("tbody", { children: slots.map((slot, index) => {
 					const enabled = index < usable;
-					const kind = enabled ? slot.type : "empty";
-					const idle = kind === "empty";
+					const kind = enabled ? kindOf(slot) : "empty";
+					const blocked = kind === "empty" || !enabled;
+					const takenColors = new Set(slots.filter((other, position) => position !== index && other.type !== "empty").map((other) => other.color));
+					const takenStarts = new Set(slots.filter((other, position) => position !== index && other.type !== "empty").map((other) => other.start));
+					const colorOptions = COLOR_NAMES.map((name, value) => ({
+						id: String(value),
+						label: name
+					})).filter((option) => !takenColors.has(Number(option.id)) || Number(option.id) === slot.color);
+					const startOptions = positions.map((position) => ({
+						id: String(position),
+						label: `${position + 1} 号位`
+					})).filter((option) => !takenStarts.has(Number(option.id)) || Number(option.id) === slot.start);
 					return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("tr", {
 						style: { opacity: enabled ? 1 : .4 },
 						children: [
@@ -220,99 +289,72 @@ window.__ModuleLoader__.load({
 							}),
 							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
 								style: cell,
-								children: index === 0 ? "Agent" : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
-									style: pick,
+								children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Picker, {
 									value: kind,
+									label: SLOT_KINDS.find((option) => option.id === kind)?.label ?? "空",
+									options: index === 0 ? SLOT_KINDS.filter((option) => option.id === "agent") : SLOT_KINDS.filter((option) => option.id !== "agent"),
 									disabled: !enabled,
-									onChange: (event) => {
-										update(index, { type: event.target.value });
-									},
-									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
-										value: "computer",
-										children: "电脑"
-									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
-										value: "empty",
-										children: "空"
-									})]
+									onChange: (id) => {
+										const next = SLOT_KINDS.find((option) => option.id === id) ?? SLOT_KINDS[4];
+										update(index, {
+											type: next.type,
+											difficulty: next.difficulty
+										});
+									}
 								})
 							}),
 							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
 								style: cell,
-								children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("select", {
-									style: pick,
-									value: slot.country,
-									disabled: idle || !enabled,
-									onChange: (event) => {
-										update(index, { country: Number(event.target.value) });
-									},
-									children: COUNTRY_NAMES.map((name, value) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
-										value,
-										children: name
-									}, name))
+								children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Picker, {
+									value: String(slot.country),
+									label: COUNTRY_NAMES[slot.country] ?? "—",
+									options: COUNTRY_NAMES.map((name, value) => ({
+										id: String(value),
+										label: name
+									})),
+									disabled: blocked,
+									onChange: (value) => {
+										update(index, { country: Number(value) });
+									}
 								})
 							}),
 							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
 								style: cell,
-								children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("select", {
-									style: pick,
-									value: slot.color,
-									disabled: idle || !enabled,
-									onChange: (event) => {
-										update(index, { color: Number(event.target.value) });
-									},
-									children: COLOR_NAMES.map((name, value) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
-										value,
-										children: name
-									}, name))
+								children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Picker, {
+									value: String(slot.color),
+									label: COLOR_NAMES[slot.color] ?? "—",
+									options: colorOptions,
+									disabled: blocked,
+									onChange: (value) => {
+										update(index, { color: Number(value) });
+									}
 								})
 							}),
 							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
 								style: cell,
-								children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("select", {
-									style: pick,
-									value: slot.team,
-									disabled: idle || !enabled,
-									onChange: (event) => {
-										update(index, { team: Number(event.target.value) });
-									},
-									children: TEAM_NAMES.map((name, value) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
-										value,
-										children: name
-									}, name))
+								children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Picker, {
+									value: String(slot.team),
+									label: TEAM_NAMES[slot.team] ?? "—",
+									options: TEAM_NAMES.map((name, value) => ({
+										id: String(value),
+										label: name
+									})),
+									disabled: blocked,
+									onChange: (value) => {
+										update(index, { team: Number(value) });
+									}
 								})
 							}),
 							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
 								style: cell,
-								children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("select", {
-									style: pick,
-									value: slot.start,
-									disabled: idle || !enabled,
-									onChange: (event) => {
-										update(index, { start: Number(event.target.value) });
-									},
-									children: positions.map((position) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
-										value: position,
-										children: position + 1
-									}, position))
-								})
-							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
-								style: cell,
-								children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("select", {
-									style: pick,
-									value: slot.difficulty,
-									disabled: kind !== "computer" || !enabled,
-									onChange: (event) => {
-										update(index, { difficulty: Number(event.target.value) });
-									},
-									children: [
-										"困难",
-										"普通",
-										"简单"
-									].map((name, value) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
-										value,
-										children: name
-									}, name))
+								children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Picker, {
+									value: String(slot.start),
+									label: `${slot.start + 1} 号位`,
+									options: startOptions,
+									disabled: blocked,
+									onChange: (value) => {
+										update(index, { start: Number(value) });
+									}
 								})
 							})
 						]
