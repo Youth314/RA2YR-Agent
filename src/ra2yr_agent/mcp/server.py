@@ -229,7 +229,19 @@ class MCPServer:
 
 
 def main() -> None:
-    MCPServer().run()
+    """Serve the stdio stream until the client closes it or the user stops us.
+
+    Ctrl+C in a foreground run and a client that disappeared mid-reply are both
+    ordinary shutdowns, not failures; the run loop still closes the engine port
+    and the catalog on its way out.
+    """
+    try:
+        MCPServer().run()
+    except KeyboardInterrupt:
+        pass
+    except BrokenPipeError:
+        # The parent stopped reading; there is nowhere left to report this.
+        pass
 
 
 if __name__ == "__main__":
