@@ -34,15 +34,33 @@ TERMINATE_GRACE = 10.0
 
 
 class GameProcessManager:
-    def __init__(self, config_path=None) -> None:
-        self._config_path = Path(config_path) if config_path is not None else default_config_path()
+    """Lifecycle of one prepared directory, named by a config or by the directory.
+
+    A registry that already knows the directory (an instance created from a
+    match description) does not need a config file, so both entry points share
+    the same discovery and identity rules.
+    """
+
+    def __init__(self, config_path=None, *, target=None) -> None:
+        if target is not None:
+            if config_path is not None:
+                raise ValueError("pass either a config path or a target directory")
+            self._config_path = None
+            self._target = Path(target)
+        else:
+            self._config_path = (Path(config_path) if config_path is not None
+                                 else default_config_path())
+            self._target = None
         self._instances: dict[str, GameInstance] = {}
 
     # -- discovery ---------------------------------------------------------
 
     def _settings(self):
-        config = load_config(self._config_path)
-        target, executable = target_directory(config)
+        if self._target is not None:
+            target, executable = target_directory({"target_dir": str(self._target)})
+        else:
+            config = load_config(self._config_path)
+            target, executable = target_directory(config)
         return target, executable, process.service_port(target)
 
     def _discover(self, executable):

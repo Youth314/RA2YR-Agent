@@ -705,6 +705,32 @@ def spawn_footer(players, waypoints=()):
     return "\n".join(lines) + "\n" if lines else ""
 
 
+#: Written next to the preparation record so a manager can describe this
+#: instance without the run config that produced it.
+INSTANCE_NAME = "instance.json"
+
+
+def instance_config(config):
+    """Describe the seat this directory plays, for match registration."""
+    players = spawn_players(config)
+    agents = seat_agents(players)
+    seat = config.get("seat", 0)
+    if seat >= len(agents):
+        raise ValueError(f"seat {seat} is out of range; the match has "
+                         f"{len(agents)} agent slot(s)")
+    local = agents[seat]
+    return {
+        "schema": 1,
+        "seat": seat,
+        "name": local.get("name") or spawn_settings(config)["name"],
+        "port": config.get("port", DEFAULT_SERVICE_PORT),
+        "udp_port": seat_port(local, seat),
+        "seats": [slot.get("name") or f"Player{index + 1}"
+                  for index, slot in enumerate(agents)],
+        "player_count": len(agents),
+    }
+
+
 def probe_config(port=DEFAULT_SERVICE_PORT):
     return json.dumps({"port": port, "allowedHostsRegex": "127\\.0\\.0\\.1",
                        "logFilename": "ra2yrcpp.log"}, indent=2) + "\n"
@@ -860,6 +886,9 @@ def build_target(ctx, writer, previous=None, only=None):
     if wanted("ra2yrcpp.json"):
         generated["ra2yrcpp.json"] = writer.bytes(
             "ra2yrcpp.json", probe_config(ctx["config"].get("port", DEFAULT_SERVICE_PORT)).encode())
+    if wanted(INSTANCE_NAME):
+        generated[INSTANCE_NAME] = writer.bytes(
+            INSTANCE_NAME, (json.dumps(instance_config(ctx["config"]), indent=2) + "\n").encode())
     for name, digest in generated.items():
         entries.append({"file": name, "role": "runtime-config", "method": "generated",
                         "sha256": digest})

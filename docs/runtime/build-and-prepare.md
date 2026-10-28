@@ -94,6 +94,7 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 | `ra2yrcppcli.exe`、`addscn.exe` | 官方 CLI 与 loader 制备工具 |
 | `spawnmap.ini`、`spawn.ini` | 测试地图及对局配置；玩家数、资金等可由配置文件指定 |
 | `ra2yrcpp.json` | 探针配置，仅允许本机连接，端口来自配置的 `port` |
+| `instance.json` | 实例自述：席位序号、显示名、服务端口与 UDP 端口；对局注册只读这个文件 |
 | `_setup/` | 所用上游 patch 脚本、补丁输入与执行日志 |
 | `game-runtime-manifest.json` | 文件角色、链接/复制/生成方式、来源与哈希清单 |
 

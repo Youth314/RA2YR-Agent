@@ -25,9 +25,11 @@ MAX_LINE_LENGTH = 1_048_576
 class MCPServer:
     def __init__(self, engine_port: Any | None = None, game_manager: Any | None = None,
                  output: TextIO | None = None,
-                 catalog: ToolCatalog | None = None) -> None:
+                 catalog: ToolCatalog | None = None,
+                 registry: Any | None = None) -> None:
         self._engine_port = engine_port
-        self._game_manager = game_manager
+        self._registry = registry
+        self._game_manager = game_manager or self._registry_manager()
         self._output = output
         self._catalog = catalog or build_catalog()
         self._instructions = mcp_instructions()
@@ -41,7 +43,28 @@ class MCPServer:
             self._game_manager = GameProcessManager()
         return self._game_manager
 
+    def _registry_manager(self) -> Any | None:
+        """The manager of the only seat, so lifecycle tools need no config."""
+        if self._registry is None:
+            return None
+        seats = self._registry.seats()
+        return seats[0].manager if len(seats) == 1 else None
+
+    def _registry_port(self) -> Any:
+        seats = self._registry.seats()
+        if len(seats) != 1:
+            raise GameProcessError(
+                f"{len(seats)} seats are registered; attach to one seat before calling game tools")
+        return self._registry.engine(seats[0])
+
     def _port(self) -> Any:
+        if self._registry is not None:
+            port = self._registry_port()
+            port.set_notice_sink(self._notify)
+            if not self._events_attached:
+                self._catalog.install(port)
+                self._events_attached = True
+            return port
         if self._engine_port is None:
             from ra2yr_agent.engine_port import EnginePort
 
@@ -224,6 +247,9 @@ class MCPServer:
                     close()
             finally:
                 self._catalog.close()
+                close_registry = getattr(self._registry, "close", None)
+                if callable(close_registry):
+                    close_registry()
                 with self._output_lock:
                     self._output = None
 
@@ -238,7 +264,13 @@ def server_for_config(config_path) -> MCPServer:
     from ra2yr_agent.runtime import GameProcessManager, load_config, target_directory
     from ra2yr_agent.runtime.process import service_port
 
+    from ra2yr_agent.mcp.matches import INSTANCE_NAME, MatchRegistry
+
     target, _ = target_directory(load_config(config_path))
+    if (target / INSTANCE_NAME).is_file():
+        registry = MatchRegistry()
+        registry.create([target])
+        return MCPServer(registry=registry)
     return MCPServer(engine_port=EnginePort(port=service_port(target)),
                      game_manager=GameProcessManager(config_path))
 
