@@ -16,7 +16,15 @@
       "default": "./lib/mcp.js"
     },
     "./package.json": "./package.json",
-    "./client": "./lib/client.js"
+    "./client": "./lib/client.js",
+    "./connection": {
+      "types": "./lib/connection.d.ts",
+      "default": "./lib/connection.js"
+    },
+    "./tools": {
+      "types": "./lib/tools.d.ts",
+      "default": "./lib/tools.js"
+    }
   },
   "files": [
     "lib",

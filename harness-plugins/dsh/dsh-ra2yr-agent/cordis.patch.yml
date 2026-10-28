@@ -1,17 +1,29 @@
-# Bundle patch: put the RA2YR MCP bridge behind a battle Agent preset.
+# Bundle patch: one MCP connection at the profile root, published into presets.
 #
-# The game tools are registered inside the `ra2yr` preset, so a Session that
-# does not select that preset never sees them. The package's root row (`dsh-ra2yr-agent`) then narrows the
-# preset's Agents to this server's tools: `ctx.tools.restrict()` drops every
-# other inherited tool from the prompt, the lookup and the dispatch table, which
-# is what keeps the profile's GitHub, CodeGraph and generic MCP tooling out of a
-# battle turn.
+# A preset realm does not inherit host tool plugins (agents are parented to the
+# preset's own composition), so a row mounted inside the preset would open its
+# own child process per preset. The connection therefore lives at the profile
+# root and is published as a service; each preset mounts a `tools` row that
+# publishes the subset it may see. Two presets share one process and one
+# binding table, and a session without a `tools` row sees no game tools at all.
 #
-# This server has exactly one row, and that row lives inside the preset. A
-# second row in the host plane would open a second connection and deliver every
-# event twice; a profile therefore patches machine paths through the
-# RA2YR_PYTHON and RA2YR_AGENT_ROOT defaults rather than by row id.
+# The package's root row (`dsh-ra2yr-agent`) then narrows each RA2YR preset's
+# Agents to this server's tools: `ctx.tools.restrict()` drops every other
+# mounted tool from the prompt, the lookup and the dispatch table.
 - insert:
+    - id: ra2yr-connection
+      name: 'dsh-ra2yr-agent/connection'
+      config:
+        serverName: ra2yr
+        transport: stdio
+        command: !!js process.env.RA2YR_PYTHON || '/usr/bin/python3'
+        args: [ 'scripts/run_mcp.py' ]
+        cwd: !!js process.env.RA2YR_AGENT_ROOT || '/home/youthz/ra2yr-agent'
+        # Queued events tolerated before the batch is delivered immediately.
+        maxPending: 32
+        # Empty: the bridge targets events by seat holder, or by connect_game.
+        targetSession: ''
+
     - id: preset-ra2yr
       name: '@deepseek-ai/dsh-agent-preset'
       config:
@@ -63,18 +75,12 @@
           - id: tool-skill
             name: '@deepseek-ai/dsh-tool-skill'
 
-          - id: ra2yr-mcp
-            name: 'dsh-ra2yr-agent/mcp'
+          - id: ra2yr-tools
+            name: 'dsh-ra2yr-agent/tools'
             config:
               serverName: ra2yr
-              transport: stdio
-              command: !!js process.env.RA2YR_PYTHON || '/usr/bin/python3'
-              args: [ 'scripts/run_mcp.py' ]
-              cwd: !!js process.env.RA2YR_AGENT_ROOT || '/home/youthz/ra2yr-agent'
-              # Queued events tolerated before the batch is delivered immediately.
-              maxPending: 32
-              # Empty discovers the session carrying this server's tools.
-              targetSession: ''
+              # Empty publishes every tool the server listed.
+              tools: []
 
     - id: ra2yr-agent
       name: 'dsh-ra2yr-agent'
