@@ -16,6 +16,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { prepareScope } from "./prepare-scope.js";
 import z from '@deepseek-ai/schemastery';
 import { ConfigConflictError, defaultRepoRoot, prepareMode, readMapSlots, readStatus, resolveConfigPath, saveConfig } from "./config-surface.js";
 import { validateConfig } from "./config-validate.js";
@@ -273,15 +274,33 @@ function prepareFingerprint(configPath, script, content) {
         .update(fileDigest(mapFile))
         .digest('hex');
 }
-/** Read the digest recorded by the last successful run, if any. */
-function readPreparedFingerprint(statePath) {
+/** Digest one JSON value, treating an absent section as null. */
+function sectionDigest(value) {
+    return createHash('sha256').update(JSON.stringify(value ?? null)).digest('hex');
+}
+/** Digest everything a preparation reads, split by what a change would rewrite. */
+function prepareSections(configPath, script, content) {
+    const mapFile = typeof content.map_file === 'string' ? content.map_file : '';
+    const paths = ['source_dir', 'target_dir', 'spawner_archive', 'artifacts_dir', 'windows_python']
+        .map(key => `${key}=${String(content[key] ?? '')}`).join('|');
+    return {
+        map: `${mapFile}|${fileDigest(mapFile)}`,
+        spawn: sectionDigest(content.spawn),
+        display: sectionDigest(content.display),
+        runtime: `${fileDigest(script)}|${fileDigest(configPath)}|${paths}`,
+    };
+}
+/** Recall what the last successful run consumed. */
+function readPreparedState(statePath) {
     try {
         const record = JSON.parse(readFileSync(statePath, 'utf8'));
-        const value = record?.fingerprint;
-        return typeof value === 'string' ? value : null;
+        const fingerprint = typeof record?.fingerprint === 'string' ? record.fingerprint : null;
+        const sections = record?.sections !== undefined && record.sections !== null
+            && typeof record.sections === 'object' ? record.sections : null;
+        return { fingerprint, sections };
     }
     catch {
-        return null;
+        return { fingerprint: null, sections: null };
     }
 }
 /** Reject one save attempt with the issues that blocked it. */
@@ -357,15 +376,22 @@ function prepareReply(configPath, repoRoot) {
     const script = join(repoRoot, 'scripts', 'prepare_game.py');
     const targetDir = typeof status.content.target_dir === 'string' ? status.content.target_dir : '';
     const fingerprint = prepareFingerprint(configPath, script, status.content);
+    const sections = prepareSections(configPath, script, status.content);
     const statePath = join(targetDir, PREPARE_STATE_FILE);
+    const previous = readPreparedState(statePath);
     // Re-running prepare rewrites a multi-gigabyte directory for nothing when the
     // inputs are byte-identical to the last successful run.
-    if (mode === 'update' && readPreparedFingerprint(statePath) === fingerprint) {
+    if (mode === 'update' && previous.fingerprint === fingerprint) {
         return { ok: true, value: { accepted: false, skipped: true, mode, fingerprint } };
     }
+    // Only the spawn block moved: rewriting spawn.ini alone skips the verification
+    // and the copy pass over the whole prepared directory.
+    const scope = mode === 'update' ? prepareScope(previous.sections, sections) : 'full';
+    const only = scope === 'spawn' ? ['--only', 'spawn.ini'] : [];
     const python = process.env.RA2YR_PYTHON ?? 'python3';
     const plan = {
-        command: [python, script, '--config', configPath, ...(mode === 'update' ? ['--update'] : [])],
+        command: [python, script, '--config', configPath,
+            ...(mode === 'update' ? ['--update', ...only] : [])],
         cwd: repoRoot,
         timeoutMs: PREPARE_TIMEOUT_MS,
     };
@@ -373,11 +399,12 @@ function prepareReply(configPath, repoRoot) {
         if (snapshot.state !== 'succeeded')
             return;
         try {
-            writeFileSync(statePath, JSON.stringify({ fingerprint }, null, 2) + '\n');
+            writeFileSync(statePath, JSON.stringify({ fingerprint, sections }, null, 2) + '\n');
         }
         catch {
             // A missing record only costs one redundant prepare next time.
         }
     });
-    return { ok: true, value: { accepted, skipped: false, mode, fingerprint, job: runner.snapshot() } };
+    return { ok: true, value: { accepted, skipped: false, mode, scope, only, fingerprint,
+            job: runner.snapshot() } };
 }

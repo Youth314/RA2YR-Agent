@@ -920,7 +920,11 @@ window.__ModuleLoader__.load({
 						return;
 					}
 					setJob(value.job ?? null);
-					setNotice(value.accepted ? `已开始准备（${value.mode}）` : "已有准备任务在运行");
+					if (!value.accepted) {
+						setNotice("已有准备任务在运行");
+						return;
+					}
+					setNotice(value.scope === "spawn" ? "只有对局设置变了，正在重写 spawn.ini" : `已开始准备（${value.mode}）`);
 				} catch (cause) {
 					setError(cause instanceof Error ? cause.message : String(cause));
 				} finally {
