@@ -146,6 +146,8 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 | `start` | 地图出生点 | 地图实际定义的 waypoint 序号；非空槽位之间不能重复 |
 | `difficulty` | 0–2 | 只对 computer 有意义：0 困难，1 普通，2 简单 |
 
+字段、默认值、范围与槽位词汇只在一处声明：[`src/ra2yr_agent/spawn_schema.py`](../../src/ra2yr_agent/spawn_schema.py)。设置页与宿主校验读的是由 `scripts/gen_spawn_fields.py` 生成的 `spawn-fields.generated.ts`，改完 schema 后运行该脚本并提交结果（`tests/test_spawn_fields.py` 会在生成物过期时失败）。
+
 槽位号按顺序分配：agent 是 `Multi1`，电脑依次 `Multi2`、`Multi3`……空槽位不占号。给出 `players` 时，`color`、`ai_players`、`ai_difficulty` 三个扁平字段不再参与渲染，设置页保存槽位表时会把它们移除；没有 `players` 的老配置仍按这三个字段合成同样的槽位。
 
 准备脚本另外按 CnCNet 客户端的写法补全 `[Settings]` 里恒写的键（`PlayerCount`、`SidebarHack`、`ReconnectTimeout`、`Protocol`、`FrameSendRate`、`AINamesByDifficulty`、`Observer.ShowAIOnSidebar`、`SpecialHouseIsAlly`、`DefeatedBecomesObserver`），并为每个非空槽位写 `[HouseHandicaps]`、`[HouseCountries]`、`[HouseColors]` 与 `[SpawnLocations]`。这些段落决定电脑玩家能否出现在对局里，手工删掉会让 AI 消失。

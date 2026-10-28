@@ -9,6 +9,7 @@
  *
  * @module dsh-ra2yr-agent/config-validate
  */
+import { SLOT_INTS, SLOT_KINDS, SPAWN_FIELDS, SPAWN_SLOTS } from "./spawn-fields.generated.js";
 /** Required top-level keys; preparation refuses a file without all of them. */
 export const REQUIRED_KEYS = [
     'source_dir',
@@ -20,30 +21,13 @@ export const REQUIRED_KEYS = [
 ];
 /** Optional top-level keys. */
 export const OPTIONAL_KEYS = ['display', 'spawn'];
-/** `prepare_game.SPAWN_SETTINGS`, mirrored as name → kind. */
-const SPAWN_INT = {
-    color: [0, 8],
-    ai_players: [0, 7],
-    ai_difficulty: [0, 2],
-    credits: [0, 100000],
-    game_speed: [0, 6],
-    unit_count: [0, 100],
-    tech_level: [0, 10],
-    seed: [0, 2147483647],
-};
-const SPAWN_BOOL = [
-    'short_game',
-    'crates',
-    'mcv_redeploy',
-    'multi_engineer',
-    'build_off_ally',
-    'bases',
-    'superweapons',
-    'harvester_truce',
-    'bridge_destroy',
-    'allies_allowed',
-];
-const SPAWN_TEXT = { name: 39 };
+/** The authoritative field list, generated from the Python schema. */
+const SPAWN_INT = Object.fromEntries(SPAWN_FIELDS.filter(field => field.kind === 'int')
+    .map(field => [field.name, [field.low ?? 0, field.high ?? 0]]));
+const SPAWN_BOOL = SPAWN_FIELDS
+    .filter(field => field.kind === 'bool').map(field => field.name);
+const SPAWN_TEXT = Object.fromEntries(SPAWN_FIELDS.filter(field => field.kind === 'text')
+    .map(field => [field.name, field.maxLength ?? 0]));
 /** `game_display.settings` field sets, per backend. */
 const DISPLAY_SOURCE_KEYS = new Set(['backend']);
 const DISPLAY_DRAW_KEYS = new Set([
@@ -116,13 +100,11 @@ function checkDisplay(value, issues) {
         }
     }
 }
-/** Slot kinds and field limits; mirrors `prepare_game._check_slot`. */
-const SLOT_KINDS = ['agent', 'computer', 'empty'];
-const SLOT_INTS = {
-    country: [0, 9], color: [0, 7], team: [0, 4], start: [0, 65535], difficulty: [0, 2],
-};
-const SLOT_KEYS = new Set(['type', ...Object.keys(SLOT_INTS)]);
-const MAX_SLOTS = 8;
+/** Slot limits, generated from the Python schema. */
+const SLOT_RANGES = Object.fromEntries(SLOT_INTS.map(field => [field.name, [field.low, field.high]]));
+const SLOT_TYPE_IDS = SLOT_KINDS
+    .map(kind => kind.type).filter((type, index, all) => all.indexOf(type) === index);
+const MAX_SLOTS = SPAWN_SLOTS;
 /** Validate the explicit slot list; `prepare_game.spawn_players`. */
 function checkPlayers(value, issues) {
     if (!Array.isArray(value)) {
@@ -149,7 +131,7 @@ function checkPlayers(value, issues) {
             return;
         }
         for (const key of Object.keys(entry)) {
-            if (!SLOT_KEYS.has(key)) {
+            if (key !== 'type' && !(key in SLOT_RANGES)) {
                 issues.push({
                     path: `${at}.${key}`, code: 'unknown-key', severity: 'error',
                     message: `${at} 不支持字段 ${key}`,
@@ -157,16 +139,16 @@ function checkPlayers(value, issues) {
             }
         }
         const kind = entry.type ?? 'computer';
-        if (typeof kind !== 'string' || !SLOT_KINDS.includes(kind)) {
+        if (typeof kind !== 'string' || !SLOT_TYPE_IDS.includes(kind)) {
             issues.push({
                 path: `${at}.type`, code: 'value', severity: 'error',
-                message: `${at}.type 只能是 ${SLOT_KINDS.join(' / ')}`,
+                message: `${at}.type 只能是 ${SLOT_TYPE_IDS.join(' / ')}`,
             });
             return;
         }
         if (kind === 'agent')
             agents += 1;
-        for (const [key, [low, high]] of Object.entries(SLOT_INTS)) {
+        for (const [key, [low, high]] of Object.entries(SLOT_RANGES)) {
             const number = entry[key];
             if (number === undefined)
                 continue;

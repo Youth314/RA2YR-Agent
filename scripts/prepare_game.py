@@ -20,6 +20,7 @@ else:
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from ra2yr_agent.runtime import process as game_process
+from ra2yr_agent.spawn_schema import KIND_BOOL, KIND_INT, SPAWN_FIELDS
 
 UPSTREAM = ROOT / "vendor/ra2yrcpp"
 SPAWNER_ARCHIVE_SHA256 = "a6d4a85cca7d5c56d864c5a36d9283214d66fb7b5e7ca47b0b65b2078a6bb95f"
@@ -245,30 +246,23 @@ def load_context(config, *, existing=False):
             "game_inputs": game_inputs, "display": display, "display_dll": display_dll}
 
 
-#: Every spawn.ini setting the runtime config may override.
+#: Every spawn.ini setting the runtime config may override, built from the one
+#: schema the settings page and the host validator are generated from.
 #: name -> (ini key, default, kind); kind is ("int", low, high), ("bool",) or
 #: ("text", max length). Keys are spelled exactly as the spawner compares them.
-SPAWN_SETTINGS = {
-    "name": ("Name", "Agent", ("text", 39)),
-    "color": ("Color", 1, ("int", 0, 8)),
-    "ai_players": ("AIPlayers", 1, ("int", 0, 7)),
-    "ai_difficulty": ("AIDifficulty", 1, ("int", 0, 2)),
-    "credits": ("Credits", 10000, ("int", 0, 100000)),
-    "game_speed": ("GameSpeed", 1, ("int", 0, 6)),
-    "unit_count": ("UnitCount", 10, ("int", 0, 100)),
-    "tech_level": ("TechLevel", 10, ("int", 0, 10)),
-    "seed": ("Seed", 1, ("int", 0, 2147483647)),
-    "short_game": ("ShortGame", True, ("bool",)),
-    "crates": ("Crates", False, ("bool",)),
-    "mcv_redeploy": ("MCVRedeploy", True, ("bool",)),
-    "multi_engineer": ("MultiEngineer", True, ("bool",)),
-    "build_off_ally": ("BuildOffAlly", True, ("bool",)),
-    "bases": ("Bases", True, ("bool",)),
-    "superweapons": ("Superweapons", True, ("bool",)),
-    "harvester_truce": ("HarvesterTruce", False, ("bool",)),
-    "bridge_destroy": ("BridgeDestroy", True, ("bool",)),
-    "allies_allowed": ("AlliesAllowed", False, ("bool",)),
-}
+def _field_kind(field):
+    """Translate one schema field into the validator's kind tuple."""
+    if field.kind == KIND_INT:
+        return ("int", field.low, field.high)
+    if field.kind == KIND_BOOL:
+        return ("bool",)
+    return ("text", field.max_length)
+
+
+SPAWN_SETTINGS = {field.name: (field.key, field.default, _field_kind(field))
+                  for field in SPAWN_FIELDS}
+
+
 #: Values the spawner needs but this runtime keeps fixed.
 SPAWN_HEADER = {
     "Scenario": "spawnmap.ini",
@@ -288,11 +282,9 @@ SPAWN_FORCED = {
     "DefeatedBecomesObserver": "Yes",
 }
 #: Render order, so the generated file stays diffable between runs.
-SPAWN_ORDER = ("Name", "Scenario", "PlayerCount", "Side", "Color", "AIPlayers",
-               "AIDifficulty", "Seed", "ShortGame", "Bases", "MCVRedeploy",
-               "BuildOffAlly", "Crates", "UnitCount", "GameSpeed", "Credits",
-               "TechLevel", "FogOfWar", "MultiEngineer", "Superweapons",
-               "HarvesterTruce", "BridgeDestroy", "AlliesAllowed",
+SPAWN_ORDER = ("Name", "Scenario", "PlayerCount", "Side",
+               *(field.key for field in SPAWN_FIELDS),
+               *(key for key in SPAWN_HEADER if key not in ("Scenario", "Side")),
                *SPAWN_FORCED)
 
 

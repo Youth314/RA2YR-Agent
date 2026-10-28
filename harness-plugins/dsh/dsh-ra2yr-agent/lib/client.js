@@ -7,6 +7,284 @@ window.__ModuleLoader__.load({
 		let _deepseek_ai_dsh_client_ui_primitives = require("@deepseek-ai/dsh-client-ui-primitives");
 		let react = require("react");
 		let react_jsx_runtime = require("react/jsx-runtime");
+		//#region src/spawn-fields.generated.ts
+		/** Every editable spawn.ini setting, in render order. */
+		const SPAWN_FIELDS = [
+			{
+				name: "name",
+				key: "Name",
+				kind: "text",
+				default: "Agent",
+				label: "玩家名",
+				widget: "field",
+				maxLength: 39,
+				advanced: false,
+				legacy: false
+			},
+			{
+				name: "credits",
+				key: "Credits",
+				kind: "int",
+				default: 1e4,
+				label: "初始资金",
+				widget: "slider",
+				low: 0,
+				high: 1e5,
+				step: 1e3,
+				advanced: false,
+				legacy: false
+			},
+			{
+				name: "unit_count",
+				key: "UnitCount",
+				kind: "int",
+				default: 10,
+				label: "初始单位数",
+				widget: "slider",
+				low: 0,
+				high: 100,
+				advanced: false,
+				legacy: false
+			},
+			{
+				name: "game_speed",
+				key: "GameSpeed",
+				kind: "int",
+				default: 1,
+				label: "游戏速度（越大越慢）",
+				widget: "slider",
+				low: 0,
+				high: 6,
+				advanced: false,
+				legacy: false
+			},
+			{
+				name: "tech_level",
+				key: "TechLevel",
+				kind: "int",
+				default: 10,
+				label: "科技等级",
+				widget: "field",
+				low: 0,
+				high: 10,
+				advanced: true,
+				legacy: false
+			},
+			{
+				name: "seed",
+				key: "Seed",
+				kind: "int",
+				default: 1,
+				label: "随机种子",
+				widget: "field",
+				low: 0,
+				high: 2147483647,
+				advanced: true,
+				legacy: false
+			},
+			{
+				name: "short_game",
+				key: "ShortGame",
+				kind: "bool",
+				default: true,
+				label: "快速游戏",
+				widget: "toggle",
+				advanced: false,
+				legacy: false
+			},
+			{
+				name: "bases",
+				key: "Bases",
+				kind: "bool",
+				default: true,
+				label: "初始基地",
+				widget: "toggle",
+				advanced: false,
+				legacy: false
+			},
+			{
+				name: "mcv_redeploy",
+				key: "MCVRedeploy",
+				kind: "bool",
+				default: true,
+				label: "基地车可重部署",
+				widget: "toggle",
+				advanced: false,
+				legacy: false
+			},
+			{
+				name: "build_off_ally",
+				key: "BuildOffAlly",
+				kind: "bool",
+				default: true,
+				label: "盟友基地旁建造",
+				widget: "toggle",
+				advanced: false,
+				legacy: false
+			},
+			{
+				name: "crates",
+				key: "Crates",
+				kind: "bool",
+				default: false,
+				label: "箱子",
+				widget: "toggle",
+				advanced: false,
+				legacy: false
+			},
+			{
+				name: "multi_engineer",
+				key: "MultiEngineer",
+				kind: "bool",
+				default: true,
+				label: "特殊工程师",
+				widget: "toggle",
+				advanced: false,
+				legacy: false
+			},
+			{
+				name: "superweapons",
+				key: "Superweapons",
+				kind: "bool",
+				default: true,
+				label: "超级武器",
+				widget: "toggle",
+				advanced: false,
+				legacy: false
+			},
+			{
+				name: "harvester_truce",
+				key: "HarvesterTruce",
+				kind: "bool",
+				default: false,
+				label: "矿车停战",
+				widget: "toggle",
+				advanced: false,
+				legacy: false
+			},
+			{
+				name: "bridge_destroy",
+				key: "BridgeDestroy",
+				kind: "bool",
+				default: true,
+				label: "桥梁可摧毁",
+				widget: "toggle",
+				advanced: false,
+				legacy: false
+			},
+			{
+				name: "allies_allowed",
+				key: "AlliesAllowed",
+				kind: "bool",
+				default: false,
+				label: "允许结盟",
+				widget: "toggle",
+				advanced: false,
+				legacy: false
+			},
+			{
+				name: "color",
+				key: "Color",
+				kind: "int",
+				default: 1,
+				label: "颜色",
+				widget: "field",
+				low: 0,
+				high: 8,
+				advanced: false,
+				legacy: true
+			},
+			{
+				name: "ai_players",
+				key: "AIPlayers",
+				kind: "int",
+				default: 1,
+				label: "电脑玩家数量",
+				widget: "field",
+				low: 0,
+				high: 7,
+				advanced: false,
+				legacy: true
+			},
+			{
+				name: "ai_difficulty",
+				key: "AIDifficulty",
+				kind: "int",
+				default: 1,
+				label: "电脑难度",
+				widget: "field",
+				low: 0,
+				high: 2,
+				advanced: false,
+				legacy: true
+			}
+		];
+		/** Type picker entries, difficulty folded into the choice. */
+		const SLOT_KINDS = [
+			{
+				id: "agent",
+				label: "Agent",
+				type: "agent",
+				difficulty: 1
+			},
+			{
+				id: "easy",
+				label: "简单电脑",
+				type: "computer",
+				difficulty: 2
+			},
+			{
+				id: "normal",
+				label: "普通电脑",
+				type: "computer",
+				difficulty: 1
+			},
+			{
+				id: "hard",
+				label: "困难电脑",
+				type: "computer",
+				difficulty: 0
+			},
+			{
+				id: "empty",
+				label: "空",
+				type: "empty",
+				difficulty: 1
+			}
+		];
+		/** countries the lobby offers, in index order. */
+		const COUNTRIES = [
+			"美国",
+			"韩国",
+			"法国",
+			"德国",
+			"英国",
+			"利比亚",
+			"伊拉克",
+			"古巴",
+			"俄罗斯",
+			"尤里"
+		];
+		/** colors the lobby offers, in index order. */
+		const COLORS = [
+			"黄",
+			"红",
+			"蓝",
+			"绿",
+			"橙",
+			"青",
+			"紫",
+			"粉"
+		];
+		/** teams the lobby offers, in index order. */
+		const TEAMS = [
+			"无",
+			"A",
+			"B",
+			"C",
+			"D"
+		];
+		//#endregion
 		//#region src/client/index.tsx
 		/**
 		* Settings page for the game runtime configuration.
@@ -43,52 +321,44 @@ window.__ModuleLoader__.load({
 			["artifacts_dir", "引擎产物目录"],
 			["windows_python", "Windows Python"]
 		];
-		/** Defaults from `prepare_game.SPAWN_SETTINGS`; shown while a field is unset. */
-		const SPAWN_DEFAULTS = {
-			name: "Agent",
-			color: 1,
-			ai_players: 1,
-			ai_difficulty: 1,
-			credits: 1e4,
-			game_speed: 1,
-			unit_count: 10,
-			tech_level: 10,
-			seed: 1
-		};
+		/** Schema defaults, shown while a field is unset. */
+		const SPAWN_DEFAULTS = Object.fromEntries(SPAWN_FIELDS.map((field) => [field.name, field.default]));
+		/** Integer fields rendered as a slider plus an exact box. */
+		const SPAWN_SLIDERS = SPAWN_FIELDS.filter((field) => field.widget === "slider").map((field) => {
+			const base = [
+				field.name,
+				field.label,
+				Number(field.default),
+				field.low ?? 0,
+				field.high ?? 0
+			];
+			return field.step === void 0 ? base : [
+				base[0],
+				base[1],
+				base[2],
+				base[3],
+				base[4],
+				field.step
+			];
+		});
+		/** Integer fields the basic view folds away. */
+		const SPAWN_ADVANCED_INTS = SPAWN_FIELDS.filter((field) => field.advanced && field.kind === "int").map((field) => [
+			field.name,
+			field.label,
+			field.low ?? 0,
+			field.high ?? 0
+		]);
+		/** Switches, with their effective defaults. */
+		const SPAWN_BOOLS = SPAWN_FIELDS.filter((field) => field.kind === "bool").map((field) => [
+			field.name,
+			field.label,
+			field.default === true
+		]);
 		/** Rows the slot table always shows; the map decides how many are usable. */
 		const SLOT_ROWS = 8;
-		/** Countries in the order the map lists its houses. */
-		const COUNTRY_NAMES = [
-			"美国",
-			"韩国",
-			"法国",
-			"德国",
-			"英国",
-			"利比亚",
-			"伊拉克",
-			"古巴",
-			"俄罗斯",
-			"尤里"
-		];
-		/** Lobby colours, matching the game's multiplayer colour list. */
-		const COLOR_NAMES = [
-			"黄",
-			"红",
-			"蓝",
-			"绿",
-			"橙",
-			"青",
-			"紫",
-			"粉"
-		];
-		/** Teams the lobby offers; index 0 means the slot fights alone. */
-		const TEAM_NAMES = [
-			"无",
-			"A",
-			"B",
-			"C",
-			"D"
-		];
+		const COUNTRY_NAMES = COUNTRIES;
+		const COLOR_NAMES = COLORS;
+		const TEAM_NAMES = TEAMS;
 		/** A fresh row for one table position. */
 		function emptySlot(index) {
 			return {
@@ -110,9 +380,10 @@ window.__ModuleLoader__.load({
 		function slotsOf(spawn, count) {
 			const stored = Array.isArray(spawn.players) ? spawn.players : null;
 			if (stored === null) {
-				const color = typeof spawn.color === "number" ? spawn.color : SPAWN_DEFAULTS.color;
-				const ais = typeof spawn.ai_players === "number" ? spawn.ai_players : SPAWN_DEFAULTS.ai_players;
-				const difficulty = typeof spawn.ai_difficulty === "number" ? spawn.ai_difficulty : SPAWN_DEFAULTS.ai_difficulty;
+				const fallback = (name) => Number(SPAWN_DEFAULTS[name] ?? 0);
+				const color = typeof spawn.color === "number" ? spawn.color : fallback("color");
+				const ais = typeof spawn.ai_players === "number" ? spawn.ai_players : fallback("ai_players");
+				const difficulty = typeof spawn.ai_difficulty === "number" ? spawn.ai_difficulty : fallback("ai_difficulty");
 				const colors = freeColors(color, SLOT_ROWS);
 				return Array.from({ length: count }, (_unused, index) => {
 					if (index === 0) return {
@@ -137,64 +408,6 @@ window.__ModuleLoader__.load({
 				...stored[index] ?? {}
 			}));
 		}
-		/** Integer fields with a wide range: a slider and an exact box side by side. */
-		const SPAWN_SLIDERS = [
-			[
-				"credits",
-				"初始资金",
-				1e4,
-				0,
-				1e5,
-				1e3
-			],
-			[
-				"unit_count",
-				"初始单位数",
-				10,
-				0,
-				100
-			],
-			[
-				"game_speed",
-				"游戏速度（越大越慢）",
-				1,
-				0,
-				6
-			]
-		];
-		/** How the type cell reads: one choice per row, difficulty folded in. */
-		const SLOT_KINDS = [
-			{
-				id: "agent",
-				label: "Agent",
-				type: "agent",
-				difficulty: 1
-			},
-			{
-				id: "easy",
-				label: "简单电脑",
-				type: "computer",
-				difficulty: 2
-			},
-			{
-				id: "normal",
-				label: "普通电脑",
-				type: "computer",
-				difficulty: 1
-			},
-			{
-				id: "hard",
-				label: "困难电脑",
-				type: "computer",
-				difficulty: 0
-			},
-			{
-				id: "empty",
-				label: "空",
-				type: "empty",
-				difficulty: 1
-			}
-		];
 		/** The kind id a stored slot currently reads as. */
 		function kindOf(slot) {
 			return SLOT_KINDS.find((kind) => kind.type === slot.type && (slot.type !== "computer" || kind.difficulty === slot.difficulty))?.id ?? "empty";
@@ -272,9 +485,9 @@ window.__ModuleLoader__.load({
 					const blocked = kind === "empty" || !enabled;
 					const takenColors = new Set(slots.filter((other, position) => position !== index && other.type !== "empty").map((other) => other.color));
 					const takenStarts = new Set(slots.filter((other, position) => position !== index && other.type !== "empty").map((other) => other.start));
-					const colorOptions = COLOR_NAMES.map((name, value) => ({
+					const colorOptions = COLOR_NAMES.map((label, value) => ({
 						id: String(value),
-						label: name
+						label
 					})).filter((option) => !takenColors.has(Number(option.id)) || Number(option.id) === slot.color);
 					const startOptions = positions.map((position) => ({
 						id: String(position),
@@ -308,9 +521,9 @@ window.__ModuleLoader__.load({
 								children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Picker, {
 									value: String(slot.country),
 									label: COUNTRY_NAMES[slot.country] ?? "—",
-									options: COUNTRY_NAMES.map((name, value) => ({
+									options: COUNTRY_NAMES.map((label, value) => ({
 										id: String(value),
-										label: name
+										label
 									})),
 									disabled: blocked,
 									onChange: (value) => {
@@ -335,9 +548,9 @@ window.__ModuleLoader__.load({
 								children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Picker, {
 									value: String(slot.team),
 									label: TEAM_NAMES[slot.team] ?? "—",
-									options: TEAM_NAMES.map((name, value) => ({
+									options: TEAM_NAMES.map((label, value) => ({
 										id: String(value),
-										label: name
+										label
 									})),
 									disabled: blocked,
 									onChange: (value) => {
@@ -362,71 +575,6 @@ window.__ModuleLoader__.load({
 				}) })]
 			});
 		}
-		/** The two integer fields the basic view folds away. */
-		const SPAWN_ADVANCED_INTS = [[
-			"tech_level",
-			"科技等级",
-			0,
-			10
-		], [
-			"seed",
-			"随机种子",
-			0,
-			2147483647
-		]];
-		/** `prepare_game.SPAWN_SETTINGS` switches, with their effective defaults. */
-		const SPAWN_BOOLS = [
-			[
-				"short_game",
-				"快速游戏",
-				true
-			],
-			[
-				"crates",
-				"箱子",
-				false
-			],
-			[
-				"mcv_redeploy",
-				"基地车可重部署",
-				true
-			],
-			[
-				"multi_engineer",
-				"特殊工程师",
-				true
-			],
-			[
-				"build_off_ally",
-				"盟友基地旁建造",
-				true
-			],
-			[
-				"bases",
-				"初始基地",
-				true
-			],
-			[
-				"superweapons",
-				"超级武器",
-				true
-			],
-			[
-				"harvester_truce",
-				"矿车停战",
-				false
-			],
-			[
-				"bridge_destroy",
-				"桥梁可摧毁",
-				true
-			],
-			[
-				"allies_allowed",
-				"允许结盟",
-				false
-			]
-		];
 		/** cnc-ddraw integer fields with defaults and limits. */
 		const DISPLAY_INTS = [
 			[
@@ -989,7 +1137,7 @@ window.__ModuleLoader__.load({
 									children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
 										label: "玩家名",
 										value: typeof spawn.name === "string" ? spawn.name : "",
-										placeholder: SPAWN_DEFAULTS.name,
+										placeholder: String(SPAWN_DEFAULTS.name),
 										onChange: (value) => {
 											setAt(["spawn", "name"], value);
 										}

@@ -10,6 +10,8 @@
  * @module dsh-ra2yr-agent/config-validate
  */
 
+import { SLOT_INTS, SLOT_KINDS, SPAWN_FIELDS, SPAWN_SLOTS } from './spawn-fields.generated.ts'
+
 /** One reason a draft cannot be saved; codes stay stable for the page. */
 export interface ConfigIssue {
   path: string
@@ -31,32 +33,17 @@ export const REQUIRED_KEYS = [
 /** Optional top-level keys. */
 export const OPTIONAL_KEYS = ['display', 'spawn'] as const
 
-/** `prepare_game.SPAWN_SETTINGS`, mirrored as name → kind. */
-const SPAWN_INT: Record<string, [number, number]> = {
-  color: [0, 8],
-  ai_players: [0, 7],
-  ai_difficulty: [0, 2],
-  credits: [0, 100000],
-  game_speed: [0, 6],
-  unit_count: [0, 100],
-  tech_level: [0, 10],
-  seed: [0, 2147483647],
-}
-
-const SPAWN_BOOL = [
-  'short_game',
-  'crates',
-  'mcv_redeploy',
-  'multi_engineer',
-  'build_off_ally',
-  'bases',
-  'superweapons',
-  'harvester_truce',
-  'bridge_destroy',
-  'allies_allowed',
-] as const
-
-const SPAWN_TEXT = { name: 39 } as const
+/** The authoritative field list, generated from the Python schema. */
+const SPAWN_INT: Record<string, [number, number]> = Object.fromEntries(
+  SPAWN_FIELDS.filter(field => field.kind === 'int')
+    .map(field => [field.name, [field.low ?? 0, field.high ?? 0] as [number, number]]),
+)
+const SPAWN_BOOL: readonly string[] = SPAWN_FIELDS
+  .filter(field => field.kind === 'bool').map(field => field.name)
+const SPAWN_TEXT: Record<string, number> = Object.fromEntries(
+  SPAWN_FIELDS.filter(field => field.kind === 'text')
+    .map(field => [field.name, field.maxLength ?? 0]),
+)
 
 /** `game_display.settings` field sets, per backend. */
 const DISPLAY_SOURCE_KEYS = new Set(['backend'])
@@ -137,13 +124,13 @@ function checkDisplay(value: unknown, issues: ConfigIssue[]): void {
   }
 }
 
-/** Slot kinds and field limits; mirrors `prepare_game._check_slot`. */
-const SLOT_KINDS = ['agent', 'computer', 'empty'] as const
-const SLOT_INTS: Record<string, [number, number]> = {
-  country: [0, 9], color: [0, 7], team: [0, 4], start: [0, 65535], difficulty: [0, 2],
-}
-const SLOT_KEYS = new Set<string>(['type', ...Object.keys(SLOT_INTS)])
-const MAX_SLOTS = 8
+/** Slot limits, generated from the Python schema. */
+const SLOT_RANGES: Record<string, [number, number]> = Object.fromEntries(
+  SLOT_INTS.map(field => [field.name, [field.low, field.high] as [number, number]]),
+)
+const SLOT_TYPE_IDS: readonly string[] = SLOT_KINDS
+  .map(kind => kind.type).filter((type, index, all) => all.indexOf(type) === index)
+const MAX_SLOTS = SPAWN_SLOTS
 
 /** Validate the explicit slot list; `prepare_game.spawn_players`. */
 function checkPlayers(value: unknown, issues: ConfigIssue[]): void {
@@ -171,7 +158,7 @@ function checkPlayers(value: unknown, issues: ConfigIssue[]): void {
       return
     }
     for (const key of Object.keys(entry)) {
-      if (!SLOT_KEYS.has(key)) {
+      if (key !== 'type' && !(key in SLOT_RANGES)) {
         issues.push({
           path: `${at}.${key}`, code: 'unknown-key', severity: 'error',
           message: `${at} 不支持字段 ${key}`,
@@ -179,15 +166,15 @@ function checkPlayers(value: unknown, issues: ConfigIssue[]): void {
       }
     }
     const kind = entry.type ?? 'computer'
-    if (typeof kind !== 'string' || !(SLOT_KINDS as readonly string[]).includes(kind)) {
+    if (typeof kind !== 'string' || !SLOT_TYPE_IDS.includes(kind)) {
       issues.push({
         path: `${at}.type`, code: 'value', severity: 'error',
-        message: `${at}.type 只能是 ${SLOT_KINDS.join(' / ')}`,
+        message: `${at}.type 只能是 ${SLOT_TYPE_IDS.join(' / ')}`,
       })
       return
     }
     if (kind === 'agent') agents += 1
-    for (const [key, [low, high]] of Object.entries(SLOT_INTS)) {
+    for (const [key, [low, high]] of Object.entries(SLOT_RANGES)) {
       const number = entry[key]
       if (number === undefined) continue
       if (!isInteger(number)) {

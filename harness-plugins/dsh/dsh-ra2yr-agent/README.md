@@ -49,6 +49,8 @@ bundle 补丁同时声明 `ra2yr` 对战预设：游戏工具只在选择该预�
 
 ## 设置页
 
+表单里的对局字段与槽位词汇来自 `src/spawn-fields.generated.ts`，它由 `scripts/gen_spawn_fields.py` 从 `src/ra2yr_agent/spawn_schema.py` 生成；不要手改生成文件。
+
 bundle 的根入口同时提供一张设置页（`settings.section`，标题「RA2YR 配置」），只编辑本机的 `config/game-runtime.local.json`；派生文件不在页面上编辑。
 
 浏览器半边通过 DSH 已鉴权的 `/api` 桥调用两个端点：`ra2yr-config/status` 返回配置文件路径、来源、内容哈希修订号、解析结果与准备记录摘要；`ra2yr-config/save` 接收草稿与它基于的修订号，重读文件后比对，不一致就以 `game-runtime/conflict` 拒绝，一致才用临时文件加重命名替换。

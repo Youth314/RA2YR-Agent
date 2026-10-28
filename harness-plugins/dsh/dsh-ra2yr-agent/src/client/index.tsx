@@ -18,6 +18,10 @@
 import { Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu } from '@deepseek-ai/dsh-client-ui-primitives'
 import { type ReactNode, useCallback, useEffect, useState } from 'react'
 
+import {
+  COLORS, COUNTRIES, SLOT_KINDS, SPAWN_FIELDS, SPAWN_SLOTS, TEAMS,
+} from '../spawn-fields.generated'
+
 /** Endpoints the host registers. */
 const STATUS_METHOD = 'ra2yr-config/status'
 const SAVE_METHOD = 'ra2yr-config/save'
@@ -40,21 +44,30 @@ const PATH_FIELDS: Array<[string, string]> = [
   ['windows_python', 'Windows Python'],
 ]
 
-/** Defaults from `prepare_game.SPAWN_SETTINGS`; shown while a field is unset. */
-const SPAWN_DEFAULTS = {
-  name: 'Agent',
-  color: 1,
-  ai_players: 1,
-  ai_difficulty: 1,
-  credits: 10000,
-  game_speed: 1,
-  unit_count: 10,
-  tech_level: 10,
-  seed: 1,
-} as const
+/** Schema defaults, shown while a field is unset. */
+const SPAWN_DEFAULTS: Record<string, number | boolean | string> = Object.fromEntries(
+  SPAWN_FIELDS.map(field => [field.name, field.default]),
+)
 
-type SpawnIntKey = 'color' | 'ai_players' | 'ai_difficulty' | 'credits' | 'game_speed'
-  | 'unit_count' | 'tech_level' | 'seed'
+/** Integer fields rendered as a slider plus an exact box. */
+const SPAWN_SLIDERS: Array<[string, string, number, number, number, number?]> = SPAWN_FIELDS
+  .filter(field => field.widget === 'slider')
+  .map((field): [string, string, number, number, number, number?] => {
+    const base: [string, string, number, number, number] = [
+      field.name, field.label, Number(field.default), field.low ?? 0, field.high ?? 0,
+    ]
+    return field.step === undefined ? base : [base[0], base[1], base[2], base[3], base[4], field.step]
+  })
+
+/** Integer fields the basic view folds away. */
+const SPAWN_ADVANCED_INTS: Array<[string, string, number, number]> = SPAWN_FIELDS
+  .filter(field => field.advanced && field.kind === 'int')
+  .map(field => [field.name, field.label, field.low ?? 0, field.high ?? 0])
+
+/** Switches, with their effective defaults. */
+const SPAWN_BOOLS: Array<[string, string, boolean]> = SPAWN_FIELDS
+  .filter(field => field.kind === 'bool')
+  .map(field => [field.name, field.label, field.default === true])
 
 /** Starting positions the configured map declares. */
 interface MapSlots {
@@ -63,17 +76,18 @@ interface MapSlots {
 }
 
 /** Rows the slot table always shows; the map decides how many are usable. */
-const SLOT_ROWS = 8
+const SLOT_ROWS = SPAWN_SLOTS
 
-/** Countries in the order the map lists its houses. */
-const COUNTRY_NAMES = ['美国', '韩国', '法国', '德国', '英国', '利比亚', '伊拉克',
-  '古巴', '俄罗斯', '尤里']
+const COUNTRY_NAMES = COUNTRIES
+const COLOR_NAMES = COLORS
+const TEAM_NAMES = TEAMS
 
-/** Lobby colours, matching the game's multiplayer colour list. */
-const COLOR_NAMES = ['黄', '红', '蓝', '绿', '橙', '青', '紫', '粉']
-
-/** Teams the lobby offers; index 0 means the slot fights alone. */
-const TEAM_NAMES = ['无', 'A', 'B', 'C', 'D']
+/** One lobby colour the host reports in the status payload. */
+interface PlayerColor {
+  index: number
+  name: string
+  scheme: number
+}
 
 /** One row of the slot table. */
 interface PlayerSlot {
@@ -106,11 +120,12 @@ function freeColors(human: number, count: number): number[] {
 function slotsOf(spawn: Record<string, unknown>, count: number): PlayerSlot[] {
   const stored = Array.isArray(spawn.players) ? spawn.players as Partial<PlayerSlot>[] : null
   if (stored === null) {
-    const color = typeof spawn.color === 'number' ? spawn.color : SPAWN_DEFAULTS.color
-    const ais = typeof spawn.ai_players === 'number' ? spawn.ai_players : SPAWN_DEFAULTS.ai_players
+    const fallback = (name: string): number => Number(SPAWN_DEFAULTS[name] ?? 0)
+    const color = typeof spawn.color === 'number' ? spawn.color : fallback('color')
+    const ais = typeof spawn.ai_players === 'number' ? spawn.ai_players : fallback('ai_players')
     const difficulty = typeof spawn.ai_difficulty === 'number'
       ? spawn.ai_difficulty
-      : SPAWN_DEFAULTS.ai_difficulty
+      : fallback('ai_difficulty')
     const colors = freeColors(color, SLOT_ROWS)
     return Array.from({ length: count }, (_unused, index) => {
       if (index === 0) return { ...emptySlot(0), country: 1, color }
@@ -127,29 +142,6 @@ function slotsOf(spawn: Record<string, unknown>, count: number): PlayerSlot[] {
     ...emptySlot(index), ...(stored[index] ?? {}),
   }))
 }
-
-/** One lobby colour offered for `spawn.color`. */
-interface PlayerColor {
-  index: number
-  name: string
-  scheme: number
-}
-
-/** Integer fields with a wide range: a slider and an exact box side by side. */
-const SPAWN_SLIDERS: Array<[SpawnIntKey, string, number, number, number, number?]> = [
-  ['credits', '初始资金', 10000, 0, 100000, 1000],
-  ['unit_count', '初始单位数', 10, 0, 100],
-  ['game_speed', '游戏速度（越大越慢）', 1, 0, 6],
-]
-
-/** How the type cell reads: one choice per row, difficulty folded in. */
-const SLOT_KINDS: Array<{ id: string; label: string; type: PlayerSlot['type']; difficulty: number }> = [
-  { id: 'agent', label: 'Agent', type: 'agent', difficulty: 1 },
-  { id: 'easy', label: '简单电脑', type: 'computer', difficulty: 2 },
-  { id: 'normal', label: '普通电脑', type: 'computer', difficulty: 1 },
-  { id: 'hard', label: '困难电脑', type: 'computer', difficulty: 0 },
-  { id: 'empty', label: '空', type: 'empty', difficulty: 1 },
-]
 
 /** The kind id a stored slot currently reads as. */
 function kindOf(slot: PlayerSlot): string {
@@ -236,7 +228,7 @@ function PlayerSlotsEditor({
             .filter((other, position) => position !== index && other.type !== 'empty')
             .map(other => other.start))
           const colorOptions = COLOR_NAMES
-            .map((name, value) => ({ id: String(value), label: name }))
+            .map((label, value) => ({ id: String(value), label }))
             .filter(option => !takenColors.has(Number(option.id)) || Number(option.id) === slot.color)
           const startOptions = positions
             .map(position => ({ id: String(position), label: `${position + 1} 号位` }))
@@ -262,7 +254,7 @@ function PlayerSlotsEditor({
                 <Picker
                   value={String(slot.country)}
                   label={COUNTRY_NAMES[slot.country] ?? '—'}
-                  options={COUNTRY_NAMES.map((name, value) => ({ id: String(value), label: name }))}
+                  options={COUNTRY_NAMES.map((label, value) => ({ id: String(value), label }))}
                   disabled={blocked}
                   onChange={value => { update(index, { country: Number(value) }) }}
                 />
@@ -280,7 +272,7 @@ function PlayerSlotsEditor({
                 <Picker
                   value={String(slot.team)}
                   label={TEAM_NAMES[slot.team] ?? '—'}
-                  options={TEAM_NAMES.map((name, value) => ({ id: String(value), label: name }))}
+                  options={TEAM_NAMES.map((label, value) => ({ id: String(value), label }))}
                   disabled={blocked}
                   onChange={value => { update(index, { team: Number(value) }) }}
                 />
@@ -301,26 +293,6 @@ function PlayerSlotsEditor({
     </table>
   )
 }
-
-/** The two integer fields the basic view folds away. */
-const SPAWN_ADVANCED_INTS: Array<[SpawnIntKey, string, number, number]> = [
-  ['tech_level', '科技等级', 0, 10],
-  ['seed', '随机种子', 0, 2147483647],
-]
-
-/** `prepare_game.SPAWN_SETTINGS` switches, with their effective defaults. */
-const SPAWN_BOOLS: Array<[string, string, boolean]> = [
-  ['short_game', '快速游戏', true],
-  ['crates', '箱子', false],
-  ['mcv_redeploy', '基地车可重部署', true],
-  ['multi_engineer', '特殊工程师', true],
-  ['build_off_ally', '盟友基地旁建造', true],
-  ['bases', '初始基地', true],
-  ['superweapons', '超级武器', true],
-  ['harvester_truce', '矿车停战', false],
-  ['bridge_destroy', '桥梁可摧毁', true],
-  ['allies_allowed', '允许结盟', false],
-]
 
 /** cnc-ddraw integer fields with defaults and limits. */
 const DISPLAY_INTS: Array<[string, string, number, number, number]> = [
@@ -833,7 +805,7 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
                       <Field
                         label="玩家名"
                         value={typeof spawn.name === 'string' ? spawn.name : ''}
-                        placeholder={SPAWN_DEFAULTS.name}
+                        placeholder={String(SPAWN_DEFAULTS.name)}
                         onChange={value => { setAt(['spawn', 'name'], value) }}
                       />
                     </div>
