@@ -58,6 +58,8 @@ export function MapSelector({ rpc, directory, mapPath, onDirectoryChange, onSele
   const filtered = maps.filter(map => `${map.name} ${map.fileName}`.toLocaleLowerCase().includes(query))
   const image = preview?.path === mapPath ? preview : null
   const labelStyle = { display: 'flex', flexDirection: 'column' as const, gap: 4, flex: '1 1 240px' }
+  // A stacked label inside the vertical card must not reserve a flex basis as height.
+  const stackedLabel = { display: 'flex', flexDirection: 'column' as const, gap: 4 }
   return (
     <>
       <div style={{ display: 'flex', alignItems: 'end', flexWrap: 'wrap', gap: 8 }}>
@@ -111,7 +113,7 @@ export function MapSelector({ rpc, directory, mapPath, onDirectoryChange, onSele
           </div>
         </div>
       )}
-      <label style={labelStyle}>
+      <label style={stackedLabel}>
         <span style={{ fontSize: 12, opacity: 0.65 }}>所选地图文件（也可手工填写绝对路径）</span>
         <Input value={mapPath} onChange={event => { onSelect(event.target.value) }} />
       </label>

@@ -83,12 +83,6 @@ window.__ModuleLoader__.load({
 			const query = search.trim().toLocaleLowerCase();
 			const filtered = maps.filter((map) => `${map.name} ${map.fileName}`.toLocaleLowerCase().includes(query));
 			const image = preview?.path === mapPath ? preview : null;
-			const labelStyle = {
-				display: "flex",
-				flexDirection: "column",
-				gap: 4,
-				flex: "1 1 240px"
-			};
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
 				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 					style: {
@@ -98,7 +92,12 @@ window.__ModuleLoader__.load({
 						gap: 8
 					},
 					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
-						style: labelStyle,
+						style: {
+							display: "flex",
+							flexDirection: "column",
+							gap: 4,
+							flex: "1 1 240px"
+						},
 						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 							style: {
 								fontSize: 12,
@@ -248,7 +247,11 @@ window.__ModuleLoader__.load({
 					})]
 				}),
 				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
-					style: labelStyle,
+					style: {
+						display: "flex",
+						flexDirection: "column",
+						gap: 4
+					},
 					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 						style: {
 							fontSize: 12,
