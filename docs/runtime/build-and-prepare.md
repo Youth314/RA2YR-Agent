@@ -71,7 +71,7 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 
 ### 耗时输出与摘要复用
 
-准备脚本在每个阶段结束时输出 `Timing: <阶段>=<毫秒> ms`，失败阶段也会输出已消耗的时间，不代表该阶段成功。`inputs` 为输入加载与校验，其中包含 `vendor` 和 `scan_resources` 两个子阶段；其余阶段为 `verify`（完整更新校验，局部更新跳过）、`display`（显示计划）、`process_check`（Windows 进程检查）、`deploy`（文件比较与部署）、`record`（记录清单）。命令行另输出 `total` 总耗时；父阶段和子阶段不能重复相加。设置页准备任务的输出也会显示这些计时。
+准备脚本在阶段开始时立即输出 `Progress: <阶段>=running`，结束时输出 `Progress: <阶段>=succeeded` 或 `Progress: <阶段>=failed`，供设置页展示实际步骤；同时保留 `Timing: <阶段>=<毫秒> ms`，失败阶段也会输出已消耗的时间，不代表该阶段成功。`inputs` 为输入加载与校验，其中包含 `vendor` 和 `scan_resources` 两个子阶段；其余阶段为 `verify`（完整更新校验，局部更新跳过）、`display`（显示计划）、`process_check`（Windows 进程检查）、`deploy`（文件比较与部署）、`record`（记录清单）。命令行另输出 `total` 总耗时；父阶段和子阶段不能重复相加。设置页准备任务的输出也会显示这些计时。
 
 资源发现先筛选 MIX 文件名，再读取文件类型，减少 Windows 挂载目录查询。完整更新仍逐项校验清单；同一次准备内，已经读取验证的文件摘要可以在输入校验、目标校验和写入比较间复用，命中前检查文件身份、大小、修改时间与状态变化时间，写入与 loader 日志生成会使对应摘要失效。摘要不跨次保存，也不直接取自旧清单；MIX 仍检查硬链接身份，不读取整份资源计算哈希。
 

@@ -31,6 +31,7 @@ import { type ConfigIssue, validateConfig } from './config-validate.ts'
 import { announceMode, registerModeContext } from './mode.ts'
 import { MAP_METHODS, mapReply } from './map-rpc.ts'
 import { type PreparePlan, PrepareRunner } from './prepare-runner.ts'
+import { prepareStageOrder } from './prepare-progress.ts'
 import { SurfacePolicy } from './policy.ts'
 import { DEFAULT_KEPT_SECTIONS, selectSections } from './sections.ts'
 
@@ -411,6 +412,7 @@ function prepareReply(configPath: string, repoRoot: string): Record<string, unkn
       ...(mode === 'update' ? ['--update', ...only] : [])],
     cwd: repoRoot,
     timeoutMs: PREPARE_TIMEOUT_MS,
+    stages: prepareStageOrder(mode, scope),
   }
   const accepted = runner.start(plan, (snapshot) => {
     if (snapshot.state !== 'succeeded') return

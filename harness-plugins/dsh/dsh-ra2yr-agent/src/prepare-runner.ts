@@ -10,6 +10,7 @@
  */
 
 import { spawn, type ChildProcess } from 'node:child_process'
+import { PrepareProgressTracker, type PrepareProgress, type PrepareStepId } from './prepare-progress.ts'
 
 /** Lifecycle of the preparation job. */
 export type PrepareState = 'idle' | 'running' | 'succeeded' | 'failed' | 'timeout'
@@ -19,6 +20,7 @@ export interface PreparePlan {
   readonly command: readonly string[]
   readonly cwd: string
   readonly timeoutMs: number
+  readonly stages?: readonly PrepareStepId[]
 }
 
 /** The polled view of the job. */
@@ -32,6 +34,7 @@ export interface PrepareSnapshot {
   stdout: string
   stderr: string
   message: string | null
+  progress: PrepareProgress
 }
 
 /** How much of each stream is retained. */
@@ -46,6 +49,7 @@ const IDLE: PrepareSnapshot = {
   stdout: '',
   stderr: '',
   message: null,
+  progress: { steps: [], detail: null },
 }
 
 /** Keep the tail of a growing stream instead of buffering all of it. */
@@ -58,6 +62,7 @@ export class PrepareRunner {
   #child: ChildProcess | null = null
   #timer: ReturnType<typeof setTimeout> | null = null
   #snapshot: PrepareSnapshot = IDLE
+  #progress = new PrepareProgressTracker()
   #onSettled: ((snapshot: PrepareSnapshot) => void) | undefined
 
   /** The current job, or the last finished one. */
@@ -82,9 +87,10 @@ export class PrepareRunner {
     if (program === undefined) throw new Error('prepare plan has no command')
     this.#onSettled = onSettled
     const startedAt = Date.now()
+    this.#progress = new PrepareProgressTracker(plan.stages)
     this.#snapshot = {
       state: 'running', startedAt, finishedAt: null, durationMs: null,
-      exitCode: null, stdout: '', stderr: '', message: null,
+      exitCode: null, stdout: '', stderr: '', message: null, progress: this.#progress.snapshot(),
     }
     let child: ChildProcess
     try {
@@ -97,19 +103,25 @@ export class PrepareRunner {
     child.stdout?.setEncoding('utf8')
     child.stderr?.setEncoding('utf8')
     child.stdout?.on('data', (chunk: string) => {
-      this.#snapshot = { ...this.#snapshot, stdout: appendTail(this.#snapshot.stdout, chunk) }
+      if (this.#child !== child) return
+      this.#progress.push(chunk)
+      this.#snapshot = { ...this.#snapshot, stdout: appendTail(this.#snapshot.stdout, chunk),
+        progress: this.#progress.snapshot() }
     })
     child.stderr?.on('data', (chunk: string) => {
+      if (this.#child !== child) return
       this.#snapshot = { ...this.#snapshot, stderr: appendTail(this.#snapshot.stderr, chunk) }
     })
     this.#timer = setTimeout(() => {
-      if (this.#child === null) return
+      if (this.#child !== child) return
       this.#settle('timeout', null, `准备超过 ${Math.round(plan.timeoutMs / 1000)} 秒，已终止`)
       child.kill('SIGKILL')
     }, plan.timeoutMs)
-    child.on('error', (error: Error) => { this.#settle('failed', null, error.message) })
+    child.on('error', (error: Error) => {
+      if (this.#child === child) this.#settle('failed', null, error.message)
+    })
     child.on('close', (code: number | null) => {
-      if (this.#snapshot.state !== 'running') return
+      if (this.#child !== child || this.#snapshot.state !== 'running') return
       this.#settle(code === 0 ? 'succeeded' : 'failed', code, code === 0 ? null : `准备脚本以退出码 ${String(code)} 结束`)
     })
     return true
@@ -120,12 +132,14 @@ export class PrepareRunner {
     if (this.#timer !== null) clearTimeout(this.#timer)
     this.#timer = null
     const child = this.#child
-    this.#child = null
-    if (child !== null) child.kill('SIGKILL')
+    if (child !== null) {
+      this.#settle('failed', null, '准备任务已随插件停止')
+      child.kill('SIGKILL')
+    }
   }
 
   /** Record the outcome once; later events for the same job are ignored. */
-  #settle(state: PrepareState, exitCode: number | null, message: string | null): void {
+  #settle(state: 'succeeded' | 'failed' | 'timeout', exitCode: number | null, message: string | null): void {
     if (this.#timer !== null) clearTimeout(this.#timer)
     this.#timer = null
     this.#child = null
@@ -138,6 +152,7 @@ export class PrepareRunner {
       durationMs: startedAt === null ? null : finishedAt - startedAt,
       exitCode,
       message,
+      progress: this.#progress.finish(state),
     }
     const settled = this.#onSettled
     this.#onSettled = undefined

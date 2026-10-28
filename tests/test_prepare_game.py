@@ -555,7 +555,26 @@ class PrepareSafetyTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "failed"):
                 with prepare_game.timed_stage("verify"):
                     raise ValueError("failed")
-        self.assertEqual(output.getvalue(), "Timing: verify=125 ms\n")
+        self.assertEqual(output.getvalue(), "Progress: verify=running\nTiming: verify=125 ms\n"
+                                          "Progress: verify=failed\n")
+
+    def test_stage_progress_starts_before_work_and_reports_real_completion(self):
+        output = io.StringIO()
+        with redirect_stdout(output), patch.object(prepare_game.time, "perf_counter", side_effect=[1.0, 1.025]):
+            with prepare_game.timed_stage("inputs"):
+                self.assertEqual(output.getvalue(), "Progress: inputs=running\n")
+        self.assertEqual(output.getvalue(), "Progress: inputs=running\nTiming: inputs=25 ms\n"
+                                          "Progress: inputs=succeeded\n")
+
+    def test_nested_progress_preserves_parent_and_substage_order(self):
+        output = io.StringIO()
+        with redirect_stdout(output):
+            with prepare_game.timed_stage("inputs"):
+                with prepare_game.timed_stage("vendor"):
+                    pass
+        events = [line for line in output.getvalue().splitlines() if line.startswith("Progress:")]
+        self.assertEqual(events, ["Progress: inputs=running", "Progress: vendor=running",
+                                  "Progress: vendor=succeeded", "Progress: inputs=succeeded"])
 
     def test_cli_dispatches_create_without_update_only_keywords(self):
         for args in ([], ["--update"], ["--update", "--only", "spawn.ini"]):

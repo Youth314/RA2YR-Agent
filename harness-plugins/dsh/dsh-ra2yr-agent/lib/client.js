@@ -265,6 +265,280 @@ window.__ModuleLoader__.load({
 			] });
 		}
 		//#endregion
+		//#region src/prepare-progress.ts
+		/** Browser-safe preparation phases and the stdout progress protocol. */
+		const PREPARE_STEP_INFO = {
+			inputs: {
+				title: "校验准备输入",
+				description: "检查配置、归档、源码和引擎产物。"
+			},
+			verify: {
+				title: "校验现有游戏目录",
+				description: "核对文件摘要和硬链接，保护已有文件。"
+			},
+			display: {
+				title: "生成显示配置",
+				description: "计算分辨率、窗口及显示后端配置。"
+			},
+			process_check: {
+				title: "检查游戏进程",
+				description: "确认目标游戏已关闭，无法确认时停止准备。"
+			},
+			deploy: {
+				title: "部署游戏文件",
+				description: "比较文件，只替换需要更新的内容。"
+			},
+			record: {
+				title: "写入准备清单",
+				description: "记录文件摘要与来源，供下次校验使用。"
+			}
+		};
+		const PREPARE_DETAIL_LABELS = {
+			vendor: "正在核验源码与来源信息",
+			scan_resources: "正在发现游戏资源文件"
+		};
+		//#endregion
+		//#region src/client/prepare-progress.tsx
+		const BLUE = "#3b82f6";
+		const GREEN = "#30a46c";
+		const RED = "#e5484d";
+		const MUTED_BORDER = "rgba(128,128,128,0.25)";
+		const ANIMATIONS = `
+@keyframes ra2yr-prepare-progress-spin-v1 { to { transform: rotate(360deg); } }
+@keyframes ra2yr-prepare-progress-pulse-v1 { 50% { opacity: .45; } }
+.ra2yr-prepare-progress-v1 .ra2yr-prepare-progress-spinner-v1 {
+  animation: ra2yr-prepare-progress-spin-v1 .85s linear infinite;
+}
+.ra2yr-prepare-progress-v1 .ra2yr-prepare-progress-pulse-v1 {
+  animation: ra2yr-prepare-progress-pulse-v1 1.8s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ra2yr-prepare-progress-v1 .ra2yr-prepare-progress-spinner-v1,
+  .ra2yr-prepare-progress-v1 .ra2yr-prepare-progress-pulse-v1 { animation: none; }
+}
+`;
+		const badgeStyle = {
+			width: 22,
+			height: 22,
+			flex: "0 0 22px",
+			borderRadius: "50%",
+			display: "inline-flex",
+			alignItems: "center",
+			justifyContent: "center",
+			border: `1px solid ${MUTED_BORDER}`,
+			fontSize: 12,
+			fontVariantNumeric: "tabular-nums"
+		};
+		function Spinner() {
+			return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+				"aria-hidden": "true",
+				className: "ra2yr-prepare-progress-spinner-v1",
+				style: {
+					display: "inline-block",
+					width: 12,
+					height: 12,
+					boxSizing: "border-box",
+					border: "2px solid rgba(59,130,246,0.25)",
+					borderTopColor: BLUE,
+					borderRadius: "50%"
+				}
+			});
+		}
+		/** Show only reported completed-phase timings, not a live timer or an estimate. */
+		function durationLabel(durationMs) {
+			if (durationMs < 1e3) return `${durationMs} 毫秒`;
+			if (durationMs < 6e4) return `${(durationMs / 1e3).toFixed(1)} 秒`;
+			return `${Math.floor(durationMs / 6e4)} 分 ${Math.floor(durationMs % 6e4 / 1e3)} 秒`;
+		}
+		function PrepareProgressView({ progress, state }) {
+			const running = state === "running";
+			const terminal = !running && state !== "idle";
+			const failed = state === "failed" || state === "timeout";
+			const steps = progress?.steps ?? [];
+			const completed = steps.filter((step) => step.state === "succeeded").length;
+			const active = steps.find((step) => step.state === "running");
+			const failedStep = steps.find((step) => step.state === "failed");
+			const current = failedStep ?? active;
+			const detail = running && active?.id === "inputs" && progress?.detail != null ? PREPARE_DETAIL_LABELS[progress.detail] : null;
+			const outcome = running ? "正在准备" : state === "succeeded" ? "准备完成" : state === "timeout" ? "准备超时" : failed ? "准备失败" : state === "idle" ? "尚未开始准备" : "准备已结束";
+			const title = running && current !== void 0 ? PREPARE_STEP_INFO[current.id].title : outcome;
+			const description = current !== void 0 && (running || failed) ? PREPARE_STEP_INFO[current.id].description : running ? "等待脚本报告当前步骤，可在日志中查看执行输出。" : terminal ? "以下仅显示已报告的执行结果，不推断未报告步骤已完成。" : "开始准备后将在这里显示实际执行步骤。";
+			const liveText = running ? `${outcome}：${title === outcome ? "等待步骤进度" : title}${detail === null ? "" : `，${detail}`}` : `${outcome}${failedStep === void 0 ? "" : `：${PREPARE_STEP_INFO[failedStep.id].title}`}`;
+			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+				className: "ra2yr-prepare-progress-v1",
+				"aria-label": "准备步骤",
+				style: {
+					border: `1px solid ${MUTED_BORDER}`,
+					borderRadius: 10,
+					padding: "12px 14px",
+					display: "flex",
+					flexDirection: "column",
+					gap: 10,
+					minWidth: 0,
+					fontSize: 13
+				},
+				children: [
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("style", { children: ANIMATIONS }),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						role: "status",
+						"aria-live": "polite",
+						"aria-atomic": "true",
+						style: {
+							display: "flex",
+							gap: 8,
+							alignItems: "center",
+							color: failed ? RED : void 0
+						},
+						children: [running ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Spinner, {}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+							"aria-hidden": "true",
+							style: { color: state === "succeeded" ? GREEN : failed ? RED : void 0 },
+							children: state === "succeeded" ? "✓" : failed ? "×" : "·"
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+							style: {
+								minWidth: 0,
+								overflowWrap: "anywhere",
+								fontWeight: 600
+							},
+							children: liveText
+						})]
+					}),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+						style: {
+							margin: 0,
+							opacity: .65,
+							fontSize: 12,
+							lineHeight: 1.5
+						},
+						children: description
+					}),
+					steps.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+						style: {
+							margin: 0,
+							opacity: .65,
+							fontSize: 12
+						},
+						children: running ? "当前脚本尚未提供步骤进度，任务仍在运行。" : terminal ? "当前任务未提供步骤进度，请查看任务结果与日志。" : "暂无步骤进度。"
+					}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						style: {
+							fontSize: 12,
+							opacity: .7,
+							fontVariantNumeric: "tabular-nums"
+						},
+						children: [
+							"已完成 ",
+							completed,
+							" / ",
+							steps.length,
+							" 步"
+						]
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ol", {
+						"aria-label": "实际准备步骤",
+						style: {
+							margin: 0,
+							padding: 0,
+							listStyle: "none",
+							display: "flex",
+							flexDirection: "column",
+							gap: 8
+						},
+						children: steps.map((step, index) => {
+							const inFlight = running && step.state === "running";
+							const succeeded = step.state === "succeeded";
+							const stepFailed = step.state === "failed";
+							const stopped = terminal && step.state === "running";
+							const label = succeeded ? "已完成" : stepFailed ? "失败" : inFlight ? "进行中" : stopped ? "已结束，结果未报告" : terminal ? "未执行 / 未报告" : "等待执行";
+							const color = stepFailed ? RED : succeeded ? GREEN : inFlight ? BLUE : void 0;
+							const duration = (succeeded || stepFailed) && step.durationMs !== null && Number.isFinite(step.durationMs) && step.durationMs >= 0 ? durationLabel(step.durationMs) : null;
+							return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
+								"aria-current": inFlight ? "step" : void 0,
+								style: {
+									display: "flex",
+									alignItems: "flex-start",
+									gap: 9,
+									minWidth: 0
+								},
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									"aria-hidden": "true",
+									style: {
+										...badgeStyle,
+										color
+									},
+									children: inFlight ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Spinner, {}) : succeeded ? "✓" : stepFailed ? "×" : index + 1
+								}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+									style: {
+										flex: 1,
+										minWidth: 0,
+										paddingTop: 2
+									},
+									children: [
+										/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+											style: {
+												display: "flex",
+												gap: "3px 10px",
+												alignItems: "baseline",
+												flexWrap: "wrap"
+											},
+											children: [
+												/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+													style: {
+														fontWeight: inFlight ? 600 : 400,
+														overflowWrap: "anywhere"
+													},
+													children: PREPARE_STEP_INFO[step.id].title
+												}),
+												/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+													style: {
+														color,
+														fontSize: 12,
+														opacity: color === void 0 ? .6 : 1
+													},
+													children: label
+												}),
+												duration !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+													style: {
+														fontSize: 12,
+														opacity: .6
+													},
+													children: ["耗时 ", duration]
+												})
+											]
+										}),
+										inFlight && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+											style: {
+												margin: "3px 0 0",
+												fontSize: 12,
+												opacity: .65,
+												lineHeight: 1.5
+											},
+											children: PREPARE_STEP_INFO[step.id].description
+										}),
+										inFlight && step.id === "inputs" && detail !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+											style: {
+												marginTop: 5,
+												paddingLeft: 9,
+												borderLeft: `2px solid ${MUTED_BORDER}`,
+												fontSize: 12,
+												lineHeight: 1.5,
+												display: "flex",
+												gap: 6,
+												alignItems: "baseline"
+											},
+											children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+												"aria-hidden": "true",
+												className: "ra2yr-prepare-progress-pulse-v1",
+												style: { color: BLUE },
+												children: "●"
+											}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: detail })]
+										})
+									]
+								})]
+							}, step.id);
+						})
+					})] })
+				]
+			});
+		}
+		//#endregion
 		//#region src/slot-map.ts
 		/** Unknown maps leave the draft usable; known maps must fit every active row. */
 		function slotsMatchMap(slots, waypoints) {
@@ -1108,15 +1382,22 @@ window.__ModuleLoader__.load({
 			}, [rpc, mapPath]);
 			(0, react.useEffect)(() => {
 				if (job?.state !== "running") return void 0;
+				let active = true;
+				let polling = false;
 				const timer = setInterval(() => {
+					if (polling) return;
+					polling = true;
 					rpc.call("/api", PREPARE_STATUS_METHOD, {}).then((result) => {
-						if (!result?.ok) return;
+						if (!active || !result?.ok) return;
 						const next = result.value;
 						setJob(next);
 						if (next.state !== "running") load();
+					}).catch(() => {}).finally(() => {
+						polling = false;
 					});
-				}, 1500);
+				}, 500);
 				return () => {
+					active = false;
 					clearInterval(timer);
 				};
 			}, [
@@ -1343,6 +1624,10 @@ window.__ModuleLoader__.load({
 					job !== null && job.state !== "idle" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Panel, {
 						title: "准备任务",
 						children: [
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(PrepareProgressView, {
+								progress: job.progress,
+								state: job.state
+							}),
 							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
 								label: "状态",
 								value: `${job.state}${job.exitCode === null ? "" : `（退出码 ${job.exitCode}）`}${job.durationMs === null ? "" : `，用时 ${Math.round(job.durationMs / 1e3)} 秒`}`

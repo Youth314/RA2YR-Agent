@@ -74,12 +74,18 @@ class FileDigests:
 
 @contextmanager
 def timed_stage(name):
-    """Report elapsed wall time for completed and failed preparation stages."""
+    """Report real stage transitions and elapsed time, including failed stages."""
     started = time.perf_counter()
+    state = "succeeded"
+    print(f"Progress: {name}=running", flush=True)
     try:
         yield
+    except BaseException:
+        state = "failed"
+        raise
     finally:
         print(f"Timing: {name}={(time.perf_counter() - started) * 1000:.0f} ms", flush=True)
+        print(f"Progress: {name}={state}", flush=True)
 
 
 def windows_path(path):

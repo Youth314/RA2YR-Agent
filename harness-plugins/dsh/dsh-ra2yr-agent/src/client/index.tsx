@@ -18,6 +18,8 @@
 import { Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu } from '@deepseek-ai/dsh-client-ui-primitives'
 import { type ReactNode, useCallback, useEffect, useState } from 'react'
 import { MapSelector } from './map-selector'
+import { PrepareProgressView } from './prepare-progress'
+import type { PrepareProgress } from '../prepare-progress'
 import { fitSlotsToMap, slotsMatchMap } from '../slot-map'
 
 import {
@@ -366,6 +368,7 @@ interface PrepareSnapshot {
   stdout: string
   stderr: string
   message: string | null
+  progress?: PrepareProgress
 }
 
 /** Saved revision plus what the preparation step would do next. */
@@ -573,15 +576,21 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
   // once it settles, since the prepared directory is what the status describes.
   useEffect(() => {
     if (job?.state !== 'running') return undefined
+    let active = true
+    let polling = false
     const timer = setInterval(() => {
+      if (polling) return
+      polling = true
       void rpc.call('/api', PREPARE_STATUS_METHOD, {}).then((result) => {
-        if (!result?.ok) return
+        if (!active || !result?.ok) return
         const next = result.value as PrepareSnapshot
         setJob(next)
         if (next.state !== 'running') void load()
-      })
-    }, 1500)
-    return () => { clearInterval(timer) }
+      }).catch(() => {
+        // Retain the last real snapshot; a transient poll failure must not invent progress.
+      }).finally(() => { polling = false })
+    }, 500)
+    return () => { active = false; clearInterval(timer) }
   }, [job?.state, load, rpc])
 
   // Keep the JSON view in step with the form; typing there does not touch
@@ -768,6 +777,7 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
 
       {job !== null && job.state !== 'idle' && (
         <Panel title="准备任务">
+          <PrepareProgressView progress={job.progress} state={job.state} />
           <Row
             label="状态"
             value={`${job.state}${job.exitCode === null ? '' : `（退出码 ${job.exitCode}）`}${

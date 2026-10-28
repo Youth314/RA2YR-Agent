@@ -9,6 +9,7 @@
  * @module dsh-ra2yr-agent/prepare-runner
  */
 import { spawn } from 'node:child_process';
+import { PrepareProgressTracker } from "./prepare-progress.js";
 /** How much of each stream is retained. */
 const TAIL_CHARS = 8192;
 const IDLE = {
@@ -20,6 +21,7 @@ const IDLE = {
     stdout: '',
     stderr: '',
     message: null,
+    progress: { steps: [], detail: null },
 };
 /** Keep the tail of a growing stream instead of buffering all of it. */
 function appendTail(current, chunk) {
@@ -30,6 +32,7 @@ export class PrepareRunner {
     #child = null;
     #timer = null;
     #snapshot = IDLE;
+    #progress = new PrepareProgressTracker();
     #onSettled;
     /** The current job, or the last finished one. */
     snapshot() {
@@ -53,9 +56,10 @@ export class PrepareRunner {
             throw new Error('prepare plan has no command');
         this.#onSettled = onSettled;
         const startedAt = Date.now();
+        this.#progress = new PrepareProgressTracker(plan.stages);
         this.#snapshot = {
             state: 'running', startedAt, finishedAt: null, durationMs: null,
-            exitCode: null, stdout: '', stderr: '', message: null,
+            exitCode: null, stdout: '', stderr: '', message: null, progress: this.#progress.snapshot(),
         };
         let child;
         try {
@@ -69,20 +73,29 @@ export class PrepareRunner {
         child.stdout?.setEncoding('utf8');
         child.stderr?.setEncoding('utf8');
         child.stdout?.on('data', (chunk) => {
-            this.#snapshot = { ...this.#snapshot, stdout: appendTail(this.#snapshot.stdout, chunk) };
+            if (this.#child !== child)
+                return;
+            this.#progress.push(chunk);
+            this.#snapshot = { ...this.#snapshot, stdout: appendTail(this.#snapshot.stdout, chunk),
+                progress: this.#progress.snapshot() };
         });
         child.stderr?.on('data', (chunk) => {
+            if (this.#child !== child)
+                return;
             this.#snapshot = { ...this.#snapshot, stderr: appendTail(this.#snapshot.stderr, chunk) };
         });
         this.#timer = setTimeout(() => {
-            if (this.#child === null)
+            if (this.#child !== child)
                 return;
             this.#settle('timeout', null, `准备超过 ${Math.round(plan.timeoutMs / 1000)} 秒，已终止`);
             child.kill('SIGKILL');
         }, plan.timeoutMs);
-        child.on('error', (error) => { this.#settle('failed', null, error.message); });
+        child.on('error', (error) => {
+            if (this.#child === child)
+                this.#settle('failed', null, error.message);
+        });
         child.on('close', (code) => {
-            if (this.#snapshot.state !== 'running')
+            if (this.#child !== child || this.#snapshot.state !== 'running')
                 return;
             this.#settle(code === 0 ? 'succeeded' : 'failed', code, code === 0 ? null : `准备脚本以退出码 ${String(code)} 结束`);
         });
@@ -94,9 +107,10 @@ export class PrepareRunner {
             clearTimeout(this.#timer);
         this.#timer = null;
         const child = this.#child;
-        this.#child = null;
-        if (child !== null)
+        if (child !== null) {
+            this.#settle('failed', null, '准备任务已随插件停止');
             child.kill('SIGKILL');
+        }
     }
     /** Record the outcome once; later events for the same job are ignored. */
     #settle(state, exitCode, message) {
@@ -113,6 +127,7 @@ export class PrepareRunner {
             durationMs: startedAt === null ? null : finishedAt - startedAt,
             exitCode,
             message,
+            progress: this.#progress.finish(state),
         };
         const settled = this.#onSettled;
         this.#onSettled = undefined;

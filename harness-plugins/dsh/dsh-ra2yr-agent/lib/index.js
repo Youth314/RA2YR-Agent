@@ -22,6 +22,7 @@ import { validateConfig } from "./config-validate.js";
 import { announceMode, registerModeContext } from "./mode.js";
 import { MAP_METHODS, mapReply } from "./map-rpc.js";
 import { PrepareRunner } from "./prepare-runner.js";
+import { prepareStageOrder } from "./prepare-progress.js";
 import { SurfacePolicy } from "./policy.js";
 import { DEFAULT_KEPT_SECTIONS, selectSections } from "./sections.js";
 /** Cordis plugin name used by loader diagnostics. */
@@ -351,6 +352,7 @@ function prepareReply(configPath, repoRoot) {
             ...(mode === 'update' ? ['--update', ...only] : [])],
         cwd: repoRoot,
         timeoutMs: PREPARE_TIMEOUT_MS,
+        stages: prepareStageOrder(mode, scope),
     };
     const accepted = runner.start(plan, (snapshot) => {
         if (snapshot.state !== 'succeeded')
