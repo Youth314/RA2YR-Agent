@@ -100,7 +100,7 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 `spawn.ini` 由准备脚本生成，**不要手工修改**：手改会让下次 `--update` 判定文件被外部改动。要调整对局条件，在运行配置里加 `spawn` 节，然后重新执行 `--update`：
 
 
-只改了 `spawn` 时，可用 `--update --only spawn.ini` 只重写对局配置；设置页在确认其他准备输入未变后自动选择该范围。它跳过整目录校验与拷贝，把其余记录原样保留，但仍校验准备输入与游戏进程；`--only` 只接受该目录已产出的文件名。换地图或修改显示配置应使用完整 `--update`。
+只改了 `spawn` 时，可用 `--update --only spawn.ini` 只重写对局配置；设置页在确认其他准备输入未变后自动选择该范围。它跳过整目录校验与拷贝，把其余记录原样保留，但仍校验准备输入与游戏进程。`--only` 只接受 `spawn.ini` 与 `ra2yrcpp.json`；地图、显示、启动器和 `_setup` 的变更必须使用完整 `--update`，否则会以错误拒绝。局部更新不会把未部署的配置写成已生效，记录中的源码与显示身份沿用上次完整更新的结果。
 
 ```json
 "spawn": {

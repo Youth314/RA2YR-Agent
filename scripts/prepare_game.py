@@ -764,10 +764,24 @@ def build_target(ctx, writer, previous=None, only=None):
     return entries
 
 
-def write_record(target, ctx, entries, *, replace):
+#: Files a scoped update may rewrite. Everything else needs the full pass, because
+#: its dependencies (map, display, launcher inputs) are not re-established here.
+PARTIAL_FILES = frozenset({"spawn.ini", "ra2yrcpp.json"})
+
+#: Provenance fields a scoped update cannot re-establish from the files it rewrites.
+PROVENANCE_KEYS = ("source_dir", "source_revision", "source_fingerprint",
+                   "project_revision", "project_dirty", "spawner_archive_sha256",
+                   "display", "components")
+
+
+def write_record(target, ctx, entries, *, replace, previous=None):
     record = {"source_dir": str(ctx["source"]), "target_dir": str(target), **ctx["source_info"],
               "spawner_archive_sha256": SPAWNER_ARCHIVE_SHA256, "display": ctx["display_state"], "files": entries,
               "linked_bytes": sum(entry["size_bytes"] for entry in entries if entry["method"] == "hardlink")}
+    if previous is not None:
+        for key in PROVENANCE_KEYS:
+            if key in previous:
+                record[key] = previous[key]
     data = (json.dumps(record, indent=2, ensure_ascii=False) + "\n").encode()
     if replace:
         replace_file(target / RECORD_NAME, lambda temp: temp.write_bytes(data))
@@ -863,10 +877,15 @@ def update(config, *, repair_generated=False, only=None):
     target = ctx["target"]
     record = read_record(target)
     if only is not None:
-        unknown = sorted(set(only) - {entry["file"] for entry in record["files"]})
+        produced = {entry["file"] for entry in record["files"]}
+        unknown = sorted(set(only) - produced)
         if unknown:
             raise ValueError("--only names files this preparation did not produce: "
                              + ", ".join(unknown))
+        blocked = sorted(set(only) - PARTIAL_FILES)
+        if blocked:
+            raise ValueError("--only supports " + ", ".join(sorted(PARTIAL_FILES))
+                             + "; use a full --update to rewrite: " + ", ".join(blocked))
     with timed_stage("verify"):
         missing, extras = (([], []) if only is not None else verify_existing(
             target, record, repair_generated=repair_generated, digests=ctx["digests"]))
@@ -879,7 +898,8 @@ def update(config, *, repair_generated=False, only=None):
         with timed_stage("deploy"):
             entries = build_target(ctx, writer, record, only=only)
         with timed_stage("record"):
-            write_record(target, ctx, entries, replace=True)
+            write_record(target, ctx, entries, replace=True,
+                         previous=record if only is not None else None)
     except BaseException:
         print(f"Update failed; partial changes are preserved for inspection: {target}", file=sys.stderr)
         raise
@@ -902,8 +922,9 @@ def main():
                         help="With --update, rewrite the files this script generates even if "
                              "they were edited outside it; user files stay protected")
     parser.add_argument("--only", metavar="FILE[,FILE]",
-                        help="With --update, rewrite only these generated files and carry the "
-                             "rest of the record over untouched; the full verification is skipped")
+                        help="With --update, rewrite only spawn.ini and/or ra2yrcpp.json and "
+                             "carry the rest of the record over untouched; the full "
+                             "verification is skipped")
     args = parser.parse_args()
     try:
         if args.repair_generated and not args.update:

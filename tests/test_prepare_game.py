@@ -843,6 +843,36 @@ class PrepareSafetyTests(unittest.TestCase):
                 self.assertEqual(spawn_entry["sha256"], prepare_game.sha256(target / "spawn.ini"))
                 self.assertEqual(self._snapshot(source), source_before)
 
+    def test_only_rejects_files_outside_the_runtime_config_scope(self):
+        with tempfile.TemporaryDirectory() as root:
+            with self._offline_display_inputs(Path(root)) as (config, _source, _archive, _guard):
+                prepare_game.prepare(config)
+                target = Path(config["target_dir"])
+                before = self._snapshot(target)
+                for name in ("spawnmap.ini", prepare_game.LAUNCHER, "gamemd-spawn.exe"):
+                    with self.subTest(name=name), self.assertRaisesRegex(ValueError, "full --update"):
+                        prepare_game.update(config, only={name})
+                self.assertEqual(self._snapshot(target), before)
+
+    def test_scoped_update_keeps_provenance_it_cannot_reestablish(self):
+        with tempfile.TemporaryDirectory() as root:
+            with self._offline_display_inputs(Path(root)) as (config, _source, cnc_archive, _guard):
+                prepare_game.prepare(config)
+                target = Path(config["target_dir"])
+                before = prepare_game.read_record(target)
+                # A scoped update does not deploy display files, so the record must keep
+                # describing the display that is actually on disk.
+                config["display"] = {"backend": "cnc-ddraw", "archive": str(cnc_archive)}
+                config["spawn"] = {"credits": 20000}
+                prepare_game.update(config, only={"spawn.ini"})
+                after = prepare_game.read_record(target)
+                self.assertEqual(after["display"], before["display"])
+                for key in ("source_dir", "source_revision", "source_fingerprint",
+                            "spawner_archive_sha256"):
+                    self.assertEqual(after[key], before[key], key)
+                self.assertIn(b"Credits=20000\r\n", (target / "spawn.ini").read_bytes())
+
+
     def test_source_cnc_source_updates_preserve_user_ini_and_restore_video(self):
         with tempfile.TemporaryDirectory() as root:
             base = Path(root)
