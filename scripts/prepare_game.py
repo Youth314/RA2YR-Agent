@@ -770,7 +770,7 @@ def update(config, *, repair_generated=False, only=None):
         if unknown:
             raise ValueError("--only names files this preparation did not produce: "
                              + ", ".join(unknown))
-    missing, extras = ([] if only is not None else verify_existing(
+    missing, extras = (([], []) if only is not None else verify_existing(
         target, record, repair_generated=repair_generated))
     ctx["display_plan"], ctx["display_state"] = game_display.plan(ctx, record)
     ensure_not_running(target)

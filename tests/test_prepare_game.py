@@ -536,6 +536,36 @@ class PrepareSafetyTests(unittest.TestCase):
         return {path.relative_to(directory).as_posix(): path.read_bytes()
                 for path in directory.rglob("*") if path.is_file()}
 
+    def test_update_only_spawn_preserves_other_files_and_checks_running_game(self):
+        with tempfile.TemporaryDirectory() as root:
+            with self._offline_display_inputs(Path(root)) as (config, source, _archive, guard):
+                prepare_game.prepare(config)
+                target = Path(config["target_dir"])
+                before = self._snapshot(target)
+                source_before = self._snapshot(source)
+                record_before = prepare_game.read_record(target)
+                config["spawn"] = {"credits": 12345}
+                guard.reset_mock()
+
+                with patch.object(prepare_game, "verify_existing") as verify:
+                    prepare_game.update(config, only={"spawn.ini"})
+
+                guard.assert_called_once_with(target)
+                verify.assert_not_called()
+                after = self._snapshot(target)
+                self.assertEqual(before.keys(), after.keys())
+                self.assertEqual({name for name in before if before[name] != after[name]},
+                                 {"spawn.ini", prepare_game.RECORD_NAME})
+                self.assertIn(b"Credits=12345\r\n", after["spawn.ini"])
+                record_after = prepare_game.read_record(target)
+                unchanged = lambda record: [entry for entry in record["files"]
+                                            if entry["file"] != "spawn.ini"]
+                self.assertEqual(unchanged(record_before), unchanged(record_after))
+                spawn_entry = next(entry for entry in record_after["files"]
+                                   if entry["file"] == "spawn.ini")
+                self.assertEqual(spawn_entry["sha256"], prepare_game.sha256(target / "spawn.ini"))
+                self.assertEqual(self._snapshot(source), source_before)
+
     def test_source_cnc_source_updates_preserve_user_ini_and_restore_video(self):
         with tempfile.TemporaryDirectory() as root:
             base = Path(root)
