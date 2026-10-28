@@ -58,6 +58,7 @@ export class PrepareRunner {
   #child: ChildProcess | null = null
   #timer: ReturnType<typeof setTimeout> | null = null
   #snapshot: PrepareSnapshot = IDLE
+  #onSettled: ((snapshot: PrepareSnapshot) => void) | undefined
 
   /** The current job, or the last finished one. */
   snapshot(): PrepareSnapshot {
@@ -72,13 +73,14 @@ export class PrepareRunner {
   /**
    * Start one preparation.
    * @param plan - argv, working directory and timeout.
-   * @param onSettled - called once when the job finishes, for diagnostics.
+   * @param onSettled - called once when the job finishes, with its outcome.
    * @returns false when a job is already running.
    */
-  start(plan: PreparePlan): boolean {
+  start(plan: PreparePlan, onSettled?: (snapshot: PrepareSnapshot) => void): boolean {
     if (this.#child !== null) return false
     const [program, ...args] = plan.command
     if (program === undefined) throw new Error('prepare plan has no command')
+    this.#onSettled = onSettled
     const startedAt = Date.now()
     this.#snapshot = {
       state: 'running', startedAt, finishedAt: null, durationMs: null,
@@ -137,5 +139,8 @@ export class PrepareRunner {
       exitCode,
       message,
     }
+    const settled = this.#onSettled
+    this.#onSettled = undefined
+    settled?.(this.#snapshot)
   }
 }

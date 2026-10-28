@@ -33,7 +33,7 @@ stdio MCP 服务把 Action 发布成工具，并额外提供四个进程与连�
 | 未知工具、未知参数、缺少必填参数 | `isError: true`，可读原因 |
 | 参数类型或范围不合法 | `isError: true`，可读原因 |
 | 未进入对局 | `isError: true`，例如需要先开始一局 |
-| 游戏连接失败或引擎拒绝 | `isError: true`，透出引擎或连接原因 |
+| 游戏没有在运行 | `isError: true`，提示先 `start_game`、再 `connect_game` |
 | 下令回执缺失或超时 | `isError: true`，说明提交结果未知，不应自动重试 |
 | 连接已退役 | `isError: true`，提示调用 `connect_game` |
 | Action 被配置关闭 | `isError: true`，提示已被配置禁用 |

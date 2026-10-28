@@ -3,6 +3,7 @@
 from io import StringIO
 import json
 from types import SimpleNamespace
+import time
 from threading import Event, Thread
 import unittest
 from unittest.mock import patch
@@ -159,7 +160,8 @@ class EventStreamTests(unittest.TestCase):
                 pass
             def abort(self):
                 aborted.set()
-        with patch("ra2yr_agent.engine.ra2yrcpp.events.WebSocketConnection", IdleConnection):
+        with patch("ra2yr_agent.engine.ra2yrcpp.events.WebSocketConnection", IdleConnection), \
+                patch("ra2yr_agent.engine.ra2yrcpp.events.port_open", return_value=True):
             try:
                 self.client.start()
                 original = self.client._thread
@@ -170,6 +172,25 @@ class EventStreamTests(unittest.TestCase):
                 self.client.close()
             self.assertFalse(self.client._thread.is_alive())
             self.client.close()
+
+    def test_receiver_waits_for_the_game_before_connecting(self):
+        """A closed bridge means nothing to stream: no attempt, and no warning."""
+        attempts = []
+
+        class CountingConnection:
+            def __init__(self, *_args, **_kwargs):
+                attempts.append(1)
+
+        with patch("ra2yr_agent.engine.ra2yrcpp.events.WebSocketConnection",
+                   CountingConnection), \
+                patch("ra2yr_agent.engine.ra2yrcpp.events.port_open", return_value=False):
+            try:
+                self.client.start()
+                time.sleep(0.1)
+            finally:
+                self.client.close()
+        self.assertEqual(attempts, [])
+        self.assertFalse(self.client._thread.is_alive())
 
     def test_subscriber_failure_does_not_stop_delivery(self):
         self.client._sink = lambda _: (_ for _ in ()).throw(ValueError("bad sink"))

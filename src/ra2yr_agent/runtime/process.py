@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import json
+import socket
 import subprocess
 import time
 from pathlib import Path
@@ -22,7 +23,9 @@ ARGUMENT = "-SPAWN"
 #: The service starts listening about three seconds after launch in practice.
 STARTUP_GRACE = 60.0
 POLL_INTERVAL = 2.0
-STOP_GRACE = 30.0
+#: How long a polite close may take before the caller terminates the game.
+#: The window closing does not end the process, so this stays short on purpose.
+STOP_GRACE = 2.0
 
 
 def powershell(command, timeout=60):
@@ -86,10 +89,6 @@ def instance_processes(executable, *, require_paths=False):
     return parse_processes(powershell(command).stdout, wanted, require_paths=require_paths)
 
 
-def instance_pids(executable):
-    return [pid for pid, _ in instance_processes(executable)]
-
-
 def probe_port(port, host="127.0.0.1"):
     """Ask Windows whether the service port accepts a connection."""
     command = (f"$c = New-Object Net.Sockets.TcpClient; try {{ $c.Connect('{host}', {port}); 'open' }} "
@@ -117,12 +116,18 @@ def wait_for_service(port, *, grace=STARTUP_GRACE, interval=POLL_INTERVAL,
         sleep(interval)
 
 
-def wait_until_gone(executable, *, grace=STOP_GRACE, interval=1.0,
-                    pids=instance_pids, sleep=time.sleep, now=time.monotonic):
-    deadline = now() + grace
-    while pids(executable) and now() < deadline:
-        sleep(interval)
-    return not pids(executable)
+def wait_for_exit(pid, *, timeout):
+    """Block until the process exits, in one PowerShell call rather than a poll.
+
+    A closing RA2 window does not end its process, so every wait here is bounded
+    and the caller decides what to do with a process that stays alive.
+    """
+    command = (f"$p = Get-Process -Id {pid} -ErrorAction SilentlyContinue; "
+               "if ($null -eq $p) { 'gone' } else { "
+               f"$null = $p.WaitForExit({int(timeout * 1000)}); "
+               "if ($p.HasExited) { 'gone' } else { 'alive' } }")
+    output = powershell(command, timeout=timeout + 15).stdout or ""
+    return output.strip() == "gone"
 
 
 def launch(executable, target):
@@ -141,6 +146,33 @@ def focus_window(pid):
               '[void][Ra2yr.Window]::ShowWindow($p.MainWindowHandle, 9); '
               '[void][Ra2yr.Window]::SetForegroundWindow($p.MainWindowHandle)')
     powershell(script)
+
+
+#: The window message cnc-ddraw ends the process on.
+WM_SYSCOMMAND, SC_CLOSE, SMTO_ABORTIFHUNG = 0x0112, 0xF060, 0x0002
+
+
+def request_quit(pid):
+    """Send the system-close command the display wrapper actually acts on.
+
+    A plain WM_CLOSE only destroys the game window: cnc-ddraw ends the process on
+    WM_SYSCOMMAND/SC_CLOSE, and the game's own frame loop never reads WM_QUIT.
+    The process usually exits while the message is being sent, so the call's
+    result is ignored.
+    """
+    script = ('Add-Type -Namespace Ra2yr -Name Window -MemberDefinition '
+              '\'[DllImport("user32.dll", SetLastError=true)] public static extern IntPtr '
+              'SendMessageTimeout(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint t, '
+              'out IntPtr r);\'; '
+              f'$p = Get-Process -Id {pid} -ErrorAction SilentlyContinue; '
+              'if ($null -ne $p -and $p.MainWindowHandle -ne 0) { $r = [IntPtr]::Zero; '
+              f'$null = [Ra2yr.Window]::SendMessageTimeout($p.MainWindowHandle, {WM_SYSCOMMAND}, '
+              f'[IntPtr]{SC_CLOSE}, [IntPtr]::Zero, {SMTO_ABORTIFHUNG}, 5000, [ref]$r) }}')
+    try:
+        powershell(script)
+    except (OSError, RuntimeError, subprocess.SubprocessError):
+        # The window may disappear before the call returns; the wait decides.
+        pass
 
 
 def request_close(pid):

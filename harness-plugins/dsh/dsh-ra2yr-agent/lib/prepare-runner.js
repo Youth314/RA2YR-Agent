@@ -30,6 +30,7 @@ export class PrepareRunner {
     #child = null;
     #timer = null;
     #snapshot = IDLE;
+    #onSettled;
     /** The current job, or the last finished one. */
     snapshot() {
         return this.#snapshot;
@@ -41,15 +42,16 @@ export class PrepareRunner {
     /**
      * Start one preparation.
      * @param plan - argv, working directory and timeout.
-     * @param onSettled - called once when the job finishes, for diagnostics.
+     * @param onSettled - called once when the job finishes, with its outcome.
      * @returns false when a job is already running.
      */
-    start(plan) {
+    start(plan, onSettled) {
         if (this.#child !== null)
             return false;
         const [program, ...args] = plan.command;
         if (program === undefined)
             throw new Error('prepare plan has no command');
+        this.#onSettled = onSettled;
         const startedAt = Date.now();
         this.#snapshot = {
             state: 'running', startedAt, finishedAt: null, durationMs: null,
@@ -112,5 +114,8 @@ export class PrepareRunner {
             exitCode,
             message,
         };
+        const settled = this.#onSettled;
+        this.#onSettled = undefined;
+        settled?.(this.#snapshot);
     }
 }

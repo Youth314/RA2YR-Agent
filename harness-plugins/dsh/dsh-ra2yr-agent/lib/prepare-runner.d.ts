@@ -37,10 +37,10 @@ export declare class PrepareRunner {
     /**
      * Start one preparation.
      * @param plan - argv, working directory and timeout.
-     * @param onSettled - called once when the job finishes, for diagnostics.
+     * @param onSettled - called once when the job finishes, with its outcome.
      * @returns false when a job is already running.
      */
-    start(plan: PreparePlan): boolean;
+    start(plan: PreparePlan, onSettled?: (snapshot: PrepareSnapshot) => void): boolean;
     /** Stop the running job, if any, and forget it. */
     dispose(): void;
 }

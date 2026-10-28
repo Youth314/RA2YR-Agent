@@ -514,8 +514,12 @@ window.__ModuleLoader__.load({
 						return;
 					}
 					const value = result.value;
-					setJob(value.job);
 					setError(null);
+					if (value.skipped === true) {
+						setNotice("配置与地图都没变，已跳过准备");
+						return;
+					}
+					setJob(value.job ?? null);
 					setNotice(value.accepted ? `已开始准备（${value.mode}）` : "已有准备任务在运行");
 				} catch (cause) {
 					setError(cause instanceof Error ? cause.message : String(cause));
