@@ -14,6 +14,8 @@
  * @module dsh-ra2yr-agent
  */
 
+import { createHash } from 'node:crypto'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import type { Context } from '@deepseek-ai/cordis'
@@ -291,6 +293,46 @@ async function withEnvelope(
   }
 }
 
+/** Where the last successful prepare records the inputs it consumed. */
+const PREPARE_STATE_FILE = '.ra2yr-prepare.json'
+
+/** Hash one file's bytes, or a marker when it cannot be read. */
+function fileDigest(path: string): string {
+  try {
+    return createHash('sha256').update(readFileSync(path)).digest('hex')
+  } catch {
+    return 'missing'
+  }
+}
+
+/**
+ * Digest every input a preparation run consumes.
+ * @param configPath - the runtime configuration file.
+ * @param script - the preparation script itself.
+ * @param content - the parsed configuration, for the map path.
+ * @returns one hex digest covering config, script and map bytes.
+ */
+function prepareFingerprint(configPath: string, script: string,
+                            content: Record<string, unknown>): string {
+  const mapFile = typeof content.map_file === 'string' ? content.map_file : ''
+  return createHash('sha256')
+    .update(fileDigest(configPath))
+    .update(fileDigest(script))
+    .update(fileDigest(mapFile))
+    .digest('hex')
+}
+
+/** Read the digest recorded by the last successful run, if any. */
+function readPreparedFingerprint(statePath: string): string | null {
+  try {
+    const record: unknown = JSON.parse(readFileSync(statePath, 'utf8'))
+    const value = (record as { fingerprint?: unknown } | null)?.fingerprint
+    return typeof value === 'string' ? value : null
+  } catch {
+    return null
+  }
+}
+
 /** Reject one save attempt with the issues that blocked it. */
 function invalid(issues: ConfigIssue[]): Record<string, unknown> {
   return {
@@ -363,13 +405,28 @@ function prepareReply(configPath: string, repoRoot: string): Record<string, unkn
       },
     }
   }
+  const script = join(repoRoot, 'scripts', 'prepare_game.py')
+  const targetDir = typeof status.content.target_dir === 'string' ? status.content.target_dir : ''
+  const fingerprint = prepareFingerprint(configPath, script, status.content)
+  const statePath = join(targetDir, PREPARE_STATE_FILE)
+  // Re-running prepare rewrites a multi-gigabyte directory for nothing when the
+  // inputs are byte-identical to the last successful run.
+  if (mode === 'update' && readPreparedFingerprint(statePath) === fingerprint) {
+    return { ok: true, value: { accepted: false, skipped: true, mode, fingerprint } }
+  }
   const python = process.env.RA2YR_PYTHON ?? 'python3'
   const plan: PreparePlan = {
-    command: [python, join(repoRoot, 'scripts', 'prepare_game.py'), '--config', configPath,
-      ...(mode === 'update' ? ['--update'] : [])],
+    command: [python, script, '--config', configPath, ...(mode === 'update' ? ['--update'] : [])],
     cwd: repoRoot,
     timeoutMs: PREPARE_TIMEOUT_MS,
   }
-  const accepted = runner.start(plan)
-  return { ok: true, value: { accepted, mode, job: runner.snapshot() } }
+  const accepted = runner.start(plan, (snapshot) => {
+    if (snapshot.state !== 'succeeded') return
+    try {
+      writeFileSync(statePath, JSON.stringify({ fingerprint }, null, 2) + '\n')
+    } catch {
+      // A missing record only costs one redundant prepare next time.
+    }
+  })
+  return { ok: true, value: { accepted, skipped: false, mode, fingerprint, job: runner.snapshot() } }
 }

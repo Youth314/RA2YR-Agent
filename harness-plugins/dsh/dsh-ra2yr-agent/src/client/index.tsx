@@ -463,9 +463,15 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
         setError(result?.error?.message ?? '无法开始准备')
         return
       }
-      const value = result.value as { accepted: boolean, mode: string, job: PrepareSnapshot }
-      setJob(value.job)
+      const value = result.value as {
+        accepted: boolean, skipped?: boolean, mode: string, job?: PrepareSnapshot
+      }
       setError(null)
+      if (value.skipped === true) {
+        setNotice('配置与地图都没变，已跳过准备')
+        return
+      }
+      setJob(value.job ?? null)
       setNotice(value.accepted ? `已开始准备（${value.mode}）` : '已有准备任务在运行')
     } catch (cause: unknown) {
       setError(cause instanceof Error ? cause.message : String(cause))
