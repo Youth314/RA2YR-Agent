@@ -221,6 +221,55 @@ class PrepareSafetyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "at most 8"):
             prepare_game.spawn_players(too_many)
 
+    def test_only_rewrites_the_named_files_and_carries_the_rest(self):
+        """A settings-only update skips the full rewrite and keeps other entries."""
+        with tempfile.TemporaryDirectory() as root:
+            target = Path(root) / "target"
+            target.mkdir()
+            (target / "spawn.ini").write_bytes(b"old")
+            (target / "ra2yrcpp.json").write_bytes(b'{"port": 1}')
+
+            previous = {"files": [
+                {"file": "spawn.ini", "role": "runtime-config", "method": "generated",
+                 "sha256": prepare_game.sha256(target / "spawn.ini")},
+                {"file": "ra2yrcpp.json", "role": "runtime-config", "method": "generated",
+                 "sha256": prepare_game.sha256(target / "ra2yrcpp.json")},
+                {"file": "ddraw.ini", "role": "display", "method": "generated", "sha256": "x"},
+            ]}
+            written = []
+
+            class RecordingWriter:
+                def bytes(self, name, data):
+                    written.append(name)
+                    (target / name).write_bytes(data)
+
+                def copy(self, name, source):  # pragma: no cover - not reached
+                    raise AssertionError(f"unexpected copy of {name}")
+
+                def link(self, name, source):  # pragma: no cover - not reached
+                    raise AssertionError(f"unexpected link of {name}")
+
+                def keep(self, name):  # pragma: no cover - not reached
+                    raise AssertionError(f"unexpected keep of {name}")
+
+                def generate(self, name, build):  # pragma: no cover - not reached
+                    raise AssertionError(f"unexpected generate of {name}")
+
+            ctx = {"source": Path(root), "target": target, "artifacts": Path(root),
+                   "mixes": [], "game_inputs": ["only"], "display_plan": [],
+                   "archive": None, "build": {"files": []}, "map_data": b"",
+                   "config": {}, "map_file": str(target / "spawnmap.ini")}
+            entries = prepare_game.build_target(ctx, RecordingWriter(), previous,
+                                                only={"spawn.ini"})
+
+            self.assertEqual(written, ["spawn.ini"])
+            self.assertEqual((target / "spawn.ini").read_bytes(),
+                             prepare_game.spawn_config({}, b"").replace("\n", "\r\n").encode())
+            self.assertEqual([entry["file"] for entry in entries],
+                             ["ra2yrcpp.json", "ddraw.ini", "spawn.ini"])
+            self.assertEqual(entries[0], previous["files"][1])
+            self.assertEqual(entries[1], previous["files"][2])
+
     def test_spawn_overrides_apply_to_bools_text_and_integers(self):
         text = prepare_game.spawn_config({"spawn": {
             "name": "Tester", "color": 3, "seed": 42, "bases": False,

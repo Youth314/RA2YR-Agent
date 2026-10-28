@@ -90,6 +90,9 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 
 `spawn.ini` 由准备脚本生成，**不要手工修改**：手改会让下次 `--update` 判定文件被外部改动。要调整对局条件，在运行配置里加 `spawn` 节，然后重新执行 `--update`：
 
+
+只改了 `spawn` 或显示设置时，用 `--update --only spawn.ini,ra2yrcpp.json` 只重写这几个文件：
+它跳过整目录校验与拷贝，把其余记录原样保留，通常 1–3 秒完成；`--only` 只接受该目录已产出的文件名。
 ```json
 "spawn": {
   "ai_players": 0,

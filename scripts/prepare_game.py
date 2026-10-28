@@ -590,53 +590,80 @@ def loader_entry(ctx, writer, previous):
             "inputs": inputs, "sha256": sha256(output)}
 
 
-def build_target(ctx, writer, previous=None):
-    """Bring the target directory to the state described by the returned entries."""
+def build_target(ctx, writer, previous=None, only=None):
+    """Bring the target directory to the state described by the returned entries.
+
+    ``only`` rebuilds a subset and carries every other entry over from
+    ``previous`` unchanged, which is what a settings-only update needs: it skips
+    verifying and hashing the whole directory.
+    """
     source, target, artifacts = ctx["source"], ctx["target"], ctx["artifacts"]
+
+    def wanted(name):
+        return only is None or name in only
+
     entries = []
     # Immutable resource links share contents with the installation; only read them.
     for path in ctx["mixes"]:
+        if not wanted(path.name):
+            continue
         writer.link(path.name, path)
         entries.append({"file": path.name, "role": "game-resource", "method": "hardlink",
                         "source": str(path), "size_bytes": path.stat().st_size})
     for name in ctx["game_inputs"][1:]:
-        if name in ("RA2MD.INI", "ddraw.dll", "DDrawCompat.ini"):
+        if name in ("RA2MD.INI", "ddraw.dll", "DDrawCompat.ini") or not wanted(name):
             continue
         writer.copy(name, source / name)
         entries.append({"file": name, "role": "game-runtime-input", "method": "copy",
                         "source": str(source / name), "sha256": sha256(target / name)})
     for name, data, metadata in ctx["display_plan"]:
+        if not wanted(name):
+            continue
         writer.bytes(name, data)
         entries.append({**metadata, "file": name, "sha256": sha256(target / name)})
-    with zipfile.ZipFile(ctx["archive"]) as zip_input:
-        for name in ("gamemd-spawn.exe", "cncnet5.dll"):
-            writer.bytes(name, zip_input.read("release/cncnet/" + name))
-            entries.append({"file": name, "role": "spawner", "method": "archive-extract",
-                            "source": str(ctx["archive"]), "member": "release/cncnet/" + name,
-                            "sha256": sha256(target / name)})
+    spawner = [name for name in ("gamemd-spawn.exe", "cncnet5.dll") if wanted(name)]
+    if spawner:
+        with zipfile.ZipFile(ctx["archive"]) as zip_input:
+            for name in spawner:
+                writer.bytes(name, zip_input.read("release/cncnet/" + name))
+                entries.append({"file": name, "role": "spawner", "method": "archive-extract",
+                                "source": str(ctx["archive"]), "member": "release/cncnet/" + name,
+                                "sha256": sha256(target / name)})
     for name in ctx["build"]["files"]:
+        if not wanted(name):
+            continue
         writer.copy(name, artifacts / name)
         entries.append({"file": name, "role": "engine-build", "method": "copy",
                         "source": str(artifacts / name), "sha256": sha256(target / name)})
     setup = target / "_setup"
-    setup.mkdir(exist_ok=True)
-    for origin, name in SETUP_SOURCES:
-        writer.copy("_setup/" + name, UPSTREAM / origin)
-    entries.append(loader_entry(ctx, writer, previous))
-    writer.bytes("spawnmap.ini", ctx["map_data"])
-    entries.append({"file": "spawnmap.ini", "role": "test-map", "method": "copy",
-                    "source": str(ctx["map_file"]), "sha256": sha256(target / "spawnmap.ini")})
-    writer.bytes("spawn.ini",
-                 spawn_config(ctx["config"], ctx["map_data"]).replace("\n", "\r\n").encode())
-    writer.bytes("ra2yrcpp.json", probe_config().encode())
+    if only is None:
+        setup.mkdir(exist_ok=True)
+        for origin, name in SETUP_SOURCES:
+            writer.copy("_setup/" + name, UPSTREAM / origin)
+        entries.append(loader_entry(ctx, writer, previous))
+        writer.bytes("spawnmap.ini", ctx["map_data"])
+        entries.append({"file": "spawnmap.ini", "role": "test-map", "method": "copy",
+                        "source": str(ctx["map_file"]), "sha256": sha256(target / "spawnmap.ini")})
+    if wanted("spawn.ini"):
+        writer.bytes("spawn.ini",
+                     spawn_config(ctx["config"], ctx["map_data"]).replace("\n", "\r\n").encode())
+    if wanted("ra2yrcpp.json"):
+        writer.bytes("ra2yrcpp.json", probe_config().encode())
     for name in ("spawn.ini", "ra2yrcpp.json"):
-        entries.append({"file": name, "role": "runtime-config", "method": "generated",
-                        "sha256": sha256(target / name)})
-    for name, role in (("patch_gamemd.py", "loader-source"), ("patches.txt", "loader-source"),
-                       ("patch.stdout.txt", "loader-log"), ("patch.stderr.txt", "loader-log")):
-        entries.append({"file": "_setup/" + name, "role": role,
-                        "method": "copy" if role == "loader-source" else "generated",
-                        "sha256": sha256(setup / name)})
+        if wanted(name):
+            entries.append({"file": name, "role": "runtime-config", "method": "generated",
+                            "sha256": sha256(target / name)})
+    if only is None:
+        for name, role in (("patch_gamemd.py", "loader-source"), ("patches.txt", "loader-source"),
+                           ("patch.stdout.txt", "loader-log"), ("patch.stderr.txt", "loader-log")):
+            entries.append({"file": "_setup/" + name, "role": role,
+                            "method": "copy" if role == "loader-source" else "generated",
+                            "sha256": sha256(setup / name)})
+    if only is not None:
+        built = {entry["file"] for entry in entries}
+        carried = [entry for entry in (previous or {}).get("files", ())
+                   if entry.get("file") not in built]
+        entries = carried + entries
     return entries
 
 
@@ -727,16 +754,22 @@ def prepare(config):
     print(f"Hardlinked resources: {record['linked_bytes'] / 1024**3:.2f} GiB")
 
 
-def update(config, *, repair_generated=False):
+def update(config, *, repair_generated=False, only=None):
     ctx = load_context(config, existing=True)
     target = ctx["target"]
     record = read_record(target)
-    missing, extras = verify_existing(target, record, repair_generated=repair_generated)
+    if only is not None:
+        unknown = sorted(set(only) - {entry["file"] for entry in record["files"]})
+        if unknown:
+            raise ValueError("--only names files this preparation did not produce: "
+                             + ", ".join(unknown))
+    missing, extras = ([] if only is not None else verify_existing(
+        target, record, repair_generated=repair_generated))
     ctx["display_plan"], ctx["display_state"] = game_display.plan(ctx, record)
     ensure_not_running(target)
     writer = TargetWriter(target, replace=True)
     try:
-        entries = build_target(ctx, writer, record)
+        entries = build_target(ctx, writer, record, only=only)
         write_record(target, ctx, entries, replace=True)
     except BaseException:
         print(f"Update failed; partial changes are preserved for inspection: {target}", file=sys.stderr)
@@ -759,12 +792,22 @@ def main():
     parser.add_argument("--repair-generated", action="store_true",
                         help="With --update, rewrite the files this script generates even if "
                              "they were edited outside it; user files stay protected")
+    parser.add_argument("--only", metavar="FILE[,FILE]",
+                        help="With --update, rewrite only these generated files and carry the "
+                             "rest of the record over untouched; the full verification is skipped")
     args = parser.parse_args()
     try:
         if args.repair_generated and not args.update:
             parser.error("--repair-generated only applies with --update")
+        only = None
+        if args.only is not None:
+            if not args.update:
+                parser.error("--only only applies with --update")
+            only = {name.strip() for name in args.only.split(",") if name.strip()}
+            if not only:
+                parser.error("--only needs at least one file name")
         (update if args.update else prepare)(read_config(args.config),
-                                            repair_generated=args.repair_generated)
+                                            repair_generated=args.repair_generated, only=only)
     except (ValueError, KeyError, OSError, subprocess.SubprocessError, zipfile.BadZipFile) as error:
         print(f"{'Update' if args.update else 'Preparation'} failed: {error}", file=sys.stderr)
         return 1
