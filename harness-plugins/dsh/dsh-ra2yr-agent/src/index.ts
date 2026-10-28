@@ -14,9 +14,10 @@
  * @module dsh-ra2yr-agent
  */
 
-import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+
+import { prepareFingerprint, prepareScope, prepareSections, type PrepareSections } from './prepare-scope.ts'
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -28,7 +29,9 @@ import z from '@deepseek-ai/schemastery'
 import { ConfigConflictError, defaultRepoRoot, prepareMode, readStatus, resolveConfigPath, saveConfig } from './config-surface.ts'
 import { type ConfigIssue, validateConfig } from './config-validate.ts'
 import { announceMode, registerModeContext } from './mode.ts'
+import { MAP_METHODS, mapReply } from './map-rpc.ts'
 import { type PreparePlan, PrepareRunner } from './prepare-runner.ts'
+import { prepareStageOrder } from './prepare-progress.ts'
 import { SurfacePolicy } from './policy.ts'
 import { DEFAULT_KEPT_SECTIONS, selectSections } from './sections.ts'
 
@@ -141,7 +144,8 @@ export function apply(ctx: Context, config: Config): void {
   // here inherits the browser session auth the carrier already enforces, so the
   // page needs no separate credential and no Remote code generation.
   ctx.inject(['connection'], (scoped) => {
-    for (const method of [STATUS_METHOD, SAVE_METHOD, PREPARE_METHOD, PREPARE_STATUS_METHOD]) {
+    for (const method of [STATUS_METHOD, SAVE_METHOD, PREPARE_METHOD, PREPARE_STATUS_METHOD,
+      ...MAP_METHODS]) {
       scoped.effect(() => scoped.connection.fetch.register({
         path: `${CONFIG_CHANNEL}/${method.slice('ra2yr-config/'.length)}`,
         methods: ['POST'],
@@ -234,6 +238,9 @@ async function configResponse(request: Request, repoRoot: string, method: string
     if (method === STATUS_METHOD) {
       return { ok: true, value: readStatus(resolved.path, resolved.origin) }
     }
+    if (MAP_METHODS.includes(method)) {
+      return mapReply(method, payload, readStatus(resolved.path, resolved.origin).content)
+    }
     if (method === PREPARE_STATUS_METHOD) {
       return { ok: true, value: runner.snapshot() }
     }
@@ -296,40 +303,19 @@ async function withEnvelope(
 /** Where the last successful prepare records the inputs it consumed. */
 const PREPARE_STATE_FILE = '.ra2yr-prepare.json'
 
-/** Hash one file's bytes, or a marker when it cannot be read. */
-function fileDigest(path: string): string {
-  try {
-    return createHash('sha256').update(readFileSync(path)).digest('hex')
-  } catch {
-    return 'missing'
-  }
-}
+export type { PrepareSections } from './prepare-scope.ts'
 
-/**
- * Digest every input a preparation run consumes.
- * @param configPath - the runtime configuration file.
- * @param script - the preparation script itself.
- * @param content - the parsed configuration, for the map path.
- * @returns one hex digest covering config, script and map bytes.
- */
-function prepareFingerprint(configPath: string, script: string,
-                            content: Record<string, unknown>): string {
-  const mapFile = typeof content.map_file === 'string' ? content.map_file : ''
-  return createHash('sha256')
-    .update(fileDigest(configPath))
-    .update(fileDigest(script))
-    .update(fileDigest(mapFile))
-    .digest('hex')
-}
-
-/** Read the digest recorded by the last successful run, if any. */
-function readPreparedFingerprint(statePath: string): string | null {
+/** Recall what the last successful run consumed. */
+function readPreparedState(statePath: string): { fingerprint: string | null, sections: PrepareSections | null } {
   try {
-    const record: unknown = JSON.parse(readFileSync(statePath, 'utf8'))
-    const value = (record as { fingerprint?: unknown } | null)?.fingerprint
-    return typeof value === 'string' ? value : null
+    const record = JSON.parse(readFileSync(statePath, 'utf8')) as
+      { fingerprint?: unknown, sections?: PrepareSections } | null
+    const fingerprint = typeof record?.fingerprint === 'string' ? record.fingerprint : null
+    const sections = record?.sections !== undefined && record.sections !== null
+      && typeof record.sections === 'object' ? record.sections : null
+    return { fingerprint, sections }
   } catch {
-    return null
+    return { fingerprint: null, sections: null }
   }
 }
 
@@ -407,26 +393,35 @@ function prepareReply(configPath: string, repoRoot: string): Record<string, unkn
   }
   const script = join(repoRoot, 'scripts', 'prepare_game.py')
   const targetDir = typeof status.content.target_dir === 'string' ? status.content.target_dir : ''
-  const fingerprint = prepareFingerprint(configPath, script, status.content)
+  const sections = prepareSections(script, status.content)
+  const fingerprint = prepareFingerprint(sections)
   const statePath = join(targetDir, PREPARE_STATE_FILE)
+  const previous = readPreparedState(statePath)
   // Re-running prepare rewrites a multi-gigabyte directory for nothing when the
   // inputs are byte-identical to the last successful run.
-  if (mode === 'update' && readPreparedFingerprint(statePath) === fingerprint) {
+  if (mode === 'update' && previous.fingerprint === fingerprint) {
     return { ok: true, value: { accepted: false, skipped: true, mode, fingerprint } }
   }
+  // Only the spawn block moved: rewriting spawn.ini alone skips the verification
+  // and the copy pass over the whole prepared directory.
+  const scope = mode === 'update' ? prepareScope(previous.sections, sections) : 'full'
+  const only = scope === 'spawn' ? ['--only', 'spawn.ini'] : []
   const python = process.env.RA2YR_PYTHON ?? 'python3'
   const plan: PreparePlan = {
-    command: [python, script, '--config', configPath, ...(mode === 'update' ? ['--update'] : [])],
+    command: [python, script, '--config', configPath,
+      ...(mode === 'update' ? ['--update', ...only] : [])],
     cwd: repoRoot,
     timeoutMs: PREPARE_TIMEOUT_MS,
+    stages: prepareStageOrder(mode, scope),
   }
   const accepted = runner.start(plan, (snapshot) => {
     if (snapshot.state !== 'succeeded') return
     try {
-      writeFileSync(statePath, JSON.stringify({ fingerprint }, null, 2) + '\n')
+      writeFileSync(statePath, JSON.stringify({ fingerprint, sections }, null, 2) + '\n')
     } catch {
       // A missing record only costs one redundant prepare next time.
     }
   })
-  return { ok: true, value: { accepted, skipped: false, mode, fingerprint, job: runner.snapshot() } }
+  return { ok: true, value: { accepted, skipped: false, mode, scope, only, fingerprint,
+    job: runner.snapshot() } }
 }

@@ -8,6 +8,7 @@
  *
  * @module dsh-ra2yr-agent/prepare-runner
  */
+import { type PrepareProgress, type PrepareStepId } from './prepare-progress.ts';
 /** Lifecycle of the preparation job. */
 export type PrepareState = 'idle' | 'running' | 'succeeded' | 'failed' | 'timeout';
 /** One invocation: argv, working directory, and how long it may run. */
@@ -15,6 +16,7 @@ export interface PreparePlan {
     readonly command: readonly string[];
     readonly cwd: string;
     readonly timeoutMs: number;
+    readonly stages?: readonly PrepareStepId[];
 }
 /** The polled view of the job. */
 export interface PrepareSnapshot {
@@ -27,6 +29,7 @@ export interface PrepareSnapshot {
     stdout: string;
     stderr: string;
     message: string | null;
+    progress: PrepareProgress;
 }
 export declare class PrepareRunner {
     #private;

@@ -1,0 +1,71 @@
+/**
+ * How much of a preparation a configuration change actually requires.
+ *
+ * The preparation script can rewrite a single generated file, which skips the
+ * verification and copy pass over a multi-gigabyte directory. Choosing that
+ * scope needs only the digests, so it lives here without touching the host.
+ *
+ * @module dsh-ra2yr-agent/prepare-scope
+ */
+
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+
+/** The parts a preparation depends on, digested so an update can be scoped. */
+export interface PrepareSections {
+  /** The `spawn` block, which only affects spawn.ini. */
+  spawn: string
+  /** The map path and its bytes, which affect the spawn map and spawn.ini. */
+  map: string
+  /** The `display` block, which affects the wrapper files. */
+  display: string
+  /** Paths, the preparation script and the inputs that force a full rebuild. */
+  runtime: string
+}
+
+/** Hash bytes, or a stable marker for unavailable files. */
+function fileDigest(path: string): string {
+  try {
+    return createHash('sha256').update(readFileSync(path)).digest('hex')
+  } catch {
+    return 'missing'
+  }
+}
+
+function sectionDigest(value: unknown): string {
+  return createHash('sha256').update(JSON.stringify(value ?? null)).digest('hex')
+}
+
+/** Only game preparation inputs contribute; maps_dir is a browsing preference. */
+export function prepareSections(script: string, content: Record<string, unknown>): PrepareSections {
+  const mapFile = typeof content.map_file === 'string' ? content.map_file : ''
+  const paths = ['source_dir', 'target_dir', 'spawner_archive', 'artifacts_dir', 'windows_python']
+    .map(key => `${key}=${String(content[key] ?? '')}`).join('|')
+  return {
+    map: `${mapFile}|${fileDigest(mapFile)}`,
+    spawn: sectionDigest(content.spawn),
+    display: sectionDigest(content.display),
+    runtime: `${fileDigest(script)}|${paths}`,
+  }
+}
+
+/** The skip decision and scope decision share exactly the same inputs. */
+export function prepareFingerprint(sections: PrepareSections): string {
+  return sectionDigest(sections)
+}
+
+/**
+ * Decide how much work the changed sections require.
+ * @param previous - what the last successful run consumed, or null when unknown.
+ * @param next - what the current configuration describes.
+ * @returns `spawn` when only spawn.ini moved, otherwise `full`.
+ */
+export function prepareScope(previous: PrepareSections | null,
+                             next: PrepareSections): 'spawn' | 'full' {
+  if (previous === null) return 'full'
+  if (previous.map !== next.map || previous.display !== next.display
+      || previous.runtime !== next.runtime) {
+    return 'full'
+  }
+  return previous.spawn === next.spawn ? 'full' : 'spawn'
+}

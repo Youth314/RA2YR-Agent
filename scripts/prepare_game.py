@@ -2,6 +2,7 @@
 """Prepare a new isolated Windows game directory, or refresh an existing one."""
 import argparse
 import base64
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -9,6 +10,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import time
 import zipfile
 
 if __package__:
@@ -20,6 +22,7 @@ else:
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from ra2yr_agent.runtime import process as game_process
+from ra2yr_agent.spawn_schema import KIND_BOOL, KIND_INT, SPAWN_FIELDS
 
 UPSTREAM = ROOT / "vendor/ra2yrcpp"
 SPAWNER_ARCHIVE_SHA256 = "a6d4a85cca7d5c56d864c5a36d9283214d66fb7b5e7ca47b0b65b2078a6bb95f"
@@ -35,6 +38,54 @@ SETUP_SOURCES = (("scripts/patch_gamemd.py", "patch_gamemd.py"), ("data/patches.
 def sha256(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def file_identity(info):
+    """Fresh filesystem identity used only to invalidate this invocation's evidence."""
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_size,
+            info.st_mtime_ns, info.st_ctime_ns)
+
+
+class FileDigests:
+    """Reuse digests established by reading bytes in this invocation, never records."""
+
+    def __init__(self):
+        self._values = {}
+
+    def invalidate(self, path):
+        self._values.pop(os.path.abspath(path), None)
+
+    def digest(self, path):
+        path = Path(path)
+        key = os.path.abspath(path)
+        cached = self._values.get(key)
+        if cached is not None and cached[0] == file_identity(path.stat()):
+            return cached[1]
+        self._values.pop(key, None)
+        with path.open("rb") as stream:
+            before = file_identity(os.fstat(stream.fileno()))
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            after = file_identity(os.fstat(stream.fileno()))
+        if before != after or after != file_identity(path.stat()):
+            raise ValueError(f"File changed while hashing: {path}")
+        self._values[key] = (after, digest)
+        return digest
+
+
+@contextmanager
+def timed_stage(name):
+    """Report real stage transitions and elapsed time, including failed stages."""
+    started = time.perf_counter()
+    state = "succeeded"
+    print(f"Progress: {name}=running", flush=True)
+    try:
+        yield
+    except BaseException:
+        state = "failed"
+        raise
+    finally:
+        print(f"Timing: {name}={(time.perf_counter() - started) * 1000:.0f} ms", flush=True)
+        print(f"Progress: {name}={state}", flush=True)
 
 
 def windows_path(path):
@@ -71,15 +122,22 @@ def validate_target(source, target, protected=(), *, existing=False):
 def read_config(path):
     data = json.loads(path.read_text())
     required = {"source_dir", "target_dir", "spawner_archive", "map_file", "artifacts_dir", "windows_python"}
-    if not isinstance(data, dict) or not required <= set(data) or set(data) - required - {"display", "spawn"}:
+    optional = {"display", "spawn", "maps_dir"}
+    if not isinstance(data, dict) or not required <= set(data) or set(data) - required - optional:
         raise ValueError(
             f"Config requires {', '.join(sorted(required))}; "
-            "only display and spawn are optional")
+            "only display, spawn and maps_dir are optional")
     if any(not isinstance(data[key], str) or not data[key] for key in required):
         raise ValueError("All config values must be nonempty strings")
     for key in required - {"windows_python"}:
         if not Path(data[key]).is_absolute():
             raise ValueError(f"Use an absolute WSL path for {key}")
+    if "maps_dir" in data:
+        maps_dir = data["maps_dir"]
+        if not isinstance(maps_dir, str):
+            raise ValueError("maps_dir must be a string")
+        if maps_dir and not maps_dir.startswith("/"):
+            raise ValueError("Use an absolute WSL path for maps_dir")
     game_display.settings(data)
     return data
 
@@ -121,9 +179,10 @@ def replace_file(path, produce):
 class TargetWriter:
     """Creates target files, or refreshes existing ones when updating."""
 
-    def __init__(self, root, replace):
+    def __init__(self, root, replace, *, digests=None):
         self.root = root
         self.replace = replace
+        self.digests = digests if digests is not None else FileDigests()
         self.created = []
         self.replaced = []
         self.unchanged = []
@@ -143,26 +202,50 @@ class TargetWriter:
         self.unchanged.append(name)
 
     def bytes(self, name, data):
+        """Write one byte string; returns the digest the target now holds."""
         path = self.root / name
         existed = path.is_file() and not path.is_symlink()
-        if self.replace and existed and self._matches(path, lambda p: p.read_bytes() == data):
-            return self.keep(name)
+        digest = hashlib.sha256(data).hexdigest()
+        if self.replace and existed and self._matches(path, lambda p: self.digests.digest(p) == digest):
+            self.keep(name)
+            return digest
+        self.digests.invalidate(path)
         if self.replace:
             replace_file(path, lambda temp: temp.write_bytes(data))
         else:
             write_exclusive(path, data)
         self._settle(name, existed)
+        return digest
 
-    def copy(self, name, source):
+    def copy(self, name, source, *, expected=None):
+        """Copy checked bytes, refusing input changes before publishing replacements."""
         path = self.root / name
         existed = path.is_file() and not path.is_symlink()
-        if self.replace and existed and self._matches(path, lambda p: sha256(p) == sha256(source)):
-            return self.keep(name)
+        digest = self.digests.digest(source)
+        if expected is not None and digest != expected:
+            raise ValueError(f"Invalid or changed build artifact: {name}")
+        if self.replace and existed and self._matches(path, lambda p: self.digests.digest(p) == digest):
+            self.keep(name)
+            return digest
+
+        def produce(destination):
+            actual = hashlib.sha256()
+            with source.open("rb") as src, destination.open("xb") as dst:
+                while block := src.read(1024 * 1024):
+                    dst.write(block)
+                    actual.update(block)
+            if actual.hexdigest() != digest:
+                raise ValueError(f"Source changed while copying: {source}")
+
+        self.digests.invalidate(path)
         if self.replace:
-            replace_file(path, lambda temp: shutil.copyfile(source, temp))
+            replace_file(path, produce)
         else:
-            transfer(source, path)
+            if path.exists() or path.is_symlink():
+                raise ValueError(f"Refusing to overwrite: {path}")
+            produce(path)
         self._settle(name, existed)
+        return digest
 
     def link(self, name, source):
         path = self.root / name
@@ -173,6 +256,7 @@ class TargetWriter:
 
         if self.replace and existed and self._matches(path, unchanged):
             return self.keep(name)
+        self.digests.invalidate(path)
         if self.replace:
             replace_file(path, lambda temp: hardlink(source, temp))
         else:
@@ -183,6 +267,7 @@ class TargetWriter:
         """Write `name` with a producer that writes to whatever path it receives."""
         path = self.root / name
         existed = path.is_file() and not path.is_symlink()
+        self.digests.invalidate(path)
         if self.replace:
             replace_file(path, produce)
         else:
@@ -201,8 +286,16 @@ def ensure_not_running(target):
         raise ValueError(f"Game is running from {target}; close it before preparing or updating")
 
 
+def discover_mixes(source):
+    """Filter names before consulting Windows-mounted file metadata."""
+    with os.scandir(source) as entries:
+        return sorted(Path(entry.path) for entry in entries
+                      if Path(entry.name).suffix.lower() == ".mix" and entry.is_file())
+
+
 def load_context(config, *, existing=False):
     """Validate every input and return the resolved preparation context."""
+    digests = FileDigests()
     display = game_display.settings(config)
     source = Path(config["source_dir"])
     archive = Path(config["spawner_archive"])
@@ -213,16 +306,17 @@ def load_context(config, *, existing=False):
         protected += (Path(display["archive"]),)
     source, target = validate_target(source, Path(config["target_dir"]), protected, existing=existing)
     display_dll = game_display.archive_dll(display["archive"]) if display["backend"] == "cnc-ddraw" else None
-    if sha256(archive) != SPAWNER_ARCHIVE_SHA256:
+    if digests.digest(archive) != SPAWNER_ARCHIVE_SHA256:
         raise ValueError("Spawner archive does not match the approved fingerprint")
     manifest = json.loads((artifacts / "manifest.json").read_text())
-    source_info = vendor_sources.verify_vendor(UPSTREAM)
+    with timed_stage("vendor"):
+        source_info = vendor_sources.verify_vendor(UPSTREAM)
     if manifest["source_revision"] != source_info["source_revision"]:
         raise ValueError("Build manifest is not the pinned baseline")
     if manifest.get("source_fingerprint") != source_info["source_fingerprint"]:
         raise ValueError("Build artifacts do not match the current vendor sources")
     for name, info in manifest["files"].items():
-        if Path(name).name != name or "\\" in name or sha256(artifacts / name) != info["sha256"]:
+        if Path(name).name != name or "\\" in name or digests.digest(artifacts / name) != info["sha256"]:
             raise ValueError(f"Invalid or changed build artifact: {name}")
     for name in ("libra2yrcpp.dll", "ra2yrcppcli.exe", "addscn.exe"):
         if name not in manifest["files"]:
@@ -236,51 +330,57 @@ def load_context(config, *, existing=False):
     for name in game_inputs:
         if not (source / name).is_file():
             raise ValueError(f"Missing game input: {name}")
-    mixes = sorted(path for path in source.iterdir() if path.is_file() and path.suffix.lower() == ".mix")
+    with timed_stage("scan_resources"):
+        mixes = discover_mixes(source)
     if not mixes:
         raise ValueError("No game MIX resources found")
     return {"config": config, "source": source, "target": target, "archive": archive,
             "map_file": map_file, "artifacts": artifacts, "build": manifest,
             "source_info": source_info, "map_data": map_data, "mixes": mixes,
-            "game_inputs": game_inputs, "display": display, "display_dll": display_dll}
+            "game_inputs": game_inputs, "display": display, "display_dll": display_dll,
+            "digests": digests}
 
 
-#: Every spawn.ini setting the runtime config may override.
+#: Every spawn.ini setting the runtime config may override, built from the one
+#: schema the settings page and the host validator are generated from.
 #: name -> (ini key, default, kind); kind is ("int", low, high), ("bool",) or
 #: ("text", max length). Keys are spelled exactly as the spawner compares them.
-SPAWN_SETTINGS = {
-    "name": ("Name", "Agent", ("text", 39)),
-    "color": ("Color", 1, ("int", 0, 8)),
-    "ai_players": ("AIPlayers", 1, ("int", 0, 7)),
-    "ai_difficulty": ("AIDifficulty", 1, ("int", 0, 2)),
-    "credits": ("Credits", 10000, ("int", 0, 100000)),
-    "game_speed": ("GameSpeed", 1, ("int", 0, 6)),
-    "unit_count": ("UnitCount", 10, ("int", 0, 100)),
-    "tech_level": ("TechLevel", 10, ("int", 0, 10)),
-    "seed": ("Seed", 1, ("int", 0, 2147483647)),
-    "short_game": ("ShortGame", True, ("bool",)),
-    "crates": ("Crates", False, ("bool",)),
-    "mcv_redeploy": ("MCVRedeploy", True, ("bool",)),
-    "multi_engineer": ("MultiEngineer", True, ("bool",)),
-    "build_off_ally": ("BuildOffAlly", True, ("bool",)),
-    "bases": ("Bases", True, ("bool",)),
-    "superweapons": ("Superweapons", True, ("bool",)),
-    "harvester_truce": ("HarvesterTruce", False, ("bool",)),
-    "bridge_destroy": ("BridgeDestroy", True, ("bool",)),
-    "allies_allowed": ("AlliesAllowed", False, ("bool",)),
-}
+def _field_kind(field):
+    """Translate one schema field into the validator's kind tuple."""
+    if field.kind == KIND_INT:
+        return ("int", field.low, field.high)
+    if field.kind == KIND_BOOL:
+        return ("bool",)
+    return ("text", field.max_length)
+
+
+SPAWN_SETTINGS = {field.name: (field.key, field.default, _field_kind(field))
+                  for field in SPAWN_FIELDS}
+
+
 #: Values the spawner needs but this runtime keeps fixed.
 SPAWN_HEADER = {
     "Scenario": "spawnmap.ini",
     "Side": "1",
     "FogOfWar": "No",
 }
+#: Keys the client writes on every launch from `[ForcedSpawnIniOptions]`.
+#: They are not player choices here, so they are not part of `SPAWN_SETTINGS`.
+SPAWN_FORCED = {
+    "SidebarHack": "Yes",
+    "ReconnectTimeout": "1400",
+    "Protocol": "0",
+    "FrameSendRate": "2",
+    "AINamesByDifficulty": "Yes",
+    "Observer.ShowAIOnSidebar": "Yes",
+    "SpecialHouseIsAlly": "No",
+    "DefeatedBecomesObserver": "Yes",
+}
 #: Render order, so the generated file stays diffable between runs.
-SPAWN_ORDER = ("Name", "Scenario", "Side", "Color", "AIPlayers", "AIDifficulty",
-               "Seed", "ShortGame", "Bases", "MCVRedeploy", "BuildOffAlly", "Crates",
-               "UnitCount", "GameSpeed", "Credits", "TechLevel", "FogOfWar",
-               "MultiEngineer", "Superweapons", "HarvesterTruce", "BridgeDestroy",
-               "AlliesAllowed")
+SPAWN_ORDER = ("Name", "Scenario", "PlayerCount", "Side",
+               *(field.key for field in SPAWN_FIELDS),
+               *(key for key in SPAWN_HEADER if key not in ("Scenario", "Side")),
+               *SPAWN_FORCED)
 
 
 def spawn_settings(config):
@@ -288,7 +388,7 @@ def spawn_settings(config):
     raw = config.get("spawn", {})
     if not isinstance(raw, dict):
         raise ValueError("spawn must be an object")
-    unknown = set(raw) - set(SPAWN_SETTINGS)
+    unknown = set(raw) - set(SPAWN_SETTINGS) - {PLAYERS_KEY}
     if unknown:
         raise ValueError(f"unknown spawn setting(s): {', '.join(sorted(unknown))}")
     settings = {}
@@ -325,31 +425,219 @@ def _check_spawn_value(name, value, kind):
     raise ValueError(f"spawn.{name} has no supported type")
 
 
-def spawn_config(config):
-    """Render spawn.ini from the fixed header plus the configured overrides."""
+#: Country index written for every AI slot. The spawner builds an AI player from
+#: the house sections, so a slot without a country does not appear in the match.
+AI_COUNTRY = 1
+
+
+#: Slots a single-player match can describe, including the agent.
+SPAWN_SLOTS = 8
+#: Config key holding the explicit slot list.
+PLAYERS_KEY = "players"
+#: Kinds one slot can have; only the agent slot is human-controlled.
+SLOT_AGENT, SLOT_COMPUTER, SLOT_EMPTY = "agent", "computer", "empty"
+SLOT_KINDS = (SLOT_AGENT, SLOT_COMPUTER, SLOT_EMPTY)
+#: Countries in the order the map lists its houses.
+SPAWN_COUNTRIES = 10
+#: Teams the lobby offers; 0 means the slot fights alone.
+SPAWN_TEAMS = 4
+
+
+def _slot(kind, *, country=AI_COUNTRY, color=0, team=0, start=0, difficulty=1):
+    return {"type": kind, "country": country, "color": color, "team": team,
+            "start": start, "difficulty": difficulty}
+
+
+def _check_slot(index, entry):
+    """Validate one slot before it can reach the spawner."""
+    if not isinstance(entry, dict):
+        raise ValueError(f"spawn.players[{index}] must be an object")
+    unknown = set(entry) - {"type", "country", "color", "team", "start", "difficulty"}
+    if unknown:
+        raise ValueError(f"spawn.players[{index}] has unknown field(s): "
+                         + ", ".join(sorted(unknown)))
+    slot = _slot(entry.get("type", SLOT_COMPUTER))
+    if slot["type"] not in SLOT_KINDS:
+        raise ValueError(f"spawn.players[{index}].type must be one of "
+                         + ", ".join(SLOT_KINDS))
+    for name, limit in (("country", SPAWN_COUNTRIES), ("color", SPAWN_COLORS),
+                        ("difficulty", 3), ("start", 1 << 16),
+                        ("team", SPAWN_TEAMS + 1)):
+        value = entry.get(name, slot[name])
+        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value < limit:
+            raise ValueError(f"spawn.players[{index}].{name} must be an integer "
+                             f"from 0 to {limit - 1}")
+        slot[name] = value
+    return slot
+
+
+def spawn_players(config):
+    """The match slots in order: one agent, then the configured computers.
+
+    Without an explicit ``players`` list the flat settings describe the same
+    shape, so a configuration written before slot lists still renders.
+    """
+    raw = config.get("spawn", {})
+    entries = raw.get(PLAYERS_KEY) if isinstance(raw, dict) else None
+    if entries is None:
+        settings = spawn_settings(config)
+        slots = [_slot(SLOT_AGENT, country=AI_COUNTRY, color=settings["color"])]
+        for index, color in enumerate(ai_colors(settings["color"], settings["ai_players"])):
+            slots.append(_slot(SLOT_COMPUTER, color=color, start=index + 1,
+                               difficulty=settings["ai_difficulty"]))
+        return slots
+    if not isinstance(entries, list) or not entries:
+        raise ValueError("spawn.players must be a nonempty list")
+    if len(entries) > SPAWN_SLOTS:
+        raise ValueError(f"spawn.players may describe at most {SPAWN_SLOTS} slots")
+    slots = [_check_slot(index, entry) for index, entry in enumerate(entries)]
+    agents = [slot for slot in slots if slot["type"] == SLOT_AGENT]
+    if len(agents) != 1:
+        raise ValueError("spawn.players must contain exactly one agent slot")
+    played = [slot for slot in slots if slot["type"] != SLOT_EMPTY]
+    for name in ("color", "start"):
+        values = [slot[name] for slot in played]
+        if len(set(values)) != len(values):
+            raise ValueError(f"spawn.players has duplicate {name} values")
+    return slots
+
+
+def spawn_config(config, map_bytes=b""):
+    """Render spawn.ini from the fixed header, the overrides and the slots."""
     settings = spawn_settings(config)
+    players = spawn_players(config)
+    agent = next(slot for slot in players if slot["type"] == SLOT_AGENT)
     values = dict(SPAWN_HEADER)
+    values.update(SPAWN_FORCED)
     for setting, (key, _, _) in SPAWN_SETTINGS.items():
         values[key] = str(settings[setting])
+    # The slot list decides these three, whatever the flat fields say.
+    values["PlayerCount"] = str(sum(1 for slot in players if slot["type"] == SLOT_AGENT))
+    values["Side"] = str(agent["country"])
+    values["Color"] = str(agent["color"])
+    values["AIPlayers"] = str(sum(1 for slot in players if slot["type"] == SLOT_COMPUTER))
     lines = ["[Settings]"]
     for key in SPAWN_ORDER:
         lines.append(f"{key}={values[key]}")
-    return "\n".join(lines) + "\n" + spawn_footer(settings)
+    return "\n".join(lines) + "\n" + spawn_footer(players, starting_waypoints(map_bytes))
 
 
-def spawn_footer(settings):
-    """Give every configured AI player the requested difficulty.
+#: Colour indexes the lobby offers; the client writes one per player.
+SPAWN_COLORS = 8
 
-    The spawner reads one `MultiN` entry per slot and leaves a slot's country,
-    colour and start position at `-1` (random) when none is written. Slot 1 is
-    the local human, so AI *i* is `Multi{i + 1}`.
+
+def ai_colors(human_color, count):
+    """Colour indexes for the AI slots, skipping the one the human took."""
+    colors = [index for index in range(SPAWN_COLORS) if index != human_color][:count]
+    while len(colors) < count:
+        colors.append(colors[len(colors) % SPAWN_COLORS])
+    return colors
+
+
+def starting_waypoints(map_bytes):
+    """Starting waypoint indexes the map declares, in spawn order.
+
+    The header states how many starting points the map has; the `[Waypoints]`
+    section carries their cells. A map can declare points it never defines, so
+    only the intersection is used.
     """
-    ais = settings["ai_players"]
-    if ais == 0:
-        return ""
-    lines = ["[HouseHandicaps]"]
-    lines.extend(f"Multi{slot + 1}={settings['ai_difficulty']}" for slot in range(1, ais + 1))
-    return "\n".join(lines) + "\n"
+    if not map_bytes:
+        return []
+    section = ""
+    declared = 0
+    defined = set()
+    for raw in map_bytes.decode("latin-1", errors="replace").splitlines():
+        line = raw.strip()
+        if not line or line.startswith(";"):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            section = line[1:-1].strip().lower()
+            continue
+        key, separator, value = line.partition("=")
+        if not separator:
+            continue
+        key, value = key.strip(), value.strip()
+        if key.lower() == "numberstartingpoints":
+            try:
+                declared = int(value)
+            except ValueError:
+                declared = 0
+        elif section == "waypoints":
+            try:
+                defined.add(int(key))
+            except ValueError:
+                continue
+    if declared <= 0:
+        declared = max(defined) + 1 if defined else 0
+    return [index for index in range(declared) if index in defined]
+
+
+#: Alliance key suffixes, in the order the spawner numbers allies.
+TEAM_WORDS = ("One", "Two", "Three", "Four", "Five", "Six", "Seven")
+
+
+def slot_ids(players):
+    """Multi slot id per position; empty slots take no id."""
+    ids = {}
+    next_id = 1
+    for index, slot in enumerate(players):
+        if slot["type"] == SLOT_EMPTY:
+            continue
+        ids[index] = next_id
+        next_id += 1
+    return ids
+
+
+def alliance_sections(players, ids):
+    """One section per team member listing every other member as an ally."""
+    teams = {}
+    for index, slot in enumerate(players):
+        if slot["type"] == SLOT_EMPTY or slot["team"] <= 0:
+            continue
+        teams.setdefault(slot["team"], []).append(ids[index])
+    lines = []
+    for members in teams.values():
+        if len(members) < 2:
+            continue
+        for house in members:
+            lines.append(f"[Multi{house}_Alliances]")
+            word = 0
+            for ally in members:
+                if ally == house:
+                    continue
+                lines.append(f"HouseAlly{TEAM_WORDS[word]}={ally - 1}")
+                word += 1
+    return lines
+
+
+def spawn_footer(players, waypoints=()):
+    """Describe every slot the spawner builds from house sections.
+
+    Slot 1 is the agent, so computer *i* is `Multi{i + 2}`. The spawner reads the
+    AI count, handicap, country and colour from these sections, and the starting
+    locations cover the agent too, so neither side is left without a base.
+    """
+    ids = slot_ids(players)
+    computers = [(ids[index], slot) for index, slot in enumerate(players)
+                 if slot["type"] == SLOT_COMPUTER]
+    lines = []
+    if computers:
+        lines.append("[HouseHandicaps]")
+        lines.extend(f"Multi{slot_id}={slot['difficulty']}" for slot_id, slot in computers)
+        lines.append("[HouseCountries]")
+        lines.extend(f"Multi{slot_id}={slot['country']}" for slot_id, slot in computers)
+        lines.append("[HouseColors]")
+        lines.extend(f"Multi{slot_id}={slot['color']}" for slot_id, slot in computers)
+    # A position the map does not define is left out: the game then picks one
+    # itself instead of being handed an index with no cell behind it.
+    available = set(waypoints)
+    placed = [(ids[index], slot["start"]) for index, slot in enumerate(players)
+              if slot["type"] != SLOT_EMPTY and slot["start"] in available]
+    if placed:
+        lines.append("[SpawnLocations]")
+        lines.extend(f"Multi{slot_id}={start}" for slot_id, start in placed)
+    lines.extend(alliance_sections(players, ids))
+    return "\n".join(lines) + "\n" if lines else ""
 
 
 def probe_config():
@@ -382,74 +670,118 @@ def loader_entry(ctx, writer, previous):
     """Patch the spawner into a launcher, unless the recorded inputs are all unchanged."""
     target, setup = ctx["target"], ctx["target"] / "_setup"
     output = target / LAUNCHER
-    inputs = [{"file": name, "sha256": sha256(target / name)} for name in LAUNCHER_INPUTS]
+    inputs = [{"file": name, "sha256": writer.digests.digest(target / name)} for name in LAUNCHER_INPUTS]
     recorded = previous_entry(previous, LAUNCHER)
     if (recorded is not None and recorded.get("inputs") == inputs
-            and output.is_file() and not output.is_symlink() and sha256(output) == recorded.get("sha256")
+            and output.is_file() and not output.is_symlink() and writer.digests.digest(output) == recorded.get("sha256")
             and all((setup / name).is_file() for name in LOADER_LOGS)):
         writer.keep(LAUNCHER)
     else:
+        for name in LOADER_LOGS:
+            writer.digests.invalidate(setup / name)
         writer.generate(LAUNCHER, lambda temp: patch_loader(ctx, temp))
     if not output.is_file() or output.stat().st_size <= (target / "gamemd-spawn.exe").stat().st_size:
         raise ValueError("Loader patch did not produce the expected new executable")
     return {"file": LAUNCHER, "role": "game-launcher", "method": "generated",
             "source": "pinned patch_gamemd.py + patches.txt + addscn + spawner",
-            "inputs": inputs, "sha256": sha256(output)}
+            "inputs": inputs, "sha256": writer.digests.digest(output)}
 
 
-def build_target(ctx, writer, previous=None):
-    """Bring the target directory to the state described by the returned entries."""
+def build_target(ctx, writer, previous=None, only=None):
+    """Bring the target directory to the state described by the returned entries.
+
+    ``only`` rebuilds a subset and carries every other entry over from
+    ``previous`` unchanged, which is what a settings-only update needs: it skips
+    verifying and hashing the whole directory.
+    """
     source, target, artifacts = ctx["source"], ctx["target"], ctx["artifacts"]
+
+    def wanted(name):
+        return only is None or name in only
+
     entries = []
     # Immutable resource links share contents with the installation; only read them.
     for path in ctx["mixes"]:
+        if not wanted(path.name):
+            continue
         writer.link(path.name, path)
         entries.append({"file": path.name, "role": "game-resource", "method": "hardlink",
                         "source": str(path), "size_bytes": path.stat().st_size})
     for name in ctx["game_inputs"][1:]:
-        if name in ("RA2MD.INI", "ddraw.dll", "DDrawCompat.ini"):
+        if name in ("RA2MD.INI", "ddraw.dll", "DDrawCompat.ini") or not wanted(name):
             continue
-        writer.copy(name, source / name)
+        digest = writer.copy(name, source / name)
         entries.append({"file": name, "role": "game-runtime-input", "method": "copy",
-                        "source": str(source / name), "sha256": sha256(target / name)})
+                        "source": str(source / name), "sha256": digest})
     for name, data, metadata in ctx["display_plan"]:
-        writer.bytes(name, data)
-        entries.append({**metadata, "file": name, "sha256": sha256(target / name)})
-    with zipfile.ZipFile(ctx["archive"]) as zip_input:
-        for name in ("gamemd-spawn.exe", "cncnet5.dll"):
-            writer.bytes(name, zip_input.read("release/cncnet/" + name))
-            entries.append({"file": name, "role": "spawner", "method": "archive-extract",
-                            "source": str(ctx["archive"]), "member": "release/cncnet/" + name,
-                            "sha256": sha256(target / name)})
+        if not wanted(name):
+            continue
+        digest = writer.bytes(name, data)
+        entries.append({**metadata, "file": name, "sha256": digest})
+    spawner = [name for name in ("gamemd-spawn.exe", "cncnet5.dll") if wanted(name)]
+    if spawner:
+        with zipfile.ZipFile(ctx["archive"]) as zip_input:
+            for name in spawner:
+                digest = writer.bytes(name, zip_input.read("release/cncnet/" + name))
+                entries.append({"file": name, "role": "spawner", "method": "archive-extract",
+                                "source": str(ctx["archive"]), "member": "release/cncnet/" + name,
+                                "sha256": digest})
     for name in ctx["build"]["files"]:
-        writer.copy(name, artifacts / name)
+        if not wanted(name):
+            continue
+        digest = writer.copy(name, artifacts / name, expected=ctx["build"]["files"][name]["sha256"])
         entries.append({"file": name, "role": "engine-build", "method": "copy",
-                        "source": str(artifacts / name), "sha256": sha256(target / name)})
+                        "source": str(artifacts / name), "sha256": digest})
     setup = target / "_setup"
-    setup.mkdir(exist_ok=True)
-    for origin, name in SETUP_SOURCES:
-        writer.copy("_setup/" + name, UPSTREAM / origin)
-    entries.append(loader_entry(ctx, writer, previous))
-    writer.bytes("spawnmap.ini", ctx["map_data"])
-    entries.append({"file": "spawnmap.ini", "role": "test-map", "method": "copy",
-                    "source": str(ctx["map_file"]), "sha256": sha256(target / "spawnmap.ini")})
-    writer.bytes("spawn.ini", spawn_config(ctx["config"]).replace("\n", "\r\n").encode())
-    writer.bytes("ra2yrcpp.json", probe_config().encode())
-    for name in ("spawn.ini", "ra2yrcpp.json"):
+    if only is None:
+        setup.mkdir(exist_ok=True)
+        for origin, name in SETUP_SOURCES:
+            writer.copy("_setup/" + name, UPSTREAM / origin)
+        entries.append(loader_entry(ctx, writer, previous))
+        map_digest = writer.bytes("spawnmap.ini", ctx["map_data"])
+        entries.append({"file": "spawnmap.ini", "role": "test-map", "method": "copy",
+                        "source": str(ctx["map_file"]), "sha256": map_digest})
+    generated = {}
+    if wanted("spawn.ini"):
+        generated["spawn.ini"] = writer.bytes(
+            "spawn.ini", spawn_config(ctx["config"], ctx["map_data"]).replace("\n", "\r\n").encode())
+    if wanted("ra2yrcpp.json"):
+        generated["ra2yrcpp.json"] = writer.bytes("ra2yrcpp.json", probe_config().encode())
+    for name, digest in generated.items():
         entries.append({"file": name, "role": "runtime-config", "method": "generated",
-                        "sha256": sha256(target / name)})
-    for name, role in (("patch_gamemd.py", "loader-source"), ("patches.txt", "loader-source"),
-                       ("patch.stdout.txt", "loader-log"), ("patch.stderr.txt", "loader-log")):
-        entries.append({"file": "_setup/" + name, "role": role,
-                        "method": "copy" if role == "loader-source" else "generated",
-                        "sha256": sha256(setup / name)})
+                        "sha256": digest})
+    if only is None:
+        for name, role in (("patch_gamemd.py", "loader-source"), ("patches.txt", "loader-source"),
+                           ("patch.stdout.txt", "loader-log"), ("patch.stderr.txt", "loader-log")):
+            entries.append({"file": "_setup/" + name, "role": role,
+                            "method": "copy" if role == "loader-source" else "generated",
+                            "sha256": writer.digests.digest(setup / name)})
+    if only is not None:
+        built = {entry["file"] for entry in entries}
+        carried = [entry for entry in (previous or {}).get("files", ())
+                   if entry.get("file") not in built]
+        entries = carried + entries
     return entries
 
 
-def write_record(target, ctx, entries, *, replace):
+#: Files a scoped update may rewrite. Everything else needs the full pass, because
+#: its dependencies (map, display, launcher inputs) are not re-established here.
+PARTIAL_FILES = frozenset({"spawn.ini", "ra2yrcpp.json"})
+
+#: Provenance fields a scoped update cannot re-establish from the files it rewrites.
+PROVENANCE_KEYS = ("source_dir", "source_revision", "source_fingerprint",
+                   "project_revision", "project_dirty", "spawner_archive_sha256",
+                   "display", "components")
+
+
+def write_record(target, ctx, entries, *, replace, previous=None):
     record = {"source_dir": str(ctx["source"]), "target_dir": str(target), **ctx["source_info"],
               "spawner_archive_sha256": SPAWNER_ARCHIVE_SHA256, "display": ctx["display_state"], "files": entries,
               "linked_bytes": sum(entry["size_bytes"] for entry in entries if entry["method"] == "hardlink")}
+    if previous is not None:
+        for key in PROVENANCE_KEYS:
+            if key in previous:
+                record[key] = previous[key]
     data = (json.dumps(record, indent=2, ensure_ascii=False) + "\n").encode()
     if replace:
         replace_file(target / RECORD_NAME, lambda temp: temp.write_bytes(data))
@@ -475,7 +807,7 @@ def read_record(target):
 GENERATED_METHODS = frozenset({"generated"})
 
 
-def verify_existing(target, record, *, repair_generated=False):
+def verify_existing(target, record, *, repair_generated=False, digests=None):
     """Refuse to update over files that changed after they were prepared.
 
     Missing files are rebuilt by the update; unrecognized extras are only reported,
@@ -485,6 +817,7 @@ def verify_existing(target, record, *, repair_generated=False):
     again. Files taken from the user's installation, hardlinks and the managed
     display settings stay protected: that flag is not a way around them.
     """
+    digests = digests if digests is not None else FileDigests()
     missing, extras = [], []
     known = {entry["file"] for entry in record["files"]} | {RECORD_NAME}
     if repair_generated:
@@ -506,7 +839,7 @@ def verify_existing(target, record, *, repair_generated=False):
             if entry["file"] != "RA2MD.INI":
                 raise ValueError("Only RA2MD.INI may contain managed display fields")
             game_display.verify_managed_ini(path.read_bytes(), entry)
-        elif sha256(path) != entry.get("sha256"):
+        elif digests.digest(path) != entry.get("sha256"):
             raise ValueError(f"Modified since preparation: {entry['file']}")
     for directory, _, names in os.walk(target, followlinks=False):
         for name in names:
@@ -518,14 +851,19 @@ def verify_existing(target, record, *, repair_generated=False):
 
 
 def prepare(config):
-    ctx = load_context(config)
+    with timed_stage("inputs"):
+        ctx = load_context(config)
     target = ctx["target"]
-    ensure_not_running(target)
-    ctx["display_plan"], ctx["display_state"] = game_display.plan(ctx)
+    with timed_stage("process_check"):
+        ensure_not_running(target)
+    with timed_stage("display"):
+        ctx["display_plan"], ctx["display_state"] = game_display.plan(ctx)
     target.mkdir(parents=True)
     try:
-        entries = build_target(ctx, TargetWriter(target, replace=False))
-        record = write_record(target, ctx, entries, replace=False)
+        with timed_stage("deploy"):
+            entries = build_target(ctx, TargetWriter(target, replace=False, digests=ctx["digests"]))
+        with timed_stage("record"):
+            record = write_record(target, ctx, entries, replace=False)
     except BaseException:
         print(f"Preparation failed; partial directory preserved for inspection: {target}", file=sys.stderr)
         raise
@@ -533,17 +871,35 @@ def prepare(config):
     print(f"Hardlinked resources: {record['linked_bytes'] / 1024**3:.2f} GiB")
 
 
-def update(config, *, repair_generated=False):
-    ctx = load_context(config, existing=True)
+def update(config, *, repair_generated=False, only=None):
+    with timed_stage("inputs"):
+        ctx = load_context(config, existing=True)
     target = ctx["target"]
     record = read_record(target)
-    missing, extras = verify_existing(target, record, repair_generated=repair_generated)
-    ctx["display_plan"], ctx["display_state"] = game_display.plan(ctx, record)
-    ensure_not_running(target)
-    writer = TargetWriter(target, replace=True)
+    if only is not None:
+        produced = {entry["file"] for entry in record["files"]}
+        unknown = sorted(set(only) - produced)
+        if unknown:
+            raise ValueError("--only names files this preparation did not produce: "
+                             + ", ".join(unknown))
+        blocked = sorted(set(only) - PARTIAL_FILES)
+        if blocked:
+            raise ValueError("--only supports " + ", ".join(sorted(PARTIAL_FILES))
+                             + "; use a full --update to rewrite: " + ", ".join(blocked))
+    with timed_stage("verify"):
+        missing, extras = (([], []) if only is not None else verify_existing(
+            target, record, repair_generated=repair_generated, digests=ctx["digests"]))
+    with timed_stage("display"):
+        ctx["display_plan"], ctx["display_state"] = game_display.plan(ctx, record)
+    with timed_stage("process_check"):
+        ensure_not_running(target)
+    writer = TargetWriter(target, replace=True, digests=ctx["digests"])
     try:
-        entries = build_target(ctx, writer, record)
-        write_record(target, ctx, entries, replace=True)
+        with timed_stage("deploy"):
+            entries = build_target(ctx, writer, record, only=only)
+        with timed_stage("record"):
+            write_record(target, ctx, entries, replace=True,
+                         previous=record if only is not None else None)
     except BaseException:
         print(f"Update failed; partial changes are preserved for inspection: {target}", file=sys.stderr)
         raise
@@ -565,12 +921,27 @@ def main():
     parser.add_argument("--repair-generated", action="store_true",
                         help="With --update, rewrite the files this script generates even if "
                              "they were edited outside it; user files stay protected")
+    parser.add_argument("--only", metavar="FILE[,FILE]",
+                        help="With --update, rewrite only spawn.ini and/or ra2yrcpp.json and "
+                             "carry the rest of the record over untouched; the full "
+                             "verification is skipped")
     args = parser.parse_args()
     try:
         if args.repair_generated and not args.update:
             parser.error("--repair-generated only applies with --update")
-        (update if args.update else prepare)(read_config(args.config),
-                                            repair_generated=args.repair_generated)
+        only = None
+        if args.only is not None:
+            if not args.update:
+                parser.error("--only only applies with --update")
+            only = {name.strip() for name in args.only.split(",") if name.strip()}
+            if not only:
+                parser.error("--only needs at least one file name")
+        with timed_stage("total"):
+            config = read_config(args.config)
+            if args.update:
+                update(config, repair_generated=args.repair_generated, only=only)
+            else:
+                prepare(config)
     except (ValueError, KeyError, OSError, subprocess.SubprocessError, zipfile.BadZipFile) as error:
         print(f"{'Update' if args.update else 'Preparation'} failed: {error}", file=sys.stderr)
         return 1

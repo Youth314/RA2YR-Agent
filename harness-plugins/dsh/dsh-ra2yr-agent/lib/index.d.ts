@@ -38,3 +38,4 @@ export declare const Config: z<Partial<Config>, Config>;
  * @param config - preset identity, surviving tool prefix and section names.
  */
 export declare function apply(ctx: Context, config: Config): void;
+export type { PrepareSections } from './prepare-scope.ts';

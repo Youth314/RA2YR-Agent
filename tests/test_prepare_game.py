@@ -1,5 +1,6 @@
 """Path and file safety checks without Windows or game resources."""
-from contextlib import contextmanager, ExitStack
+from contextlib import contextmanager, ExitStack, redirect_stdout
+import io
 import json
 import os
 from pathlib import Path
@@ -75,6 +76,43 @@ class PrepareSafetyTests(unittest.TestCase):
                 with self.subTest(data=data), self.assertRaises(ValueError):
                     prepare_game.read_config(config)
 
+    def test_maps_dir_config_accepts_omission_empty_and_absolute_wsl_paths(self):
+        with tempfile.TemporaryDirectory() as root:
+            base = Path(root)
+            config = base / "config.json"
+            required = {
+                "source_dir": str(base / "source"),
+                "target_dir": str(base / "target"),
+                "spawner_archive": str(base / "spawner.zip"),
+                "map_file": str(base / "duel.map"),
+                "artifacts_dir": str(base / "artifacts"),
+                "windows_python": r"C:\Python311\python.exe",
+            }
+            for optional in ({}, {"maps_dir": ""}, {"maps_dir": str(base / "missing-maps")},
+                             {"maps_dir": "/mnt/c/Maps"}):
+                data = {**required, **optional}
+                config.write_text(json.dumps(data))
+                with self.subTest(optional=optional):
+                    self.assertEqual(prepare_game.read_config(config), data)
+
+    def test_maps_dir_config_rejects_wrong_types_and_relative_or_windows_paths(self):
+        with tempfile.TemporaryDirectory() as root:
+            base = Path(root)
+            config = base / "config.json"
+            required = {
+                "source_dir": str(base / "source"),
+                "target_dir": str(base / "target"),
+                "spawner_archive": str(base / "spawner.zip"),
+                "map_file": str(base / "duel.map"),
+                "artifacts_dir": str(base / "artifacts"),
+                "windows_python": r"C:\Python311\python.exe",
+            }
+            for maps_dir in (None, False, 0, [], {}, "maps", "./maps", "../maps", " ",
+                             r"C:\Maps", r"\\server\maps"):
+                config.write_text(json.dumps({**required, "maps_dir": maps_dir}))
+                with self.subTest(maps_dir=maps_dir), self.assertRaisesRegex(ValueError, "maps_dir"):
+                    prepare_game.read_config(config)
+
     def test_rejects_artifacts_without_current_vendor_fingerprint(self):
         for fingerprint in (None, "different-source"):
             with self.subTest(fingerprint=fingerprint), tempfile.TemporaryDirectory() as root:
@@ -128,17 +166,148 @@ class PrepareSafetyTests(unittest.TestCase):
                      "AlliesAllowed=False", "FogOfWar=No", "Side=1"):
             with self.subTest(line=line):
                 self.assertIn(line + "\n", text)
-        self.assertTrue(text.endswith("[HouseHandicaps]\nMulti2=1\n"))
+        # The human takes colour 1 by default, so the AI slot skips it.
+        self.assertTrue(text.endswith("[HouseHandicaps]\nMulti2=1\n"
+                                      "[HouseCountries]\nMulti2=1\n"
+                                      "[HouseColors]\nMulti2=0\n"))
+        self.assertIn("PlayerCount=1\n", text)
+        for key in ("SidebarHack=Yes", "ReconnectTimeout=1400", "Protocol=0",
+                    "FrameSendRate=2", "AINamesByDifficulty=Yes",
+                    "Observer.ShowAIOnSidebar=Yes", "SpecialHouseIsAlly=No",
+                    "DefeatedBecomesObserver=Yes"):
+            with self.subTest(key=key):
+                self.assertIn(key + "\n", text)
 
     def test_spawn_writes_one_handicap_slot_per_ai(self):
         text = prepare_game.spawn_config({"spawn": {"ai_players": 3, "ai_difficulty": 0}})
-        self.assertTrue(text.endswith("[HouseHandicaps]\nMulti2=0\nMulti3=0\nMulti4=0\n"))
-        self.assertNotIn("[HouseCountries]", text)
+        self.assertTrue(text.endswith("[HouseHandicaps]\nMulti2=0\nMulti3=0\nMulti4=0\n"
+                                      "[HouseCountries]\nMulti2=1\nMulti3=1\nMulti4=1\n"
+                                      "[HouseColors]\nMulti2=0\nMulti3=2\nMulti4=3\n"))
 
         none = prepare_game.spawn_config({"spawn": {"ai_players": 0}})
         self.assertNotIn("[HouseHandicaps]", none)
         self.assertIn("AIPlayers=0\n", none)
-        self.assertTrue(none.endswith("AlliesAllowed=False\n"))
+        self.assertIn("AlliesAllowed=False\n", none)
+        self.assertNotIn("[HouseColors]", none)
+
+    def test_spawn_locations_follow_the_map_starting_points(self):
+        map_bytes = (b"[Header]\nNumberStartingPoints=2\n\n[Waypoints]\n"
+                     b"0=64110\n1=80034\n20=30084\n")
+        text = prepare_game.spawn_config({}, map_bytes)
+        # One human plus one AI, in slot order.
+        self.assertIn("[SpawnLocations]\nMulti1=0\nMulti2=1\n", text)
+
+        single = prepare_game.spawn_config({}, b"[Header]\nNumberStartingPoints=1\n"
+                                               b"\n[Waypoints]\n0=64110\n")
+        self.assertIn("[SpawnLocations]\nMulti1=0\n", single)
+        self.assertNotIn("Multi2=", single.split("[SpawnLocations]")[1])
+
+        # No map data at all means the game picks the positions itself.
+        self.assertNotIn("[SpawnLocations]", prepare_game.spawn_config({}))
+
+    def test_explicit_slots_render_houses_spawns_and_teams(self):
+        config = {"spawn": {"players": [
+            {"type": "agent", "country": 0, "color": 3, "team": 1, "start": 0},
+            {"type": "computer", "country": 8, "color": 4, "team": 1,
+             "start": 1, "difficulty": 0},
+            {"type": "empty"},
+            {"type": "computer", "country": 9, "color": 5, "team": 2,
+             "start": 2, "difficulty": 2},
+        ]}}
+        map_bytes = (b"[Header]\nNumberStartingPoints=3\n\n"
+                     b"[Waypoints]\n0=1\n1=2\n2=3\n")
+        text = prepare_game.spawn_config(config, map_bytes)
+        self.assertIn("PlayerCount=1\n", text)
+        self.assertIn("AIPlayers=2\n", text)
+        self.assertIn("Side=0\n", text)
+        self.assertIn("Color=3\n", text)
+        self.assertIn("[HouseHandicaps]\nMulti2=0\nMulti3=2\n", text)
+        self.assertIn("[HouseCountries]\nMulti2=8\nMulti3=9\n", text)
+        self.assertIn("[HouseColors]\nMulti2=4\nMulti3=5\n", text)
+        # The empty slot takes no id, so the second computer is Multi3.
+        self.assertIn("[SpawnLocations]\nMulti1=0\nMulti2=1\nMulti3=2\n", text)
+        self.assertIn("[Multi1_Alliances]\nHouseAllyOne=1\n", text)
+        self.assertIn("[Multi2_Alliances]\nHouseAllyOne=0\n", text)
+        self.assertNotIn("[Multi3_Alliances]", text)
+
+    def test_slot_list_is_validated(self):
+        def players(*entries):
+            return {"spawn": {"players": list(entries)}}
+
+        agent = {"type": "agent"}
+        computer = {"type": "computer", "color": 1, "start": 1}
+        cases = [
+            (players(), "nonempty"),
+            (players(computer), "exactly one agent"),
+            (players(agent, {"type": "agent", "color": 1, "start": 1}),
+             "exactly one agent"),
+            (players(agent, dict(computer, color=0)), "duplicate color"),
+            (players(agent, dict(computer, start=0)), "duplicate start"),
+            (players(agent, {"type": "player"}), "type must be one of"),
+            (players(agent, dict(computer, country=10)), "country must be an integer"),
+            (players(agent, dict(computer, color=8)), "color must be an integer"),
+            (players(agent, dict(computer, team=5)), "team must be an integer"),
+            (players(agent, dict(computer, difficulty=3)), "difficulty must be an integer"),
+            (players(agent, {"type": "computer", "colour": 1}), "unknown field"),
+        ]
+        for config, message in cases:
+            with self.subTest(message=message), \
+                    self.assertRaisesRegex(ValueError, message):
+                prepare_game.spawn_players(config)
+
+        too_many = players(agent, *[{"type": "empty"} for _ in range(8)])
+        with self.assertRaisesRegex(ValueError, "at most 8"):
+            prepare_game.spawn_players(too_many)
+
+    def test_only_rewrites_the_named_files_and_carries_the_rest(self):
+        """A settings-only update skips the full rewrite and keeps other entries."""
+        with tempfile.TemporaryDirectory() as root:
+            target = Path(root) / "target"
+            target.mkdir()
+            (target / "spawn.ini").write_bytes(b"old")
+            (target / "ra2yrcpp.json").write_bytes(b'{"port": 1}')
+
+            previous = {"files": [
+                {"file": "spawn.ini", "role": "runtime-config", "method": "generated",
+                 "sha256": prepare_game.sha256(target / "spawn.ini")},
+                {"file": "ra2yrcpp.json", "role": "runtime-config", "method": "generated",
+                 "sha256": prepare_game.sha256(target / "ra2yrcpp.json")},
+                {"file": "ddraw.ini", "role": "display", "method": "generated", "sha256": "x"},
+            ]}
+            written = []
+
+            class RecordingWriter:
+                def bytes(self, name, data):
+                    written.append(name)
+                    (target / name).write_bytes(data)
+                    return prepare_game.sha256(target / name)
+
+                def copy(self, name, source):  # pragma: no cover - not reached
+                    raise AssertionError(f"unexpected copy of {name}")
+
+                def link(self, name, source):  # pragma: no cover - not reached
+                    raise AssertionError(f"unexpected link of {name}")
+
+                def keep(self, name):  # pragma: no cover - not reached
+                    raise AssertionError(f"unexpected keep of {name}")
+
+                def generate(self, name, build):  # pragma: no cover - not reached
+                    raise AssertionError(f"unexpected generate of {name}")
+
+            ctx = {"source": Path(root), "target": target, "artifacts": Path(root),
+                   "mixes": [], "game_inputs": ["only"], "display_plan": [],
+                   "archive": None, "build": {"files": []}, "map_data": b"",
+                   "config": {}, "map_file": str(target / "spawnmap.ini")}
+            entries = prepare_game.build_target(ctx, RecordingWriter(), previous,
+                                                only={"spawn.ini"})
+
+            self.assertEqual(written, ["spawn.ini"])
+            self.assertEqual((target / "spawn.ini").read_bytes(),
+                             prepare_game.spawn_config({}, b"").replace("\n", "\r\n").encode())
+            self.assertEqual([entry["file"] for entry in entries],
+                             ["ra2yrcpp.json", "ddraw.ini", "spawn.ini"])
+            self.assertEqual(entries[0], previous["files"][1])
+            self.assertEqual(entries[1], previous["files"][2])
 
     def test_spawn_overrides_apply_to_bools_text_and_integers(self):
         text = prepare_game.spawn_config({"spawn": {
@@ -182,6 +351,245 @@ class PrepareSafetyTests(unittest.TestCase):
             existing = base / "target"
             existing.mkdir()
             prepare_game.validate_target(source, existing, existing=True)
+
+    def test_mix_discovery_filters_before_querying_type_and_preserves_results(self):
+        with tempfile.TemporaryDirectory() as root:
+            base = Path(root)
+            for name in ("b.MIX", "a.mix", "ignore.dll", ".mix"):
+                (base / name).write_bytes(b"resource")
+            (base / "folder.mix").mkdir()
+            (base / "alias.mix").symlink_to(base / "a.mix")
+            expected = sorted(path for path in base.iterdir()
+                              if path.is_file() and path.suffix.lower() == ".mix")
+            checked = []
+            with os.scandir(base) as directory:
+                entries = list(directory)
+
+            class Entry:
+                def __init__(self, entry):
+                    self.entry, self.name, self.path = entry, entry.name, entry.path
+
+                def is_file(self):
+                    checked.append(self.name)
+                    return self.entry.is_file()
+
+            with patch.object(prepare_game.os, "scandir") as scan:
+                scan.return_value.__enter__.return_value = [Entry(entry) for entry in entries]
+                self.assertEqual(prepare_game.discover_mixes(base), expected)
+            self.assertNotIn("ignore.dll", checked)
+            self.assertNotIn(".mix", checked)
+            self.assertIn("folder.mix", checked)
+
+    def test_digests_are_reused_only_inside_one_invocation(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "input"
+            path.write_bytes(b"same")
+            cache = prepare_game.FileDigests()
+            with patch.object(prepare_game.hashlib, "file_digest",
+                              wraps=prepare_game.hashlib.file_digest) as hashed:
+                first = cache.digest(path)
+                self.assertEqual(cache.digest(path), first)
+                self.assertEqual(hashed.call_count, 1)
+                self.assertEqual(prepare_game.FileDigests().digest(path), first)
+                self.assertEqual(hashed.call_count, 2)
+
+    def test_digest_invalidates_on_same_size_edit_with_restored_mtime(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "input"
+            path.write_bytes(b"old!")
+            cache = prepare_game.FileDigests()
+            first = cache.digest(path)
+            before = path.stat()
+            path.write_bytes(b"new!")
+            os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+            self.assertNotEqual(cache.digest(path), first)
+            self.assertEqual(cache.digest(path), prepare_game.sha256(path))
+
+    def test_digest_invalidates_when_path_is_replaced_with_same_size_and_mtime(self):
+        with tempfile.TemporaryDirectory() as root:
+            path, replacement = Path(root) / "input", Path(root) / "next"
+            path.write_bytes(b"old!")
+            cache = prepare_game.FileDigests()
+            first = cache.digest(path)
+            before = path.stat()
+            replacement.write_bytes(b"new!")
+            os.utime(replacement, ns=(before.st_atime_ns, before.st_mtime_ns))
+            os.replace(replacement, path)
+            self.assertNotEqual(cache.digest(path), first)
+
+    def test_digest_refuses_a_file_that_changes_during_hashing(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "input"
+            path.write_bytes(b"old!")
+            original = prepare_game.hashlib.file_digest
+
+            def mutate(stream, algorithm):
+                result = original(stream, algorithm)
+                path.write_bytes(b"changed during hash")
+                return result
+
+            cache = prepare_game.FileDigests()
+            with patch.object(prepare_game.hashlib, "file_digest", side_effect=mutate):
+                with self.assertRaisesRegex(ValueError, "changed while hashing"):
+                    cache.digest(path)
+            self.assertEqual(cache.digest(path), prepare_game.sha256(path))
+
+    def test_verification_and_writer_share_fresh_digest_evidence(self):
+        with tempfile.TemporaryDirectory() as root:
+            target, record = self._prepared_directory(Path(root))
+            source = Path(root) / "source.dll"
+            source.write_bytes(b"binary")
+            cache = prepare_game.FileDigests()
+            with patch.object(prepare_game.hashlib, "file_digest",
+                              wraps=prepare_game.hashlib.file_digest) as hashed:
+                expected = cache.digest(source)
+                prepare_game.verify_existing(target, record, digests=cache)
+                writer = prepare_game.TargetWriter(target, replace=True, digests=cache)
+                self.assertEqual(writer.copy("copied.dll", source, expected=expected), expected)
+                self.assertEqual(hashed.call_count, 2)
+                self.assertEqual(writer.unchanged, ["copied.dll"])
+            (target / "copied.dll").write_bytes(b"edited")
+            with self.assertRaisesRegex(ValueError, "Modified since preparation"):
+                prepare_game.verify_existing(target, record, digests=cache)
+
+    def test_cached_digest_does_not_bypass_symlink_or_hardlink_checks(self):
+        with tempfile.TemporaryDirectory() as root:
+            target, record = self._prepared_directory(Path(root))
+            cache = prepare_game.FileDigests()
+            prepare_game.verify_existing(target, record, digests=cache)
+            outside = Path(root) / "outside"
+            outside.write_bytes(b"binary")
+            copied = target / "copied.dll"
+            copied.unlink()
+            copied.symlink_to(outside)
+            missing, _extras = prepare_game.verify_existing(target, record, digests=cache)
+            self.assertEqual(missing, ["copied.dll"])
+            writer = prepare_game.TargetWriter(target, replace=True, digests=cache)
+            writer.bytes("copied.dll", b"replacement")
+            self.assertFalse(copied.is_symlink())
+            self.assertEqual(outside.read_bytes(), b"binary")
+            record["files"][0]["sha256"] = prepare_game.sha256(copied)
+            linked = target / "linked.mix"
+            linked.unlink()
+            linked.write_bytes(b"resource")
+            with self.assertRaisesRegex(ValueError, "prepared hardlink"):
+                prepare_game.verify_existing(target, record, digests=cache)
+
+    def test_writer_invalidates_digest_evidence_for_each_write_kind(self):
+        with tempfile.TemporaryDirectory() as root:
+            target = Path(root)
+            path, source = target / "output", target / "source"
+            source.write_bytes(b"new")
+            cache = prepare_game.FileDigests()
+            writer = prepare_game.TargetWriter(target, replace=True, digests=cache)
+            for write in (lambda: writer.bytes("output", b"new"),
+                          lambda: writer.copy("output", source),
+                          lambda: writer.generate("output", lambda temp: temp.write_bytes(b"new")),
+                          lambda: writer.link("output", source)):
+                path.write_bytes(b"old")
+                cache.digest(path)
+                with patch.object(cache, "invalidate", wraps=cache.invalidate) as invalidated:
+                    write()
+                    invalidated.assert_called_with(path)
+                self.assertEqual(cache.digest(path), prepare_game.sha256(path))
+
+    def test_copy_refuses_source_race_before_replacing_target(self):
+        with tempfile.TemporaryDirectory() as root:
+            target = Path(root)
+            source, destination = target / "source", target / "output"
+            source.write_bytes(b"approved")
+            destination.write_bytes(b"keep")
+            expected = prepare_game.sha256(source)
+            cache = prepare_game.FileDigests()
+            digest = cache.digest
+
+            def mutate(path):
+                value = digest(path)
+                if path == source:
+                    source.write_bytes(b"unexpected source bytes")
+                return value
+
+            writer = prepare_game.TargetWriter(target, replace=True, digests=cache)
+            with patch.object(cache, "digest", side_effect=mutate):
+                with self.assertRaisesRegex(ValueError, "Source changed while copying"):
+                    writer.copy("output", source, expected=expected)
+            self.assertEqual(destination.read_bytes(), b"keep")
+            self.assertFalse((target / "output.updating").exists())
+
+    def test_build_refuses_artifact_changed_after_input_validation(self):
+        with tempfile.TemporaryDirectory() as root:
+            with self._offline_display_inputs(Path(root)) as (config, _source, _archive, _guard):
+                prepare_game.prepare(config)
+                ctx = prepare_game.load_context(config, existing=True)
+                target = ctx["target"]
+                before = self._snapshot(target)
+                record = prepare_game.read_record(target)
+                ctx["display_plan"], ctx["display_state"] = game_display.plan(ctx, record)
+                (ctx["artifacts"] / "libra2yrcpp.dll").write_bytes(b"changed after validation")
+                writer = prepare_game.TargetWriter(target, replace=True, digests=ctx["digests"])
+                with self.assertRaisesRegex(ValueError, "changed build artifact"):
+                    prepare_game.build_target(ctx, writer, record)
+                self.assertEqual(self._snapshot(target), before)
+
+    def test_loader_regeneration_invalidates_both_log_digests(self):
+        with tempfile.TemporaryDirectory() as root:
+            target, record = self._launcher_directory(Path(root))
+            cache = prepare_game.FileDigests()
+            for name in prepare_game.LOADER_LOGS:
+                cache.digest(target / "_setup" / name)
+            cache.digest(target / prepare_game.LAUNCHER)
+            (target / "addscn.exe").write_bytes(b"new tool")
+            writer = prepare_game.TargetWriter(target, replace=True, digests=cache)
+            with patch.object(prepare_game, "patch_loader", side_effect=self._fake_loader), \
+                    patch.object(cache, "invalidate", wraps=cache.invalidate) as invalidated:
+                entry = prepare_game.loader_entry({"target": target}, writer, record)
+            for name in prepare_game.LOADER_LOGS:
+                invalidated.assert_any_call(target / "_setup" / name)
+                self.assertEqual(cache.digest(target / "_setup" / name),
+                                 prepare_game.sha256(target / "_setup" / name))
+            self.assertEqual(entry["sha256"], prepare_game.sha256(target / prepare_game.LAUNCHER))
+
+    def test_stage_timing_is_reported_even_when_a_stage_fails(self):
+        output = io.StringIO()
+        with redirect_stdout(output), patch.object(prepare_game.time, "perf_counter", side_effect=[1.0, 1.125]):
+            with self.assertRaisesRegex(ValueError, "failed"):
+                with prepare_game.timed_stage("verify"):
+                    raise ValueError("failed")
+        self.assertEqual(output.getvalue(), "Progress: verify=running\nTiming: verify=125 ms\n"
+                                          "Progress: verify=failed\n")
+
+    def test_stage_progress_starts_before_work_and_reports_real_completion(self):
+        output = io.StringIO()
+        with redirect_stdout(output), patch.object(prepare_game.time, "perf_counter", side_effect=[1.0, 1.025]):
+            with prepare_game.timed_stage("inputs"):
+                self.assertEqual(output.getvalue(), "Progress: inputs=running\n")
+        self.assertEqual(output.getvalue(), "Progress: inputs=running\nTiming: inputs=25 ms\n"
+                                          "Progress: inputs=succeeded\n")
+
+    def test_nested_progress_preserves_parent_and_substage_order(self):
+        output = io.StringIO()
+        with redirect_stdout(output):
+            with prepare_game.timed_stage("inputs"):
+                with prepare_game.timed_stage("vendor"):
+                    pass
+        events = [line for line in output.getvalue().splitlines() if line.startswith("Progress:")]
+        self.assertEqual(events, ["Progress: inputs=running", "Progress: vendor=running",
+                                  "Progress: vendor=succeeded", "Progress: inputs=succeeded"])
+
+    def test_cli_dispatches_create_without_update_only_keywords(self):
+        for args in ([], ["--update"], ["--update", "--only", "spawn.ini"]):
+            with self.subTest(args=args), patch.object(prepare_game.sys, "argv", ["prepare_game.py", *args]), \
+                    patch.object(prepare_game, "read_config", return_value={}), \
+                    patch.object(prepare_game, "prepare") as create, patch.object(prepare_game, "update") as update, \
+                    patch.object(prepare_game, "print"):
+                self.assertEqual(prepare_game.main(), 0)
+                if args:
+                    create.assert_not_called()
+                    update.assert_called_once_with({}, repair_generated=False,
+                                                   only={"spawn.ini"} if "--only" in args else None)
+                else:
+                    create.assert_called_once_with({})
+                    update.assert_not_called()
 
     def _prepared_directory(self, base):
         target = base / "target"
@@ -405,6 +813,66 @@ class PrepareSafetyTests(unittest.TestCase):
         return {path.relative_to(directory).as_posix(): path.read_bytes()
                 for path in directory.rglob("*") if path.is_file()}
 
+    def test_update_only_spawn_preserves_other_files_and_checks_running_game(self):
+        with tempfile.TemporaryDirectory() as root:
+            with self._offline_display_inputs(Path(root)) as (config, source, _archive, guard):
+                prepare_game.prepare(config)
+                target = Path(config["target_dir"])
+                before = self._snapshot(target)
+                source_before = self._snapshot(source)
+                record_before = prepare_game.read_record(target)
+                config["spawn"] = {"credits": 12345}
+                guard.reset_mock()
+
+                with patch.object(prepare_game, "verify_existing") as verify:
+                    prepare_game.update(config, only={"spawn.ini"})
+
+                guard.assert_called_once_with(target)
+                verify.assert_not_called()
+                after = self._snapshot(target)
+                self.assertEqual(before.keys(), after.keys())
+                self.assertEqual({name for name in before if before[name] != after[name]},
+                                 {"spawn.ini", prepare_game.RECORD_NAME})
+                self.assertIn(b"Credits=12345\r\n", after["spawn.ini"])
+                record_after = prepare_game.read_record(target)
+                unchanged = lambda record: [entry for entry in record["files"]
+                                            if entry["file"] != "spawn.ini"]
+                self.assertEqual(unchanged(record_before), unchanged(record_after))
+                spawn_entry = next(entry for entry in record_after["files"]
+                                   if entry["file"] == "spawn.ini")
+                self.assertEqual(spawn_entry["sha256"], prepare_game.sha256(target / "spawn.ini"))
+                self.assertEqual(self._snapshot(source), source_before)
+
+    def test_only_rejects_files_outside_the_runtime_config_scope(self):
+        with tempfile.TemporaryDirectory() as root:
+            with self._offline_display_inputs(Path(root)) as (config, _source, _archive, _guard):
+                prepare_game.prepare(config)
+                target = Path(config["target_dir"])
+                before = self._snapshot(target)
+                for name in ("spawnmap.ini", prepare_game.LAUNCHER, "gamemd-spawn.exe"):
+                    with self.subTest(name=name), self.assertRaisesRegex(ValueError, "full --update"):
+                        prepare_game.update(config, only={name})
+                self.assertEqual(self._snapshot(target), before)
+
+    def test_scoped_update_keeps_provenance_it_cannot_reestablish(self):
+        with tempfile.TemporaryDirectory() as root:
+            with self._offline_display_inputs(Path(root)) as (config, _source, cnc_archive, _guard):
+                prepare_game.prepare(config)
+                target = Path(config["target_dir"])
+                before = prepare_game.read_record(target)
+                # A scoped update does not deploy display files, so the record must keep
+                # describing the display that is actually on disk.
+                config["display"] = {"backend": "cnc-ddraw", "archive": str(cnc_archive)}
+                config["spawn"] = {"credits": 20000}
+                prepare_game.update(config, only={"spawn.ini"})
+                after = prepare_game.read_record(target)
+                self.assertEqual(after["display"], before["display"])
+                for key in ("source_dir", "source_revision", "source_fingerprint",
+                            "spawner_archive_sha256"):
+                    self.assertEqual(after[key], before[key], key)
+                self.assertIn(b"Credits=20000\r\n", (target / "spawn.ini").read_bytes())
+
+
     def test_source_cnc_source_updates_preserve_user_ini_and_restore_video(self):
         with tempfile.TemporaryDirectory() as root:
             base = Path(root)
@@ -594,6 +1062,16 @@ class SpawnSettingsTests(unittest.TestCase):
                 prepare_game.spawn_settings({"spawn": block})
         with self.assertRaises(ValueError):
             prepare_game.spawn_settings({"spawn": []})
+
+    def test_credits_and_unit_count_stay_inside_the_offered_ranges(self):
+        for name, value in (("credits", 5000), ("credits", 30000),
+                            ("unit_count", 1), ("unit_count", 10)):
+            with self.subTest(name=name, value=value):
+                self.assertEqual(prepare_game.spawn_settings({"spawn": {name: value}})[name], value)
+        for name, value in (("credits", 0), ("credits", 4999), ("credits", 30001),
+                            ("credits", 100000), ("unit_count", 0), ("unit_count", 11)):
+            with self.subTest(name=name, value=value), self.assertRaises(ValueError):
+                prepare_game.spawn_settings({"spawn": {name: value}})
 
     def test_rendered_ini_reflects_the_settings(self):
         ini = prepare_game.spawn_config({"spawn": {"ai_players": 0, "game_speed": 2}})

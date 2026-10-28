@@ -48,11 +48,12 @@ python3 scripts/build_engine.py --build-dir build/game-runtime --reuse --jobs 4
 | `target_dir` | 实验目录，使用绝对 WSL 路径 |
 | `spawner_archive` | 已核验的 yr-patches.zip，使用绝对 WSL 路径 |
 | `map_file` | 已解包的纯 INI 地图，使用绝对 WSL 路径 |
+| `maps_dir` | 可选地图选择目录，绝对 WSL 路径；省略或留空不启用列表，详见[设置页地图选择](../../harness-plugins/dsh/dsh-ra2yr-agent/README.md#地图选择) |
 | `artifacts_dir` | 含构建清单和程序的产物目录，使用绝对 WSL 路径 |
 | `windows_python` | 运行上游 patch 工具的 Windows Python 程序路径 |
 | `display` | 可选显示配置，省略时沿用安装目录显示方案；窗口化见[显示配置](display.md#窗口化与回退) |
 
-`source_dir`、`target_dir`、`spawner_archive`、`map_file`、`artifacts_dir` 和 `windows_python` 必须是非空字符串；前五项须为绝对 WSL 路径。`display`、`spawn` 可省略；前者沿用安装目录显示方案，后者使用下表中的默认值生成 `spawn.ini`。
+`source_dir`、`target_dir`、`spawner_archive`、`map_file`、`artifacts_dir` 和 `windows_python` 必须是非空字符串；前五项须为绝对 WSL 路径。`display`、`spawn` 可省略；前者沿用安装目录显示方案，后者使用下表中的默认值生成 `spawn.ini`。`maps_dir` 只用于设置页浏览，不参与游戏文件生成；实际地图始终由 `map_file` 决定。
 
 地图 .mmx/.yro 是容器，不能直接当作 `map_file`。准备入口复制所提供的解包地图并记录来源和哈希。
 
@@ -67,6 +68,14 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json
 ```bash
 python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 ```
+
+### 耗时输出与摘要复用
+
+准备脚本在阶段开始时立即输出 `Progress: <阶段>=running`，结束时输出 `Progress: <阶段>=succeeded` 或 `Progress: <阶段>=failed`，供设置页展示实际步骤；同时保留 `Timing: <阶段>=<毫秒> ms`，失败阶段也会输出已消耗的时间，不代表该阶段成功。`inputs` 为输入加载与校验，其中包含 `vendor` 和 `scan_resources` 两个子阶段；其余阶段为 `verify`（完整更新校验，局部更新跳过）、`display`（显示计划）、`process_check`（Windows 进程检查）、`deploy`（文件比较与部署）、`record`（记录清单）。命令行另输出 `total` 总耗时；父阶段和子阶段不能重复相加。设置页准备任务的输出也会显示这些计时。
+
+资源发现先筛选 MIX 文件名，再读取文件类型，减少 Windows 挂载目录查询。完整更新仍逐项校验清单；同一次准备内，已经读取验证的文件摘要可以在输入校验、目标校验和写入比较间复用，命中前检查文件身份、大小、修改时间与状态变化时间，写入与 loader 日志生成会使对应摘要失效。摘要不跨次保存，也不直接取自旧清单；MIX 仍检查硬链接身份，不读取整份资源计算哈希。
+
+复制时同时计算实际复制字节的摘要；若与已校验的源摘要不一致则拒绝发布替换，避免把旧源摘要记到新文件上。元数据仅用于本次调用内的失效检测，不提供并发修改快照；准备期间不要在其他程序中修改源文件或目标文件。失败仍可能留下先前已完成的更新，不提供整目录事务回滚。
 
 | 实验目录内容 | 用途与管理方式 |
 |---|---|
@@ -90,6 +99,9 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 
 `spawn.ini` 由准备脚本生成，**不要手工修改**：手改会让下次 `--update` 判定文件被外部改动。要调整对局条件，在运行配置里加 `spawn` 节，然后重新执行 `--update`：
 
+
+只改了 `spawn` 时，可用 `--update --only spawn.ini` 只重写对局配置；设置页在确认其他准备输入未变后自动选择该范围。它跳过整目录校验与拷贝，把其余记录原样保留，但仍校验准备输入与游戏进程。`--only` 只接受 `spawn.ini` 与 `ra2yrcpp.json`；地图、显示、启动器和 `_setup` 的变更必须使用完整 `--update`，否则会以错误拒绝。局部更新不会把未部署的配置写成已生效，记录中的源码与显示身份沿用上次完整更新的结果。
+
 ```json
 "spawn": {
   "ai_players": 0,
@@ -106,13 +118,14 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 | `color` | 0–8 | 1 | 大厅颜色槽位，见下表；8 是特殊/随机 |
 | `ai_players` | 0–7 | 1 | 电脑对手数量；0 表示只有本机玩家，适合安静地验证操作 |
 | `ai_difficulty` | 0–2 | 1 | 电脑难度档位：0 困难，1 普通，2 简单 |
-| `credits` | 0–100000 | 10000 | 起始资金 |
+| `credits` | 5000–30000 | 10000 | 起始资金 |
 | `game_speed` | 0–6 | 1 | 游戏速度档位，**数值越大越慢**；0 最快 |
-| `unit_count` | 0–100 | 10 | 起始单位数量 |
+| `unit_count` | 1–10 | 10 | 起始单位数量 |
 | `tech_level` | 0–10 | 10 | 科技等级上限 |
 | `seed` | 0–2147483647 | 1 | 随机种子，固定后同一局可复现 |
 | `short_game` | 布尔 | `true` | 残局速战：关键建筑被毁即判负 |
 | `bases` | 布尔 | `true` | 开局是否带基地 |
+
 | `mcv_redeploy` | 布尔 | `true` | 基地车可回收；关闭后 `redeploy_building` 会失效 |
 | `build_off_ally` | 布尔 | `true` | 允许在盟友建筑旁建造 |
 | `crates` | 布尔 | `false` | 地图上是否生成箱子 |
@@ -122,7 +135,34 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 | `bridge_destroy` | 布尔 | `true` | 桥梁是否可被摧毁 |
 | `allies_allowed` | 布尔 | `false` | 是否允许结盟 |
 
-`spawn.ini` 为每个电脑玩家写一条 `[HouseHandicaps] MultiN=<难度>`，`N` 从 2 开始（槽位 1 是本地真人），数量等于 `ai_players`；`ai_players` 为 0 时不写这一段。电脑的国家、颜色与出生点不写入，出生程序按 `-1` 视为随机。逐槽的 `[HouseCountries]`、`[HouseColors]`、`[SpawnLocations]` 与 `MultiN_Alliances` 出生程序都支持，但当前配置不暴露，需要时手工追加。
+### 玩家槽位
+
+`spawn.players` 描述每个座位，最多 8 个，第一个必须是 agent：
+
+```json
+"spawn": {
+  "players": [
+    { "type": "agent",    "country": 1, "color": 0, "team": 1, "start": 0 },
+    { "type": "computer", "country": 8, "color": 1, "team": 2, "start": 1, "difficulty": 0 },
+    { "type": "empty" }
+  ]
+}
+```
+
+| 字段 | 范围 | 说明 |
+| --- | --- | --- |
+| `type` | `agent` / `computer` / `empty` | 只有一个 agent；空槽位不占槽位号 |
+| `country` | 0–9 | 地图 `[Houses]` 顺序：美国、韩国、法国、德国、英国、利比亚、伊拉克、古巴、俄罗斯、尤里 |
+| `color` | 0–7 | 大厅颜色；非空槽位之间不能重复 |
+| `team` | 0–4 | 0 表示不组队；同队成员互相写入 `[MultiN_Alliances]` |
+| `start` | 地图出生点 | 地图实际定义的 waypoint 序号；非空槽位之间不能重复 |
+| `difficulty` | 0–2 | 只对 computer 有意义：0 困难，1 普通，2 简单 |
+
+字段、默认值、范围与槽位词汇只在一处声明：[`src/ra2yr_agent/spawn_schema.py`](../../src/ra2yr_agent/spawn_schema.py)。设置页与宿主校验读的是由 `scripts/gen_spawn_fields.py` 生成的 `spawn-fields.generated.ts`，改完 schema 后运行该脚本并提交结果（`tests/test_spawn_fields.py` 会在生成物过期时失败）。
+
+槽位号按顺序分配：agent 是 `Multi1`，电脑依次 `Multi2`、`Multi3`……空槽位不占号。给出 `players` 时，`color`、`ai_players`、`ai_difficulty` 三个扁平字段不再参与渲染，设置页保存槽位表时会把它们移除；没有 `players` 的老配置仍按这三个字段合成同样的槽位。
+
+准备脚本另外按 CnCNet 客户端的写法补全 `[Settings]` 里恒写的键（`PlayerCount`、`SidebarHack`、`ReconnectTimeout`、`Protocol`、`FrameSendRate`、`AINamesByDifficulty`、`Observer.ShowAIOnSidebar`、`SpecialHouseIsAlly`、`DefeatedBecomesObserver`），并为每个非空槽位写 `[HouseHandicaps]`、`[HouseCountries]`、`[HouseColors]` 与 `[SpawnLocations]`。这些段落决定电脑玩家能否出现在对局里，手工删掉会让 AI 消失。
 
 布尔值必须写成 JSON 的 `true` / `false`。出生程序会识别 `True`/`False`、`Yes`/`No`、`T`/`F` 和 `1`/`0`，但写成 `"Off"` 之类的字符串会被静默忽略并退回默认值，因此这里直接拒绝。
 

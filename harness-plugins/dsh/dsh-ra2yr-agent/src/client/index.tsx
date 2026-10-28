@@ -15,8 +15,16 @@
  * @module dsh-ra2yr-agent/client
  */
 
-import { Button, Checkbox, Input } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu } from '@deepseek-ai/dsh-client-ui-primitives'
 import { type ReactNode, useCallback, useEffect, useState } from 'react'
+import { MapSelector } from './map-selector'
+import { PrepareProgressView } from './prepare-progress'
+import type { PrepareProgress } from '../prepare-progress'
+import { fitSlotsToMap, slotsMatchMap } from '../slot-map'
+
+import {
+  COLORS, COUNTRIES, SLOT_KINDS, SPAWN_FIELDS, SPAWN_SLOTS, TEAMS,
+} from '../spawn-fields.generated'
 
 /** Endpoints the host registers. */
 const STATUS_METHOD = 'ra2yr-config/status'
@@ -25,78 +33,276 @@ const PREPARE_METHOD = 'ra2yr-config/prepare'
 const STATE_METHOD = 'ra2yr-mode/state'
 const GRANT_METHOD = 'ra2yr-mode/grant'
 const PREPARE_STATUS_METHOD = 'ra2yr-config/prepare-status'
+const MAP_METHOD = 'ra2yr-config/map'
 
 /** Section identity shown in the settings navigation. */
 const SECTION_ID = 'ra2yr-config'
+
+/** Form tabs; the JSON view bypasses them and shows the whole document. */
+const FORM_TABS: ReadonlyArray<readonly [TabId, string]> = [
+  ['match', '对局'], ['map', '地图'], ['display', '显示'],
+]
+
+type TabId = 'match' | 'map' | 'display'
 
 /** Path fields; editable, but only a re-prepared directory picks them up. */
 const PATH_FIELDS: Array<[string, string]> = [
   ['source_dir', '游戏源目录'],
   ['target_dir', '准备目标目录'],
   ['spawner_archive', '出生程序归档'],
-  ['map_file', '地图文件'],
   ['artifacts_dir', '引擎产物目录'],
   ['windows_python', 'Windows Python'],
 ]
 
-/** Defaults from `prepare_game.SPAWN_SETTINGS`; shown while a field is unset. */
-const SPAWN_DEFAULTS = {
-  name: 'Agent',
-  color: 1,
-  ai_players: 1,
-  ai_difficulty: 1,
-  credits: 10000,
-  game_speed: 1,
-  unit_count: 10,
-  tech_level: 10,
-  seed: 1,
-} as const
+/** Schema defaults, shown while a field is unset. */
+const SPAWN_DEFAULTS: Record<string, number | boolean | string> = Object.fromEntries(
+  SPAWN_FIELDS.map(field => [field.name, field.default]),
+)
 
-type SpawnIntKey = 'color' | 'ai_players' | 'ai_difficulty' | 'credits' | 'game_speed'
-  | 'unit_count' | 'tech_level' | 'seed'
+/** Integer fields rendered as a slider plus an exact box. */
+const SPAWN_SLIDERS: Array<[string, string, number, number, number, number?]> = SPAWN_FIELDS
+  .filter(field => field.widget === 'slider')
+  .map((field): [string, string, number, number, number, number?] => {
+    const base: [string, string, number, number, number] = [
+      field.name, field.label, Number(field.default), field.low ?? 0, field.high ?? 0,
+    ]
+    return field.step === undefined ? base : [base[0], base[1], base[2], base[3], base[4], field.step]
+  })
 
-/** One lobby colour offered for `spawn.color`. */
+/** Integer fields the basic view folds away. */
+const SPAWN_ADVANCED_INTS: Array<[string, string, number, number]> = SPAWN_FIELDS
+  .filter(field => field.advanced && field.kind === 'int')
+  .map(field => [field.name, field.label, field.low ?? 0, field.high ?? 0])
+
+/** Switches, with their effective defaults. */
+const SPAWN_BOOLS: Array<[string, string, boolean]> = SPAWN_FIELDS
+  .filter(field => field.kind === 'bool')
+  .map(field => [field.name, field.label, field.default === true])
+
+/** Starting positions the configured map declares. */
+interface MapSlots {
+  startingPoints: number
+  waypoints: number[]
+}
+
+/** Rows the slot table always shows; the map decides how many are usable. */
+const SLOT_ROWS = SPAWN_SLOTS
+
+const COUNTRY_NAMES = COUNTRIES
+const COLOR_NAMES = COLORS
+const TEAM_NAMES = TEAMS
+
+/** One lobby colour the host reports in the status payload. */
 interface PlayerColor {
   index: number
   name: string
   scheme: number
 }
 
-/** The spawner's random/special colour entry, which has no scheme. */
-const RANDOM_COLOR = 8
+/** One row of the slot table. */
+interface PlayerSlot {
+  type: 'agent' | 'computer' | 'empty'
+  country: number
+  color: number
+  team: number
+  start: number
+  difficulty: number
+}
 
-/** Integer fields, with their limits; `seed` and `tech_level` are advanced. */
-const SPAWN_INTS: Array<[SpawnIntKey, string, number, number]> = [
-  ['ai_players', '电脑玩家数量', 0, 7],
-  ['ai_difficulty', '电脑难度', 0, 2],
-]
+/** A fresh row for one table position. */
+function emptySlot(index: number): PlayerSlot {
+  return {
+    type: index === 0 ? 'agent' : 'empty',
+    country: 1, color: index, team: 0, start: index, difficulty: 1,
+  }
+}
 
-/** Integer fields with a wide range: a slider and an exact box side by side. */
-const SPAWN_SLIDERS: Array<[SpawnIntKey, string, number, number, number, number?]> = [
-  ['credits', '初始资金', 10000, 0, 100000, 1000],
-  ['unit_count', '初始单位数', 10, 0, 100],
-  ['game_speed', '游戏速度（越大越慢）', 1, 0, 6],
-]
+/** Colours for the computer rows, skipping the one the agent took. */
+function freeColors(human: number, count: number): number[] {
+  const colors: number[] = []
+  for (let color = 0; color < 8 && colors.length < count; color += 1) {
+    if (color !== human) colors.push(color)
+  }
+  return colors
+}
 
-/** The two integer fields the basic view folds away. */
-const SPAWN_ADVANCED_INTS: Array<[SpawnIntKey, string, number, number]> = [
-  ['tech_level', '科技等级', 0, 10],
-  ['seed', '随机种子', 0, 2147483647],
-]
+/** Read the table rows, synthesizing them from the flat fields when absent. */
+function slotsOf(spawn: Record<string, unknown>, count: number): PlayerSlot[] {
+  const stored = Array.isArray(spawn.players) ? spawn.players as Partial<PlayerSlot>[] : null
+  if (stored === null) {
+    const fallback = (name: string): number => Number(SPAWN_DEFAULTS[name] ?? 0)
+    const color = typeof spawn.color === 'number' ? spawn.color : fallback('color')
+    const ais = typeof spawn.ai_players === 'number' ? spawn.ai_players : fallback('ai_players')
+    const difficulty = typeof spawn.ai_difficulty === 'number'
+      ? spawn.ai_difficulty
+      : fallback('ai_difficulty')
+    const colors = freeColors(color, SLOT_ROWS)
+    return Array.from({ length: count }, (_unused, index) => {
+      if (index === 0) return { ...emptySlot(0), country: 1, color }
+      if (index <= ais) {
+        return {
+          ...emptySlot(index), type: 'computer' as const,
+          color: colors[index - 1] ?? index, difficulty,
+        }
+      }
+      return { ...emptySlot(index), color: colors[index - 1] ?? index }
+    })
+  }
+  return Array.from({ length: count }, (_unused, index) => ({
+    ...emptySlot(index), ...(stored[index] ?? {}),
+  }))
+}
 
-/** `prepare_game.SPAWN_SETTINGS` switches, with their effective defaults. */
-const SPAWN_BOOLS: Array<[string, string, boolean]> = [
-  ['short_game', '快速游戏', true],
-  ['crates', '箱子', false],
-  ['mcv_redeploy', '基地车可重部署', true],
-  ['multi_engineer', '特殊工程师', true],
-  ['build_off_ally', '盟友基地旁建造', true],
-  ['bases', '初始基地', true],
-  ['superweapons', '超级武器', true],
-  ['harvester_truce', '矿车停战', false],
-  ['bridge_destroy', '桥梁可摧毁', true],
-  ['allies_allowed', '允许结盟', false],
-]
+/** The kind id a stored slot currently reads as. */
+function kindOf(slot: PlayerSlot): string {
+  const match = SLOT_KINDS.find(kind => kind.type === slot.type
+    && (slot.type !== 'computer' || kind.difficulty === slot.difficulty))
+  return match?.id ?? 'empty'
+}
+
+/** A dropdown that matches the surrounding DSH controls. */
+function Picker({
+  value, label, options, disabled, onChange,
+}: {
+  value: string
+  label: string
+  options: Array<{ id: string; label: string }>
+  disabled?: boolean
+  onChange: (id: string) => void
+}): ReactNode {
+  const [open, setOpen] = useState(false)
+  return (
+    <Menu
+      open={open}
+      onClose={() => { setOpen(false) }}
+      anchor={(
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={disabled}
+          onClick={() => { setOpen(next => !next) }}
+        >
+          {label}
+          <IconChevronDownOutlineRegular />
+        </Button>
+      )}
+      items={options.map(option => ({ id: option.id, label: option.label }))}
+      selectedId={value}
+      onSelect={(id) => { onChange(id); setOpen(false) }}
+      dense
+      compact
+      portal
+    />
+  )
+}
+
+/** Slot table: one row per seat, greyed out past what the map can hold. */
+function PlayerSlotsEditor({
+  slots, mapSlots, onChange,
+}: {
+  slots: PlayerSlot[]
+  mapSlots: MapSlots | null
+  onChange: (slots: PlayerSlot[]) => void
+}): ReactNode {
+  const usable = mapSlots === null || mapSlots.startingPoints === 0
+    ? SLOT_ROWS
+    : Math.min(SLOT_ROWS, mapSlots.startingPoints)
+  const positions = mapSlots !== null && mapSlots.waypoints.length > 0
+    ? mapSlots.waypoints
+    : Array.from({ length: SLOT_ROWS }, (_unused, index) => index)
+  const update = (index: number, patch: Partial<PlayerSlot>): void => {
+    onChange(slots.map((slot, position) => (position === index ? { ...slot, ...patch } : slot)))
+  }
+  const cell = { padding: '4px 6px', textAlign: 'left' as const, verticalAlign: 'middle' as const }
+  const head = { ...cell, fontWeight: 500, opacity: 0.7 }
+
+  return (
+    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+      <thead>
+        <tr>
+          {['位置', '类型', '国家', '颜色', '队伍', '起始点'].map(label => (
+            <th key={label} style={head}>{label}</th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {slots.map((slot, index) => {
+          const enabled = index < usable
+          const kind = kindOf(slot)
+          const idle = kind === 'empty'
+          const blocked = idle || !enabled
+          const takenColors = new Set(slots
+            .filter((other, position) => position !== index && other.type !== 'empty')
+            .map(other => other.color))
+          const takenStarts = new Set(slots
+            .filter((other, position) => position !== index && other.type !== 'empty')
+            .map(other => other.start))
+          const colorOptions = COLOR_NAMES
+            .map((label, value) => ({ id: String(value), label }))
+            .filter(option => !takenColors.has(Number(option.id)) || Number(option.id) === slot.color)
+          const startOptions = positions
+            .map(position => ({ id: String(position), label: `${position + 1} 号位` }))
+            .filter(option => !takenStarts.has(Number(option.id)) || Number(option.id) === slot.start)
+          return (
+            <tr key={index} style={{ opacity: enabled ? 1 : 0.4 }}>
+              <td style={cell}>{index + 1}</td>
+              <td style={cell}>
+                <Picker
+                  value={kind}
+                  label={SLOT_KINDS.find(option => option.id === kind)?.label ?? '空'}
+                  options={index === 0
+                    ? SLOT_KINDS.filter(option => option.id === 'agent')
+                    : SLOT_KINDS.filter(option => option.id !== 'agent')}
+                  disabled={!enabled}
+                  onChange={(id) => {
+                    const next = SLOT_KINDS.find(option => option.id === id) ?? SLOT_KINDS[4]!
+                    update(index, { type: next.type, difficulty: next.difficulty })
+                  }}
+                />
+              </td>
+              <td style={cell}>
+                <Picker
+                  value={String(slot.country)}
+                  label={COUNTRY_NAMES[slot.country] ?? '—'}
+                  options={COUNTRY_NAMES.map((label, value) => ({ id: String(value), label }))}
+                  disabled={blocked}
+                  onChange={value => { update(index, { country: Number(value) }) }}
+                />
+              </td>
+              <td style={cell}>
+                <Picker
+                  value={String(slot.color)}
+                  label={COLOR_NAMES[slot.color] ?? '—'}
+                  options={colorOptions}
+                  disabled={blocked}
+                  onChange={value => { update(index, { color: Number(value) }) }}
+                />
+              </td>
+              <td style={cell}>
+                <Picker
+                  value={String(slot.team)}
+                  label={TEAM_NAMES[slot.team] ?? '—'}
+                  options={TEAM_NAMES.map((label, value) => ({ id: String(value), label }))}
+                  disabled={blocked}
+                  onChange={value => { update(index, { team: Number(value) }) }}
+                />
+              </td>
+              <td style={cell}>
+                <Picker
+                  value={String(slot.start)}
+                  label={`${slot.start + 1} 号位`}
+                  options={startOptions}
+                  disabled={blocked}
+                  onChange={value => { update(index, { start: Number(value) }) }}
+                />
+              </td>
+            </tr>
+          )
+        })}
+      </tbody>
+    </table>
+  )
+}
 
 /** cnc-ddraw integer fields with defaults and limits. */
 const DISPLAY_INTS: Array<[string, string, number, number, number]> = [
@@ -169,6 +375,7 @@ interface PrepareSnapshot {
   stdout: string
   stderr: string
   message: string | null
+  progress?: PrepareProgress
 }
 
 /** Saved revision plus what the preparation step would do next. */
@@ -185,7 +392,7 @@ type Reply<T> =
   | { ok: false, error: { code: string, message: string, details?: { issues?: ConfigIssue[] } } }
 
 /** Client-side Connection RPC face; transport and auth belong to DSH. */
-interface ClientRpc {
+export interface ClientRpc {
   call(channel: string, endpoint: string, payload: unknown, signal?: AbortSignal): Promise<Reply<unknown>>
 }
 
@@ -297,30 +504,6 @@ function SliderField({ label, value, fallback, min, max, step = 1, onChange }: {
   )
 }
 
-/** The lobby colour selector, labelled with the colour name. */
-function ColorField({ value, palette, onChange }: {
-  value: number
-  palette: PlayerColor[]
-  onChange: (next: number) => void
-}) {
-  const random = palette.some(color => color.index === RANDOM_COLOR)
-  return (
-    <label style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: '1 1 200px', minWidth: 180 }}>
-      <span style={{ fontSize: 12, opacity: 0.65 }}>颜色</span>
-      <select
-        value={String(value)}
-        onChange={(event) => { onChange(Number(event.target.value)) }}
-        style={{ padding: '6px 8px', borderRadius: 8, border: '1px solid rgba(128,128,128,0.35)', fontSize: 13 }}
-      >
-        {palette.map(color => (
-          <option key={color.index} value={String(color.index)}>{`${color.index} · ${color.name}`}</option>
-        ))}
-        {random ? null : <option value={String(RANDOM_COLOR)}>{`${RANDOM_COLOR} · 随机/特殊`}</option>}
-      </select>
-    </label>
-  )
-}
-
 /** A titled block that keeps related controls together. */
 function Panel({ title, hint, children }: {
   title: string
@@ -346,6 +529,7 @@ function Panel({ title, hint, children }: {
  */
 function ConfigSection({ rpc }: ConfigSectionProps) {
   const [status, setStatus] = useState<ConfigStatus | null>(null)
+  const [mapSlots, setMapSlots] = useState<MapSlots | null>(null)
   const [content, setContent] = useState<Draft>({})
   const [draft, setDraft] = useState('')
   const [advanced, setAdvanced] = useState(false)
@@ -356,6 +540,7 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
   const [busy, setBusy] = useState(false)
   const [job, setJob] = useState<PrepareSnapshot | null>(null)
   const [showStatus, setShowStatus] = useState(false)
+  const [tab, setTab] = useState<TabId>('match')
 
   const adopt = useCallback((next: ConfigStatus) => {
     setStatus(next)
@@ -380,19 +565,40 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
 
   useEffect(() => { void load() }, [load])
 
+  const mapPath = typeof content.map_file === 'string' ? content.map_file : ''
+  useEffect(() => {
+    let active = true
+    setMapSlots(null)
+    if (mapPath === '') return undefined
+    const timer = setTimeout(() => {
+      void rpc.call('/api', MAP_METHOD, { path: mapPath }).then((result) => {
+        if (active && result.ok) setMapSlots(result.value as MapSlots)
+      }).catch(() => {
+        // Without the map the table falls back to eight slots.
+      })
+    }, 250)
+    return () => { active = false; clearTimeout(timer) }
+  }, [rpc, mapPath])
+
   // Preparation is a background job: poll while it runs and refresh the status
   // once it settles, since the prepared directory is what the status describes.
   useEffect(() => {
     if (job?.state !== 'running') return undefined
+    let active = true
+    let polling = false
     const timer = setInterval(() => {
+      if (polling) return
+      polling = true
       void rpc.call('/api', PREPARE_STATUS_METHOD, {}).then((result) => {
-        if (!result?.ok) return
+        if (!active || !result?.ok) return
         const next = result.value as PrepareSnapshot
         setJob(next)
         if (next.state !== 'running') void load()
-      })
-    }, 1500)
-    return () => { clearInterval(timer) }
+      }).catch(() => {
+        // Retain the last real snapshot; a transient poll failure must not invent progress.
+      }).finally(() => { polling = false })
+    }, 500)
+    return () => { active = false; clearInterval(timer) }
   }, [job?.state, load, rpc])
 
   // Keep the JSON view in step with the form; typing there does not touch
@@ -416,6 +622,16 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
       else cursor[last] = value
       return next
     })
+  }
+
+  const writeSlots = (next: PlayerSlot[]) => {
+    const rows = next.map(slot => ({ ...slot }))
+    // Trailing empty rows carry no information; a middle one keeps the table stable.
+    while (rows.length > 1 && rows[rows.length - 1]!.type === 'empty') rows.pop()
+    rows[0] = { ...rows[0]!, type: 'agent' }
+    setAt(['spawn', 'players'], rows)
+    // The slot list supersedes these three flat fields.
+    for (const key of ['color', 'ai_players', 'ai_difficulty']) setAt(['spawn', key], undefined)
   }
 
   const numberAt = (path: string[], raw: string) => {
@@ -464,7 +680,7 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
         return
       }
       const value = result.value as {
-        accepted: boolean, skipped?: boolean, mode: string, job?: PrepareSnapshot
+        accepted: boolean, skipped?: boolean, mode: string, scope?: string, job?: PrepareSnapshot
       }
       setError(null)
       if (value.skipped === true) {
@@ -472,7 +688,13 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
         return
       }
       setJob(value.job ?? null)
-      setNotice(value.accepted ? `已开始准备（${value.mode}）` : '已有准备任务在运行')
+      if (!value.accepted) {
+        setNotice('已有准备任务在运行')
+        return
+      }
+      setNotice(value.scope === 'spawn'
+        ? '只有对局设置变了，正在重写 spawn.ini'
+        : `已开始准备（${value.mode}）`)
     } catch (cause: unknown) {
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
@@ -520,6 +742,8 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
   }, [content, draft, load, rpc, showJson, status])
 
   const spawn = group(content, 'spawn')
+  const playerRows = slotsOf(spawn, SLOT_ROWS)
+  const slotsMismatch = mapSlots !== null && !slotsMatchMap(playerRows, mapSlots.waypoints)
   const display = group(content, 'display')
   const backend = typeof display.backend === 'string' ? display.backend : 'source'
   const manifest = status?.manifest ?? null
@@ -561,6 +785,7 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
 
       {job !== null && job.state !== 'idle' && (
         <Panel title="准备任务">
+          <PrepareProgressView progress={job.progress} state={job.state} />
           <Row
             label="状态"
             value={`${job.state}${job.exitCode === null ? '' : `（退出码 ${job.exitCode}）`}${
@@ -608,148 +833,205 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
               )
             : (
                 <>
-                  <Panel title="对局" hint="未填写的字段使用准备脚本的默认值。">
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
-                      <Field
-                        label="玩家名"
-                        value={typeof spawn.name === 'string' ? spawn.name : ''}
-                        placeholder={SPAWN_DEFAULTS.name}
-                        onChange={value => { setAt(['spawn', 'name'], value) }}
-                      />
-                      <ColorField
-                        value={typeof spawn.color === 'number' ? spawn.color : SPAWN_DEFAULTS.color}
-                        palette={status.palette ?? []}
-                        onChange={next => { setAt(['spawn', 'color'], next) }}
-                      />
-                      {SPAWN_INTS.map(([key, label, low, high]) => (
-                        <Field
-                          key={key}
-                          numeric
-                          label={`${label}（${low}–${high}）`}
-                          value={intValue(spawn, key)}
-                          placeholder={String(SPAWN_DEFAULTS[key])}
-                          onChange={value => { numberAt(['spawn', key], value) }}
-                        />
-                      ))}
-                    </div>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
-                      {SPAWN_SLIDERS.map(([key, label, fallback, low, high, step]) => (
-                        <SliderField
-                          key={key}
-                          label={`${label}（${low}–${high}）`}
-                          value={intValue(spawn, key)}
-                          fallback={fallback}
-                          min={low}
-                          max={high}
-                          {...step === undefined ? {} : { step }}
-                          onChange={value => { numberAt(['spawn', key], value) }}
-                        />
-                      ))}
-                    </div>
-                    <div style={{
-                      display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))',
-                      gap: '8px 16px',
-                    }}>
-                      {SPAWN_BOOLS.map(([key, label, fallback]) => (
-                        <Checkbox
-                          key={key}
-                          label={label}
-                          checked={spawn[key] === undefined ? fallback : spawn[key] === true}
-                          onChange={next => { setAt(['spawn', key], next) }}
-                        />
-                      ))}
-                    </div>
-                  </Panel>
+                  <div role="tablist" aria-label="设置分区" style={{
+                    display: 'flex', gap: 4, borderBottom: '1px solid rgba(128,128,128,0.2)',
+                  }}>
+                    {FORM_TABS.map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        role="tab"
+                        id={`ra2yr-tab-${id}`}
+                        aria-selected={tab === id}
+                        aria-controls="ra2yr-form-panel"
+                        onClick={() => { setTab(id) }}
+                        style={{
+                          appearance: 'none', background: 'none', cursor: 'pointer', fontSize: 13,
+                          border: 'none', marginBottom: -1, padding: '6px 10px',
+                          borderBottom: tab === id ? '2px solid #3b82f6' : '2px solid transparent',
+                          color: 'inherit', opacity: tab === id ? 1 : 0.65,
+                          fontWeight: tab === id ? 600 : 400,
+                        }}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
 
-                  <Panel title="显示">
-                    {backend === 'cnc-ddraw'
-                      ? (
-                          <>
+                  <div
+                    role="tabpanel"
+                    id="ra2yr-form-panel"
+                    aria-labelledby={`ra2yr-tab-${tab}`}
+                    style={{ display: 'flex', flexDirection: 'column', gap: 14 }}
+                  >
+                    {tab === 'match' && (
+                      <>
+                        <Panel
+                          title="玩家槽位"
+                          hint={mapSlots === null || mapSlots.startingPoints === 0
+                            ? '还没读到地图的出生点数量，先按 8 个槽位显示。'
+                            : `这张地图能放 ${mapSlots.startingPoints} 名玩家；超出的行置灰。`}
+                        >
+                          {slotsMismatch && (
+                            <div role="alert" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+                              <span style={{ color: '#e5484d' }}>已有玩家超出地图容量或出生点无效，准备前请调整。</span>
+                              <Button variant="outline" size="sm" onClick={() => {
+                                writeSlots(fitSlotsToMap(playerRows, mapSlots!.waypoints))
+                              }}>清空超额槽位并重排出生点</Button>
+                            </div>
+                          )}
+                          <PlayerSlotsEditor
+                            slots={playerRows}
+                            mapSlots={mapSlots}
+                            onChange={writeSlots}
+                          />
+                        </Panel>
+
+                        <Panel title="对局" hint="未填写的字段使用准备脚本的默认值。">
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+                            <Field
+                              label="玩家名"
+                              value={typeof spawn.name === 'string' ? spawn.name : ''}
+                              placeholder={String(SPAWN_DEFAULTS.name)}
+                              onChange={value => { setAt(['spawn', 'name'], value) }}
+                            />
+                          </div>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+                            {SPAWN_SLIDERS.map(([key, label, fallback, low, high, step]) => (
+                              <SliderField
+                                key={key}
+                                label={`${label}（${low}–${high}）`}
+                                value={intValue(spawn, key)}
+                                fallback={fallback}
+                                min={low}
+                                max={high}
+                                {...step === undefined ? {} : { step }}
+                                onChange={value => { numberAt(['spawn', key], value) }}
+                              />
+                            ))}
+                          </div>
+                          <div style={{
+                            display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))',
+                            gap: '8px 16px',
+                          }}>
+                            {SPAWN_BOOLS.map(([key, label, fallback]) => (
+                              <Checkbox
+                                key={key}
+                                label={label}
+                                checked={spawn[key] === undefined ? fallback : spawn[key] === true}
+                                onChange={next => { setAt(['spawn', key], next) }}
+                              />
+                            ))}
+                          </div>
+                          {advanced && (
                             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
-                              {DISPLAY_INTS.map(([key, label, fallback, low, high]) => (
+                              {SPAWN_ADVANCED_INTS.map(([key, label, low, high]) => (
                                 <Field
                                   key={key}
                                   numeric
                                   label={`${label}（${low}–${high}）`}
-                                  value={intValue(display, key)}
-                                  placeholder={String(displayDefault(key, display, fallback))}
-                                  onChange={value => { numberAt(['display', key], value) }}
+                                  value={intValue(spawn, key)}
+                                  placeholder={String(SPAWN_DEFAULTS[key])}
+                                  onChange={value => { numberAt(['spawn', key], value) }}
                                 />
                               ))}
                             </div>
-                            <div style={{
-                              display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))',
-                              gap: '8px 16px',
-                            }}>
-                              {DISPLAY_BOOLS.map(([key, label]) => (
-                                <Checkbox
-                                  key={key}
-                                  label={label}
-                                  checked={display[key] !== false}
-                                  onChange={next => { setAt(['display', key], next) }}
+                          )}
+                        </Panel>
+                      </>
+                    )}
+
+                    {tab === 'map' && (
+                      <Panel title="地图" hint="选择只修改草稿；请先保存，再准备游戏。">
+                        <MapSelector
+                          rpc={rpc}
+                          directory={typeof content.maps_dir === 'string' ? content.maps_dir : ''}
+                          mapPath={mapPath}
+                          onDirectoryChange={value => { setAt(['maps_dir'], value === '' ? undefined : value) }}
+                          onSelect={value => { setAt(['map_file'], value) }}
+                        />
+                      </Panel>
+                    )}
+
+                    {tab === 'display' && (
+                      <>
+                        <Panel title="显示">
+                          {backend === 'cnc-ddraw'
+                            ? (
+                                <>
+                                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+                                    {DISPLAY_INTS.map(([key, label, fallback, low, high]) => (
+                                      <Field
+                                        key={key}
+                                        numeric
+                                        label={`${label}（${low}–${high}）`}
+                                        value={intValue(display, key)}
+                                        placeholder={String(displayDefault(key, display, fallback))}
+                                        onChange={value => { numberAt(['display', key], value) }}
+                                      />
+                                    ))}
+                                  </div>
+                                  <div style={{
+                                    display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))',
+                                    gap: '8px 16px',
+                                  }}>
+                                    {DISPLAY_BOOLS.map(([key, label]) => (
+                                      <Checkbox
+                                        key={key}
+                                        label={label}
+                                        checked={display[key] !== false}
+                                        onChange={next => { setAt(['display', key], next) }}
+                                      />
+                                    ))}
+                                  </div>
+                                </>
+                              )
+                            : (
+                                <p style={{ margin: 0, opacity: 0.7 }}>
+                                  当前沿用安装目录的显示设置。窗口化与分辨率需要切换到 cnc-ddraw 后端，展开高级配置后修改后端。
+                                </p>
+                              )}
+                        </Panel>
+
+                        {advanced && (
+                          <>
+                            <Panel title="显示（高级）">
+                              <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                <span style={{ fontSize: 12, opacity: 0.65 }}>后端</span>
+                                <select value={backend} onChange={event => { switchBackend(event.target.value) }}>
+                                  <option value="source">source（沿用安装目录）</option>
+                                  <option value="cnc-ddraw">cnc-ddraw（窗口化）</option>
+                                </select>
+                              </label>
+                              {backend === 'cnc-ddraw' && (
+                                <Field
+                                  label="cnc-ddraw 归档路径"
+                                  value={typeof display.archive === 'string' ? display.archive : ''}
+                                  onChange={value => { setAt(['display', 'archive'], value) }}
                                 />
-                              ))}
-                            </div>
+                              )}
+                            </Panel>
+
+                            <Panel title="路径">
+                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+                                {PATH_FIELDS.map(([key, label]) => (
+                                  <Field
+                                    key={key}
+                                    label={label}
+                                    value={typeof content[key] === 'string' ? content[key] as string : ''}
+                                    onChange={value => { setAt([key], value) }}
+                                  />
+                                ))}
+                              </div>
+                              <p style={{ margin: 0, fontSize: 12, opacity: 0.6 }}>
+                                改路径不会迁移已准备的目录；windows_python 会被准备脚本拼进命令执行，改前确认来源可信。
+                              </p>
+                            </Panel>
                           </>
-                        )
-                      : (
-                          <p style={{ margin: 0, opacity: 0.7 }}>
-                            当前沿用安装目录的显示设置。窗口化与分辨率需要切换到 cnc-ddraw 后端，见下方高级配置。
-                          </p>
                         )}
-                  </Panel>
-
-                  {advanced && (
-                    <>
-                      <Panel title="对局（高级）">
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
-                          {SPAWN_ADVANCED_INTS.map(([key, label, low, high]) => (
-                            <Field
-                              key={key}
-                              numeric
-                              label={`${label}（${low}–${high}）`}
-                              value={intValue(spawn, key)}
-                              placeholder={String(SPAWN_DEFAULTS[key])}
-                              onChange={value => { numberAt(['spawn', key], value) }}
-                            />
-                          ))}
-                        </div>
-                      </Panel>
-
-                      <Panel title="显示（高级）">
-                        <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <span style={{ fontSize: 12, opacity: 0.65 }}>后端</span>
-                          <select value={backend} onChange={event => { switchBackend(event.target.value) }}>
-                            <option value="source">source（沿用安装目录）</option>
-                            <option value="cnc-ddraw">cnc-ddraw（窗口化）</option>
-                          </select>
-                        </label>
-                        {backend === 'cnc-ddraw' && (
-                          <Field
-                            label="cnc-ddraw 归档路径"
-                            value={typeof display.archive === 'string' ? display.archive : ''}
-                            onChange={value => { setAt(['display', 'archive'], value) }}
-                          />
-                        )}
-                      </Panel>
-
-                      <Panel title="路径">
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
-                          {PATH_FIELDS.map(([key, label]) => (
-                            <Field
-                              key={key}
-                              label={label}
-                              value={typeof content[key] === 'string' ? content[key] as string : ''}
-                              onChange={value => { setAt([key], value) }}
-                            />
-                          ))}
-                        </div>
-                        <p style={{ margin: 0, fontSize: 12, opacity: 0.6 }}>
-                          改路径不会迁移已准备的目录；windows_python 会被准备脚本拼进命令执行，改前确认来源可信。
-                        </p>
-                      </Panel>
-                    </>
-                  )}
+                      </>
+                    )}
+                  </div>
                 </>
               )}
 
@@ -770,7 +1052,7 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
           <Button variant="outline" size="sm" disabled={busy} onClick={() => { void load() }}>
             {busy ? '处理中…' : '重新读取'}
           </Button>
-          <Button variant="outline" size="sm" disabled={busy || status === null || job?.state === 'running'}
+          <Button variant="outline" size="sm" disabled={busy || status === null || job?.state === 'running' || slotsMismatch}
             onClick={() => { void prepare() }}>
             {job?.state === 'running' ? '准备中…' : '准备游戏'}
           </Button>

@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url'
 
 import { renderConfig } from './config-validate.ts'
 import { type PlayerColor, PLAYER_COLORS } from './palette.ts'
+import { SPAWN_SLOTS } from './spawn-fields.generated.ts'
 
 /** Environment variable naming the config file; mirrors the Python runtime. */
 export const CONFIG_ENV = 'RA2YR_GAME_CONFIG'
@@ -134,6 +135,62 @@ function readManifest(targetDir: string): ManifestSummary {
  * @param origin - which source selected that path.
  * @returns the page's read-only view; never throws for a missing or broken file.
  */
+/** Starting positions a map declares, for the player-slot table. */
+export interface MapSlots {
+  /** How many slots the map can seat, agent included. */
+  startingPoints: number
+  /** Waypoint indexes behind those slots, in spawn order. */
+  waypoints: number[]
+}
+
+/**
+ * Read the starting positions of a map file.
+ * @param mapFile - path to the map's ini, missing or unreadable is not an error.
+ * @returns declared slots; an unknown map yields zero slots so the page stays usable.
+ */
+export function readMapSlots(mapFile: string, sourceText?: string): MapSlots {
+  let text: string
+  try {
+    if (sourceText === undefined) {
+      const stat = statSync(mapFile)
+      if (!stat.isFile() || stat.size > 4 * 1024 * 1024) return { startingPoints: 0, waypoints: [] }
+    }
+    text = sourceText ?? readFileSync(mapFile, 'latin1')
+  } catch {
+    return { startingPoints: 0, waypoints: [] }
+  }
+  let section = ''
+  let declared = 0
+  const defined = new Set<number>()
+  for (const raw of text.split('\n')) {
+    const line = raw.trim()
+    if (line === '' || line.startsWith(';')) continue
+    if (line.startsWith('[') && line.endsWith(']')) {
+      section = line.slice(1, -1).trim().toLowerCase()
+      continue
+    }
+    const separator = line.indexOf('=')
+    if (separator < 0) continue
+    const key = line.slice(0, separator).trim()
+    const value = line.slice(separator + 1).trim()
+    if (key.toLowerCase() === 'numberstartingpoints') {
+      const parsed = Number.parseInt(value, 10)
+      declared = Number.isFinite(parsed) ? Math.min(SPAWN_SLOTS, parsed) : 0
+    } else if (section === 'waypoints') {
+      const parsed = Number.parseInt(key, 10)
+      if (Number.isInteger(parsed) && parsed >= 0 && parsed < SPAWN_SLOTS) defined.add(parsed)
+    }
+  }
+  if (declared <= 0) {
+    declared = defined.size === 0 ? 0 : Math.max(...defined) + 1
+  }
+  const waypoints: number[] = []
+  for (let index = 0; index < declared; index += 1) {
+    if (defined.has(index)) waypoints.push(index)
+  }
+  return { startingPoints: waypoints.length, waypoints }
+}
+
 export function readStatus(configPath: string, origin: ConfigOrigin): ConfigStatus {
   let bytes: Buffer
   try {

@@ -55,13 +55,64 @@ test('a run that exceeds its timeout is killed and reported', async () => {
   assert.match(snapshot.message ?? '', /秒/)
 })
 
-test('dispose kills the running job', async () => {
+test('dispose ends the running snapshot and stale child events cannot affect a new task', async () => {
   const runner = new PrepareRunner()
-  runner.start(plan('setTimeout(() => {}, 10_000)'))
+  runner.start({ ...plan('setTimeout(() => {}, 10_000)'), stages: ['inputs'] })
   runner.dispose()
-  // A disposed runner stops tracking the child; its snapshot stays "running"
-  // until the close event, which the runner no longer follows.
-  assert.equal(runner.snapshot().state, 'running')
+  assert.equal(runner.snapshot().state, 'failed')
+  assert.equal(runner.running, false)
+  assert.match(runner.snapshot().message, /插件停止/)
+  assert.equal(runner.start(plan('console.log("new task")')), true)
+  const snapshot = await settled(runner)
+  assert.equal(snapshot.state, 'succeeded')
+  assert.match(snapshot.stdout, /new task/)
+})
+
+test('progress is visible while running and retains completion timings', async () => {
+  const runner = new PrepareRunner()
+  runner.start({ ...plan(`
+    process.stdout.write('Progress: inputs=running\\n');
+    setTimeout(() => {
+      process.stdout.write('Timing: inputs=150 ms\\nProgress: inputs=succeeded\\n');
+    }, 150);
+  `), stages: ['inputs'] })
+  const deadline = Date.now() + 5000
+  while (runner.snapshot().state === 'running'
+    && runner.snapshot().progress.steps[0].state === 'pending' && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+  assert.equal(runner.snapshot().progress.steps[0].state, 'running')
+  const snapshot = await settled(runner)
+  assert.deepEqual(snapshot.progress.steps[0], { id: 'inputs', state: 'succeeded', durationMs: 150 })
+  assert.match(snapshot.stdout, /Progress: inputs=succeeded/)
+})
+
+test('failed and timed out children preserve the active step instead of fake completion', async () => {
+  for (const timeout of [false, true]) {
+    const runner = new PrepareRunner()
+    runner.start({ ...plan(timeout
+      ? 'console.log("Progress: deploy=running"); setTimeout(() => {}, 10000)'
+      : 'console.log("Progress: deploy=running"); process.exitCode = 3', 500), stages: ['deploy', 'record'] })
+    const snapshot = await settled(runner)
+    assert.equal(snapshot.state, timeout ? 'timeout' : 'failed')
+    assert.deepEqual(snapshot.progress.steps.map(step => step.state), ['failed', 'pending'])
+  }
+})
+
+test('a new task starts with fresh progress after a previous task settles', async () => {
+  const runner = new PrepareRunner()
+  runner.start({ ...plan('console.log("Progress: inputs=running\\nProgress: inputs=succeeded")'), stages: ['inputs'] })
+  assert.equal((await settled(runner)).progress.steps[0].state, 'succeeded')
+  runner.start({ ...plan('console.log("legacy output")'), stages: ['inputs'] })
+  assert.equal((await settled(runner)).progress.steps[0].state, 'pending')
+})
+
+test('stderr log text cannot advance preparation steps', async () => {
+  const runner = new PrepareRunner()
+  runner.start({ ...plan('console.error("Progress: inputs=running\\nProgress: inputs=succeeded")'), stages: ['inputs'] })
+  const snapshot = await settled(runner)
+  assert.equal(snapshot.progress.steps[0].state, 'pending')
+  assert.match(snapshot.stderr, /Progress:/)
 })
 
 test('the output tail is bounded', async () => {

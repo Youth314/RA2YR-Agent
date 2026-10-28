@@ -9,6 +9,7 @@
  *
  * @module dsh-ra2yr-agent/config-validate
  */
+import { SLOT_INTS, SLOT_KINDS, SPAWN_FIELDS, SPAWN_SLOTS } from "./spawn-fields.generated.js";
 /** Required top-level keys; preparation refuses a file without all of them. */
 export const REQUIRED_KEYS = [
     'source_dir',
@@ -19,31 +20,14 @@ export const REQUIRED_KEYS = [
     'windows_python',
 ];
 /** Optional top-level keys. */
-export const OPTIONAL_KEYS = ['display', 'spawn'];
-/** `prepare_game.SPAWN_SETTINGS`, mirrored as name → kind. */
-const SPAWN_INT = {
-    color: [0, 8],
-    ai_players: [0, 7],
-    ai_difficulty: [0, 2],
-    credits: [0, 100000],
-    game_speed: [0, 6],
-    unit_count: [0, 100],
-    tech_level: [0, 10],
-    seed: [0, 2147483647],
-};
-const SPAWN_BOOL = [
-    'short_game',
-    'crates',
-    'mcv_redeploy',
-    'multi_engineer',
-    'build_off_ally',
-    'bases',
-    'superweapons',
-    'harvester_truce',
-    'bridge_destroy',
-    'allies_allowed',
-];
-const SPAWN_TEXT = { name: 39 };
+export const OPTIONAL_KEYS = ['display', 'spawn', 'maps_dir'];
+/** The authoritative field list, generated from the Python schema. */
+const SPAWN_INT = Object.fromEntries(SPAWN_FIELDS.filter(field => field.kind === 'int')
+    .map(field => [field.name, [field.low ?? 0, field.high ?? 0]]));
+const SPAWN_BOOL = SPAWN_FIELDS
+    .filter(field => field.kind === 'bool').map(field => field.name);
+const SPAWN_TEXT = Object.fromEntries(SPAWN_FIELDS.filter(field => field.kind === 'text')
+    .map(field => [field.name, field.maxLength ?? 0]));
 /** `game_display.settings` field sets, per backend. */
 const DISPLAY_SOURCE_KEYS = new Set(['backend']);
 const DISPLAY_DRAW_KEYS = new Set([
@@ -116,13 +100,104 @@ function checkDisplay(value, issues) {
         }
     }
 }
+/** Slot limits, generated from the Python schema. */
+const SLOT_RANGES = Object.fromEntries(SLOT_INTS.map(field => [field.name, [field.low, field.high]]));
+const SLOT_TYPE_IDS = SLOT_KINDS
+    .map(kind => kind.type).filter((type, index, all) => all.indexOf(type) === index);
+const MAX_SLOTS = SPAWN_SLOTS;
+/** Validate the explicit slot list; `prepare_game.spawn_players`. */
+function checkPlayers(value, issues) {
+    if (!Array.isArray(value)) {
+        issues.push({
+            path: 'spawn.players', code: 'type', severity: 'error',
+            message: 'spawn.players 必须是数组',
+        });
+        return;
+    }
+    if (value.length === 0 || value.length > MAX_SLOTS) {
+        issues.push({
+            path: 'spawn.players', code: 'count', severity: 'error',
+            message: `spawn.players 需要 1 到 ${MAX_SLOTS} 个槽位`,
+        });
+    }
+    const seen = {
+        color: new Map(), start: new Map(),
+    };
+    let agents = 0;
+    value.forEach((entry, index) => {
+        const at = `spawn.players[${index}]`;
+        if (!isPlainObject(entry)) {
+            issues.push({ path: at, code: 'type', severity: 'error', message: `${at} 必须是对象` });
+            return;
+        }
+        for (const key of Object.keys(entry)) {
+            if (key !== 'type' && !(key in SLOT_RANGES)) {
+                issues.push({
+                    path: `${at}.${key}`, code: 'unknown-key', severity: 'error',
+                    message: `${at} 不支持字段 ${key}`,
+                });
+            }
+        }
+        const kind = entry.type ?? 'computer';
+        if (typeof kind !== 'string' || !SLOT_TYPE_IDS.includes(kind)) {
+            issues.push({
+                path: `${at}.type`, code: 'value', severity: 'error',
+                message: `${at}.type 只能是 ${SLOT_TYPE_IDS.join(' / ')}`,
+            });
+            return;
+        }
+        if (kind === 'agent')
+            agents += 1;
+        for (const [key, [low, high]] of Object.entries(SLOT_RANGES)) {
+            const number = entry[key];
+            if (number === undefined)
+                continue;
+            if (!isInteger(number)) {
+                issues.push({
+                    path: `${at}.${key}`, code: 'type', severity: 'error',
+                    message: `${at}.${key} 必须是整数`,
+                });
+            }
+            else if (number < low || number > high) {
+                issues.push({
+                    path: `${at}.${key}`, code: 'range', severity: 'error',
+                    message: `${at}.${key} 必须在 ${low} 到 ${high} 之间`,
+                });
+            }
+        }
+        if (kind === 'empty')
+            return;
+        for (const name of ['color', 'start']) {
+            const raw = entry[name];
+            // The preparation step defaults a missing value before checking uniqueness.
+            const effective = isInteger(raw) ? raw : 0;
+            const holder = seen[name].get(effective);
+            if (holder !== undefined) {
+                issues.push({
+                    path: `${at}.${name}`, code: 'duplicate', severity: 'error',
+                    message: `${at}.${name} 与 spawn.players[${holder}] 重复`,
+                });
+            }
+            else {
+                seen[name].set(effective, index);
+            }
+        }
+    });
+    if (agents !== 1) {
+        issues.push({
+            path: 'spawn.players', code: 'count', severity: 'error',
+            message: 'spawn.players 必须恰好包含一个 agent 槽位',
+        });
+    }
+}
 /** Validate the `spawn` block; `prepare_game.spawn_settings`. */
 function checkSpawn(value, issues) {
     if (!isPlainObject(value)) {
         issues.push({ path: 'spawn', code: 'type', severity: 'error', message: 'spawn 必须是对象' });
         return;
     }
-    const known = new Set([...Object.keys(SPAWN_INT), ...SPAWN_BOOL, ...Object.keys(SPAWN_TEXT)]);
+    const known = new Set([...Object.keys(SPAWN_INT), ...SPAWN_BOOL,
+        ...Object.keys(SPAWN_TEXT), 'players']);
     for (const key of Object.keys(value)) {
         if (!known.has(key)) {
             issues.push({
@@ -157,6 +232,8 @@ function checkSpawn(value, issues) {
             });
         }
     }
+    if (value.players !== undefined)
+        checkPlayers(value.players, issues);
     for (const [key, limit] of Object.entries(SPAWN_TEXT)) {
         const text = value[key];
         if (text === undefined)
@@ -197,7 +274,7 @@ export function validateConfig(value) {
         if (!allowed.has(key)) {
             issues.push({
                 path: key, code: 'unknown-key', severity: 'error',
-                message: `不支持顶层字段 ${key}（只允许六个路径字段与 display、spawn）`,
+                message: `不支持顶层字段 ${key}（只允许六个必填路径字段与 display、spawn、maps_dir）`,
             });
         }
     }
@@ -224,6 +301,18 @@ export function validateConfig(value) {
             issues.push({
                 path: key, code: 'not-absolute', severity: 'error',
                 message: `${key} 必须是绝对路径`,
+            });
+        }
+    }
+    if (Object.prototype.hasOwnProperty.call(value, 'maps_dir')) {
+        const field = value.maps_dir;
+        if (typeof field !== 'string') {
+            issues.push({ path: 'maps_dir', code: 'type', severity: 'error', message: 'maps_dir 必须是字符串' });
+        }
+        else if (field !== '' && !isAbsolute(field)) {
+            issues.push({
+                path: 'maps_dir', code: 'not-absolute', severity: 'error',
+                message: 'maps_dir 必须是绝对 WSL 路径',
             });
         }
     }
