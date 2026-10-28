@@ -25,8 +25,9 @@ export const name = 'ra2yr-mcp'
 export const inject = ['tools', 'agents', 'sessions', 'systemPrompt']
 
 export { ConfigSchema as Config }
-export { readEnvelope } from './bridge.ts'
-export type { NoticeEnvelope, QueueEntry } from './bridge.ts'
+export { readEnvelope } from './notice.ts'
+export type { NoticeEnvelope } from './notice.ts'
+export type { QueueEntry } from './bridge.ts'
 
 /**
  * Connect the MCP server, publish its tools, its instructions and its events.

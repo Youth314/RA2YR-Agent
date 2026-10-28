@@ -27,6 +27,8 @@ function createTransport(config) {
         env: { ...scrubbedParentEnv(), ...config.env },
     });
 }
+/** Metadata key the server reads the calling session from. */
+const CLIENT_META = 'ra2yr/client';
 /** Model-facing name for one upstream tool. */
 function publicName(serverName, rawName) {
     return `mcp__${serverName}__${rawName}`;
@@ -47,7 +49,12 @@ async function registerTools(client, ctx, config, onConnectGame) {
             outputSchema: tool.outputSchema,
             taskRequired: tool.execution?.taskSupport === 'required',
             call: async (args, execution) => {
-                const result = await client.callTool({ name: tool.name, arguments: args }, { signal: execution.signal, timeout: config.toolCallTimeoutMs, toolDefinition: tool });
+                // The server routes by caller, so the session identity travels out of
+                // band in `_meta`; it must never be a model-settable argument.
+                const caller = execution.agent === undefined
+                    ? ''
+                    : String(execution.agent.session.id);
+                const result = await client.callTool({ name: tool.name, arguments: args, _meta: { [CLIENT_META]: caller } }, { signal: execution.signal, timeout: config.toolCallTimeoutMs, toolDefinition: tool });
                 // Whoever connects owns this connection's events; a failed call keeps
                 // the previous owner.
                 if (tool.name === 'connect_game' && !result.isError)

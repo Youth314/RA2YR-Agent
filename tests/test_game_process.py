@@ -274,8 +274,9 @@ class ServerLifecycleTests(unittest.TestCase):
         server = MCPServer(engine_port=object(), game_manager=self.FakeManager())
         listed = server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
         names = [tool["name"] for tool in listed["result"]["tools"]]
-        self.assertEqual(names[-4:],
-                         ["start_game", "get_game_status", "connect_game", "stop_game"])
+        self.assertEqual(names[-5:],
+                         ["start_game", "get_game_status", "connect_seat",
+                          "connect_game", "stop_game"])
 
     def test_lifecycle_calls_reach_the_manager(self):
         fake = self.FakeManager()

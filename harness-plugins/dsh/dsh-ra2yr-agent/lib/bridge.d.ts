@@ -11,6 +11,8 @@
  */
 import type { Context } from '@deepseek-ai/cordis';
 import type { ContextFormed } from '@deepseek-ai/dsh-llm';
+import type { NoticeEnvelope } from './notice.js';
+export type { NoticeEnvelope } from './notice.js';
 declare module '@deepseek-ai/dsh-llm' {
     interface MessageSourceMap {
         /** Model input formed from one or more MCP server events. */
@@ -24,13 +26,6 @@ declare module '@deepseek-ai/dsh-llm' {
             readonly urgent: boolean;
         } & ContextFormed;
     }
-}
-/** One notice as the server wrote it into the notification payload. */
-export interface NoticeEnvelope {
-    readonly notice: string;
-    readonly frame?: number;
-    readonly data?: unknown;
-    readonly urgent?: boolean;
 }
 /** Queued notices merged under one name. */
 export interface QueueEntry {
@@ -49,8 +44,6 @@ export interface BridgeConfig {
     /** Session identity that always wins; empty discovers from mounted tools. */
     readonly targetSession: string;
 }
-/** Narrow an untrusted notification payload to an envelope. */
-export declare function readEnvelope(params: unknown): NoticeEnvelope | undefined;
 /**
  * Install the delivery policy.
  * @param ctx - plugin context carrying agents, sessions and the tool registry.

@@ -17,6 +17,10 @@ import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import { PendingQueue, deliversImmediately } from './pending.js'
+import { readEnvelope } from './notice.js'
+import type { NoticeEnvelope } from './notice.js'
+
+export type { NoticeEnvelope } from './notice.js'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
@@ -31,14 +35,6 @@ declare module '@deepseek-ai/dsh-llm' {
       readonly urgent: boolean
     } & ContextFormed
   }
-}
-
-/** One notice as the server wrote it into the notification payload. */
-export interface NoticeEnvelope {
-  readonly notice: string
-  readonly frame?: number
-  readonly data?: unknown
-  readonly urgent?: boolean
 }
 
 /** Queued notices merged under one name. */
@@ -60,21 +56,6 @@ export interface BridgeConfig {
   readonly targetSession: string
 }
 
-/** Narrow an untrusted notification payload to an envelope. */
-export function readEnvelope(params: unknown): NoticeEnvelope | undefined {
-  const data = (params as { data?: unknown } | null)?.data
-  if (typeof data !== 'object' || data === null) return undefined
-  const candidate = data as Record<string, unknown>
-  if (typeof candidate.notice !== 'string' || candidate.notice === '') return undefined
-  const envelope: NoticeEnvelope = {
-    notice: candidate.notice,
-    ...(typeof candidate.frame === 'number' ? { frame: candidate.frame } : {}),
-    ...(typeof candidate.urgent === 'boolean' ? { urgent: candidate.urgent } : {}),
-    ...(candidate.data === undefined ? {} : { data: candidate.data }),
-  }
-  return envelope
-}
-
 /**
  * Install the delivery policy.
  * @param ctx - plugin context carrying agents, sessions and the tool registry.
@@ -92,14 +73,27 @@ export interface Bridge {
 export function createBridge(ctx: Context, config: BridgeConfig): Bridge {
   const pending = new PendingQueue(config.maxPending)
   let owner: Agent | undefined
+  // One queue per targeted session: a seat's events belong to its holder, and a
+  // seat transfer must not leak the previous holder's backlog into the new one.
+  const channels = new Map<string, { queue: PendingQueue, epoch: number }>()
+
+  const channel = (id: string): { queue: PendingQueue, epoch: number } => {
+    let found = channels.get(id)
+    if (found === undefined) {
+      found = { queue: new PendingQueue(config.maxPending), epoch: -1 }
+      channels.set(id, found)
+    }
+    return found
+  }
+
+  const agentFor = (id: string): Agent | undefined =>
+    ctx.agents.list().find(candidate => String(candidate.session.id) === id)
 
   const target = (): Agent | undefined => {
     const explicit = config.targetSession.trim()
     if (explicit !== '') return ctx.agents.get(SessionId(explicit))
     return owner
   }
-
-  const drain = (): QueueEntry[] => pending.drain()
 
   const render = (entries: readonly QueueEntry[]): string =>
     `[${config.serverName}] ${String(entries.length)} 类事件\n${JSON.stringify(entries)}`
@@ -124,8 +118,9 @@ export function createBridge(ctx: Context, config: BridgeConfig): Bridge {
     await ctx.sessions.flush(agent.session)
   }
 
-  const flushNow = async (agent: Agent, urgent: boolean, extra?: QueueEntry): Promise<void> => {
-    const entries = extra === undefined ? drain() : [...drain(), extra]
+  const flushQueue = async (agent: Agent, queue: PendingQueue, urgent: boolean,
+                            extra?: QueueEntry): Promise<void> => {
+    const entries = extra === undefined ? queue.drain() : [...queue.drain(), extra]
     try {
       await deliver(agent, entries, urgent)
     } catch (error: unknown) {
@@ -133,21 +128,31 @@ export function createBridge(ctx: Context, config: BridgeConfig): Bridge {
     }
   }
 
-  // A running agent gets the queue at its next step boundary; this is the only
+  // A running agent gets its queue at its next step boundary; this is the only
   // place a non-urgent batch enters model context.
   ctx.on('agent/pre-step', async (payload, next) => {
     const decision = await next()
     const agent = payload.agent
-    if (pending.size === 0 || decision.kind !== 'enter') return decision
-    if (agent !== target()) return decision
-    const events = drain()
-    return { kind: 'enter', messages: [...decision.messages, message(events, false)] }
+    if (decision.kind !== 'enter') return decision
+    const routed = channels.get(String(agent.session.id))
+    const queue = routed?.queue ?? pending
+    if (queue.size === 0) return decision
+    if (routed === undefined && agent !== target()) return decision
+    return { kind: 'enter', messages: [...decision.messages, message(queue.drain(), false)] }
   })
 
   // A new owner starts clean: anything queued before the connection describes a
   // match this session has not observed, and stale notices mislead.
   const setOwner = (agent: unknown): void => {
     owner = (agent as Agent | undefined) ?? undefined
+    const routed = owner === undefined ? undefined : channels.get(String(owner.session.id))
+    if (routed !== undefined && routed.queue.size !== 0) {
+      const dropped = routed.queue.count
+      routed.queue.drain()
+      ctx.logger.info(
+        `dsh-ra2yr-agent(${config.serverName}): dropped ${String(dropped)} event(s) `
+        + 'queued before connect_game')
+    }
     if (pending.size !== 0) {
       const dropped = pending.count
       pending.drain()
@@ -160,21 +165,47 @@ export function createBridge(ctx: Context, config: BridgeConfig): Bridge {
   const notify = (params: unknown): void => {
     const envelope = readEnvelope(params)
     if (envelope === undefined) return
-    const agent = target()
     const entry: QueueEntry = { notice: envelope.notice, count: 1, samples: [envelope] }
     const urgent = envelope.urgent === true
+    if (envelope.target !== undefined) {
+      const routed = channel(envelope.target)
+      // A notice produced by an older holder must not reach the current one.
+      if (envelope.epoch !== undefined) {
+        if (envelope.epoch < routed.epoch) return
+        routed.epoch = envelope.epoch
+      }
+      const agent = agentFor(envelope.target)
+      if (agent !== undefined
+          && deliversImmediately(urgent, agent.status, routed.queue.size, config.maxPending)) {
+        routed.queue.push(entry)
+        void flushQueue(agent, routed.queue, urgent)
+        return
+      }
+      const outcome = routed.queue.push(entry)
+      if (outcome !== 'overflow') return
+      if (agent !== undefined) {
+        void flushQueue(agent, routed.queue, false)
+        return
+      }
+      const dropped = routed.queue.dropOldest()
+      ctx.logger.warn(
+        `dsh-ra2yr-agent(${config.serverName}): no session holds seat `
+        + `${String(dropped?.count ?? 0)} event(s) dropped`)
+      return
+    }
+    const agent = target()
     // Urgent news cuts the turn, an idle target must be woken, and a full queue
     // is the documented moment to deliver instead of dropping.
     if (agent !== undefined
         && deliversImmediately(urgent, agent.status, pending.size, config.maxPending)) {
       pending.push(entry)
-      void flushNow(agent, urgent)
+      void flushQueue(agent, pending, urgent)
       return
     }
     const outcome = pending.push(entry)
     if (outcome !== 'overflow') return
     if (agent !== undefined) {
-      void flushNow(agent, false)
+      void flushQueue(agent, pending, false)
       return
     }
     // No target session exists, so there is nobody to deliver to; keep the
@@ -188,9 +219,12 @@ export function createBridge(ctx: Context, config: BridgeConfig): Bridge {
   // A turn can end without another step, so the pre-step hook alone would strand
   // a tail of notices until the user speaks again. Flush once on the transition.
   ctx.on('agent/status', ({ agent, status }) => {
-    if (status !== 'idle' || pending.size === 0) return
-    if (agent !== target()) return
-    void flushNow(agent, false)
+    if (status !== 'idle') return
+    const routed = channels.get(String(agent.session.id))
+    const queue = routed?.queue ?? pending
+    if (queue.size === 0) return
+    if (routed === undefined && agent !== target()) return
+    void flushQueue(agent, queue, false)
   })
 
   return { notify, setOwner }

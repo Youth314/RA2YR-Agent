@@ -34,6 +34,16 @@ LIFECYCLE_TOOLS: tuple[dict[str, Any], ...] = (
         }),
     },
     {
+        "name": "connect_seat",
+        "description": tool_description("connect_seat"),
+        "inputSchema": tool_input_schema("connect_seat", {
+            "type": "object",
+            "properties": {"key": {"type": "string", "minLength": 1}},
+            "required": ["key"],
+            "additionalProperties": False,
+        }),
+    },
+    {
         "name": "connect_game",
         "description": tool_description("connect_game"),
         "inputSchema": tool_input_schema("connect_game", {
@@ -80,25 +90,33 @@ class ToolCatalog:
     lifecycle: frozenset[str]
     disabled: frozenset[str]
     source: str | None
-    _unsubscribers: list[Callable[[], None]] = field(default_factory=list,
-                                                     compare=False, repr=False)
+    _installed: dict[int, list[Callable[[], None]]] = field(default_factory=dict,
+                                                            compare=False, repr=False)
 
     def action(self, name: str) -> Action | None:
         return self.actions.get(name)
 
     def install(self, port: Any) -> None:
-        """Wire every enabled event Action to the port exactly once."""
-        if self._unsubscribers:
+        """Wire every enabled event Action to this port exactly once.
+
+        A server may hold several ports (one per seat), so installation is keyed
+        by port instead of being a one-shot flag.
+        """
+        key = id(port)
+        if key in self._installed:
             return
+        unsubscribers = []
         for action in self.actions.values():
             if action.handles_events:
-                self._unsubscribers.append(
-                    port.subscribe_events(handler_for(action, port)))
+                unsubscribers.append(port.subscribe_events(handler_for(action, port)))
+        self._installed[key] = unsubscribers
 
     def close(self) -> None:
         """Stop delivering events to this catalog's handlers."""
-        while self._unsubscribers:
-            self._unsubscribers.pop()()
+        for unsubscribers in self._installed.values():
+            while unsubscribers:
+                unsubscribers.pop()()
+        self._installed.clear()
 
 
 def build_catalog(settings: ToolSettings | None = None) -> ToolCatalog:

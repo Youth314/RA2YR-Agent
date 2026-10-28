@@ -22,6 +22,10 @@ SUPPORTED_PROTOCOL_VERSIONS = frozenset(
 MAX_LINE_LENGTH = 1_048_576
 
 
+#: Request metadata key carrying the calling session, set by the client plugin.
+CLIENT_META = "ra2yr/client"
+
+
 class MCPServer:
     def __init__(self, engine_port: Any | None = None, game_manager: Any | None = None,
                  output: TextIO | None = None,
@@ -50,21 +54,50 @@ class MCPServer:
         seats = self._registry.seats()
         return seats[0].manager if len(seats) == 1 else None
 
-    def _registry_port(self) -> Any:
+    @staticmethod
+    def _client(params: Mapping[str, Any]) -> str | None:
+        """The calling session, carried out of band so models cannot set it."""
+        meta = params.get("_meta")
+        if not isinstance(meta, Mapping):
+            return None
+        value = meta.get(CLIENT_META)
+        return value if isinstance(value, str) and value else None
+
+    def _notify_seat(self, seat: Any, envelope: dict[str, Any]) -> None:
+        """Deliver one seat's notice only while that seat is still controlled."""
+        holder = seat.binding.holder
+        if holder is None:
+            return
+        self._notify({**envelope, "target": holder, "epoch": seat.binding.epoch})
+
+    def _seat_port(self, client: str | None) -> Any:
         seats = self._registry.seats()
-        if len(seats) != 1:
+        if client is not None:
+            seat = self._registry.seat_of(client)
+            if seat is None:
+                # A lone unbound seat belongs to whoever reaches it first; the
+                # key model only matters once a match has several seats.
+                if len(seats) == 1 and seats[0].binding.holder is None:
+                    seats[0].binding.holder = client
+                    seats[0].binding.epoch += 1
+                    seat = seats[0]
+                else:
+                    raise GameProcessError(
+                        "this session does not control a seat; "
+                        "call connect_seat with a seat key first")
+        elif len(seats) == 1 and seats[0].binding.holder is None:
+            seat = seats[0]
+        else:
             raise GameProcessError(
                 f"{len(seats)} seats are registered; attach to one seat before calling game tools")
-        return self._registry.engine(seats[0])
+        port = self._registry.engine(seat)
+        port.set_notice_sink(lambda envelope, seat=seat: self._notify_seat(seat, envelope))
+        self._catalog.install(port)
+        return port
 
-    def _port(self) -> Any:
+    def _port(self, client: str | None = None) -> Any:
         if self._registry is not None:
-            port = self._registry_port()
-            port.set_notice_sink(self._notify)
-            if not self._events_attached:
-                self._catalog.install(port)
-                self._events_attached = True
-            return port
+            return self._seat_port(client)
         if self._engine_port is None:
             from ra2yr_agent.engine_port import EnginePort
 
@@ -175,9 +208,10 @@ class MCPServer:
         missing = set(definition["inputSchema"].get("required", ())) - arguments.keys()
         if missing:
             return self._tool_error("missing argument(s): " + ", ".join(sorted(missing)))
+        client = self._client(params)
         if action is None:
             try:
-                value = self._lifecycle(name, arguments)
+                value = self._lifecycle(name, arguments, client)
             except (ValueError, GameProcessError, RA2YRCppError) as exc:
                 return self._tool_error(str(exc))
             except Exception:
@@ -186,8 +220,8 @@ class MCPServer:
             try:
                 if action.validate is not None:
                     action.validate(arguments)
-                value = readable_value(action.invoke(self._port(), arguments))
-            except (ValueError, RA2YRCppError) as exc:
+                value = readable_value(action.invoke(self._port(client), arguments))
+            except (ValueError, GameProcessError, RA2YRCppError) as exc:
                 return self._tool_error(str(exc))
             except Exception:
                 return self._tool_error("game operation failed")
@@ -197,7 +231,10 @@ class MCPServer:
             "isError": False,
         }
 
-    def _lifecycle(self, name: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
+    def _lifecycle(self, name: str, arguments: Mapping[str, Any],
+                   client: str | None = None) -> dict[str, Any]:
+        if name == "connect_seat":
+            return self._connect_seat(arguments, client)
         manager = self._games()
         if name == "start_game":
             return manager.start()
@@ -221,6 +258,24 @@ class MCPServer:
         if not isinstance(force, bool):
             raise ValueError("force must be a boolean")
         return manager.stop(game_id, force=force)
+
+    def _connect_seat(self, arguments: Mapping[str, Any], client: str | None) -> dict[str, Any]:
+        """Bind the caller to the seat its key opens, returning a fresh key."""
+        if self._registry is None:
+            raise GameProcessError("no match is registered; a seat key cannot be used yet")
+        if client is None:
+            raise GameProcessError("the caller identity is missing; connect_seat needs it")
+        seat, key, displaced = self._registry.claim(arguments["key"], client)
+        if displaced is not None:
+            # The previous holder learns that it lost the seat instead of
+            # discovering it from a failed tool call later.
+            self._notify({"notice": "seat_lost", "urgent": True,
+                          "data": {"seat": seat.index, "name": seat.name,
+                                   "reason": "taken over"},
+                          "target": displaced, "epoch": seat.binding.epoch})
+        return {"seat": seat.index, "name": seat.name, "match": self._registry.match_of(seat),
+                "key": key, "epoch": seat.binding.epoch, "displaced": displaced,
+                "directory": str(seat.target), "port": seat.port}
 
     def run(self, input_stream: TextIO | None = None, output_stream: TextIO | None = None) -> None:
         source = input_stream or sys.stdin

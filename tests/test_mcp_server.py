@@ -114,3 +114,128 @@ class RegistryBindingTest(unittest.TestCase):
         server = server_module.MCPServer(registry=Registry())
         with self.assertRaisesRegex(GameProcessError, "seats are registered"):
             server._port()
+
+
+class SeatRoutingTest(unittest.TestCase):
+    """Tools run on the caller's seat, and events carry that seat's target."""
+
+    def setUp(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from ra2yr_agent.mcp.matches import MatchRegistry
+
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.root, ignore_errors=True))
+
+        class Manager:
+            def __init__(self, target):
+                self.target = target
+
+            def status(self):
+                return {"state": "stopped", "game": None, "directory": str(self.target), "port": 0}
+
+        class Engine:
+            def __init__(self, seat):
+                self.seat = seat
+                self.calls = []
+                self.sink = None
+
+            def set_notice_sink(self, sink):
+                self.sink = sink
+
+            def subscribe_events(self, handler):
+                return lambda: None
+
+            def get_player_state(self):
+                return {"seat": self.seat.index}
+
+            def close(self):
+                pass
+
+        self.engines = []
+
+        def engine_factory(seat):
+            made = Engine(seat)
+            self.engines.append(made)
+            return made
+
+        for name, index, port in (("a", 0, 14521), ("b", 1, 14522)):
+            target = self.root / name
+            target.mkdir()
+            (target / "game-runtime-manifest.json").write_text(json.dumps({"files": []}))
+            (target / "instance.json").write_text(json.dumps(
+                {"schema": 1, "seat": index, "name": name, "port": port}))
+        self.registry = MatchRegistry(manager_factory=Manager, engine_factory=engine_factory)
+        self.match = self.registry.create([self.root / "a", self.root / "b"])
+        self.server = server_module.MCPServer(registry=self.registry)
+
+    def _call(self, name, arguments, client=None):
+        params = {"name": name, "arguments": arguments}
+        if client is not None:
+            params["_meta"] = {"ra2yr/client": client}
+        return self.server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                   "params": params})
+
+    def test_connect_seat_binds_the_caller_and_returns_a_new_key(self):
+        result = self._call("connect_seat", {"key": self.match.keys[0]}, "s1")
+        value = result["result"]["structuredContent"]
+        self.assertEqual(value["seat"], 0)
+        self.assertEqual(value["epoch"], 1)
+        self.assertNotEqual(value["key"], self.match.keys[0])
+
+        again = self._call("connect_seat", {"key": self.match.keys[0]}, "s2")
+        self.assertTrue(again["result"]["isError"])
+        self.assertIn("unknown seat key", again["result"]["content"][0]["text"])
+
+    def test_connect_seat_needs_the_caller_identity(self):
+        result = self._call("connect_seat", {"key": self.match.keys[0]})
+        self.assertTrue(result["result"]["isError"])
+        self.assertIn("caller identity", result["result"]["content"][0]["text"])
+
+    def test_tools_run_on_the_bound_seat_only(self):
+        self._call("connect_seat", {"key": self.match.keys[0]}, "s1")
+        self._call("connect_seat", {"key": self.match.keys[1]}, "s2")
+
+        first = self._call("get_player_state", {}, "s1")
+        second = self._call("get_player_state", {}, "s2")
+        self.assertEqual(first["result"]["structuredContent"], {"seat": 0})
+        self.assertEqual(second["result"]["structuredContent"], {"seat": 1})
+
+        unbound = self._call("get_player_state", {}, "s3")
+        self.assertTrue(unbound["result"]["isError"])
+        self.assertIn("does not control a seat", unbound["result"]["content"][0]["text"])
+
+    def test_notices_carry_the_holder_and_stop_after_a_transfer(self):
+        self._call("connect_seat", {"key": self.match.keys[0]}, "s1")
+        # The connection is created on first use, not on the claim itself.
+        self._call("get_player_state", {}, "s1")
+        engine = self.engines[0]
+        self.server._output = __import__("io").StringIO()
+        engine.sink({"event": "unit_ready"})
+        line = self.server._output.getvalue()
+        self.assertIn('"target":"s1"', line)
+        self.assertIn('"epoch":1', line)
+
+        self.server._output = __import__("io").StringIO()
+        # The key s1 holds was retired by its own claim, so a takeover goes
+        # through the host rotation path.
+        seat = self.registry.seat_of("s1")
+        fresh = self.registry.issue_key(seat)
+        self.registry.claim(fresh, "s2")
+        engine.sink({"event": "unit_ready"})
+        line = self.server._output.getvalue()
+        self.assertIn('"target":"s2"', line)
+        self.assertIn('"epoch":2', line)
+
+    def test_a_takeover_tells_the_previous_holder(self):
+        self._call("connect_seat", {"key": self.match.keys[0]}, "s1")
+        self.server._output = __import__("io").StringIO()
+        seat = self.registry.seat_of("s1")
+        fresh = self.registry.issue_key(seat)
+        self._call("connect_seat", {"key": fresh}, "s2")
+        line = self.server._output.getvalue()
+        self.assertIn('"notice":"seat_lost"', line)
+        self.assertIn('"target":"s1"', line)
+        lost = self._call("get_player_state", {}, "s1")
+        self.assertTrue(lost["result"]["isError"])

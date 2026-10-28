@@ -20,7 +20,7 @@ export const name = 'ra2yr-mcp';
 /** Services required by this plugin. */
 export const inject = ['tools', 'agents', 'sessions', 'systemPrompt'];
 export { ConfigSchema as Config };
-export { readEnvelope } from "./bridge.js";
+export { readEnvelope } from "./notice.js";
 /**
  * Connect the MCP server, publish its tools, its instructions and its events.
  *

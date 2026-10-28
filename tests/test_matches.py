@@ -119,3 +119,64 @@ class MatchRegistryTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BindingTest(unittest.TestCase):
+    """A seat key buys exactly one claim; the claim returns a replacement."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.root, ignore_errors=True))
+        self.registry = MatchRegistry(manager_factory=FakeManager,
+                                      engine_factory=lambda seat: FakeEngine(seat))
+        _instance(self.root, "a", 0, 14521)
+        _instance(self.root, "b", 1, 14522)
+        self.match = self.registry.create([self.root / "a", self.root / "b"])
+
+    def test_a_claim_retires_the_key_it_used(self):
+        first = self.match.keys[0]
+        seat, fresh, displaced = self.registry.claim(first, "session-1")
+
+        self.assertEqual(seat.index, 0)
+        self.assertIsNone(displaced)
+        self.assertEqual(seat.binding.holder, "session-1")
+        self.assertEqual(seat.binding.epoch, 1)
+        self.assertNotEqual(fresh, first)
+        self.assertIsNone(self.registry.seat_by_key(first))
+        self.assertIs(self.registry.seat_by_key(fresh), seat)
+        self.assertIs(self.registry.seat_of("session-1"), seat)
+
+    def test_a_transfer_displaces_the_previous_holder_and_bumps_the_epoch(self):
+        _, first, _ = self.registry.claim(self.match.keys[0], "session-1")
+        seat, second, displaced = self.registry.claim(first, "session-2")
+
+        self.assertEqual(displaced, "session-1")
+        self.assertEqual(seat.binding.holder, "session-2")
+        self.assertEqual(seat.binding.epoch, 2)
+        self.assertIsNone(self.registry.seat_by_key(first))
+        self.assertIsNone(self.registry.seat_of("session-1"))
+        self.assertIs(self.registry.seat_of("session-2"), seat)
+        self.assertIsNotNone(self.registry.seat_by_key(second))
+
+    def test_unknown_keys_are_rejected(self):
+        with self.assertRaisesRegex(MatchError, "unknown seat key"):
+            self.registry.claim("not-a-key", "session-1")
+        with self.assertRaisesRegex(MatchError, "caller identity"):
+            self.registry.claim(self.match.keys[0], "")
+
+    def test_claiming_another_seat_releases_the_previous_one(self):
+        seat_a, _, _ = self.registry.claim(self.match.keys[0], "session-1")
+        seat_b, _, _ = self.registry.claim(self.match.keys[1], "session-1")
+
+        self.assertIsNone(seat_a.binding.holder)
+        self.assertEqual(seat_b.binding.holder, "session-1")
+        self.assertIs(self.registry.seat_of("session-1"), seat_b)
+
+    def test_rotation_and_audit(self):
+        seat, _, _ = self.registry.claim(self.match.keys[0], "session-1")
+        rotated = self.registry.issue_key(seat)
+
+        self.assertIsNotNone(self.registry.seat_by_key(rotated))
+        self.assertEqual(seat.binding.holder, "session-1")
+        actions = [entry["action"] for entry in self.registry.audit()]
+        self.assertEqual(actions, ["claim", "rotate"])
