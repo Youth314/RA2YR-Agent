@@ -109,6 +109,7 @@ class ManagerTest(unittest.TestCase):
         self.executable = self.target / process.EXE
         self.running = []
         self.launched = []
+        self.quit = []
         self.closed = []
         self.terminated = []
         self.polite_exit = True
@@ -118,13 +119,16 @@ class ManagerTest(unittest.TestCase):
             patch.object(manager_module.process, "probe_port", return_value=True),
             patch.object(manager_module.process, "wait_for_service", return_value=True),
             patch.object(manager_module.process, "launch", side_effect=self._launch),
+            patch.object(manager_module.process, "request_quit",
+                         side_effect=lambda pid: self.quit.append(pid)),
             patch.object(manager_module.process, "request_close",
                          side_effect=lambda pid: self.closed.append(pid)),
             patch.object(manager_module.process, "terminate",
                          side_effect=lambda pid: self.terminated.append(pid)),
             patch.object(manager_module.process, "focus_window", return_value=None),
-            patch.object(manager_module.process, "wait_until_gone",
-                         side_effect=lambda exe: self.polite_exit),
+            # A polite close either finishes on its own or is followed by a kill.
+            patch.object(manager_module.process, "wait_for_exit",
+                         side_effect=lambda pid, timeout: self.polite_exit),
         ]
         for item in self.patches:
             item.start()
@@ -174,24 +178,45 @@ class ManagerTest(unittest.TestCase):
             self.manager.stop(game_id)
         self.assertEqual(self.closed, [])
 
-    def test_stop_asks_the_window_to_close_first(self):
+    def test_stop_asks_the_window_manager_to_quit_first(self):
         self.running.append((4321, "2026-10-23T01:00:00"))
         game_id = self.manager.status()["game"]["game_id"]
         report = self.manager.stop(game_id)
-        self.assertEqual(self.closed, [4321])
+        # SC_CLOSE is what the display wrapper ends the process on; a plain
+        # WM_CLOSE would only destroy the window.
+        self.assertEqual(self.quit, [4321])
+        self.assertEqual(self.closed, [])
         self.assertEqual(self.terminated, [])
         self.assertTrue(report["stopped"])
+        self.assertFalse(report["forced"])
         self.assertEqual(report["state"], "stopped")
 
-    def test_stop_reports_a_refused_close_without_forcing(self):
+    def test_stop_falls_back_to_the_plain_close(self):
+        self.running.append((4321, "2026-10-23T01:00:00"))
+        game_id = self.manager.status()["game"]["game_id"]
+        self.polite_exit = False
+        self.manager.stop(game_id)
+        self.assertEqual(self.quit, [4321])
+        self.assertEqual(self.closed, [4321])
+
+    def test_stop_terminates_when_the_polite_close_does_not_finish(self):
         self.running.append((4321, "2026-10-23T01:00:00"))
         game_id = self.manager.status()["game"]["game_id"]
         self.polite_exit = False
         report = self.manager.stop(game_id)
+        self.assertEqual(self.quit, [4321])
+        self.assertEqual(self.closed, [4321])
+        self.assertEqual(self.terminated, [4321])
+        self.assertTrue(report["forced"])
         self.assertFalse(report["stopped"])
-        self.assertEqual(report["state"], "running")
-        self.assertIn("force=true", report["message"])
-        self.assertEqual(self.terminated, [])
+        self.assertIn("survived termination", report["message"])
+
+    def test_stop_reports_stopped_after_a_successful_termination(self):
+        self.running.append((4321, "2026-10-23T01:00:00"))
+        game_id = self.manager.status()["game"]["game_id"]
+        self.polite_exit = False
+        self.manager.stop(game_id)
+        self.assertEqual(self.terminated, [4321])
 
     def test_stop_force_terminates_the_recorded_pid(self):
         self.running.append((4321, "2026-10-23T01:00:00"))

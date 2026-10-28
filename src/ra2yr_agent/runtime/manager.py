@@ -12,6 +12,9 @@ from dataclasses import replace
 from pathlib import Path
 
 from ra2yr_agent.runtime import process
+
+#: The game bridge listens on loopback; WSL reaches it through localhost.
+LOCALHOST = "127.0.0.1"
 from ra2yr_agent.runtime.instance import (
     GameInstance,
     GameProcessError,
@@ -24,6 +27,10 @@ from ra2yr_agent.runtime.instance import (
 
 def new_game_id() -> str:
     return "game-" + uuid.uuid4().hex
+
+
+#: How long a terminated process may take to disappear.
+TERMINATE_GRACE = 10.0
 
 
 class GameProcessManager:
@@ -112,7 +119,11 @@ class GameProcessManager:
                 "directory": str(target), "port": port}
 
     def stop(self, game_id, *, force=False) -> dict:
-        """Close the instance; ``force`` terminates it instead of asking politely."""
+        """Close the instance, terminating it once a polite close stops working.
+
+        The game window disappearing does not end the process, so waiting on the
+        window alone never finishes. ``force`` skips the polite attempt.
+        """
         if not isinstance(game_id, str) or not game_id:
             raise GameProcessError("game_id is required")
         _, executable, _ = self._settings()
@@ -129,17 +140,26 @@ class GameProcessManager:
         if instance.created_at and created_at and created_at != instance.created_at:
             raise GameProcessError(
                 f"process {instance.pid} is a different process now; refusing to stop it")
+        forced = bool(force)
         if force:
             process.terminate(instance.pid)
         else:
-            process.request_close(instance.pid)
-        if process.wait_until_gone(executable):
+            # The display wrapper ends the process on SC_CLOSE; WM_CLOSE only
+            # destroys the window. Keep the plain close as a fallback for
+            # builds that ignore SC_CLOSE.
+            process.request_quit(instance.pid)
+            if not process.wait_for_exit(instance.pid, timeout=process.STOP_GRACE):
+                process.request_close(instance.pid)
+                if not process.wait_for_exit(instance.pid, timeout=process.STOP_GRACE):
+                    process.terminate(instance.pid)
+                    forced = True
+        if process.wait_for_exit(instance.pid, timeout=TERMINATE_GRACE):
             del self._instances[game_id]
             return {"game_id": game_id, "state": str(GameProcessState.STOPPED),
-                    "stopped": True, "forced": bool(force)}
+                    "stopped": True, "forced": forced}
         return {"game_id": game_id, "state": str(GameProcessState.RUNNING),
-                "stopped": False, "forced": bool(force),
-                "message": "still running; pass force=true to terminate it"}
+                "stopped": False, "forced": forced,
+                "message": "the process survived termination; inspect it before starting again"}
 
     def focus(self, game_id) -> dict:
         instance = self._instances.get(game_id)
