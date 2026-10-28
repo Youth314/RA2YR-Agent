@@ -128,17 +128,44 @@ class PrepareSafetyTests(unittest.TestCase):
                      "AlliesAllowed=False", "FogOfWar=No", "Side=1"):
             with self.subTest(line=line):
                 self.assertIn(line + "\n", text)
-        self.assertTrue(text.endswith("[HouseHandicaps]\nMulti2=1\n"))
+        # The human takes colour 1 by default, so the AI slot skips it.
+        self.assertTrue(text.endswith("[HouseHandicaps]\nMulti2=1\n"
+                                      "[HouseCountries]\nMulti2=1\n"
+                                      "[HouseColors]\nMulti2=0\n"))
+        self.assertIn("PlayerCount=1\n", text)
+        for key in ("SidebarHack=Yes", "ReconnectTimeout=1400", "Protocol=0",
+                    "FrameSendRate=2", "AINamesByDifficulty=Yes",
+                    "Observer.ShowAIOnSidebar=Yes", "SpecialHouseIsAlly=No",
+                    "DefeatedBecomesObserver=Yes"):
+            with self.subTest(key=key):
+                self.assertIn(key + "\n", text)
 
     def test_spawn_writes_one_handicap_slot_per_ai(self):
         text = prepare_game.spawn_config({"spawn": {"ai_players": 3, "ai_difficulty": 0}})
-        self.assertTrue(text.endswith("[HouseHandicaps]\nMulti2=0\nMulti3=0\nMulti4=0\n"))
-        self.assertNotIn("[HouseCountries]", text)
+        self.assertTrue(text.endswith("[HouseHandicaps]\nMulti2=0\nMulti3=0\nMulti4=0\n"
+                                      "[HouseCountries]\nMulti2=1\nMulti3=1\nMulti4=1\n"
+                                      "[HouseColors]\nMulti2=0\nMulti3=2\nMulti4=3\n"))
 
         none = prepare_game.spawn_config({"spawn": {"ai_players": 0}})
         self.assertNotIn("[HouseHandicaps]", none)
         self.assertIn("AIPlayers=0\n", none)
-        self.assertTrue(none.endswith("AlliesAllowed=False\n"))
+        self.assertIn("AlliesAllowed=False\n", none)
+        self.assertNotIn("[HouseColors]", none)
+
+    def test_spawn_locations_follow_the_map_starting_points(self):
+        map_bytes = (b"[Header]\nNumberStartingPoints=2\n\n[Waypoints]\n"
+                     b"0=64110\n1=80034\n20=30084\n")
+        text = prepare_game.spawn_config({}, map_bytes)
+        # One human plus one AI, in slot order.
+        self.assertIn("[SpawnLocations]\nMulti1=0\nMulti2=1\n", text)
+
+        single = prepare_game.spawn_config({}, b"[Header]\nNumberStartingPoints=1\n"
+                                               b"\n[Waypoints]\n0=64110\n")
+        self.assertIn("[SpawnLocations]\nMulti1=0\n", single)
+        self.assertNotIn("Multi2=", single.split("[SpawnLocations]")[1])
+
+        # No map data at all means the game picks the positions itself.
+        self.assertNotIn("[SpawnLocations]", prepare_game.spawn_config({}))
 
     def test_spawn_overrides_apply_to_bools_text_and_integers(self):
         text = prepare_game.spawn_config({"spawn": {

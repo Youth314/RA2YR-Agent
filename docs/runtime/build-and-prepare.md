@@ -113,6 +113,8 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 | `seed` | 0–2147483647 | 1 | 随机种子，固定后同一局可复现 |
 | `short_game` | 布尔 | `true` | 残局速战：关键建筑被毁即判负 |
 | `bases` | 布尔 | `true` | 开局是否带基地 |
+
+除上表字段外，准备脚本按 CnCNet 客户端的写法补全玩家槽位：`[Settings]` 写入 `PlayerCount` 与客户端恒写的键（`SidebarHack`、`ReconnectTimeout`、`Protocol`、`FrameSendRate`、`AINamesByDifficulty`、`Observer.ShowAIOnSidebar`、`SpecialHouseIsAlly`、`DefeatedBecomesObserver`）；每个 AI 槽在 `[HouseHandicaps]`、`[HouseCountries]`、`[HouseColors]` 各有一条 `MultiN`，槽位号是「人类数 + i + 1」；并按地图 `NumberStartingPoints` 与 `[Waypoints]` 为每个玩家写 `[SpawnLocations] MultiN`。这几段决定电脑玩家能否出现在对局里，手工删掉会让 AI 消失。
 | `mcv_redeploy` | 布尔 | `true` | 基地车可回收；关闭后 `redeploy_building` 会失效 |
 | `build_off_ally` | 布尔 | `true` | 允许在盟友建筑旁建造 |
 | `crates` | 布尔 | `false` | 地图上是否生成箱子 |

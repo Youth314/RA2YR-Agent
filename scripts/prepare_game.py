@@ -275,12 +275,27 @@ SPAWN_HEADER = {
     "Side": "1",
     "FogOfWar": "No",
 }
+#: Keys the client writes on every launch from `[ForcedSpawnIniOptions]`.
+#: They are not player choices here, so they are not part of `SPAWN_SETTINGS`.
+SPAWN_FORCED = {
+    "SidebarHack": "Yes",
+    "ReconnectTimeout": "1400",
+    "Protocol": "0",
+    "FrameSendRate": "2",
+    "AINamesByDifficulty": "Yes",
+    "Observer.ShowAIOnSidebar": "Yes",
+    "SpecialHouseIsAlly": "No",
+    "DefeatedBecomesObserver": "Yes",
+}
+#: Humans in the match. Every house-section slot number depends on it.
+SPAWN_HUMANS = 1
 #: Render order, so the generated file stays diffable between runs.
-SPAWN_ORDER = ("Name", "Scenario", "Side", "Color", "AIPlayers", "AIDifficulty",
-               "Seed", "ShortGame", "Bases", "MCVRedeploy", "BuildOffAlly", "Crates",
-               "UnitCount", "GameSpeed", "Credits", "TechLevel", "FogOfWar",
-               "MultiEngineer", "Superweapons", "HarvesterTruce", "BridgeDestroy",
-               "AlliesAllowed")
+SPAWN_ORDER = ("Name", "Scenario", "PlayerCount", "Side", "Color", "AIPlayers",
+               "AIDifficulty", "Seed", "ShortGame", "Bases", "MCVRedeploy",
+               "BuildOffAlly", "Crates", "UnitCount", "GameSpeed", "Credits",
+               "TechLevel", "FogOfWar", "MultiEngineer", "Superweapons",
+               "HarvesterTruce", "BridgeDestroy", "AlliesAllowed",
+               *SPAWN_FORCED)
 
 
 def spawn_settings(config):
@@ -325,31 +340,98 @@ def _check_spawn_value(name, value, kind):
     raise ValueError(f"spawn.{name} has no supported type")
 
 
-def spawn_config(config):
-    """Render spawn.ini from the fixed header plus the configured overrides."""
+def spawn_config(config, map_bytes=b""):
+    """Render spawn.ini from the fixed header, the overrides and the map."""
     settings = spawn_settings(config)
     values = dict(SPAWN_HEADER)
+    values.update(SPAWN_FORCED)
+    values["PlayerCount"] = str(SPAWN_HUMANS)
     for setting, (key, _, _) in SPAWN_SETTINGS.items():
         values[key] = str(settings[setting])
     lines = ["[Settings]"]
     for key in SPAWN_ORDER:
         lines.append(f"{key}={values[key]}")
-    return "\n".join(lines) + "\n" + spawn_footer(settings)
+    return "\n".join(lines) + "\n" + spawn_footer(settings, starting_waypoints(map_bytes))
 
 
-def spawn_footer(settings):
-    """Give every configured AI player the requested difficulty.
+#: Country index written for every AI slot. The spawner builds an AI player from
+#: the house sections, so a slot without a country does not appear in the match.
+AI_COUNTRY = 1
 
-    The spawner reads one `MultiN` entry per slot and leaves a slot's country,
-    colour and start position at `-1` (random) when none is written. Slot 1 is
-    the local human, so AI *i* is `Multi{i + 1}`.
+
+#: Colour indexes the lobby offers; the client writes one per player.
+SPAWN_COLORS = 8
+
+
+def ai_colors(human_color, count):
+    """Colour indexes for the AI slots, skipping the one the human took."""
+    colors = [index for index in range(SPAWN_COLORS) if index != human_color][:count]
+    while len(colors) < count:
+        colors.append(colors[len(colors) % SPAWN_COLORS])
+    return colors
+
+
+def starting_waypoints(map_bytes):
+    """Starting waypoint indexes the map declares, in spawn order.
+
+    The header states how many starting points the map has; the `[Waypoints]`
+    section carries their cells. A map can declare points it never defines, so
+    only the intersection is used.
+    """
+    if not map_bytes:
+        return []
+    section = ""
+    declared = 0
+    defined = set()
+    for raw in map_bytes.decode("latin-1", errors="replace").splitlines():
+        line = raw.strip()
+        if not line or line.startswith(";"):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            section = line[1:-1].strip().lower()
+            continue
+        key, separator, value = line.partition("=")
+        if not separator:
+            continue
+        key, value = key.strip(), value.strip()
+        if key.lower() == "numberstartingpoints":
+            try:
+                declared = int(value)
+            except ValueError:
+                declared = 0
+        elif section == "waypoints":
+            try:
+                defined.add(int(key))
+            except ValueError:
+                continue
+    if declared <= 0:
+        declared = max(defined) + 1 if defined else 0
+    return [index for index in range(declared) if index in defined]
+
+
+def spawn_footer(settings, waypoints=()):
+    """Describe every player slot the spawner builds from house sections.
+
+    Slot 1 is the local human, so AI *i* is `Multi{i + 1}`. The spawner reads the
+    AI count, handicap, country and colour from these sections; the starting
+    locations cover the human as well, so neither side is left without a base.
     """
     ais = settings["ai_players"]
-    if ais == 0:
-        return ""
-    lines = ["[HouseHandicaps]"]
-    lines.extend(f"Multi{slot + 1}={settings['ai_difficulty']}" for slot in range(1, ais + 1))
-    return "\n".join(lines) + "\n"
+    slots = list(range(2, SPAWN_HUMANS + ais + 1))
+    lines = []
+    if ais:
+        lines.append("[HouseHandicaps]")
+        lines.extend(f"Multi{slot}={settings['ai_difficulty']}" for slot in slots)
+        lines.append("[HouseCountries]")
+        lines.extend(f"Multi{slot}={AI_COUNTRY}" for slot in slots)
+        lines.append("[HouseColors]")
+        lines.extend(f"Multi{slot}={color}"
+                     for slot, color in zip(slots, ai_colors(settings["color"], ais)))
+    placements = list(enumerate(waypoints[:SPAWN_HUMANS + ais], start=1))
+    if placements:
+        lines.append("[SpawnLocations]")
+        lines.extend(f"Multi{slot}={waypoint}" for slot, waypoint in placements)
+    return "\n".join(lines) + "\n" if lines else ""
 
 
 def probe_config():
@@ -433,7 +515,8 @@ def build_target(ctx, writer, previous=None):
     writer.bytes("spawnmap.ini", ctx["map_data"])
     entries.append({"file": "spawnmap.ini", "role": "test-map", "method": "copy",
                     "source": str(ctx["map_file"]), "sha256": sha256(target / "spawnmap.ini")})
-    writer.bytes("spawn.ini", spawn_config(ctx["config"]).replace("\n", "\r\n").encode())
+    writer.bytes("spawn.ini",
+                 spawn_config(ctx["config"], ctx["map_data"]).replace("\n", "\r\n").encode())
     writer.bytes("ra2yrcpp.json", probe_config().encode())
     for name in ("spawn.ini", "ra2yrcpp.json"):
         entries.append({"file": name, "role": "runtime-config", "method": "generated",
