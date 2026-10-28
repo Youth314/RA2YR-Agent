@@ -12,7 +12,7 @@ const fakeAgent = (record, onRestrict) => {
   agent.ctx = {
     tools: {
       restrict(filter) {
-        const entry = { allow: [...(filter.allow ?? [])], live: true }
+        const entry = { allow: [...(filter.allow ?? [])], deny: [...(filter.deny ?? [])], live: true }
         record.push(entry)
         if (onRestrict !== undefined) onRestrict()
         return () => { entry.live = false }
@@ -113,4 +113,51 @@ test('restricting re-enters reconciliation without recursing', () => {
   const agent = fakeAgent(record, () => { policy.reconcileAll() })
   policy.reconcile(agent)
   assert.deepEqual(liveMasks(record), [[`${PREFIX}get_game_info`]])
+})
+
+test('releasing an Agent denies the game tools and reveals the rest', () => {
+  const record = []
+  let schemas = [`${PREFIX}get_game_info`, 'read', 'bash']
+  const agent = fakeAgent(record)
+  const policy = new SurfacePolicy(fakeEnvironment({ schemasOf: () => schemas }), CONFIG)
+  policy.reconcile(agent)
+  assert.deepEqual(liveMasks(record), [[`${PREFIX}get_game_info`]])
+
+  policy.release(agent)
+  assert.equal(policy.isReleased(agent), true)
+  // The battle mask is gone; the new allow list keeps only editing tools.
+  assert.deepEqual(record.at(-1).allow, ['bash', 'read'])
+  assert.deepEqual(liveMasks(record), [['bash', 'read']])
+
+  // A later registry change must not re-mask a released Agent.
+  schemas = [`${PREFIX}get_game_info`, `${PREFIX}query_units`, 'read']
+  policy.reconcileAll()
+  assert.deepEqual(liveMasks(record), [['bash', 'read']])
+})
+
+test('restoring a released Agent masks it again', () => {
+  const record = []
+  const agent = fakeAgent(record)
+  const policy = new SurfacePolicy(fakeEnvironment({
+    schemasOf: () => [`${PREFIX}get_game_info`, `${PREFIX}query_units`],
+    agents: [agent],
+  }), CONFIG)
+  policy.reconcile(agent)
+  policy.release(agent)
+  policy.restore(agent)
+  assert.equal(policy.isReleased(agent), false)
+  assert.deepEqual(liveMasks(record), [[`${PREFIX}get_game_info`, `${PREFIX}query_units`]])
+  assert.equal(record.at(-1).deny.length, 0)
+})
+
+test('a disposed Agent stops being tracked as released', () => {
+  const record = []
+  const agent = fakeAgent(record)
+  const policy = new SurfacePolicy(fakeEnvironment({
+    schemasOf: () => [`${PREFIX}get_game_info`],
+  }), CONFIG)
+  policy.reconcile(agent)
+  policy.release(agent)
+  policy.forget(agent)
+  assert.equal(policy.isReleased(agent), false)
 })

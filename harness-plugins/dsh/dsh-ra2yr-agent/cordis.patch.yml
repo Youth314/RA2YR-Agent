@@ -41,6 +41,28 @@
               - id: command-compact
                 name: '@deepseek-ai/dsh-command-compact'
 
+          # Editing tools for review mode. A preset realm does not inherit the
+          # host's tool plugins, so they are mounted here and hidden from battle
+          # turns by the root row's allow-list mask; releasing that mask in
+          # review mode is what makes them visible again.
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+
           - id: ra2yr-mcp
             name: 'dsh-ra2yr-agent/mcp'
             config:

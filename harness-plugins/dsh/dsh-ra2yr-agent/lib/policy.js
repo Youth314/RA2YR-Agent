@@ -17,6 +17,7 @@ export class SurfacePolicy {
     #environment;
     #config;
     #masks = new Map();
+    #released = new Set();
     #syncing = false;
     constructor(environment, config) {
         this.#environment = environment;
@@ -33,9 +34,58 @@ export class SurfacePolicy {
                 this.#apply(agent);
         });
     }
+    /**
+     * Lift one Agent's mask without forgetting the preset.
+     *
+     * Used when a finished battle session is granted the profile's editing tools:
+     * the mask is the only thing hiding them, so disposing it re-exposes every
+     * inherited tool and the harness reports the additions for the next request.
+     */
+    release(agent) {
+        this.#exclusive(() => {
+            const current = this.#masks.get(agent);
+            if (current !== undefined) {
+                this.#masks.delete(agent);
+                current.dispose();
+            }
+            this.#released.add(agent);
+            // With the battle mask gone the registry shows everything this preset
+            // mounts; keep an allow list of the tools that are not this server's so
+            // the game tools stay out of a review turn.
+            const editing = this.#environment.visibleToolNames(agent)
+                .filter(name => !name.startsWith(this.#config.toolPrefix))
+                .sort();
+            if (editing.length === 0)
+                return;
+            try {
+                this.#masks.set(agent, {
+                    signature: `allow:${editing.join(',')}`,
+                    kind: 'review',
+                    dispose: agent.ctx.tools.restrict({ allow: editing }),
+                });
+            }
+            catch {
+                // The registry changed between reading and applying; an unmasked Agent
+                // is the safer half-state than a stale mask.
+            }
+        });
+    }
+    /** Put the mask back after a release. */
+    restore(agent) {
+        this.#exclusive(() => {
+            if (!this.#released.delete(agent))
+                return;
+            this.#apply(agent);
+        });
+    }
+    /** Whether this Agent currently runs without the mask. */
+    isReleased(agent) {
+        return this.#released.has(agent);
+    }
     /** Drop one Agent's mask when it is disposed. */
     forget(agent) {
         this.#exclusive(() => {
+            this.#released.delete(agent);
             const current = this.#masks.get(agent);
             if (current === undefined)
                 return;
@@ -67,6 +117,25 @@ export class SurfacePolicy {
         }
     }
     #apply(agent) {
+        // A released Agent keeps every inherited tool; re-masking it would undo the
+        // grant on the next registry change.
+        if (this.#released.has(agent))
+            return;
+        const current = this.#masks.get(agent);
+        if (current?.kind === 'battle') {
+            // While a battle mask is active the visible tools are exactly its allow
+            // list, so an unchanged view means the registry did not move.
+            const visible = [...this.#environment.visibleToolNames(agent)].sort();
+            if (visible.join(',') === current.signature)
+                return;
+        }
+        if (current !== undefined) {
+            this.#masks.delete(agent);
+            current.dispose();
+        }
+        // Read the registry only after dropping the previous mask: a review mask
+        // hides this server's tools, so filtering the masked view would produce an
+        // empty battle list and leave the Agent unmasked.
         const composed = this.#environment.composedPreset(agent) === this.#config.presetId;
         const allow = composed
             ? this.#environment.visibleToolNames(agent)
@@ -74,17 +143,10 @@ export class SurfacePolicy {
                 .sort()
             : [];
         const signature = allow.join(',');
-        const current = this.#masks.get(agent);
-        if (current?.signature === signature)
-            return;
-        if (current !== undefined) {
-            this.#masks.delete(agent);
-            current.dispose();
-        }
         // An empty list means this server's tools are not registered yet: masking
         // now would hide every inherited tool, so wait for the registry change.
         if (signature === '')
             return;
-        this.#masks.set(agent, { signature, dispose: agent.ctx.tools.restrict({ allow }) });
+        this.#masks.set(agent, { signature, kind: 'battle', dispose: agent.ctx.tools.restrict({ allow }) });
     }
 }

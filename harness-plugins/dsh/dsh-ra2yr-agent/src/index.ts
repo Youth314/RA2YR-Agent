@@ -18,7 +18,6 @@ import { join } from 'node:path'
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type {} from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-system-prompt'
@@ -26,6 +25,7 @@ import type {} from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { ConfigConflictError, defaultRepoRoot, prepareMode, readStatus, resolveConfigPath, saveConfig } from './config-surface.ts'
 import { type ConfigIssue, validateConfig } from './config-validate.ts'
+import { announceMode, registerModeContext } from './mode.ts'
 import { type PreparePlan, PrepareRunner } from './prepare-runner.ts'
 import { SurfacePolicy } from './policy.ts'
 import { DEFAULT_KEPT_SECTIONS, selectSections } from './sections.ts'
@@ -71,6 +71,12 @@ const PREPARE_METHOD = 'ra2yr-config/prepare'
 /** Endpoint the page polls for the preparation job. */
 const PREPARE_STATUS_METHOD = 'ra2yr-config/prepare-status'
 
+/** Endpoint reporting one Agent's mode, for the button inside its session. */
+const MODE_STATE_METHOD = 'ra2yr-mode/state'
+
+/** Endpoint granting or lifting review mode for one Agent. */
+const MODE_GRANT_METHOD = 'ra2yr-mode/grant'
+
 /** Hard cap for one preparation run; hashing large artifacts is slow. */
 const PREPARE_TIMEOUT_MS = 600_000
 
@@ -96,6 +102,11 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.on('agent/created', ({ agent }): undefined => {
     policy.reconcile(agent)
+    const pending = pendingModes.get(String(agent.session.id))
+    if (pending !== undefined) {
+      pendingModes.delete(String(agent.session.id))
+      switchMode(agent, pending)
+    }
     return undefined
   })
   ctx.on('agent-preset/selected', (): undefined => {
@@ -117,6 +128,9 @@ export function apply(ctx: Context, config: Config): void {
   ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
     const agent = context.agent
     if (agent === undefined || composed(agent) !== config.presetId) return next()
+    // Review mode is an ordinary editing session with the game tools removed,
+    // so it keeps the sections the mounted tool plugins registered.
+    if (policy.isReleased(agent)) return next()
     const upstream = await next()
     return { ...upstream, sections: selectSections(upstream.sections, config.keepSections) }
   })
@@ -132,6 +146,69 @@ export function apply(ctx: Context, config: Config): void {
         requestBody: 'buffered',
         fetch: (request) => configResponse(request, config.repoRoot, method),
       }), `ra2yr-agent: config ${method} route`)
+    }
+  })
+
+  // Review mode is a mask lift, not a preset change: the model keeps its
+  // history, and the harness reports the added tools on the next request.
+  registerModeContext(ctx, agent => policy.isReleased(agent))
+
+  // A grant may arrive while the session has no live Agent (after a restart,
+  // or before the next turn); remember it and apply once the Agent appears.
+  const pendingModes = new Map<string, boolean>()
+
+  const switchMode = (agent: Agent, review: boolean): void => {
+    if (review === policy.isReleased(agent)) return
+    if (review) policy.release(agent)
+    else policy.restore(agent)
+    announceMode(agent, review)
+  }
+
+  const findAgent = (sessionId: unknown): Agent | undefined =>
+    typeof sessionId === 'string'
+      ? ctx.agents.list().find(candidate => String(candidate.session.id) === sessionId)
+      : undefined
+
+  const handleMode = (method: string, payload: unknown): Record<string, unknown> => {
+    if (method === MODE_STATE_METHOD) {
+      // The page decides from the session projection whether this is a battle
+      // session; the host only reports the current intent for that session.
+      const sessionId = (payload as { sessionId?: unknown } | null)?.sessionId
+      const agent = findAgent(sessionId)
+      const review = agent !== undefined
+        ? policy.isReleased(agent)
+        : typeof sessionId === 'string' && pendingModes.get(sessionId) === true
+      return {
+        ok: true,
+        value: {
+          live: agent !== undefined,
+          status: agent?.status ?? 'idle',
+          review: review === true,
+        },
+      }
+    }
+    const draft = payload as { sessionId?: unknown, review?: unknown } | null
+    if (typeof draft?.sessionId !== 'string' || typeof draft.review !== 'boolean') {
+      return { ok: false, error: { code: 'gateway/bad-request', message: 'sessionId 与 review 必填', details: {} } }
+    }
+    const agent = findAgent(draft.sessionId)
+    if (agent === undefined) {
+      pendingModes.set(draft.sessionId, draft.review)
+      return { ok: true, value: { sessionId: draft.sessionId, review: draft.review, pending: true } }
+    }
+    pendingModes.delete(draft.sessionId)
+    switchMode(agent, draft.review)
+    return { ok: true, value: { sessionId: draft.sessionId, review: policy.isReleased(agent), pending: false } }
+  }
+
+  ctx.inject(['connection'], (scoped) => {
+    for (const method of [MODE_STATE_METHOD, MODE_GRANT_METHOD]) {
+      scoped.effect(() => scoped.connection.fetch.register({
+        path: `/api/${method}`,
+        methods: ['POST'],
+        requestBody: 'buffered',
+        fetch: (request) => withEnvelope(request, method, payload => handleMode(method, payload)),
+      }), `ra2yr-agent: ${method} route`)
     }
   })
   ctx.effect(() => () => { runner.dispose() }, 'ra2yr-agent: prepare runner')
@@ -150,6 +227,36 @@ function reply(rpcId: string, result: unknown): Response {
  * @returns the envelope response, or a bare 4xx for a malformed call.
  */
 async function configResponse(request: Request, repoRoot: string, method: string): Promise<Response> {
+  return withEnvelope(request, method, (payload) => {
+    const resolved = resolveConfigPath(repoRoot === '' ? defaultRepoRoot() : repoRoot)
+    if (method === STATUS_METHOD) {
+      return { ok: true, value: readStatus(resolved.path, resolved.origin) }
+    }
+    if (method === PREPARE_STATUS_METHOD) {
+      return { ok: true, value: runner.snapshot() }
+    }
+    if (method === PREPARE_METHOD) {
+      return prepareReply(resolved.path, repoRoot === '' ? defaultRepoRoot() : repoRoot)
+    }
+    return saveReply(resolved.path, payload)
+  })
+}
+
+/** How every route answers: one authenticated POST carrying a client envelope. */
+type EnvelopeHandler = (payload: unknown) => Record<string, unknown>
+
+/**
+ * Validate the Connection envelope and turn a handler result into a response.
+ * @param request - the authenticated POST the carrier already admitted.
+ * @param method - endpoint this route owns; a mismatched method is rejected.
+ * @param handle - builds the RPC result for one payload.
+ * @returns the envelope response, or a bare 4xx for a malformed call.
+ */
+async function withEnvelope(
+  request: Request,
+  method: string,
+  handle: EnvelopeHandler,
+): Promise<Response> {
   if (request.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() !== 'application/json') {
     return new Response('content type must be application/json', { status: 415 })
   }
@@ -164,20 +271,8 @@ async function configResponse(request: Request, repoRoot: string, method: string
     || typeof envelope.rpcId !== 'string') {
     return new Response('invalid RPC envelope', { status: 400 })
   }
-  const resolved = resolveConfigPath(repoRoot === '' ? defaultRepoRoot() : repoRoot)
   try {
-    if (method === STATUS_METHOD) {
-      return reply(envelope.rpcId, { ok: true, value: readStatus(resolved.path, resolved.origin) })
-    }
-    if (method === PREPARE_STATUS_METHOD) {
-      return reply(envelope.rpcId, { ok: true, value: runner.snapshot() })
-    }
-    if (method === PREPARE_METHOD) {
-      return reply(envelope.rpcId, prepareReply(
-        resolved.path, repoRoot === '' ? defaultRepoRoot() : repoRoot,
-      ))
-    }
-    return reply(envelope.rpcId, saveReply(resolved.path, envelope.payload))
+    return reply(envelope.rpcId, handle(envelope.payload))
   } catch (error: unknown) {
     if (error instanceof ConfigConflictError) {
       return reply(envelope.rpcId, {
