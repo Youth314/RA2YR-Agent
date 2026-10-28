@@ -138,12 +138,12 @@ export class SurfacePolicy {
         // empty battle list and leave the Agent unmasked.
         const preset = this.#environment.composedPreset(agent);
         const composed = preset !== undefined && this.#config.presetIds.includes(preset);
-        const visible = this.#environment.visibleToolNames(agent);
-        const host = preset !== undefined && preset === this.#config.hostPresetId;
-        const extra = host ? new Set(this.#config.hostTools ?? []) : new Set();
+        // Only this server's own tools are named: `restrict()` resolves names
+        // against the GLOBAL registry, so a tool registered inside the preset scope
+        // would be rejected as unknown. Those scope-local tools stay visible anyway.
         const allow = composed
-            ? visible
-                .filter(name => name.startsWith(this.#config.toolPrefix) || extra.has(name))
+            ? this.#environment.visibleToolNames(agent)
+                .filter(name => name.startsWith(this.#config.toolPrefix))
                 .sort()
             : [];
         const signature = allow.join(',');
@@ -151,6 +151,12 @@ export class SurfacePolicy {
         // now would hide every inherited tool, so wait for the registry change.
         if (signature === '')
             return;
-        this.#masks.set(agent, { signature, kind: 'battle', dispose: agent.ctx.tools.restrict({ allow }) });
+        try {
+            this.#masks.set(agent, { signature, kind: 'battle', dispose: agent.ctx.tools.restrict({ allow }) });
+        }
+        catch {
+            // A registry that moved between reading and applying leaves the Agent
+            // unmasked, which is the safer half-state than a broken reconciliation.
+        }
     }
 }

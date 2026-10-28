@@ -37,7 +37,6 @@ export const Config = z.object({
     keepSections: z.array(String).default([...DEFAULT_KEPT_SECTIONS]),
     repoRoot: z.string().default(''),
     dropSources: z.array(String).default(['plugin:dsh-codegraph']),
-    hostTools: z.array(String).default(['spawn_player']),
 });
 /** Absolute path of the client RPC channel this bundle owns. */
 const CONFIG_CHANNEL = '/api/ra2yr-config';
@@ -69,8 +68,6 @@ export function apply(ctx, config) {
     }, {
         presetIds: [config.presetId, config.hostPresetId].filter(id => id !== ''),
         toolPrefix: config.toolPrefix,
-        hostPresetId: config.hostPresetId,
-        hostTools: config.hostTools,
     });
     const sourceKind = (message) => message?.source?.kind;
     const dropped = new Set(config.dropSources.filter(kind => kind !== ''));
