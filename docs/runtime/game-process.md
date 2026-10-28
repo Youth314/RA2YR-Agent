@@ -34,13 +34,13 @@
 
 ## 配置与前提
 
-配置来自 `RA2YR_GAME_CONFIG` 指向的 JSON 文件，未设置时使用仓库内 `config/game-runtime.local.json`；字段定义见[准备游戏目录](build-and-prepare.md#准备游戏目录)。目标目录必须存在、含 `game-runtime-manifest.json` 与启动器，否则拒绝操作。
+配置来自 `RA2YR_GAME_CONFIG` 指向的 JSON 文件，未设置时使用仓库内 `config/game-runtime.local.json`；字段定义见[准备游戏目录](build-and-prepare.md#准备游戏目录)。一份配置对应一个实例：同机多实例时每个目录各有一份配置，各自的工具句柄、目录与服务端口互不共享。目标目录必须存在、含 `game-runtime-manifest.json` 与启动器，否则拒绝操作。
 
 这里只做结构检查，不重新校验文件哈希；完整性校验由 `prepare_game.py --update` 负责。
 
 ## 限制
 
-- 只管理一个实例：发现同一启动器路径下存在多个进程时会报错，而不是任选其一。
+- 一份配置只管理自己的目录与进程：同一启动器路径下出现多个进程会报错，而不是任选其一；不同目录的实例互不可见，可同时启动、查询、聚焦与停止。
 - 进程操作依赖 Windows 侧的 PowerShell 与 `taskkill`，只能在能够访问该 Windows 环境时使用。
 - 正常关闭请求会让游戏进入自身退出流程；本机实测中进程确实退出，但 Windows 同时记录了 `DDRAW.dll`（DDrawCompat）的应用程序错误。工具据进程是否消失报告 `stopped`，不判断退出过程是否干净。需要排查退出问题时先看该记录。
 
