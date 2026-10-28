@@ -41,6 +41,10 @@ export interface PolicyConfig {
     readonly presetIds: readonly string[];
     /** Model-facing name prefix that identifies this server's tools. */
     readonly toolPrefix: string;
+    /** Preset allowed to keep extra, non-game tools such as `subagent`. */
+    readonly hostPresetId?: string;
+    /** Tool names the host preset keeps beyond this server's own. */
+    readonly hostTools?: readonly string[];
 }
 export declare class SurfacePolicy<A extends MaskAgent> {
     #private;

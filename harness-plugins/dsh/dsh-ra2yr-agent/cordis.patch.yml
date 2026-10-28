@@ -96,6 +96,14 @@
               includeRuntimeContext: false
               prefix: 你是《红色警戒 2：尤里的复仇》的主持 Agent：建立对局、把席位钥匙交给对战会话、启动与关闭实例，自己不操作部队。
 
+          - id: ra2yr-subagent
+            name: '@deepseek-ai/dsh-tool-subagent'
+            config:
+              provider: spawn
+              # A spawned player composes the battle preset even when the host
+              # leaves the preset parameter out.
+              agentPreset: ra2yr
+
           - id: ra2yr-tools
             name: 'dsh-ra2yr-agent/tools'
             config:

@@ -55,6 +55,8 @@ export interface Config {
   repoRoot: string
   /** Injected message source kinds that a RA2YR turn drops instead of reading. */
   dropSources: string[]
+  /** Non-game tools the host preset keeps so it can spawn players. */
+  hostTools: string[]
 }
 
 /** Schema with the defaults the loader applies before `apply` runs. */
@@ -65,6 +67,7 @@ export const Config = z.object({
   keepSections: z.array(String).default([...DEFAULT_KEPT_SECTIONS]),
   repoRoot: z.string().default(''),
   dropSources: z.array(String).default(['plugin:dsh-codegraph']),
+  hostTools: z.array(String).default(['subagent']),
 }) as unknown as z<Partial<Config>, Config>
 
 /** Absolute path of the client RPC channel this bundle owns. */
@@ -112,6 +115,8 @@ export function apply(ctx: Context, config: Config): void {
   }, {
     presetIds: [config.presetId, config.hostPresetId].filter(id => id !== ''),
     toolPrefix: config.toolPrefix,
+    hostPresetId: config.hostPresetId,
+    hostTools: config.hostTools,
   })
 
   const sourceKind = (message: unknown): string | undefined =>

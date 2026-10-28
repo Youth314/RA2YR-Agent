@@ -48,6 +48,12 @@ dsh plugin add /home/youthz/ra2yr-agent/harness-plugins/dsh/dsh-ra2yr-agent --pr
 
 多个会话可以分别控制同一场对局的不同席位：插件在每次工具调用时把发起会话的标识放进协议侧元数据，服务端据此把调用路由到该会话控制的席位，并在事件上标注目标会话与席位纪元；被接管的会话会收到 `seat_lost`，此后的调用被拒绝。
 
+## 主持预设
+
+「RA2YR 主持」（`id: ra2yr-host`）只发布对局生命周期工具（`create_match`、`list_matches`、`start_match`、`stop_match`、`rotate_seat`、`start_game`、`get_game_status`、`stop_game`），并额外保留 `subagent`，用来把玩家派生出来。
+
+派生玩家时子会话默认组合对战预设（`agentPreset: ra2yr`），因此拿到的是完整游戏工具；主持要在提示词里把席位钥匙交给它，子会话用 `connect_seat` 接管席位。子会话之间目前不能直接通信，消息要经主持转达。
+
 ## 对战预设
 
 新建会话时选择「RA2YR 对战」（`id: ra2yr`）。该会话的工具集由本包根行 `dsh-ra2yr-agent` 收敛到 `mcp__ra2yr__` 前缀的工具：profile 里其他 MCP 与插件注册的工具不进入请求、不参与查找，也无法执行。

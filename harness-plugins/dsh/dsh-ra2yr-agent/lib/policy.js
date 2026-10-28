@@ -138,9 +138,12 @@ export class SurfacePolicy {
         // empty battle list and leave the Agent unmasked.
         const preset = this.#environment.composedPreset(agent);
         const composed = preset !== undefined && this.#config.presetIds.includes(preset);
+        const visible = this.#environment.visibleToolNames(agent);
+        const host = preset !== undefined && preset === this.#config.hostPresetId;
+        const extra = host ? new Set(this.#config.hostTools ?? []) : new Set();
         const allow = composed
-            ? this.#environment.visibleToolNames(agent)
-                .filter(name => name.startsWith(this.#config.toolPrefix))
+            ? visible
+                .filter(name => name.startsWith(this.#config.toolPrefix) || extra.has(name))
                 .sort()
             : [];
         const signature = allow.join(',');
