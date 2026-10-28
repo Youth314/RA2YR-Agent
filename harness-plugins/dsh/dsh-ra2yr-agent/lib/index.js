@@ -13,14 +13,14 @@
  *
  * @module dsh-ra2yr-agent
  */
-import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { prepareScope } from "./prepare-scope.js";
+import { prepareFingerprint, prepareScope, prepareSections } from "./prepare-scope.js";
 import z from '@deepseek-ai/schemastery';
-import { ConfigConflictError, defaultRepoRoot, prepareMode, readMapSlots, readStatus, resolveConfigPath, saveConfig } from "./config-surface.js";
+import { ConfigConflictError, defaultRepoRoot, prepareMode, readStatus, resolveConfigPath, saveConfig } from "./config-surface.js";
 import { validateConfig } from "./config-validate.js";
 import { announceMode, registerModeContext } from "./mode.js";
+import { MAP_METHODS, mapReply } from "./map-rpc.js";
 import { PrepareRunner } from "./prepare-runner.js";
 import { SurfacePolicy } from "./policy.js";
 import { DEFAULT_KEPT_SECTIONS, selectSections } from "./sections.js";
@@ -45,8 +45,6 @@ const SAVE_METHOD = 'ra2yr-config/save';
 const PREPARE_METHOD = 'ra2yr-config/prepare';
 /** Endpoint the page polls for the preparation job. */
 const PREPARE_STATUS_METHOD = 'ra2yr-config/prepare-status';
-/** Reports how many player slots the configured map can seat. */
-const MAP_METHOD = 'ra2yr-config/map';
 /** Endpoint reporting one Agent's mode, for the button inside its session. */
 const MODE_STATE_METHOD = 'ra2yr-mode/state';
 /** Endpoint granting or lifting review mode for one Agent. */
@@ -104,7 +102,8 @@ export function apply(ctx, config) {
     // here inherits the browser session auth the carrier already enforces, so the
     // page needs no separate credential and no Remote code generation.
     ctx.inject(['connection'], (scoped) => {
-        for (const method of [STATUS_METHOD, SAVE_METHOD, PREPARE_METHOD, PREPARE_STATUS_METHOD]) {
+        for (const method of [STATUS_METHOD, SAVE_METHOD, PREPARE_METHOD, PREPARE_STATUS_METHOD,
+            ...MAP_METHODS]) {
             scoped.effect(() => scoped.connection.fetch.register({
                 path: `${CONFIG_CHANNEL}/${method.slice('ra2yr-config/'.length)}`,
                 methods: ['POST'],
@@ -191,10 +190,8 @@ async function configResponse(request, repoRoot, method) {
         if (method === STATUS_METHOD) {
             return { ok: true, value: readStatus(resolved.path, resolved.origin) };
         }
-        if (method === MAP_METHOD) {
-            const status = readStatus(resolved.path, resolved.origin);
-            const mapFile = typeof status.content?.map_file === 'string' ? status.content.map_file : '';
-            return { ok: true, value: readMapSlots(mapFile) };
+        if (MAP_METHODS.includes(method)) {
+            return mapReply(method, payload, readStatus(resolved.path, resolved.origin).content);
         }
         if (method === PREPARE_STATUS_METHOD) {
             return { ok: true, value: runner.snapshot() };
@@ -250,52 +247,6 @@ async function withEnvelope(request, method, handle) {
 }
 /** Where the last successful prepare records the inputs it consumed. */
 const PREPARE_STATE_FILE = '.ra2yr-prepare.json';
-/** Hash one file's bytes, or a marker when it cannot be read. */
-function fileDigest(path) {
-    try {
-        return createHash('sha256').update(readFileSync(path)).digest('hex');
-    }
-    catch {
-        return 'missing';
-    }
-}
-/**
- * Digest every input a preparation run consumes.
- * @param configPath - the runtime configuration file.
- * @param script - the preparation script itself.
- * @param content - the parsed configuration, for the map path.
- * @returns one hex digest covering config, script and map bytes.
- */
-function prepareFingerprint(configPath, script, content) {
-    const mapFile = typeof content.map_file === 'string' ? content.map_file : '';
-    return createHash('sha256')
-        .update(fileDigest(configPath))
-        .update(fileDigest(script))
-        .update(fileDigest(mapFile))
-        .digest('hex');
-}
-/** Digest one JSON value, treating an absent section as null. */
-function sectionDigest(value) {
-    return createHash('sha256').update(JSON.stringify(value ?? null)).digest('hex');
-}
-/**
- * Digest everything a preparation reads, split by what a change would rewrite.
- *
- * The configuration file's own digest is deliberately absent: every edit changes
- * it, which would force a full update for a spawn-only change. The sections
- * below already cover what the file contributes to a prepared directory.
- */
-function prepareSections(script, content) {
-    const mapFile = typeof content.map_file === 'string' ? content.map_file : '';
-    const paths = ['source_dir', 'target_dir', 'spawner_archive', 'artifacts_dir', 'windows_python']
-        .map(key => `${key}=${String(content[key] ?? '')}`).join('|');
-    return {
-        map: `${mapFile}|${fileDigest(mapFile)}`,
-        spawn: sectionDigest(content.spawn),
-        display: sectionDigest(content.display),
-        runtime: `${fileDigest(script)}|${paths}`,
-    };
-}
 /** Recall what the last successful run consumed. */
 function readPreparedState(statePath) {
     try {
@@ -381,8 +332,8 @@ function prepareReply(configPath, repoRoot) {
     }
     const script = join(repoRoot, 'scripts', 'prepare_game.py');
     const targetDir = typeof status.content.target_dir === 'string' ? status.content.target_dir : '';
-    const fingerprint = prepareFingerprint(configPath, script, status.content);
     const sections = prepareSections(script, status.content);
+    const fingerprint = prepareFingerprint(sections);
     const statePath = join(targetDir, PREPARE_STATE_FILE);
     const previous = readPreparedState(statePath);
     // Re-running prepare rewrites a multi-gigabyte directory for nothing when the

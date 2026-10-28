@@ -18,6 +18,10 @@ export interface PrepareSections {
     /** Paths, the preparation script and the inputs that force a full rebuild. */
     runtime: string;
 }
+/** Only game preparation inputs contribute; maps_dir is a browsing preference. */
+export declare function prepareSections(script: string, content: Record<string, unknown>): PrepareSections;
+/** The skip decision and scope decision share exactly the same inputs. */
+export declare function prepareFingerprint(sections: PrepareSections): string;
 /**
  * Decide how much work the changed sections require.
  * @param previous - what the last successful run consumed, or null when unknown.

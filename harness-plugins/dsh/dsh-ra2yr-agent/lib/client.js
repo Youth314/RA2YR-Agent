@@ -7,6 +7,282 @@ window.__ModuleLoader__.load({
 		let _deepseek_ai_dsh_client_ui_primitives = require("@deepseek-ai/dsh-client-ui-primitives");
 		let react = require("react");
 		let react_jsx_runtime = require("react/jsx-runtime");
+		//#region src/client/map-selector.tsx
+		/** Browsing is read-only; selecting a map only changes the parent's draft. */
+		function MapSelector({ rpc, directory, mapPath, onDirectoryChange, onSelect }) {
+			const [catalog, setCatalog] = (0, react.useState)(null);
+			const [refresh, setRefresh] = (0, react.useState)(0);
+			const [loading, setLoading] = (0, react.useState)(false);
+			const [error, setError] = (0, react.useState)(null);
+			const [search, setSearch] = (0, react.useState)("");
+			const [preview, setPreview] = (0, react.useState)(null);
+			const maps = catalog?.directory === directory ? catalog.maps : [];
+			const selected = maps.find((map) => map.path === mapPath);
+			(0, react.useEffect)(() => {
+				let active = true;
+				setCatalog(null);
+				setError(null);
+				setLoading(directory !== "");
+				if (directory === "") return void 0;
+				const timer = setTimeout(() => {
+					rpc.call("/api", "ra2yr-config/maps", { directory }).then((result) => {
+						if (!active) return;
+						if (!result.ok) throw new Error(result.error.message);
+						const value = result.value;
+						setCatalog({
+							directory,
+							...value
+						});
+					}).catch((cause) => {
+						if (active) setError(cause instanceof Error ? cause.message : String(cause));
+					}).finally(() => {
+						if (active) setLoading(false);
+					});
+				}, 350);
+				return () => {
+					active = false;
+					clearTimeout(timer);
+				};
+			}, [
+				rpc,
+				directory,
+				refresh
+			]);
+			(0, react.useEffect)(() => {
+				let active = true;
+				setPreview(null);
+				if (selected === void 0 || !selected.hasPreview) return void 0;
+				rpc.call("/api", "ra2yr-config/map-preview", {
+					directory,
+					path: selected.path
+				}).then((result) => {
+					if (!active) return;
+					if (!result.ok) throw new Error(result.error.message);
+					setPreview({
+						path: mapPath,
+						url: result.value,
+						error: null
+					});
+				}).catch((cause) => {
+					if (active) setPreview({
+						path: mapPath,
+						url: null,
+						error: cause instanceof Error ? cause.message : String(cause)
+					});
+				});
+				return () => {
+					active = false;
+				};
+			}, [
+				rpc,
+				directory,
+				mapPath,
+				selected,
+				refresh
+			]);
+			const query = search.trim().toLocaleLowerCase();
+			const filtered = maps.filter((map) => `${map.name} ${map.fileName}`.toLocaleLowerCase().includes(query));
+			const image = preview?.path === mapPath ? preview : null;
+			const labelStyle = {
+				display: "flex",
+				flexDirection: "column",
+				gap: 4,
+				flex: "1 1 240px"
+			};
+			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					style: {
+						display: "flex",
+						alignItems: "end",
+						flexWrap: "wrap",
+						gap: 8
+					},
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
+						style: labelStyle,
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+							style: {
+								fontSize: 12,
+								opacity: .65
+							},
+							children: "地图目录（绝对路径）"
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+							value: directory,
+							placeholder: "留空则使用手工地图路径",
+							onChange: (event) => {
+								onDirectoryChange(event.target.value);
+							}
+						})]
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+						variant: "outline",
+						size: "sm",
+						disabled: directory === "" || loading,
+						onClick: () => {
+							setRefresh((value) => value + 1);
+						},
+						children: "刷新列表"
+					})]
+				}),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+					style: {
+						margin: 0,
+						fontSize: 12,
+						opacity: .65
+					},
+					children: "只扫描目录当前层的 .map；预览使用同名 .png，不读取地图包或内嵌预览。"
+				}),
+				error !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+					role: "alert",
+					style: {
+						margin: 0,
+						color: "#e5484d"
+					},
+					children: error
+				}),
+				catalog?.directory === directory && catalog.warnings.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("details", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("summary", { children: [
+					"扫描提示（",
+					catalog.warnings.length,
+					"）"
+				] }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", { children: catalog.warnings.map((warning, index) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("li", { children: warning }, index)) })] }),
+				directory !== "" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					style: {
+						display: "flex",
+						flexWrap: "wrap",
+						gap: 16
+					},
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						style: {
+							flex: "1 1 250px",
+							minWidth: 0
+						},
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+							"aria-label": "搜索地图",
+							value: search,
+							placeholder: "搜索名称或文件名",
+							onChange: (event) => {
+								setSearch(event.target.value);
+							}
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+							role: "group",
+							"aria-label": "地图列表",
+							style: {
+								maxHeight: 280,
+								overflowY: "auto",
+								marginTop: 8
+							},
+							children: loading ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: "正在扫描地图…" }) : filtered.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+								style: { opacity: .65 },
+								children: maps.length === 0 ? "没有可选地图。可在下方手工填写路径。" : "没有匹配的地图。"
+							}) : filtered.map((map) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+								variant: map.path === mapPath ? "primary" : "ghost",
+								size: "sm",
+								"aria-pressed": map.path === mapPath,
+								onClick: () => {
+									onSelect(map.path);
+								},
+								style: {
+									display: "flex",
+									width: "100%",
+									justifyContent: "space-between",
+									height: "auto",
+									padding: 8
+								},
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+									style: {
+										minWidth: 0,
+										textAlign: "left",
+										overflowWrap: "anywhere"
+									},
+									children: [
+										map.name,
+										/* @__PURE__ */ (0, react_jsx_runtime.jsx)("br", {}),
+										/* @__PURE__ */ (0, react_jsx_runtime.jsx)("small", {
+											style: { opacity: .65 },
+											children: map.fileName
+										})
+									]
+								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("small", {
+									style: { flexShrink: 0 },
+									children: map.startingPoints > 0 ? `${map.startingPoints} 人` : "人数未知"
+								})]
+							}, map.path))
+						})]
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						style: {
+							flex: "1 1 250px",
+							minWidth: 0,
+							border: "1px solid rgba(128,128,128,0.2)",
+							borderRadius: 8,
+							padding: 12
+						},
+						children: [
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("strong", { children: selected?.name ?? "地图预览" }),
+							image?.url != null ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("img", {
+								src: image.url,
+								alt: `${selected?.name ?? "地图"}预览`,
+								onError: () => {
+									setPreview({
+										path: mapPath,
+										url: null,
+										error: "PNG 无法显示"
+									});
+								},
+								style: {
+									display: "block",
+									width: "100%",
+									maxHeight: 280,
+									objectFit: "contain",
+									marginTop: 8
+								}
+							}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+								style: { opacity: .65 },
+								children: image?.error ?? (selected === void 0 ? "选择列表中的地图查看预览；手工路径不提供预览。" : selected.hasPreview && image === null ? "正在读取预览…" : "没有同名 PNG 预览。")
+							}),
+							selected !== void 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+								style: {
+									fontSize: 12,
+									opacity: .65
+								},
+								children: selected.startingPoints > 0 ? `支持 ${selected.startingPoints} 名玩家` : "未识别到出生点"
+							})
+						]
+					})]
+				}),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
+					style: labelStyle,
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+						style: {
+							fontSize: 12,
+							opacity: .65
+						},
+						children: "所选地图文件（也可手工填写绝对路径）"
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+						value: mapPath,
+						onChange: (event) => {
+							onSelect(event.target.value);
+						}
+					})]
+				})
+			] });
+		}
+		//#endregion
+		//#region src/slot-map.ts
+		/** Unknown maps leave the draft usable; known maps must fit every active row. */
+		function slotsMatchMap(slots, waypoints) {
+			if (waypoints.length === 0) return true;
+			return slots.every((slot, index) => slot.type === "empty" || index < waypoints.length && waypoints.includes(slot.start));
+		}
+		/** Explicit user action: clear overflow seats and assign the remaining map starts. */
+		function fitSlotsToMap(slots, waypoints) {
+			if (waypoints.length === 0) return slots.map((slot) => ({ ...slot }));
+			return slots.map((slot, index) => index < waypoints.length ? {
+				...slot,
+				start: waypoints[index]
+			} : {
+				...slot,
+				type: "empty"
+			});
+		}
+		//#endregion
 		//#region src/spawn-fields.generated.ts
 		/** Every editable spawn.ini setting, in render order. */
 		const SPAWN_FIELDS = [
@@ -317,7 +593,6 @@ window.__ModuleLoader__.load({
 			["source_dir", "游戏源目录"],
 			["target_dir", "准备目标目录"],
 			["spawner_archive", "出生程序归档"],
-			["map_file", "地图文件"],
 			["artifacts_dir", "引擎产物目录"],
 			["windows_python", "Windows Python"]
 		];
@@ -481,7 +756,7 @@ window.__ModuleLoader__.load({
 					children: label
 				}, label)) }) }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("tbody", { children: slots.map((slot, index) => {
 					const enabled = index < usable;
-					const kind = enabled ? kindOf(slot) : "empty";
+					const kind = kindOf(slot);
 					const blocked = kind === "empty" || !enabled;
 					const takenColors = new Set(slots.filter((other, position) => position !== index && other.type !== "empty").map((other) => other.color));
 					const takenStarts = new Set(slots.filter((other, position) => position !== index && other.type !== "empty").map((other) => other.start));
@@ -816,12 +1091,21 @@ window.__ModuleLoader__.load({
 			(0, react.useEffect)(() => {
 				load();
 			}, [load]);
+			const mapPath = typeof content.map_file === "string" ? content.map_file : "";
 			(0, react.useEffect)(() => {
-				rpc.call("/api", MAP_METHOD, {}).then((result) => {
-					const value = result?.value;
-					if (value !== void 0) setMapSlots(value);
-				}).catch(() => {});
-			}, [rpc]);
+				let active = true;
+				setMapSlots(null);
+				if (mapPath === "") return void 0;
+				const timer = setTimeout(() => {
+					rpc.call("/api", MAP_METHOD, { path: mapPath }).then((result) => {
+						if (active && result.ok) setMapSlots(result.value);
+					}).catch(() => {});
+				}, 250);
+				return () => {
+					active = false;
+					clearTimeout(timer);
+				};
+			}, [rpc, mapPath]);
 			(0, react.useEffect)(() => {
 				if (job?.state !== "running") return void 0;
 				const timer = setInterval(() => {
@@ -977,6 +1261,8 @@ window.__ModuleLoader__.load({
 				status
 			]);
 			const spawn = group(content, "spawn");
+			const playerRows = slotsOf(spawn, SLOT_ROWS);
+			const slotsMismatch = mapSlots !== null && !slotsMatchMap(playerRows, mapSlots.waypoints);
 			const display = group(content, "display");
 			const backend = typeof display.backend === "string" ? display.backend : "source";
 			const manifest = status?.manifest ?? null;
@@ -1128,6 +1414,21 @@ window.__ModuleLoader__.load({
 							borderRadius: 8
 						}
 					}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Panel, {
+							title: "地图",
+							hint: "选择只修改草稿；请先保存，再准备游戏。",
+							children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(MapSelector, {
+								rpc,
+								directory: typeof content.maps_dir === "string" ? content.maps_dir : "",
+								mapPath,
+								onDirectoryChange: (value) => {
+									setAt(["maps_dir"], value === "" ? void 0 : value);
+								},
+								onSelect: (value) => {
+									setAt(["map_file"], value);
+								}
+							})
+						}),
 						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Panel, {
 							title: "对局",
 							hint: "未填写的字段使用准备脚本的默认值。",
@@ -1181,14 +1482,33 @@ window.__ModuleLoader__.load({
 								})
 							]
 						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Panel, {
+						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Panel, {
 							title: "玩家槽位",
 							hint: mapSlots === null || mapSlots.startingPoints === 0 ? "还没读到地图的出生点数量，先按 8 个槽位显示。" : `这张地图能放 ${mapSlots.startingPoints} 名玩家；超出的行置灰。`,
-							children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(PlayerSlotsEditor, {
-								slots: slotsOf(spawn, SLOT_ROWS),
+							children: [slotsMismatch && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+								role: "alert",
+								style: {
+									display: "flex",
+									flexWrap: "wrap",
+									gap: 8,
+									alignItems: "center"
+								},
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									style: { color: "#e5484d" },
+									children: "已有玩家超出地图容量或出生点无效，准备前请调整。"
+								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+									variant: "outline",
+									size: "sm",
+									onClick: () => {
+										writeSlots(fitSlotsToMap(playerRows, mapSlots.waypoints));
+									},
+									children: "清空超额槽位并重排出生点"
+								})]
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(PlayerSlotsEditor, {
+								slots: playerRows,
 								mapSlots,
 								onChange: writeSlots
-							})
+							})]
 						}),
 						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Panel, {
 							title: "显示",
@@ -1352,7 +1672,7 @@ window.__ModuleLoader__.load({
 									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 										variant: "outline",
 										size: "sm",
-										disabled: busy || status === null || job?.state === "running",
+										disabled: busy || status === null || job?.state === "running" || slotsMismatch,
 										onClick: () => {
 											prepare();
 										},

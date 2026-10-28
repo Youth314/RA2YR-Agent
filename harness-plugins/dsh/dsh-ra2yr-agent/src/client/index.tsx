@@ -17,6 +17,8 @@
 
 import { Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu } from '@deepseek-ai/dsh-client-ui-primitives'
 import { type ReactNode, useCallback, useEffect, useState } from 'react'
+import { MapSelector } from './map-selector'
+import { fitSlotsToMap, slotsMatchMap } from '../slot-map'
 
 import {
   COLORS, COUNTRIES, SLOT_KINDS, SPAWN_FIELDS, SPAWN_SLOTS, TEAMS,
@@ -39,7 +41,6 @@ const PATH_FIELDS: Array<[string, string]> = [
   ['source_dir', '游戏源目录'],
   ['target_dir', '准备目标目录'],
   ['spawner_archive', '出生程序归档'],
-  ['map_file', '地图文件'],
   ['artifacts_dir', '引擎产物目录'],
   ['windows_python', 'Windows Python'],
 ]
@@ -218,7 +219,7 @@ function PlayerSlotsEditor({
       <tbody>
         {slots.map((slot, index) => {
           const enabled = index < usable
-          const kind = enabled ? kindOf(slot) : 'empty'
+          const kind = kindOf(slot)
           const idle = kind === 'empty'
           const blocked = idle || !enabled
           const takenColors = new Set(slots
@@ -381,7 +382,7 @@ type Reply<T> =
   | { ok: false, error: { code: string, message: string, details?: { issues?: ConfigIssue[] } } }
 
 /** Client-side Connection RPC face; transport and auth belong to DSH. */
-interface ClientRpc {
+export interface ClientRpc {
   call(channel: string, endpoint: string, payload: unknown, signal?: AbortSignal): Promise<Reply<unknown>>
 }
 
@@ -553,14 +554,20 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
 
   useEffect(() => { void load() }, [load])
 
+  const mapPath = typeof content.map_file === 'string' ? content.map_file : ''
   useEffect(() => {
-    void rpc.call('/api', MAP_METHOD, {}).then((result) => {
-      const value = (result as { value?: MapSlots } | undefined)?.value
-      if (value !== undefined) setMapSlots(value)
-    }).catch(() => {
-      // Without the map the table falls back to eight slots.
-    })
-  }, [rpc])
+    let active = true
+    setMapSlots(null)
+    if (mapPath === '') return undefined
+    const timer = setTimeout(() => {
+      void rpc.call('/api', MAP_METHOD, { path: mapPath }).then((result) => {
+        if (active && result.ok) setMapSlots(result.value as MapSlots)
+      }).catch(() => {
+        // Without the map the table falls back to eight slots.
+      })
+    }, 250)
+    return () => { active = false; clearTimeout(timer) }
+  }, [rpc, mapPath])
 
   // Preparation is a background job: poll while it runs and refresh the status
   // once it settles, since the prepared directory is what the status describes.
@@ -718,6 +725,8 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
   }, [content, draft, load, rpc, showJson, status])
 
   const spawn = group(content, 'spawn')
+  const playerRows = slotsOf(spawn, SLOT_ROWS)
+  const slotsMismatch = mapSlots !== null && !slotsMatchMap(playerRows, mapSlots.waypoints)
   const display = group(content, 'display')
   const backend = typeof display.backend === 'string' ? display.backend : 'source'
   const manifest = status?.manifest ?? null
@@ -806,6 +815,15 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
               )
             : (
                 <>
+                  <Panel title="地图" hint="选择只修改草稿；请先保存，再准备游戏。">
+                    <MapSelector
+                      rpc={rpc}
+                      directory={typeof content.maps_dir === 'string' ? content.maps_dir : ''}
+                      mapPath={mapPath}
+                      onDirectoryChange={value => { setAt(['maps_dir'], value === '' ? undefined : value) }}
+                      onSelect={value => { setAt(['map_file'], value) }}
+                    />
+                  </Panel>
                   <Panel title="对局" hint="未填写的字段使用准备脚本的默认值。">
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
                       <Field
@@ -850,8 +868,16 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
                       ? '还没读到地图的出生点数量，先按 8 个槽位显示。'
                       : `这张地图能放 ${mapSlots.startingPoints} 名玩家；超出的行置灰。`}
                   >
+                    {slotsMismatch && (
+                      <div role="alert" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+                        <span style={{ color: '#e5484d' }}>已有玩家超出地图容量或出生点无效，准备前请调整。</span>
+                        <Button variant="outline" size="sm" onClick={() => {
+                          writeSlots(fitSlotsToMap(playerRows, mapSlots!.waypoints))
+                        }}>清空超额槽位并重排出生点</Button>
+                      </div>
+                    )}
                     <PlayerSlotsEditor
-                      slots={slotsOf(spawn, SLOT_ROWS)}
+                      slots={playerRows}
                       mapSlots={mapSlots}
                       onChange={writeSlots}
                     />
@@ -966,7 +992,7 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
           <Button variant="outline" size="sm" disabled={busy} onClick={() => { void load() }}>
             {busy ? '处理中…' : '重新读取'}
           </Button>
-          <Button variant="outline" size="sm" disabled={busy || status === null || job?.state === 'running'}
+          <Button variant="outline" size="sm" disabled={busy || status === null || job?.state === 'running' || slotsMismatch}
             onClick={() => { void prepare() }}>
             {job?.state === 'running' ? '准备中…' : '准备游戏'}
           </Button>

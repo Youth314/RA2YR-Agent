@@ -7,6 +7,36 @@
  *
  * @module dsh-ra2yr-agent/prepare-scope
  */
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+/** Hash bytes, or a stable marker for unavailable files. */
+function fileDigest(path) {
+    try {
+        return createHash('sha256').update(readFileSync(path)).digest('hex');
+    }
+    catch {
+        return 'missing';
+    }
+}
+function sectionDigest(value) {
+    return createHash('sha256').update(JSON.stringify(value ?? null)).digest('hex');
+}
+/** Only game preparation inputs contribute; maps_dir is a browsing preference. */
+export function prepareSections(script, content) {
+    const mapFile = typeof content.map_file === 'string' ? content.map_file : '';
+    const paths = ['source_dir', 'target_dir', 'spawner_archive', 'artifacts_dir', 'windows_python']
+        .map(key => `${key}=${String(content[key] ?? '')}`).join('|');
+    return {
+        map: `${mapFile}|${fileDigest(mapFile)}`,
+        spawn: sectionDigest(content.spawn),
+        display: sectionDigest(content.display),
+        runtime: `${fileDigest(script)}|${paths}`,
+    };
+}
+/** The skip decision and scope decision share exactly the same inputs. */
+export function prepareFingerprint(sections) {
+    return sectionDigest(sections);
+}
 /**
  * Decide how much work the changed sections require.
  * @param previous - what the last successful run consumed, or null when unknown.

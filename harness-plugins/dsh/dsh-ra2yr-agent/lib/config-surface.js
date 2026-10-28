@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { renderConfig } from "./config-validate.js";
 import { PLAYER_COLORS } from "./palette.js";
+import { SPAWN_SLOTS } from "./spawn-fields.generated.js";
 /** Environment variable naming the config file; mirrors the Python runtime. */
 export const CONFIG_ENV = 'RA2YR_GAME_CONFIG';
 /** Preparation record written into the target directory. */
@@ -85,10 +86,15 @@ function readManifest(targetDir) {
  * @param mapFile - path to the map's ini, missing or unreadable is not an error.
  * @returns declared slots; an unknown map yields zero slots so the page stays usable.
  */
-export function readMapSlots(mapFile) {
+export function readMapSlots(mapFile, sourceText) {
     let text;
     try {
-        text = readFileSync(mapFile, 'latin1');
+        if (sourceText === undefined) {
+            const stat = statSync(mapFile);
+            if (!stat.isFile() || stat.size > 4 * 1024 * 1024)
+                return { startingPoints: 0, waypoints: [] };
+        }
+        text = sourceText ?? readFileSync(mapFile, 'latin1');
     }
     catch {
         return { startingPoints: 0, waypoints: [] };
@@ -111,11 +117,11 @@ export function readMapSlots(mapFile) {
         const value = line.slice(separator + 1).trim();
         if (key.toLowerCase() === 'numberstartingpoints') {
             const parsed = Number.parseInt(value, 10);
-            declared = Number.isFinite(parsed) ? parsed : 0;
+            declared = Number.isFinite(parsed) ? Math.min(SPAWN_SLOTS, parsed) : 0;
         }
         else if (section === 'waypoints') {
             const parsed = Number.parseInt(key, 10);
-            if (Number.isFinite(parsed))
+            if (Number.isInteger(parsed) && parsed >= 0 && parsed < SPAWN_SLOTS)
                 defined.add(parsed);
         }
     }

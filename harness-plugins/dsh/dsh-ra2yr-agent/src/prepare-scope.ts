@@ -8,6 +8,9 @@
  * @module dsh-ra2yr-agent/prepare-scope
  */
 
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+
 /** The parts a preparation depends on, digested so an update can be scoped. */
 export interface PrepareSections {
   /** The `spawn` block, which only affects spawn.ini. */
@@ -18,6 +21,37 @@ export interface PrepareSections {
   display: string
   /** Paths, the preparation script and the inputs that force a full rebuild. */
   runtime: string
+}
+
+/** Hash bytes, or a stable marker for unavailable files. */
+function fileDigest(path: string): string {
+  try {
+    return createHash('sha256').update(readFileSync(path)).digest('hex')
+  } catch {
+    return 'missing'
+  }
+}
+
+function sectionDigest(value: unknown): string {
+  return createHash('sha256').update(JSON.stringify(value ?? null)).digest('hex')
+}
+
+/** Only game preparation inputs contribute; maps_dir is a browsing preference. */
+export function prepareSections(script: string, content: Record<string, unknown>): PrepareSections {
+  const mapFile = typeof content.map_file === 'string' ? content.map_file : ''
+  const paths = ['source_dir', 'target_dir', 'spawner_archive', 'artifacts_dir', 'windows_python']
+    .map(key => `${key}=${String(content[key] ?? '')}`).join('|')
+  return {
+    map: `${mapFile}|${fileDigest(mapFile)}`,
+    spawn: sectionDigest(content.spawn),
+    display: sectionDigest(content.display),
+    runtime: `${fileDigest(script)}|${paths}`,
+  }
+}
+
+/** The skip decision and scope decision share exactly the same inputs. */
+export function prepareFingerprint(sections: PrepareSections): string {
+  return sectionDigest(sections)
 }
 
 /**

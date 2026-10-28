@@ -31,7 +31,7 @@ export const REQUIRED_KEYS = [
 ] as const
 
 /** Optional top-level keys. */
-export const OPTIONAL_KEYS = ['display', 'spawn'] as const
+export const OPTIONAL_KEYS = ['display', 'spawn', 'maps_dir'] as const
 
 /** The authoritative field list, generated from the Python schema. */
 const SPAWN_INT: Record<string, [number, number]> = Object.fromEntries(
@@ -292,7 +292,7 @@ export function validateConfig(value: unknown): ConfigIssue[] {
     if (!allowed.has(key)) {
       issues.push({
         path: key, code: 'unknown-key', severity: 'error',
-        message: `不支持顶层字段 ${key}（只允许六个路径字段与 display、spawn）`,
+        message: `不支持顶层字段 ${key}（只允许六个必填路径字段与 display、spawn、maps_dir）`,
       })
     }
   }
@@ -319,6 +319,17 @@ export function validateConfig(value: unknown): ConfigIssue[] {
       issues.push({
         path: key, code: 'not-absolute', severity: 'error',
         message: `${key} 必须是绝对路径`,
+      })
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(value, 'maps_dir')) {
+    const field = value.maps_dir
+    if (typeof field !== 'string') {
+      issues.push({ path: 'maps_dir', code: 'type', severity: 'error', message: 'maps_dir 必须是字符串' })
+    } else if (field !== '' && !isAbsolute(field)) {
+      issues.push({
+        path: 'maps_dir', code: 'not-absolute', severity: 'error',
+        message: 'maps_dir 必须是绝对 WSL 路径',
       })
     }
   }

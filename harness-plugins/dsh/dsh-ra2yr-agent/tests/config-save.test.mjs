@@ -27,6 +27,24 @@ test('a complete document validates clean', () => {
   assert.deepEqual(validateConfig({ ...base, spawn: { credits: 5000, crates: true } }), [])
 })
 
+test('maps_dir accepts omission, empty strings and absolute WSL paths', () => {
+  assert.deepEqual(validateConfig(base), [])
+  for (const maps_dir of ['', '/srv/maps', '/mnt/c/Maps', '/missing/maps']) {
+    assert.deepEqual(validateConfig({ ...base, maps_dir }), [])
+  }
+})
+
+test('maps_dir rejects wrong types and relative or Windows paths', () => {
+  for (const maps_dir of [null, undefined, false, 0, [], {}]) {
+    assert.deepEqual(errors(validateConfig({ ...base, maps_dir })).map(issue => [issue.path, issue.code]),
+      [['maps_dir', 'type']])
+  }
+  for (const maps_dir of ['maps', './maps', '../maps', ' ', 'C:\\Maps', '\\\\server\\maps']) {
+    assert.deepEqual(errors(validateConfig({ ...base, maps_dir })).map(issue => [issue.path, issue.code]),
+      [['maps_dir', 'not-absolute']])
+  }
+})
+
 test('unknown fields and wrong types are refused', () => {
   const issues = errors(validateConfig({ ...base, extra: 1 }))
   assert.equal(issues[0]?.code, 'unknown-key')

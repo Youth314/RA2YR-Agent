@@ -72,15 +72,22 @@ def validate_target(source, target, protected=(), *, existing=False):
 def read_config(path):
     data = json.loads(path.read_text())
     required = {"source_dir", "target_dir", "spawner_archive", "map_file", "artifacts_dir", "windows_python"}
-    if not isinstance(data, dict) or not required <= set(data) or set(data) - required - {"display", "spawn"}:
+    optional = {"display", "spawn", "maps_dir"}
+    if not isinstance(data, dict) or not required <= set(data) or set(data) - required - optional:
         raise ValueError(
             f"Config requires {', '.join(sorted(required))}; "
-            "only display and spawn are optional")
+            "only display, spawn and maps_dir are optional")
     if any(not isinstance(data[key], str) or not data[key] for key in required):
         raise ValueError("All config values must be nonempty strings")
     for key in required - {"windows_python"}:
         if not Path(data[key]).is_absolute():
             raise ValueError(f"Use an absolute WSL path for {key}")
+    if "maps_dir" in data:
+        maps_dir = data["maps_dir"]
+        if not isinstance(maps_dir, str):
+            raise ValueError("maps_dir must be a string")
+        if maps_dir and not maps_dir.startswith("/"):
+            raise ValueError("Use an absolute WSL path for maps_dir")
     game_display.settings(data)
     return data
 

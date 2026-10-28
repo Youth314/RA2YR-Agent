@@ -48,11 +48,12 @@ python3 scripts/build_engine.py --build-dir build/game-runtime --reuse --jobs 4
 | `target_dir` | 实验目录，使用绝对 WSL 路径 |
 | `spawner_archive` | 已核验的 yr-patches.zip，使用绝对 WSL 路径 |
 | `map_file` | 已解包的纯 INI 地图，使用绝对 WSL 路径 |
+| `maps_dir` | 可选地图选择目录，绝对 WSL 路径；省略或留空不启用列表，详见[设置页地图选择](../../harness-plugins/dsh/dsh-ra2yr-agent/README.md#地图选择) |
 | `artifacts_dir` | 含构建清单和程序的产物目录，使用绝对 WSL 路径 |
 | `windows_python` | 运行上游 patch 工具的 Windows Python 程序路径 |
 | `display` | 可选显示配置，省略时沿用安装目录显示方案；窗口化见[显示配置](display.md#窗口化与回退) |
 
-`source_dir`、`target_dir`、`spawner_archive`、`map_file`、`artifacts_dir` 和 `windows_python` 必须是非空字符串；前五项须为绝对 WSL 路径。`display`、`spawn` 可省略；前者沿用安装目录显示方案，后者使用下表中的默认值生成 `spawn.ini`。
+`source_dir`、`target_dir`、`spawner_archive`、`map_file`、`artifacts_dir` 和 `windows_python` 必须是非空字符串；前五项须为绝对 WSL 路径。`display`、`spawn` 可省略；前者沿用安装目录显示方案，后者使用下表中的默认值生成 `spawn.ini`。`maps_dir` 只用于设置页浏览，不参与游戏文件生成；实际地图始终由 `map_file` 决定。
 
 地图 .mmx/.yro 是容器，不能直接当作 `map_file`。准备入口复制所提供的解包地图并记录来源和哈希。
 
@@ -91,8 +92,8 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 `spawn.ini` 由准备脚本生成，**不要手工修改**：手改会让下次 `--update` 判定文件被外部改动。要调整对局条件，在运行配置里加 `spawn` 节，然后重新执行 `--update`：
 
 
-只改了 `spawn` 或显示设置时，用 `--update --only spawn.ini,ra2yrcpp.json` 只重写这几个文件：
-它跳过整目录校验与拷贝，把其余记录原样保留，通常 1–3 秒完成；`--only` 只接受该目录已产出的文件名。
+只改了 `spawn` 时，可用 `--update --only spawn.ini` 只重写对局配置；设置页在确认其他准备输入未变后自动选择该范围。它跳过整目录校验与拷贝，把其余记录原样保留，但仍校验准备输入与游戏进程；`--only` 只接受该目录已产出的文件名。换地图或修改显示配置应使用完整 `--update`。
+
 ```json
 "spawn": {
   "ai_players": 0,

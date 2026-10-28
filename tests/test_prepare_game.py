@@ -75,6 +75,43 @@ class PrepareSafetyTests(unittest.TestCase):
                 with self.subTest(data=data), self.assertRaises(ValueError):
                     prepare_game.read_config(config)
 
+    def test_maps_dir_config_accepts_omission_empty_and_absolute_wsl_paths(self):
+        with tempfile.TemporaryDirectory() as root:
+            base = Path(root)
+            config = base / "config.json"
+            required = {
+                "source_dir": str(base / "source"),
+                "target_dir": str(base / "target"),
+                "spawner_archive": str(base / "spawner.zip"),
+                "map_file": str(base / "duel.map"),
+                "artifacts_dir": str(base / "artifacts"),
+                "windows_python": r"C:\Python311\python.exe",
+            }
+            for optional in ({}, {"maps_dir": ""}, {"maps_dir": str(base / "missing-maps")},
+                             {"maps_dir": "/mnt/c/Maps"}):
+                data = {**required, **optional}
+                config.write_text(json.dumps(data))
+                with self.subTest(optional=optional):
+                    self.assertEqual(prepare_game.read_config(config), data)
+
+    def test_maps_dir_config_rejects_wrong_types_and_relative_or_windows_paths(self):
+        with tempfile.TemporaryDirectory() as root:
+            base = Path(root)
+            config = base / "config.json"
+            required = {
+                "source_dir": str(base / "source"),
+                "target_dir": str(base / "target"),
+                "spawner_archive": str(base / "spawner.zip"),
+                "map_file": str(base / "duel.map"),
+                "artifacts_dir": str(base / "artifacts"),
+                "windows_python": r"C:\Python311\python.exe",
+            }
+            for maps_dir in (None, False, 0, [], {}, "maps", "./maps", "../maps", " ",
+                             r"C:\Maps", r"\\server\maps"):
+                config.write_text(json.dumps({**required, "maps_dir": maps_dir}))
+                with self.subTest(maps_dir=maps_dir), self.assertRaisesRegex(ValueError, "maps_dir"):
+                    prepare_game.read_config(config)
+
     def test_rejects_artifacts_without_current_vendor_fingerprint(self):
         for fingerprint in (None, "different-source"):
             with self.subTest(fingerprint=fingerprint), tempfile.TemporaryDirectory() as root:

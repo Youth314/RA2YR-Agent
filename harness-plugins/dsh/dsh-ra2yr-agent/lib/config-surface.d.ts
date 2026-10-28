@@ -82,7 +82,7 @@ export interface MapSlots {
  * @param mapFile - path to the map's ini, missing or unreadable is not an error.
  * @returns declared slots; an unknown map yields zero slots so the page stays usable.
  */
-export declare function readMapSlots(mapFile: string): MapSlots;
+export declare function readMapSlots(mapFile: string, sourceText?: string): MapSlots;
 export declare function readStatus(configPath: string, origin: ConfigOrigin): ConfigStatus;
 /** How the preparation step would run against the current target state. */
 export type PrepareMode = 'create' | 'update' | 'blocked';
