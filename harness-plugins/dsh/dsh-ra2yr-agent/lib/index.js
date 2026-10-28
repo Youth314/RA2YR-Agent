@@ -278,8 +278,14 @@ function prepareFingerprint(configPath, script, content) {
 function sectionDigest(value) {
     return createHash('sha256').update(JSON.stringify(value ?? null)).digest('hex');
 }
-/** Digest everything a preparation reads, split by what a change would rewrite. */
-function prepareSections(configPath, script, content) {
+/**
+ * Digest everything a preparation reads, split by what a change would rewrite.
+ *
+ * The configuration file's own digest is deliberately absent: every edit changes
+ * it, which would force a full update for a spawn-only change. The sections
+ * below already cover what the file contributes to a prepared directory.
+ */
+function prepareSections(script, content) {
     const mapFile = typeof content.map_file === 'string' ? content.map_file : '';
     const paths = ['source_dir', 'target_dir', 'spawner_archive', 'artifacts_dir', 'windows_python']
         .map(key => `${key}=${String(content[key] ?? '')}`).join('|');
@@ -287,7 +293,7 @@ function prepareSections(configPath, script, content) {
         map: `${mapFile}|${fileDigest(mapFile)}`,
         spawn: sectionDigest(content.spawn),
         display: sectionDigest(content.display),
-        runtime: `${fileDigest(script)}|${fileDigest(configPath)}|${paths}`,
+        runtime: `${fileDigest(script)}|${paths}`,
     };
 }
 /** Recall what the last successful run consumed. */
@@ -376,7 +382,7 @@ function prepareReply(configPath, repoRoot) {
     const script = join(repoRoot, 'scripts', 'prepare_game.py');
     const targetDir = typeof status.content.target_dir === 'string' ? status.content.target_dir : '';
     const fingerprint = prepareFingerprint(configPath, script, status.content);
-    const sections = prepareSections(configPath, script, status.content);
+    const sections = prepareSections(script, status.content);
     const statePath = join(targetDir, PREPARE_STATE_FILE);
     const previous = readPreparedState(statePath);
     // Re-running prepare rewrites a multi-gigabyte directory for nothing when the
