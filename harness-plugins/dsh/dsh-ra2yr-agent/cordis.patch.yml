@@ -94,12 +94,15 @@
             name: '@deepseek-ai/dsh-persona'
             config:
               includeRuntimeContext: false
-              prefix: 你是《红色警戒 2：尤里的复仇》的主持 Agent：建立对局、把席位钥匙交给对战会话、启动与关闭实例，自己不操作部队。
+              prefix: 你是《红色警戒 2：尤里的复仇》的主持 Agent：建立对局、用 spawn_player 派生玩家并把席位钥匙交给它们、启动与关闭实例，自己不操作部队。
 
           - id: ra2yr-subagent
             name: '@deepseek-ai/dsh-tool-subagent'
             config:
               provider: spawn
+              # The base bundle already owns the global `subagent` name, and two
+              # instances of this plugin must register distinct names.
+              toolName: spawn_player
               # A spawned player composes the battle preset even when the host
               # leaves the preset parameter out.
               agentPreset: ra2yr

@@ -67,7 +67,7 @@ export const Config = z.object({
   keepSections: z.array(String).default([...DEFAULT_KEPT_SECTIONS]),
   repoRoot: z.string().default(''),
   dropSources: z.array(String).default(['plugin:dsh-codegraph']),
-  hostTools: z.array(String).default(['subagent']),
+  hostTools: z.array(String).default(['spawn_player']),
 }) as unknown as z<Partial<Config>, Config>
 
 /** Absolute path of the client RPC channel this bundle owns. */

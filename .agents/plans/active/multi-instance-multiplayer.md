@@ -115,7 +115,7 @@ profile 根（一次实例化）
 
 已完成：拆分与根连接（一个 profile 一个 MCP 子进程，已验证）、主持预设行、主持角色、`create_match`/`list_matches`/`start_match`/`stop_match`/`rotate_seat`。
 
-主持预设额外挂载 `subagent`（`agentPreset: ra2yr`），派生的玩家子会话默认组合对战预设；子会话之间暂不互相通信，消息经主持转达。掩码为主持保留 `subagent`。
+主持预设额外挂载 `tool-subagent` 的第二个实例，工具名为 `spawn_player`（基础包已占用 `subagent`），`agentPreset: ra2yr` 让派生的玩家子会话默认组合对战预设；子会话之间暂不互相通信，消息经主持转达。掩码为主持保留 `spawn_player`。
 
 待验证：主持会话的实际工具面与"派生玩家拿到对战预设"（重启 Host 后检查），以及"非主持调用被拒绝"在真实双会话下的表现。
 
