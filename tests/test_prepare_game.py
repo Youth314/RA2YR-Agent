@@ -1,5 +1,6 @@
 """Path and file safety checks without Windows or game resources."""
-from contextlib import contextmanager, ExitStack
+from contextlib import contextmanager, ExitStack, redirect_stdout
+import io
 import json
 import os
 from pathlib import Path
@@ -350,6 +351,226 @@ class PrepareSafetyTests(unittest.TestCase):
             existing = base / "target"
             existing.mkdir()
             prepare_game.validate_target(source, existing, existing=True)
+
+    def test_mix_discovery_filters_before_querying_type_and_preserves_results(self):
+        with tempfile.TemporaryDirectory() as root:
+            base = Path(root)
+            for name in ("b.MIX", "a.mix", "ignore.dll", ".mix"):
+                (base / name).write_bytes(b"resource")
+            (base / "folder.mix").mkdir()
+            (base / "alias.mix").symlink_to(base / "a.mix")
+            expected = sorted(path for path in base.iterdir()
+                              if path.is_file() and path.suffix.lower() == ".mix")
+            checked = []
+            with os.scandir(base) as directory:
+                entries = list(directory)
+
+            class Entry:
+                def __init__(self, entry):
+                    self.entry, self.name, self.path = entry, entry.name, entry.path
+
+                def is_file(self):
+                    checked.append(self.name)
+                    return self.entry.is_file()
+
+            with patch.object(prepare_game.os, "scandir") as scan:
+                scan.return_value.__enter__.return_value = [Entry(entry) for entry in entries]
+                self.assertEqual(prepare_game.discover_mixes(base), expected)
+            self.assertNotIn("ignore.dll", checked)
+            self.assertNotIn(".mix", checked)
+            self.assertIn("folder.mix", checked)
+
+    def test_digests_are_reused_only_inside_one_invocation(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "input"
+            path.write_bytes(b"same")
+            cache = prepare_game.FileDigests()
+            with patch.object(prepare_game.hashlib, "file_digest",
+                              wraps=prepare_game.hashlib.file_digest) as hashed:
+                first = cache.digest(path)
+                self.assertEqual(cache.digest(path), first)
+                self.assertEqual(hashed.call_count, 1)
+                self.assertEqual(prepare_game.FileDigests().digest(path), first)
+                self.assertEqual(hashed.call_count, 2)
+
+    def test_digest_invalidates_on_same_size_edit_with_restored_mtime(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "input"
+            path.write_bytes(b"old!")
+            cache = prepare_game.FileDigests()
+            first = cache.digest(path)
+            before = path.stat()
+            path.write_bytes(b"new!")
+            os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+            self.assertNotEqual(cache.digest(path), first)
+            self.assertEqual(cache.digest(path), prepare_game.sha256(path))
+
+    def test_digest_invalidates_when_path_is_replaced_with_same_size_and_mtime(self):
+        with tempfile.TemporaryDirectory() as root:
+            path, replacement = Path(root) / "input", Path(root) / "next"
+            path.write_bytes(b"old!")
+            cache = prepare_game.FileDigests()
+            first = cache.digest(path)
+            before = path.stat()
+            replacement.write_bytes(b"new!")
+            os.utime(replacement, ns=(before.st_atime_ns, before.st_mtime_ns))
+            os.replace(replacement, path)
+            self.assertNotEqual(cache.digest(path), first)
+
+    def test_digest_refuses_a_file_that_changes_during_hashing(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "input"
+            path.write_bytes(b"old!")
+            original = prepare_game.hashlib.file_digest
+
+            def mutate(stream, algorithm):
+                result = original(stream, algorithm)
+                path.write_bytes(b"changed during hash")
+                return result
+
+            cache = prepare_game.FileDigests()
+            with patch.object(prepare_game.hashlib, "file_digest", side_effect=mutate):
+                with self.assertRaisesRegex(ValueError, "changed while hashing"):
+                    cache.digest(path)
+            self.assertEqual(cache.digest(path), prepare_game.sha256(path))
+
+    def test_verification_and_writer_share_fresh_digest_evidence(self):
+        with tempfile.TemporaryDirectory() as root:
+            target, record = self._prepared_directory(Path(root))
+            source = Path(root) / "source.dll"
+            source.write_bytes(b"binary")
+            cache = prepare_game.FileDigests()
+            with patch.object(prepare_game.hashlib, "file_digest",
+                              wraps=prepare_game.hashlib.file_digest) as hashed:
+                expected = cache.digest(source)
+                prepare_game.verify_existing(target, record, digests=cache)
+                writer = prepare_game.TargetWriter(target, replace=True, digests=cache)
+                self.assertEqual(writer.copy("copied.dll", source, expected=expected), expected)
+                self.assertEqual(hashed.call_count, 2)
+                self.assertEqual(writer.unchanged, ["copied.dll"])
+            (target / "copied.dll").write_bytes(b"edited")
+            with self.assertRaisesRegex(ValueError, "Modified since preparation"):
+                prepare_game.verify_existing(target, record, digests=cache)
+
+    def test_cached_digest_does_not_bypass_symlink_or_hardlink_checks(self):
+        with tempfile.TemporaryDirectory() as root:
+            target, record = self._prepared_directory(Path(root))
+            cache = prepare_game.FileDigests()
+            prepare_game.verify_existing(target, record, digests=cache)
+            outside = Path(root) / "outside"
+            outside.write_bytes(b"binary")
+            copied = target / "copied.dll"
+            copied.unlink()
+            copied.symlink_to(outside)
+            missing, _extras = prepare_game.verify_existing(target, record, digests=cache)
+            self.assertEqual(missing, ["copied.dll"])
+            writer = prepare_game.TargetWriter(target, replace=True, digests=cache)
+            writer.bytes("copied.dll", b"replacement")
+            self.assertFalse(copied.is_symlink())
+            self.assertEqual(outside.read_bytes(), b"binary")
+            record["files"][0]["sha256"] = prepare_game.sha256(copied)
+            linked = target / "linked.mix"
+            linked.unlink()
+            linked.write_bytes(b"resource")
+            with self.assertRaisesRegex(ValueError, "prepared hardlink"):
+                prepare_game.verify_existing(target, record, digests=cache)
+
+    def test_writer_invalidates_digest_evidence_for_each_write_kind(self):
+        with tempfile.TemporaryDirectory() as root:
+            target = Path(root)
+            path, source = target / "output", target / "source"
+            source.write_bytes(b"new")
+            cache = prepare_game.FileDigests()
+            writer = prepare_game.TargetWriter(target, replace=True, digests=cache)
+            for write in (lambda: writer.bytes("output", b"new"),
+                          lambda: writer.copy("output", source),
+                          lambda: writer.generate("output", lambda temp: temp.write_bytes(b"new")),
+                          lambda: writer.link("output", source)):
+                path.write_bytes(b"old")
+                cache.digest(path)
+                with patch.object(cache, "invalidate", wraps=cache.invalidate) as invalidated:
+                    write()
+                    invalidated.assert_called_with(path)
+                self.assertEqual(cache.digest(path), prepare_game.sha256(path))
+
+    def test_copy_refuses_source_race_before_replacing_target(self):
+        with tempfile.TemporaryDirectory() as root:
+            target = Path(root)
+            source, destination = target / "source", target / "output"
+            source.write_bytes(b"approved")
+            destination.write_bytes(b"keep")
+            expected = prepare_game.sha256(source)
+            cache = prepare_game.FileDigests()
+            digest = cache.digest
+
+            def mutate(path):
+                value = digest(path)
+                if path == source:
+                    source.write_bytes(b"unexpected source bytes")
+                return value
+
+            writer = prepare_game.TargetWriter(target, replace=True, digests=cache)
+            with patch.object(cache, "digest", side_effect=mutate):
+                with self.assertRaisesRegex(ValueError, "Source changed while copying"):
+                    writer.copy("output", source, expected=expected)
+            self.assertEqual(destination.read_bytes(), b"keep")
+            self.assertFalse((target / "output.updating").exists())
+
+    def test_build_refuses_artifact_changed_after_input_validation(self):
+        with tempfile.TemporaryDirectory() as root:
+            with self._offline_display_inputs(Path(root)) as (config, _source, _archive, _guard):
+                prepare_game.prepare(config)
+                ctx = prepare_game.load_context(config, existing=True)
+                target = ctx["target"]
+                before = self._snapshot(target)
+                record = prepare_game.read_record(target)
+                ctx["display_plan"], ctx["display_state"] = game_display.plan(ctx, record)
+                (ctx["artifacts"] / "libra2yrcpp.dll").write_bytes(b"changed after validation")
+                writer = prepare_game.TargetWriter(target, replace=True, digests=ctx["digests"])
+                with self.assertRaisesRegex(ValueError, "changed build artifact"):
+                    prepare_game.build_target(ctx, writer, record)
+                self.assertEqual(self._snapshot(target), before)
+
+    def test_loader_regeneration_invalidates_both_log_digests(self):
+        with tempfile.TemporaryDirectory() as root:
+            target, record = self._launcher_directory(Path(root))
+            cache = prepare_game.FileDigests()
+            for name in prepare_game.LOADER_LOGS:
+                cache.digest(target / "_setup" / name)
+            cache.digest(target / prepare_game.LAUNCHER)
+            (target / "addscn.exe").write_bytes(b"new tool")
+            writer = prepare_game.TargetWriter(target, replace=True, digests=cache)
+            with patch.object(prepare_game, "patch_loader", side_effect=self._fake_loader), \
+                    patch.object(cache, "invalidate", wraps=cache.invalidate) as invalidated:
+                entry = prepare_game.loader_entry({"target": target}, writer, record)
+            for name in prepare_game.LOADER_LOGS:
+                invalidated.assert_any_call(target / "_setup" / name)
+                self.assertEqual(cache.digest(target / "_setup" / name),
+                                 prepare_game.sha256(target / "_setup" / name))
+            self.assertEqual(entry["sha256"], prepare_game.sha256(target / prepare_game.LAUNCHER))
+
+    def test_stage_timing_is_reported_even_when_a_stage_fails(self):
+        output = io.StringIO()
+        with redirect_stdout(output), patch.object(prepare_game.time, "perf_counter", side_effect=[1.0, 1.125]):
+            with self.assertRaisesRegex(ValueError, "failed"):
+                with prepare_game.timed_stage("verify"):
+                    raise ValueError("failed")
+        self.assertEqual(output.getvalue(), "Timing: verify=125 ms\n")
+
+    def test_cli_dispatches_create_without_update_only_keywords(self):
+        for args in ([], ["--update"], ["--update", "--only", "spawn.ini"]):
+            with self.subTest(args=args), patch.object(prepare_game.sys, "argv", ["prepare_game.py", *args]), \
+                    patch.object(prepare_game, "read_config", return_value={}), \
+                    patch.object(prepare_game, "prepare") as create, patch.object(prepare_game, "update") as update, \
+                    patch.object(prepare_game, "print"):
+                self.assertEqual(prepare_game.main(), 0)
+                if args:
+                    create.assert_not_called()
+                    update.assert_called_once_with({}, repair_generated=False,
+                                                   only={"spawn.ini"} if "--only" in args else None)
+                else:
+                    create.assert_called_once_with({})
+                    update.assert_not_called()
 
     def _prepared_directory(self, base):
         target = base / "target"

@@ -2,6 +2,7 @@
 """Prepare a new isolated Windows game directory, or refresh an existing one."""
 import argparse
 import base64
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -9,6 +10,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import time
 import zipfile
 
 if __package__:
@@ -36,6 +38,48 @@ SETUP_SOURCES = (("scripts/patch_gamemd.py", "patch_gamemd.py"), ("data/patches.
 def sha256(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def file_identity(info):
+    """Fresh filesystem identity used only to invalidate this invocation's evidence."""
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_size,
+            info.st_mtime_ns, info.st_ctime_ns)
+
+
+class FileDigests:
+    """Reuse digests established by reading bytes in this invocation, never records."""
+
+    def __init__(self):
+        self._values = {}
+
+    def invalidate(self, path):
+        self._values.pop(os.path.abspath(path), None)
+
+    def digest(self, path):
+        path = Path(path)
+        key = os.path.abspath(path)
+        cached = self._values.get(key)
+        if cached is not None and cached[0] == file_identity(path.stat()):
+            return cached[1]
+        self._values.pop(key, None)
+        with path.open("rb") as stream:
+            before = file_identity(os.fstat(stream.fileno()))
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            after = file_identity(os.fstat(stream.fileno()))
+        if before != after or after != file_identity(path.stat()):
+            raise ValueError(f"File changed while hashing: {path}")
+        self._values[key] = (after, digest)
+        return digest
+
+
+@contextmanager
+def timed_stage(name):
+    """Report elapsed wall time for completed and failed preparation stages."""
+    started = time.perf_counter()
+    try:
+        yield
+    finally:
+        print(f"Timing: {name}={(time.perf_counter() - started) * 1000:.0f} ms", flush=True)
 
 
 def windows_path(path):
@@ -129,9 +173,10 @@ def replace_file(path, produce):
 class TargetWriter:
     """Creates target files, or refreshes existing ones when updating."""
 
-    def __init__(self, root, replace):
+    def __init__(self, root, replace, *, digests=None):
         self.root = root
         self.replace = replace
+        self.digests = digests if digests is not None else FileDigests()
         self.created = []
         self.replaced = []
         self.unchanged = []
@@ -154,28 +199,45 @@ class TargetWriter:
         """Write one byte string; returns the digest the target now holds."""
         path = self.root / name
         existed = path.is_file() and not path.is_symlink()
-        if self.replace and existed and self._matches(path, lambda p: p.read_bytes() == data):
+        digest = hashlib.sha256(data).hexdigest()
+        if self.replace and existed and self._matches(path, lambda p: self.digests.digest(p) == digest):
             self.keep(name)
-            return hashlib.sha256(data).hexdigest()
+            return digest
+        self.digests.invalidate(path)
         if self.replace:
             replace_file(path, lambda temp: temp.write_bytes(data))
         else:
             write_exclusive(path, data)
         self._settle(name, existed)
-        return hashlib.sha256(data).hexdigest()
+        return digest
 
-    def copy(self, name, source):
-        """Copy one file; returns the digest of the bytes it wrote."""
+    def copy(self, name, source, *, expected=None):
+        """Copy checked bytes, refusing input changes before publishing replacements."""
         path = self.root / name
         existed = path.is_file() and not path.is_symlink()
-        digest = sha256(source)
-        if self.replace and existed and self._matches(path, lambda p: sha256(p) == digest):
+        digest = self.digests.digest(source)
+        if expected is not None and digest != expected:
+            raise ValueError(f"Invalid or changed build artifact: {name}")
+        if self.replace and existed and self._matches(path, lambda p: self.digests.digest(p) == digest):
             self.keep(name)
             return digest
+
+        def produce(destination):
+            actual = hashlib.sha256()
+            with source.open("rb") as src, destination.open("xb") as dst:
+                while block := src.read(1024 * 1024):
+                    dst.write(block)
+                    actual.update(block)
+            if actual.hexdigest() != digest:
+                raise ValueError(f"Source changed while copying: {source}")
+
+        self.digests.invalidate(path)
         if self.replace:
-            replace_file(path, lambda temp: shutil.copyfile(source, temp))
+            replace_file(path, produce)
         else:
-            transfer(source, path)
+            if path.exists() or path.is_symlink():
+                raise ValueError(f"Refusing to overwrite: {path}")
+            produce(path)
         self._settle(name, existed)
         return digest
 
@@ -188,6 +250,7 @@ class TargetWriter:
 
         if self.replace and existed and self._matches(path, unchanged):
             return self.keep(name)
+        self.digests.invalidate(path)
         if self.replace:
             replace_file(path, lambda temp: hardlink(source, temp))
         else:
@@ -198,6 +261,7 @@ class TargetWriter:
         """Write `name` with a producer that writes to whatever path it receives."""
         path = self.root / name
         existed = path.is_file() and not path.is_symlink()
+        self.digests.invalidate(path)
         if self.replace:
             replace_file(path, produce)
         else:
@@ -216,8 +280,16 @@ def ensure_not_running(target):
         raise ValueError(f"Game is running from {target}; close it before preparing or updating")
 
 
+def discover_mixes(source):
+    """Filter names before consulting Windows-mounted file metadata."""
+    with os.scandir(source) as entries:
+        return sorted(Path(entry.path) for entry in entries
+                      if Path(entry.name).suffix.lower() == ".mix" and entry.is_file())
+
+
 def load_context(config, *, existing=False):
     """Validate every input and return the resolved preparation context."""
+    digests = FileDigests()
     display = game_display.settings(config)
     source = Path(config["source_dir"])
     archive = Path(config["spawner_archive"])
@@ -228,16 +300,17 @@ def load_context(config, *, existing=False):
         protected += (Path(display["archive"]),)
     source, target = validate_target(source, Path(config["target_dir"]), protected, existing=existing)
     display_dll = game_display.archive_dll(display["archive"]) if display["backend"] == "cnc-ddraw" else None
-    if sha256(archive) != SPAWNER_ARCHIVE_SHA256:
+    if digests.digest(archive) != SPAWNER_ARCHIVE_SHA256:
         raise ValueError("Spawner archive does not match the approved fingerprint")
     manifest = json.loads((artifacts / "manifest.json").read_text())
-    source_info = vendor_sources.verify_vendor(UPSTREAM)
+    with timed_stage("vendor"):
+        source_info = vendor_sources.verify_vendor(UPSTREAM)
     if manifest["source_revision"] != source_info["source_revision"]:
         raise ValueError("Build manifest is not the pinned baseline")
     if manifest.get("source_fingerprint") != source_info["source_fingerprint"]:
         raise ValueError("Build artifacts do not match the current vendor sources")
     for name, info in manifest["files"].items():
-        if Path(name).name != name or "\\" in name or sha256(artifacts / name) != info["sha256"]:
+        if Path(name).name != name or "\\" in name or digests.digest(artifacts / name) != info["sha256"]:
             raise ValueError(f"Invalid or changed build artifact: {name}")
     for name in ("libra2yrcpp.dll", "ra2yrcppcli.exe", "addscn.exe"):
         if name not in manifest["files"]:
@@ -251,13 +324,15 @@ def load_context(config, *, existing=False):
     for name in game_inputs:
         if not (source / name).is_file():
             raise ValueError(f"Missing game input: {name}")
-    mixes = sorted(path for path in source.iterdir() if path.is_file() and path.suffix.lower() == ".mix")
+    with timed_stage("scan_resources"):
+        mixes = discover_mixes(source)
     if not mixes:
         raise ValueError("No game MIX resources found")
     return {"config": config, "source": source, "target": target, "archive": archive,
             "map_file": map_file, "artifacts": artifacts, "build": manifest,
             "source_info": source_info, "map_data": map_data, "mixes": mixes,
-            "game_inputs": game_inputs, "display": display, "display_dll": display_dll}
+            "game_inputs": game_inputs, "display": display, "display_dll": display_dll,
+            "digests": digests}
 
 
 #: Every spawn.ini setting the runtime config may override, built from the one
@@ -589,19 +664,21 @@ def loader_entry(ctx, writer, previous):
     """Patch the spawner into a launcher, unless the recorded inputs are all unchanged."""
     target, setup = ctx["target"], ctx["target"] / "_setup"
     output = target / LAUNCHER
-    inputs = [{"file": name, "sha256": sha256(target / name)} for name in LAUNCHER_INPUTS]
+    inputs = [{"file": name, "sha256": writer.digests.digest(target / name)} for name in LAUNCHER_INPUTS]
     recorded = previous_entry(previous, LAUNCHER)
     if (recorded is not None and recorded.get("inputs") == inputs
-            and output.is_file() and not output.is_symlink() and sha256(output) == recorded.get("sha256")
+            and output.is_file() and not output.is_symlink() and writer.digests.digest(output) == recorded.get("sha256")
             and all((setup / name).is_file() for name in LOADER_LOGS)):
         writer.keep(LAUNCHER)
     else:
+        for name in LOADER_LOGS:
+            writer.digests.invalidate(setup / name)
         writer.generate(LAUNCHER, lambda temp: patch_loader(ctx, temp))
     if not output.is_file() or output.stat().st_size <= (target / "gamemd-spawn.exe").stat().st_size:
         raise ValueError("Loader patch did not produce the expected new executable")
     return {"file": LAUNCHER, "role": "game-launcher", "method": "generated",
             "source": "pinned patch_gamemd.py + patches.txt + addscn + spawner",
-            "inputs": inputs, "sha256": sha256(output)}
+            "inputs": inputs, "sha256": writer.digests.digest(output)}
 
 
 def build_target(ctx, writer, previous=None, only=None):
@@ -646,7 +723,7 @@ def build_target(ctx, writer, previous=None, only=None):
     for name in ctx["build"]["files"]:
         if not wanted(name):
             continue
-        digest = writer.copy(name, artifacts / name)
+        digest = writer.copy(name, artifacts / name, expected=ctx["build"]["files"][name]["sha256"])
         entries.append({"file": name, "role": "engine-build", "method": "copy",
                         "source": str(artifacts / name), "sha256": digest})
     setup = target / "_setup"
@@ -655,9 +732,9 @@ def build_target(ctx, writer, previous=None, only=None):
         for origin, name in SETUP_SOURCES:
             writer.copy("_setup/" + name, UPSTREAM / origin)
         entries.append(loader_entry(ctx, writer, previous))
-        writer.bytes("spawnmap.ini", ctx["map_data"])
+        map_digest = writer.bytes("spawnmap.ini", ctx["map_data"])
         entries.append({"file": "spawnmap.ini", "role": "test-map", "method": "copy",
-                        "source": str(ctx["map_file"]), "sha256": sha256(target / "spawnmap.ini")})
+                        "source": str(ctx["map_file"]), "sha256": map_digest})
     generated = {}
     if wanted("spawn.ini"):
         generated["spawn.ini"] = writer.bytes(
@@ -672,7 +749,7 @@ def build_target(ctx, writer, previous=None, only=None):
                            ("patch.stdout.txt", "loader-log"), ("patch.stderr.txt", "loader-log")):
             entries.append({"file": "_setup/" + name, "role": role,
                             "method": "copy" if role == "loader-source" else "generated",
-                            "sha256": sha256(setup / name)})
+                            "sha256": writer.digests.digest(setup / name)})
     if only is not None:
         built = {entry["file"] for entry in entries}
         carried = [entry for entry in (previous or {}).get("files", ())
@@ -710,7 +787,7 @@ def read_record(target):
 GENERATED_METHODS = frozenset({"generated"})
 
 
-def verify_existing(target, record, *, repair_generated=False):
+def verify_existing(target, record, *, repair_generated=False, digests=None):
     """Refuse to update over files that changed after they were prepared.
 
     Missing files are rebuilt by the update; unrecognized extras are only reported,
@@ -720,6 +797,7 @@ def verify_existing(target, record, *, repair_generated=False):
     again. Files taken from the user's installation, hardlinks and the managed
     display settings stay protected: that flag is not a way around them.
     """
+    digests = digests if digests is not None else FileDigests()
     missing, extras = [], []
     known = {entry["file"] for entry in record["files"]} | {RECORD_NAME}
     if repair_generated:
@@ -741,7 +819,7 @@ def verify_existing(target, record, *, repair_generated=False):
             if entry["file"] != "RA2MD.INI":
                 raise ValueError("Only RA2MD.INI may contain managed display fields")
             game_display.verify_managed_ini(path.read_bytes(), entry)
-        elif sha256(path) != entry.get("sha256"):
+        elif digests.digest(path) != entry.get("sha256"):
             raise ValueError(f"Modified since preparation: {entry['file']}")
     for directory, _, names in os.walk(target, followlinks=False):
         for name in names:
@@ -753,14 +831,19 @@ def verify_existing(target, record, *, repair_generated=False):
 
 
 def prepare(config):
-    ctx = load_context(config)
+    with timed_stage("inputs"):
+        ctx = load_context(config)
     target = ctx["target"]
-    ensure_not_running(target)
-    ctx["display_plan"], ctx["display_state"] = game_display.plan(ctx)
+    with timed_stage("process_check"):
+        ensure_not_running(target)
+    with timed_stage("display"):
+        ctx["display_plan"], ctx["display_state"] = game_display.plan(ctx)
     target.mkdir(parents=True)
     try:
-        entries = build_target(ctx, TargetWriter(target, replace=False))
-        record = write_record(target, ctx, entries, replace=False)
+        with timed_stage("deploy"):
+            entries = build_target(ctx, TargetWriter(target, replace=False, digests=ctx["digests"]))
+        with timed_stage("record"):
+            record = write_record(target, ctx, entries, replace=False)
     except BaseException:
         print(f"Preparation failed; partial directory preserved for inspection: {target}", file=sys.stderr)
         raise
@@ -769,7 +852,8 @@ def prepare(config):
 
 
 def update(config, *, repair_generated=False, only=None):
-    ctx = load_context(config, existing=True)
+    with timed_stage("inputs"):
+        ctx = load_context(config, existing=True)
     target = ctx["target"]
     record = read_record(target)
     if only is not None:
@@ -777,14 +861,19 @@ def update(config, *, repair_generated=False, only=None):
         if unknown:
             raise ValueError("--only names files this preparation did not produce: "
                              + ", ".join(unknown))
-    missing, extras = (([], []) if only is not None else verify_existing(
-        target, record, repair_generated=repair_generated))
-    ctx["display_plan"], ctx["display_state"] = game_display.plan(ctx, record)
-    ensure_not_running(target)
-    writer = TargetWriter(target, replace=True)
+    with timed_stage("verify"):
+        missing, extras = (([], []) if only is not None else verify_existing(
+            target, record, repair_generated=repair_generated, digests=ctx["digests"]))
+    with timed_stage("display"):
+        ctx["display_plan"], ctx["display_state"] = game_display.plan(ctx, record)
+    with timed_stage("process_check"):
+        ensure_not_running(target)
+    writer = TargetWriter(target, replace=True, digests=ctx["digests"])
     try:
-        entries = build_target(ctx, writer, record, only=only)
-        write_record(target, ctx, entries, replace=True)
+        with timed_stage("deploy"):
+            entries = build_target(ctx, writer, record, only=only)
+        with timed_stage("record"):
+            write_record(target, ctx, entries, replace=True)
     except BaseException:
         print(f"Update failed; partial changes are preserved for inspection: {target}", file=sys.stderr)
         raise
@@ -820,8 +909,12 @@ def main():
             only = {name.strip() for name in args.only.split(",") if name.strip()}
             if not only:
                 parser.error("--only needs at least one file name")
-        (update if args.update else prepare)(read_config(args.config),
-                                            repair_generated=args.repair_generated, only=only)
+        with timed_stage("total"):
+            config = read_config(args.config)
+            if args.update:
+                update(config, repair_generated=args.repair_generated, only=only)
+            else:
+                prepare(config)
     except (ValueError, KeyError, OSError, subprocess.SubprocessError, zipfile.BadZipFile) as error:
         print(f"{'Update' if args.update else 'Preparation'} failed: {error}", file=sys.stderr)
         return 1
