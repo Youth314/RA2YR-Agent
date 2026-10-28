@@ -242,6 +242,7 @@ class PrepareSafetyTests(unittest.TestCase):
                 def bytes(self, name, data):
                     written.append(name)
                     (target / name).write_bytes(data)
+                    return prepare_game.sha256(target / name)
 
                 def copy(self, name, source):  # pragma: no cover - not reached
                     raise AssertionError(f"unexpected copy of {name}")

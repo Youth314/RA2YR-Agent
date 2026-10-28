@@ -144,26 +144,33 @@ class TargetWriter:
         self.unchanged.append(name)
 
     def bytes(self, name, data):
+        """Write one byte string; returns the digest the target now holds."""
         path = self.root / name
         existed = path.is_file() and not path.is_symlink()
         if self.replace and existed and self._matches(path, lambda p: p.read_bytes() == data):
-            return self.keep(name)
+            self.keep(name)
+            return hashlib.sha256(data).hexdigest()
         if self.replace:
             replace_file(path, lambda temp: temp.write_bytes(data))
         else:
             write_exclusive(path, data)
         self._settle(name, existed)
+        return hashlib.sha256(data).hexdigest()
 
     def copy(self, name, source):
+        """Copy one file; returns the digest of the bytes it wrote."""
         path = self.root / name
         existed = path.is_file() and not path.is_symlink()
-        if self.replace and existed and self._matches(path, lambda p: sha256(p) == sha256(source)):
-            return self.keep(name)
+        digest = sha256(source)
+        if self.replace and existed and self._matches(path, lambda p: sha256(p) == digest):
+            self.keep(name)
+            return digest
         if self.replace:
             replace_file(path, lambda temp: shutil.copyfile(source, temp))
         else:
             transfer(source, path)
         self._settle(name, existed)
+        return digest
 
     def link(self, name, source):
         path = self.root / name
@@ -613,28 +620,28 @@ def build_target(ctx, writer, previous=None, only=None):
     for name in ctx["game_inputs"][1:]:
         if name in ("RA2MD.INI", "ddraw.dll", "DDrawCompat.ini") or not wanted(name):
             continue
-        writer.copy(name, source / name)
+        digest = writer.copy(name, source / name)
         entries.append({"file": name, "role": "game-runtime-input", "method": "copy",
-                        "source": str(source / name), "sha256": sha256(target / name)})
+                        "source": str(source / name), "sha256": digest})
     for name, data, metadata in ctx["display_plan"]:
         if not wanted(name):
             continue
-        writer.bytes(name, data)
-        entries.append({**metadata, "file": name, "sha256": sha256(target / name)})
+        digest = writer.bytes(name, data)
+        entries.append({**metadata, "file": name, "sha256": digest})
     spawner = [name for name in ("gamemd-spawn.exe", "cncnet5.dll") if wanted(name)]
     if spawner:
         with zipfile.ZipFile(ctx["archive"]) as zip_input:
             for name in spawner:
-                writer.bytes(name, zip_input.read("release/cncnet/" + name))
+                digest = writer.bytes(name, zip_input.read("release/cncnet/" + name))
                 entries.append({"file": name, "role": "spawner", "method": "archive-extract",
                                 "source": str(ctx["archive"]), "member": "release/cncnet/" + name,
-                                "sha256": sha256(target / name)})
+                                "sha256": digest})
     for name in ctx["build"]["files"]:
         if not wanted(name):
             continue
-        writer.copy(name, artifacts / name)
+        digest = writer.copy(name, artifacts / name)
         entries.append({"file": name, "role": "engine-build", "method": "copy",
-                        "source": str(artifacts / name), "sha256": sha256(target / name)})
+                        "source": str(artifacts / name), "sha256": digest})
     setup = target / "_setup"
     if only is None:
         setup.mkdir(exist_ok=True)
@@ -644,15 +651,15 @@ def build_target(ctx, writer, previous=None, only=None):
         writer.bytes("spawnmap.ini", ctx["map_data"])
         entries.append({"file": "spawnmap.ini", "role": "test-map", "method": "copy",
                         "source": str(ctx["map_file"]), "sha256": sha256(target / "spawnmap.ini")})
+    generated = {}
     if wanted("spawn.ini"):
-        writer.bytes("spawn.ini",
-                     spawn_config(ctx["config"], ctx["map_data"]).replace("\n", "\r\n").encode())
+        generated["spawn.ini"] = writer.bytes(
+            "spawn.ini", spawn_config(ctx["config"], ctx["map_data"]).replace("\n", "\r\n").encode())
     if wanted("ra2yrcpp.json"):
-        writer.bytes("ra2yrcpp.json", probe_config().encode())
-    for name in ("spawn.ini", "ra2yrcpp.json"):
-        if wanted(name):
-            entries.append({"file": name, "role": "runtime-config", "method": "generated",
-                            "sha256": sha256(target / name)})
+        generated["ra2yrcpp.json"] = writer.bytes("ra2yrcpp.json", probe_config().encode())
+    for name, digest in generated.items():
+        entries.append({"file": name, "role": "runtime-config", "method": "generated",
+                        "sha256": digest})
     if only is None:
         for name, role in (("patch_gamemd.py", "loader-source"), ("patches.txt", "loader-source"),
                            ("patch.stdout.txt", "loader-log"), ("patch.stderr.txt", "loader-log")):
