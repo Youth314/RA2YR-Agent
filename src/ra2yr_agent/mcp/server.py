@@ -331,13 +331,18 @@ class MCPServer:
         Keys are only returned for seats that were never claimed: a claim
         retires the key it used, and re-issuing one is what rotate_seat is for.
         """
-        from ra2yr_agent.runtime.instance import match_instances
+        from ra2yr_agent.runtime.instance import agent_count, match_instances
 
         config = self._current_config()
         instances = match_instances(config)
-        expected = [name for name in self._agent_names(config)]
+        expected = self._agent_names(config)
+        # The slot list is authoritative when present; without it a directory
+        # list is the only statement of how many seats the match has.
+        spawn = config.get("spawn")
+        has_slots = isinstance(spawn, dict) and isinstance(spawn.get("players"), list)
+        total = agent_count(config) if has_slots else len(instances)
         for item in instances:
-            self._check_instance(item, len(instances), expected, directories=None)
+            self._check_instance(item, total, expected)
         directories = [item["target_dir"] for item in instances]
         match = self._registry.current(directories)
         if match is None:
@@ -378,8 +383,7 @@ class MCPServer:
                 "需要向主持汇报时用 report_to_host。")
 
     @staticmethod
-    def _check_instance(item: Mapping[str, Any], total: int, names: list[str], *,
-                        directories: Any) -> None:
+    def _check_instance(item: Mapping[str, Any], total: int, names: list[str]) -> None:
         """Refuse a directory that was prepared for a different match."""
         from ra2yr_agent.mcp.matches import read_instance
 
@@ -395,9 +399,11 @@ class MCPServer:
         if len(recorded) != total:
             raise GameProcessError(
                 f"{directory} 记录对局有 {len(recorded)} 个席位，本局为 {total} 个；请重新准备")
-        expected_names = [name for name in names if name]
-        if expected_names and recorded[:len(expected_names)] != expected_names:
-            raise GameProcessError(f"{directory} 的席位名与当前配置不一致；请重新准备")
+        # Compare by position: an unnamed slot is fine, but a named one must sit
+        # on the seat the configuration puts it in.
+        for index, name in enumerate(names):
+            if name and (index >= len(recorded) or recorded[index] != name):
+                raise GameProcessError(f"{directory} 的席位名与当前配置不一致；请重新准备")
 
     def _relay(self, name: str, arguments: Mapping[str, Any],
                client: str | None) -> dict[str, Any]:

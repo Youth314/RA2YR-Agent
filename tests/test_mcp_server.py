@@ -284,6 +284,47 @@ class SeatRoutingTest(unittest.TestCase):
         self.assertTrue(result["result"]["isError"])
         self.assertIn("尚未准备", result["result"]["content"][0]["text"])
 
+    def test_a_standalone_directory_keeps_its_declared_seat(self):
+        target = self.root / "solo-seat-1"
+        target.mkdir()
+        (target / "game-runtime-manifest.json").write_text(json.dumps({"files": []}))
+        (target / "instance.json").write_text(json.dumps({
+            "schema": 1, "seat": 1, "name": "Beta", "port": 14522,
+            "seats": ["Alpha", "Beta"], "player_count": 2,
+        }))
+        config = self.root / "solo.json"
+        config.write_text(json.dumps({
+            "target_dir": str(target), "seat": 1,
+            "spawn": {"players": [{"type": "agent", "name": "Alpha"},
+                                  {"type": "agent", "name": "Beta"}]},
+        }))
+        self.server._config_path = config
+        value = self._call("get_current_match", {}, "host")["result"]["structuredContent"]
+        self.assertEqual([seat["seat"] for seat in value["seats"]], [1])
+        self.assertEqual(value["seats"][0]["name"], "Beta")
+
+    def test_seat_names_are_compared_by_position(self):
+        root = self.root / "named"
+        root.mkdir()
+        for index, name in enumerate(("Alpha", "Bob")):
+            target = root / f"inst-{index + 1}"
+            target.mkdir()
+            (target / "game-runtime-manifest.json").write_text(json.dumps({"files": []}))
+            (target / "instance.json").write_text(json.dumps({
+                "schema": 1, "seat": index, "name": name, "port": 14521 + index,
+                "seats": ["Alpha", "Bob"], "player_count": 2,
+            }))
+        config = self.root / "named.json"
+        config.write_text(json.dumps({
+            "instances_root": str(root),
+            "spawn": {"players": [{"type": "agent", "name": ""},
+                                  {"type": "agent", "name": "Bob"}]},
+        }))
+        self.server._config_path = config
+        # The unnamed first seat must not shift the comparison of the second.
+        value = self._call("get_current_match", {}, "host")["result"]["structuredContent"]
+        self.assertEqual([seat["name"] for seat in value["seats"]], ["Alpha", "Bob"])
+
     def test_a_claimed_seat_stops_handing_out_its_key(self):
         config = self.root / "match.json"
         config.write_text(json.dumps({

@@ -104,7 +104,11 @@ def match_instances(config) -> list[dict]:
         target = config.get("target_dir")
         if not isinstance(target, str) or not target:
             raise GameProcessError("game config has no target_dir, instances or instances_root")
-        return [{"target_dir": target, "port": service_port_of(config), "seat": 0}]
+        # A standalone directory still declares which agent slot it plays.
+        seat = config.get("seat", 0)
+        if isinstance(seat, bool) or not isinstance(seat, int) or not 0 <= seat < 8:
+            raise GameProcessError("seat must be an integer from 0 to 7")
+        return [{"target_dir": target, "port": service_port_of(config), "seat": seat}]
     if not isinstance(instances, list) or not instances:
         raise GameProcessError("instances must be a nonempty list")
     base = service_port_of(config)
