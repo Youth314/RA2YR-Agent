@@ -160,6 +160,31 @@ def agent_count(config) -> int:
     return agents
 
 
+def seat_names(config) -> list[str]:
+    """In-game name of every agent seat, with the preparation's defaults.
+
+    An unnamed slot is named after its seat (the flat ``spawn.name`` only for a
+    single-seat match), which is exactly what the preparation writes.
+    """
+    spawn = config.get("spawn")
+    spawn = spawn if isinstance(spawn, dict) else {}
+    flat = spawn.get("name")
+    flat = flat if isinstance(flat, str) and flat else "Agent"
+    players = spawn.get("players")
+    if not isinstance(players, list):
+        return [flat]
+    agents = [entry for entry in players
+              if isinstance(entry, dict) and entry.get("type", "computer") == "agent"]
+    names = []
+    for index, entry in enumerate(agents):
+        name = entry.get("name")
+        if isinstance(name, str) and name:
+            names.append(name)
+        else:
+            names.append(flat if len(agents) == 1 else f"Player{index + 1}")
+    return names
+
+
 def agent_udp_ports(config) -> list[int]:
     """UDP listen port of each agent seat: explicit, else 1234 + seat index."""
     spawn = config.get("spawn")

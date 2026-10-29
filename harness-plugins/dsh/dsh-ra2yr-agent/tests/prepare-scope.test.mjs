@@ -53,7 +53,7 @@ test('an unchanged preparation still needs the full path', () => {
   assert.equal(prepareScope(base, { ...base }), 'full')
 })
 
-test('only the spawn block changing narrows the update to spawn.ini', () => {
+test('only the spawn block changing narrows the update to the generated runtime files', () => {
   assert.equal(prepareScope(base, { ...base, spawn: 'spawn-b' }), 'spawn')
 })
 

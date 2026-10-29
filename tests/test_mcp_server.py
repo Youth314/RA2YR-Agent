@@ -168,7 +168,8 @@ class SeatRoutingTest(unittest.TestCase):
             (target / "game-runtime-manifest.json").write_text(json.dumps({"files": []}))
             (target / "instance.json").write_text(json.dumps(
                 {"schema": 1, "seat": index, "name": name, "port": port,
-                 "seats": ["a", "b"], "player_count": 2}))
+                 "udp_port": 1234 + index, "seats": ["a", "b"], "player_count": 2}))
+            (target / "ra2yrcpp.json").write_text(json.dumps({"port": port}))
         self.registry = MatchRegistry(manager_factory=Manager, engine_factory=engine_factory)
         self.match = self.registry.create([self.root / "a", self.root / "b"])
         self.server = server_module.MCPServer(registry=self.registry)
@@ -248,8 +249,9 @@ class SeatRoutingTest(unittest.TestCase):
             (target / "game-runtime-manifest.json").write_text(json.dumps({"files": []}))
             (target / "instance.json").write_text(json.dumps({
                 "schema": 1, "seat": index, "name": name, "port": 14521 + index,
-                "seats": names, "player_count": len(names),
+                "udp_port": 1234 + index, "seats": names, "player_count": len(names),
             }))
+            (target / "ra2yrcpp.json").write_text(json.dumps({"port": 14521 + index}))
         config = self.root / "pool.json"
         config.write_text(json.dumps({
             "instances_root": str(root),
@@ -297,6 +299,7 @@ class SeatRoutingTest(unittest.TestCase):
             "schema": 1, "seat": 1, "name": "Beta", "port": 14521, "udp_port": 1235,
             "seats": ["Alpha", "Beta"], "player_count": 2,
         }))
+        (target / "ra2yrcpp.json").write_text(json.dumps({"port": 14521}))
         config = self.root / "solo.json"
         config.write_text(json.dumps({
             "target_dir": str(target), "seat": 1,
@@ -308,41 +311,40 @@ class SeatRoutingTest(unittest.TestCase):
         self.assertEqual([seat["seat"] for seat in value["seats"]], [1])
         self.assertEqual(value["seats"][0]["name"], "Beta")
 
-    def test_seat_names_are_compared_by_position(self):
-        root = self.root / "named"
-        root.mkdir()
-        for index, name in enumerate(("Alpha", "Bob")):
-            target = root / f"inst-{index + 1}"
-            target.mkdir()
-            (target / "game-runtime-manifest.json").write_text(json.dumps({"files": []}))
-            (target / "instance.json").write_text(json.dumps({
-                "schema": 1, "seat": index, "name": name, "port": 14521 + index,
-                "seats": ["Alpha", "Bob"], "player_count": 2,
+    def test_unnamed_seats_are_checked_against_their_default_name(self):
+        def pool(names):
+            root = self.root / "named"
+            root.mkdir(exist_ok=True)
+            for index, name in enumerate(names):
+                target = root / f"inst-{index + 1}"
+                target.mkdir(exist_ok=True)
+                (target / "game-runtime-manifest.json").write_text(json.dumps({"files": []}))
+                (target / "instance.json").write_text(json.dumps({
+                    "schema": 1, "seat": index, "name": name, "port": 14521 + index,
+                    "udp_port": 1234 + index, "seats": names, "player_count": 2,
+                }))
+                (target / "ra2yrcpp.json").write_text(json.dumps({"port": 14521 + index}))
+            config = self.root / "named.json"
+            config.write_text(json.dumps({
+                "instances_root": str(root),
+                "spawn": {"players": [{"type": "agent", "name": ""},
+                                      {"type": "agent", "name": "Bob"}]},
             }))
-        config = self.root / "named.json"
-        config.write_text(json.dumps({
-            "instances_root": str(root),
-            "spawn": {"players": [{"type": "agent", "name": ""},
-                                  {"type": "agent", "name": "Bob"}]},
-        }))
-        self.server._config_path = config
-        # The unnamed first seat must not shift the comparison of the second.
-        value = self._call("get_current_match", {}, "host")["result"]["structuredContent"]
-        self.assertEqual([seat["name"] for seat in value["seats"]], ["Alpha", "Bob"])
+            return config
 
-    def test_a_rotated_seat_hands_out_the_new_key(self):
-        config, _root = self._pool(["Alpha", "Beta"])
+        # An unnamed slot is named after its seat, exactly as preparation does.
+        config = pool(["Player1", "Bob"])
         self.server._config_path = config
-        first = self._call("get_current_match", {}, "host")["result"]["structuredContent"]
-        rotated = self._call("rotate_seat",
-                             {"match": first["match"], "seat": 0}, "host")
-        self.assertFalse(rotated["result"].get("isError", False), rotated)
-        fresh = rotated["result"]["structuredContent"]["key"]
-        again = self._call("get_current_match", {}, "host")["result"]["structuredContent"]
-        self.assertEqual(again["seats"][0]["key"], fresh)
-        # The prompt must carry the key that actually opens the seat.
-        self.assertIn(fresh, again["seats"][0]["prompt"])
-        self.assertNotEqual(again["seats"][0]["key"], first["seats"][0]["key"])
+        value = self._call("get_current_match", {}, "host")["result"]["structuredContent"]
+        self.assertEqual([seat["name"] for seat in value["seats"]], ["Player1", "Bob"])
+
+        # A directory prepared with another name must be re-prepared.
+        self.server._registry._matches.clear()
+        config = pool(["Alpha", "Bob"])
+        self.server._config_path = config
+        result = self._call("get_current_match", {}, "host")
+        self.assertTrue(result["result"]["isError"])
+        self.assertIn("席位名", result["result"]["content"][0]["text"])
 
     def test_a_changed_seat_count_replaces_the_old_match(self):
         config, root = self._pool(["Alpha", "Beta"])

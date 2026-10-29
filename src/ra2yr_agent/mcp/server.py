@@ -279,6 +279,9 @@ class MCPServer:
                            "rotate_seat", "start_game", "stop_game", "connect_game"})
 
     def _require_host(self, client: str | None) -> None:
+        if client is None and self._registry is not None and self._registry.matches():
+            raise GameProcessError(
+                "生命周期工具需要调用方身份；本进程已有对局，无法把匿名调用当作主持")
         """Lifecycle changes belong to the host; the first caller becomes it."""
         if self._registry is None or client is None:
             return
@@ -357,7 +360,9 @@ class MCPServer:
                 f"目录有 {len(instances)} 个，但席位表有 {agents} 个 agent；两者必须一一对应")
         # A standalone directory is one seat of the match: its identity comes
         # from the declared seat, not from its position in the list.
-        names = self._agent_names(config)
+        from ra2yr_agent.runtime.instance import seat_names
+
+        names = seat_names(config)
         udp_ports = agent_udp_ports(config)
         for item in instances:
             seat = item["seat"]
@@ -432,15 +437,20 @@ class MCPServer:
             probe = json.loads((directory / "ra2yrcpp.json").read_text())
         except (OSError, UnicodeError, json.JSONDecodeError):
             probe = None
-        if isinstance(probe, dict):
-            probe_port = probe.get("port")
-            if (isinstance(probe_port, int) and not isinstance(probe_port, bool)
-                    and probe_port != item["port"]):
-                raise GameProcessError(
-                    f"{directory} 的 ra2yrcpp.json 服务端口 {probe_port} 与记录不一致；请重新准备")
-        if udp_port is not None and described["udp_port"] not in (None, udp_port):
+        if not isinstance(probe, dict):
+            raise GameProcessError(f"{directory} 缺少可读的 ra2yrcpp.json；请重新准备")
+        probe_port = probe.get("port")
+        if isinstance(probe_port, bool) or not isinstance(probe_port, int):
+            raise GameProcessError(f"{directory} 的 ra2yrcpp.json 没有有效服务端口；请重新准备")
+        if probe_port != item["port"]:
             raise GameProcessError(
-                f"{directory} 记录 UDP 端口 {described['udp_port']}，本局应为 {udp_port}；请重新准备")
+                f"{directory} 的 ra2yrcpp.json 服务端口 {probe_port} 与记录不一致；请重新准备")
+        if udp_port is not None:
+            if described["udp_port"] is None:
+                raise GameProcessError(f"{directory} 的记录缺少 UDP 端口；请重新准备")
+            if described["udp_port"] != udp_port:
+                raise GameProcessError(
+                    f"{directory} 记录 UDP 端口 {described['udp_port']}，本局应为 {udp_port}；请重新准备")
         recorded = described.get("seats") or []
         recorded_total = described.get("player_count")
         if not isinstance(recorded_total, int) or isinstance(recorded_total, bool):
@@ -448,9 +458,11 @@ class MCPServer:
         if recorded_total != total or len(recorded) != total:
             raise GameProcessError(
                 f"{directory} 记录对局有 {recorded_total} 个席位，本局为 {total} 个；请重新准备")
-        seat_name = names[item["seat"]] if item["seat"] < len(names) else ""
-        if seat_name and described["name"] != seat_name:
+        expected_name = names[item["seat"]] if item["seat"] < len(names) else ""
+        if expected_name and described["name"] != expected_name:
             raise GameProcessError(f"{directory} 的席位名与当前配置不一致；请重新准备")
+        if names and recorded[:len(names)] != names:
+            raise GameProcessError(f"{directory} 记录的席位名单与当前配置不一致；请重新准备")
 
     def _relay(self, name: str, arguments: Mapping[str, Any],
                client: str | None) -> dict[str, Any]:
@@ -499,7 +511,10 @@ class MCPServer:
         if name == "start_match":
             return self._registry.start(match_id)
         if name == "stop_match":
-            return self._registry.stop(match_id, force=bool(arguments.get("force", False)))
+            force = arguments.get("force", False)
+            if not isinstance(force, bool):
+                raise ValueError("force must be a boolean")
+            return self._registry.stop(match_id, force=force)
         seat_index = arguments["seat"]
         seat = next((seat for seat in self._registry.get(match_id).seats
                      if seat.index == seat_index), None)

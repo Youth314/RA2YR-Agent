@@ -13,7 +13,7 @@ import { readFileSync } from 'node:fs'
 
 /** The parts a preparation depends on, digested so an update can be scoped. */
 export interface PrepareSections {
-  /** The `spawn` block, which only affects spawn.ini. */
+  /** The `spawn` block: spawn.ini plus the seat record and the probe port. */
   spawn: string
   /** The map path and its bytes, which affect the spawn map and spawn.ini. */
   map: string
