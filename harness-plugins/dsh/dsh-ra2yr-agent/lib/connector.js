@@ -72,7 +72,7 @@ function createStderrTail(serverName) {
  * @param onConnectGame - receiver for the session that attached the game.
  * @returns the live connection handle.
  */
-export async function open(ctx, config, onEvent, onConnectGame = () => { }) {
+export async function open(ctx, config, onEvent, onConnectGame = () => { }, onClose = () => { }) {
     const client = new Client({ name: 'dsh-ra2yr-agent', version: '0.1.0' }, { capabilities: {} });
     client.setNotificationHandler('notifications/message', { params: LoggingMessageNotificationParamsSchema }, (params) => {
         try {
@@ -87,7 +87,10 @@ export async function open(ctx, config, onEvent, onConnectGame = () => { }) {
     if (transport instanceof StdioClientTransport)
         tail.attach(transport.stderr);
     await client.connect(transport);
-    client.onclose = () => { tail.report(`MCP server "${config.serverName}" disconnected`); };
+    client.onclose = () => {
+        tail.report(`MCP server "${config.serverName}" disconnected`);
+        onClose();
+    };
     client.onerror = (error) => {
         tail.report(`MCP server "${config.serverName}" failed: ${String(error)}`);
     };

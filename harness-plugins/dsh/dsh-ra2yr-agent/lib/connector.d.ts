@@ -39,4 +39,4 @@ export interface OpenedConnection {
  * @param onConnectGame - receiver for the session that attached the game.
  * @returns the live connection handle.
  */
-export declare function open(ctx: Context, config: Config, onEvent: (params: unknown) => void, onConnectGame?: (agent: unknown) => void): Promise<OpenedConnection>;
+export declare function open(ctx: Context, config: Config, onEvent: (params: unknown) => void, onConnectGame?: (agent: unknown) => void, onClose?: () => void): Promise<OpenedConnection>;

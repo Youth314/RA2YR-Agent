@@ -30,9 +30,11 @@ declare module '@deepseek-ai/cordis' {
  * before publishing anything derived from the server's tool list.
  */
 export declare class Ra2yrConnection extends Service {
+    #private;
     static inject: string[];
     private readonly started;
     private opened;
+    private connecting;
     private failure;
     constructor(ctx: Context, config: Config);
     /**

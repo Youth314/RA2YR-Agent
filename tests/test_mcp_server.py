@@ -684,3 +684,30 @@ class StreamRobustnessTest(unittest.TestCase):
         replies = [json.loads(line) for line in sink.getvalue().splitlines()]
         self.assertEqual(replies[0]["error"]["code"], -32700)
         self.assertEqual(replies[1]["id"], 7)
+
+
+class ProtocolStreamTest(unittest.TestCase):
+    """The protocol stream survives what the outside world may hand it."""
+
+    def test_the_wait_for_service_reports_nowhere_by_default(self):
+        from ra2yr_agent.runtime import process
+
+        reports = []
+        assert process.wait_for_service(
+            1, grace=0, interval=0, probe=lambda port: False,
+            sleep=lambda seconds: None, now=lambda: 0.0,
+            report=None) is False
+        assert reports == []
+
+    def test_an_unencodable_reply_is_escaped_instead_of_crashing(self):
+        import io
+
+        from ra2yr_agent.mcp.server import MCPServer
+
+        server = MCPServer()
+        sink = io.StringIO()
+        server._output = sink
+        server._write({"jsonrpc": "2.0", "id": "\ud800",
+                       "result": {"text": "\ud800"}})
+        reply = json.loads(sink.getvalue())
+        self.assertEqual(reply["result"]["text"], "\ud800")

@@ -103,6 +103,7 @@ export async function open(
   config: Config,
   onEvent: (params: unknown) => void,
   onConnectGame: (agent: unknown) => void = () => {},
+  onClose: () => void = () => {},
 ): Promise<OpenedConnection> {
   const client = new Client({ name: 'dsh-ra2yr-agent', version: '0.1.0' }, { capabilities: {} })
   client.setNotificationHandler('notifications/message',
@@ -119,7 +120,10 @@ export async function open(
   const tail = createStderrTail(config.serverName)
   if (transport instanceof StdioClientTransport) tail.attach(transport.stderr)
   await client.connect(transport)
-  client.onclose = () => { tail.report(`MCP server "${config.serverName}" disconnected`) }
+  client.onclose = () => {
+    tail.report(`MCP server "${config.serverName}" disconnected`)
+    onClose()
+  }
   client.onerror = (error: unknown) => {
     tail.report(`MCP server "${config.serverName}" failed: ${String(error)}`)
   }

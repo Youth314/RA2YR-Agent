@@ -64,7 +64,8 @@ class EventStreamClient:
         if connection is not None:
             connection.abort()
         if thread is not None and thread is not current_thread():
-            thread.join()
+            # A peer that stalls mid-handshake must not hold up retirement.
+            thread.join(timeout=max(2 * self._timeout, 5.0))
 
     def _deliver(self, envelope: dict[str, Any]) -> None:
         if self._stop.is_set():

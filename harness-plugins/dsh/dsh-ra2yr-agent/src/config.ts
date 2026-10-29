@@ -14,7 +14,9 @@ const SERVER_NAME_PATTERN = /^[A-Za-z0-9_-]{1,32}$/
 const DEFAULT_MAX_PENDING = 32
 
 /** Timeout for individual MCP tool calls, matching the stock bridge. */
-const DEFAULT_TOOL_CALL_TIMEOUT_MS = 60_000
+// A cold start launches every seat and waits for each service port; a
+// multi-seat launch legitimately takes longer than a minute.
+const DEFAULT_TOOL_CALL_TIMEOUT_MS = 180_000
 
 /** Resolved plugin config. */
 export interface Config {

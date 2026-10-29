@@ -25,6 +25,7 @@ export class Ra2yrConnection extends Service {
     static inject = ['agents', 'sessions'];
     started;
     opened;
+    connecting;
     failure;
     constructor(ctx, config) {
         super(ctx, 'ra2yrConnection');
@@ -33,14 +34,10 @@ export class Ra2yrConnection extends Service {
             maxPending: config.maxPending,
             targetSession: config.targetSession,
         });
-        this.started = open(ctx, config, bridge.notify, bridge.setOwner).then((connection) => {
-            this.opened = connection;
-            return connection;
-        }, (error) => {
-            this.failure = error;
-            throw error;
-        });
-        // A rejection nobody awaited must not crash the profile.
+        this.#config = config;
+        this.#ctx = ctx;
+        this.#bridge = bridge;
+        this.started = this.#connect();
         this.started.catch(() => { });
         ctx.effect(() => () => {
             const connection = this.opened;
@@ -48,6 +45,46 @@ export class Ra2yrConnection extends Service {
             if (connection !== undefined)
                 void connection.dispose();
         }, 'ra2yr-connection.dispose');
+    }
+    #ctx;
+    #config;
+    #bridge;
+    /**
+     * Open one child process, or reuse the live one.
+     *
+     * A stdio server that dies takes its tools with it until the profile is
+     * reloaded; reopening on the next call keeps a crash from ending the session.
+     */
+    #connect() {
+        if (this.opened !== undefined)
+            return Promise.resolve(this.opened);
+        if (this.connecting !== undefined)
+            return this.connecting;
+        this.connecting = open(this.#ctx, this.#config, this.#bridge.notify, this.#bridge.setOwner, () => { this.opened = undefined; })
+            .then((connection) => {
+            this.opened = connection;
+            this.connecting = undefined;
+            return connection;
+        }, (error) => {
+            this.connecting = undefined;
+            this.failure = error;
+            throw error;
+        });
+        return this.connecting;
+    }
+    /** Run one call, reopening once when the transport under it has died. */
+    async #use(action) {
+        const connection = await this.#connect();
+        try {
+            return await action(connection);
+        }
+        catch (error) {
+            this.opened = undefined;
+            this.connecting = undefined;
+            void connection.dispose().catch(() => { });
+            const retried = await this.#connect();
+            return action(retried);
+        }
     }
     /**
      * Give up the host role on behalf of a session that was just disposed.
@@ -59,13 +96,13 @@ export class Ra2yrConnection extends Service {
         const connection = this.opened;
         if (connection === undefined || sessionId === '')
             return;
-        void connection.callAs(sessionId, 'release_host', {}).catch(() => {
+        void this.#use(current => current.callAs(sessionId, 'release_host', {})).catch(() => {
             // A server without the tool, or a session that was not the host.
         });
     }
     /** Resolve once the child process answered `initialize`. */
     async whenReady() {
-        await this.started;
+        await this.#connect();
     }
     /** Server instructions, empty until the connection is ready. */
     instructions() {
@@ -81,8 +118,7 @@ export class Ra2yrConnection extends Service {
     }
     /** Call one tool on behalf of a session. */
     async call(tool, args, agent, signal) {
-        const connection = await this.started;
-        return connection.call(tool, args, agent, signal);
+        return this.#use(connection => connection.call(tool, args, agent, signal));
     }
 }
 /**

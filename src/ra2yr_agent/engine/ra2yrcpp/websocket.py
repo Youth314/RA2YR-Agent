@@ -12,6 +12,7 @@ import hashlib
 import os
 import socket
 import struct
+import time
 
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_MESSAGE_BYTES = 64 * 1024 * 1024
@@ -52,6 +53,9 @@ class WebSocketConnection:
         if self._socket is not None:
             return
         raw = socket.create_connection((self._host, self._port), self._timeout)
+        # Publish the socket before the handshake so abort() can cancel a peer
+        # that never finishes it.
+        self._socket = raw
         try:
             raw.settimeout(self._timeout)
             key = base64.b64encode(os.urandom(16)).decode("ascii")
@@ -69,9 +73,9 @@ class WebSocketConnection:
             header = self._read_headers(raw, self._incoming)
             self._check_handshake(header, key)
         except BaseException:
+            self._socket = None
             raw.close()
             raise
-        self._socket = raw
 
     @staticmethod
     def _read_headers(sock: socket.socket, remainder: bytearray | None = None) -> bytes:
@@ -157,7 +161,7 @@ class WebSocketConnection:
             raise WebSocketError("bridge is not connected")
         self._socket.sendall(self._frame(OP_BINARY, payload))
 
-    def _read_exactly(self, count: int) -> bytes:
+    def _read_exactly(self, count: int, deadline: float | None = None) -> bytes:
         if self._socket is None:
             raise WebSocketError("bridge is not connected")
         buffered = min(count, len(self._incoming))
@@ -165,29 +169,39 @@ class WebSocketConnection:
         del self._incoming[:buffered]
         sock = self._socket
         while len(buffer) < count:
-            chunk = sock.recv(count - len(buffer))
+            # Control frames keep arriving while the result never does, so the
+            # budget is enforced per read rather than per message.
+            if deadline is not None:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise WebSocketError("bridge did not answer in time")
+                sock.settimeout(left)
+            try:
+                chunk = sock.recv(count - len(buffer))
+            except socket.timeout as exc:
+                raise WebSocketError("bridge did not answer in time") from exc
             if not chunk:
                 raise WebSocketError("bridge closed the connection")
             buffer += chunk
         return buffer
 
-    def recv(self) -> bytes:
-        """Read one complete binary message."""
+    def recv(self, deadline: float | None = None) -> bytes:
+        """Read one complete binary message, optionally within a total budget."""
         message = bytearray()
         while True:
-            first, second = self._read_exactly(2)
+            first, second = self._read_exactly(2, deadline)
             fin = bool(first & 0x80)
             opcode = first & 0x0F
             masked = bool(second & 0x80)
             length = second & 0x7F
             if length == 126:
-                length = struct.unpack("!H", self._read_exactly(2))[0]
+                length = struct.unpack("!H", self._read_exactly(2, deadline))[0]
             elif length == 127:
-                length = struct.unpack("!Q", self._read_exactly(8))[0]
+                length = struct.unpack("!Q", self._read_exactly(8, deadline))[0]
             if length > self._max_message_bytes:
                 raise WebSocketError("bridge frame exceeds the size limit")
-            key = self._read_exactly(4) if masked else b""
-            payload = self._read_exactly(length) if length else b""
+            key = self._read_exactly(4, deadline) if masked else b""
+            payload = self._read_exactly(length, deadline) if length else b""
             if masked:
                 payload = _mask(payload, key)
 

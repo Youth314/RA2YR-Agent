@@ -88,6 +88,9 @@ class MCPServer:
 
     def _notify_seat(self, seat: Any, envelope: dict[str, Any]) -> None:
         """Deliver one seat's notice only while that seat is still controlled."""
+        if envelope.get("notice") == "match_ended" and self._registry is not None:
+            # The game is gone, so the host lease must not outlive it.
+            self._registry.mark_ended(seat)
         holder = seat.binding.holder
         if holder is None:
             return
@@ -159,11 +162,23 @@ class MCPServer:
 
     def _write(self, message: dict[str, Any]) -> None:
         """Serialize notifications and tool replies through the same stream lock."""
-        line = json.dumps(message, ensure_ascii=False, separators=(",", ":")) + "\n"
+        line = self._encode(message, ensure_ascii=False)
         with self._output_lock:
-            if self._output is not None:
-                self._output.write(line)
-                self._output.flush()
+            sink = self._output
+            if sink is None:
+                return
+            try:
+                sink.write(line)
+                sink.flush()
+            except UnicodeEncodeError:
+                # A lone surrogate cannot travel as UTF-8; escaping it keeps the
+                # reply valid JSON and the stream alive.
+                sink.write(self._encode(message, ensure_ascii=True))
+                sink.flush()
+
+    @staticmethod
+    def _encode(message: dict[str, Any], *, ensure_ascii: bool) -> str:
+        return json.dumps(message, ensure_ascii=ensure_ascii, separators=(",", ":")) + "\n"
 
     def _start_events(self) -> None:
         if self._registry is not None and len(self._registry.seats()) != 1:
@@ -655,7 +670,12 @@ def main(config_path=None) -> None:
 
             default = default_config_path()
             config_path = default if Path(default).is_file() else None
-        server_for_config(config_path).run()
+        # stdout is the JSON-RPC channel. Anything else that prints — a stray
+        # library message, a diagnostic — must land on stderr instead of
+        # corrupting a frame the client is parsing.
+        protocol = sys.stdout
+        sys.stdout = sys.stderr
+        server_for_config(config_path).run(sys.stdin, protocol)
     except KeyboardInterrupt:
         pass
     except BrokenPipeError:

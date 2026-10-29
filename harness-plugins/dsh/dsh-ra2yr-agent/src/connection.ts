@@ -42,6 +42,7 @@ export class Ra2yrConnection extends Service {
 
   private readonly started: Promise<OpenedConnection>
   private opened: OpenedConnection | undefined
+  private connecting: Promise<OpenedConnection> | undefined
   private failure: unknown
 
   constructor(ctx: Context, config: Config) {
@@ -51,23 +52,57 @@ export class Ra2yrConnection extends Service {
       maxPending: config.maxPending,
       targetSession: config.targetSession,
     })
-    this.started = open(ctx, config, bridge.notify, bridge.setOwner).then(
-      (connection) => {
-        this.opened = connection
-        return connection
-      },
-      (error: unknown) => {
-        this.failure = error
-        throw error
-      },
-    )
-    // A rejection nobody awaited must not crash the profile.
+    this.#config = config
+    this.#ctx = ctx
+    this.#bridge = bridge
+    this.started = this.#connect()
     this.started.catch(() => {})
     ctx.effect(() => () => {
       const connection = this.opened
       this.opened = undefined
       if (connection !== undefined) void connection.dispose()
     }, 'ra2yr-connection.dispose')
+  }
+
+  readonly #ctx: Context
+  readonly #config: Config
+  readonly #bridge: ReturnType<typeof createBridge>
+
+  /**
+   * Open one child process, or reuse the live one.
+   *
+   * A stdio server that dies takes its tools with it until the profile is
+   * reloaded; reopening on the next call keeps a crash from ending the session.
+   */
+  #connect(): Promise<OpenedConnection> {
+    if (this.opened !== undefined) return Promise.resolve(this.opened)
+    if (this.connecting !== undefined) return this.connecting
+    this.connecting = open(this.#ctx, this.#config, this.#bridge.notify, this.#bridge.setOwner,
+      () => { this.opened = undefined })
+      .then((connection) => {
+        this.opened = connection
+        this.connecting = undefined
+        return connection
+      }, (error: unknown) => {
+        this.connecting = undefined
+        this.failure = error
+        throw error
+      })
+    return this.connecting
+  }
+
+  /** Run one call, reopening once when the transport under it has died. */
+  async #use<T>(action: (connection: OpenedConnection) => Promise<T>): Promise<T> {
+    const connection = await this.#connect()
+    try {
+      return await action(connection)
+    } catch (error: unknown) {
+      this.opened = undefined
+      this.connecting = undefined
+      void connection.dispose().catch(() => {})
+      const retried = await this.#connect()
+      return action(retried)
+    }
   }
 
   /**
@@ -79,14 +114,14 @@ export class Ra2yrConnection extends Service {
   releaseHost(sessionId: string): void {
     const connection = this.opened
     if (connection === undefined || sessionId === '') return
-    void connection.callAs(sessionId, 'release_host', {}).catch(() => {
+    void this.#use(current => current.callAs(sessionId, 'release_host', {})).catch(() => {
       // A server without the tool, or a session that was not the host.
     })
   }
 
   /** Resolve once the child process answered `initialize`. */
   async whenReady(): Promise<void> {
-    await this.started
+    await this.#connect()
   }
 
   /** Server instructions, empty until the connection is ready. */
@@ -107,8 +142,7 @@ export class Ra2yrConnection extends Service {
   /** Call one tool on behalf of a session. */
   async call(tool: string, args: unknown, agent: Agent | undefined,
              signal: AbortSignal | undefined): Promise<CallToolResult> {
-    const connection = await this.started
-    return connection.call(tool, args, agent, signal)
+    return this.#use(connection => connection.call(tool, args, agent, signal))
   }
 }
 
