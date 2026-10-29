@@ -122,12 +122,18 @@ def validate_target(source, target, protected=(), *, existing=False):
 
 def read_config(path):
     data = json.loads(path.read_text())
-    required = {"source_dir", "target_dir", "spawner_archive", "map_file", "artifacts_dir", "windows_python"}
-    optional = {"display", "spawn", "maps_dir", "port", "seat"}
-    if not isinstance(data, dict) or not required <= set(data) or set(data) - required - optional:
+    required = {"source_dir", "spawner_archive", "map_file", "artifacts_dir", "windows_python"}
+    optional = {"display", "spawn", "maps_dir", "port", "seat", "target_dir", "instances"}
+    if not isinstance(data, dict):
+        raise ValueError("Config must be a JSON object")
+    if "instances" not in data:
+        required = required | {"target_dir"}
+    if not required <= set(data) or set(data) - required - optional:
         raise ValueError(
             f"Config requires {', '.join(sorted(required))}; "
-            "only display, spawn, maps_dir, port and seat are optional")
+            "only display, spawn, maps_dir, port, seat, target_dir and instances are optional")
+    if "instances" in data and "target_dir" in data:
+        raise ValueError("Use either a single target_dir or an instances list, not both")
     if any(not isinstance(data[key], str) or not data[key] for key in required):
         raise ValueError("All config values must be nonempty strings")
     for key in required - {"windows_python"}:
@@ -141,6 +147,30 @@ def read_config(path):
         seat = data["seat"]
         if isinstance(seat, bool) or not isinstance(seat, int) or not 0 <= seat < SPAWN_SLOTS:
             raise ValueError(f"seat must be an integer from 0 to {SPAWN_SLOTS - 1}")
+    if "instances" in data:
+        instances = data["instances"]
+        if not isinstance(instances, list) or not instances:
+            raise ValueError("instances must be a nonempty list")
+        seen = set()
+        for index, item in enumerate(instances):
+            if not isinstance(item, dict):
+                raise ValueError(f"instances[{index}] must be an object")
+            unknown = set(item) - {"target_dir", "port"}
+            if unknown:
+                raise ValueError(f"instances[{index}] has unknown field(s): "
+                                 + ", ".join(sorted(unknown)))
+            directory = item.get("target_dir")
+            if not isinstance(directory, str) or not directory:
+                raise ValueError(f"instances[{index}].target_dir must be a path")
+            if not Path(directory).is_absolute():
+                raise ValueError(f"Use an absolute WSL path for instances[{index}].target_dir")
+            if Path(directory).resolve() in seen:
+                raise ValueError(f"instances[{index}].target_dir is listed twice")
+            seen.add(Path(directory).resolve())
+            if "port" in item:
+                port = item["port"]
+                if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+                    raise ValueError(f"instances[{index}].port must be an integer from 1 to 65535")
     if "maps_dir" in data:
         maps_dir = data["maps_dir"]
         if not isinstance(maps_dir, str):
@@ -710,6 +740,25 @@ def spawn_footer(players, waypoints=()):
 INSTANCE_NAME = "instance.json"
 
 
+def instance_configs(config):
+    """One prepared-directory config per agent slot, sharing everything else."""
+    if "instances" not in config:
+        return [config]
+    agents = seat_agents(spawn_players(config))
+    instances = config["instances"]
+    if len(instances) != len(agents):
+        raise ValueError(
+            f"instances has {len(instances)} entries but the match has {len(agents)} agent slot(s)")
+    base = config.get("port", DEFAULT_SERVICE_PORT)
+    configs = []
+    for index, item in enumerate(instances):
+        derived = {key: value for key, value in config.items() if key != "instances"}
+        derived.update(target_dir=item["target_dir"], seat=index,
+                       port=item.get("port", base + index))
+        configs.append(derived)
+    return configs
+
+
 def instance_config(config):
     """Describe the seat this directory plays, for match registration."""
     players = spawn_players(config)
@@ -1080,10 +1129,13 @@ def main():
                 parser.error("--only needs at least one file name")
         with timed_stage("total"):
             config = read_config(args.config)
-            if args.update:
-                update(config, repair_generated=args.repair_generated, only=only)
-            else:
-                prepare(config)
+            # An instances list describes a whole match: every seat directory is
+            # prepared from the same configuration, differing only in identity.
+            for one in instance_configs(config):
+                if args.update:
+                    update(one, repair_generated=args.repair_generated, only=only)
+                else:
+                    prepare(one)
     except (ValueError, KeyError, OSError, subprocess.SubprocessError, zipfile.BadZipFile) as error:
         print(f"{'Update' if args.update else 'Preparation'} failed: {error}", file=sys.stderr)
         return 1

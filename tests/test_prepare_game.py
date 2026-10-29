@@ -1193,3 +1193,60 @@ class MutexSkipTests(unittest.TestCase):
             path.write_bytes(blob)
             with self.assertRaisesRegex(ValueError, "expected mutex check"):
                 prepare_game.apply_mutex_skip(path)
+
+
+class InstanceListTest(unittest.TestCase):
+    """One match configuration prepares every seat directory."""
+
+    @staticmethod
+    def _config(**extra):
+        config = {"source_dir": "/a", "spawner_archive": "/b", "map_file": "/c",
+                  "artifacts_dir": "/d", "windows_python": "x",
+                  "spawn": {"players": [
+                      {"type": "agent", "name": "Alpha", "color": 0, "start": 0},
+                      {"type": "agent", "name": "Beta", "color": 1, "start": 1},
+                  ]}}
+        config.update(extra)
+        return config
+
+    def _read(self, config):
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as handle:
+            json.dump(config, handle)
+            path = Path(handle.name)
+        self.addCleanup(path.unlink)
+        return prepare_game.read_config(path)
+
+    def test_instances_replace_target_dir_and_derive_identity(self):
+        config = self._read(self._config(instances=[
+            {"target_dir": "/mnt/d/Games/inst-a"},
+            {"target_dir": "/mnt/d/Games/inst-b", "port": 14600},
+        ]))
+        seats = prepare_game.instance_configs(config)
+        self.assertEqual([(item["seat"], item["port"]) for item in seats],
+                         [(0, 14521), (1, 14600)])
+        self.assertEqual([item["target_dir"] for item in seats],
+                         ["/mnt/d/Games/inst-a", "/mnt/d/Games/inst-b"])
+        # Everything else is shared, and the instances list never leaks through.
+        self.assertNotIn("instances", seats[0])
+        self.assertEqual(seats[0]["spawn"], seats[1]["spawn"])
+
+    def test_a_single_instance_config_still_needs_target_dir(self):
+        with self.assertRaisesRegex(ValueError, "target_dir"):
+            self._read(self._config())
+
+    def test_instances_and_target_dir_are_mutually_exclusive(self):
+        with self.assertRaisesRegex(ValueError, "not both"):
+            self._read(self._config(target_dir="/mnt/d/Games/inst-a",
+                                    instances=[{"target_dir": "/mnt/d/Games/inst-b"}]))
+
+    def test_the_instance_count_must_match_the_agent_count(self):
+        config = self._read(self._config(instances=[{"target_dir": "/mnt/d/Games/inst-a"}]))
+        with self.assertRaisesRegex(ValueError, "agent slot"):
+            prepare_game.instance_configs(config)
+
+    def test_duplicate_directories_are_rejected(self):
+        with self.assertRaisesRegex(ValueError, "listed twice"):
+            self._read(self._config(instances=[
+                {"target_dir": "/mnt/d/Games/inst-a"},
+                {"target_dir": "/mnt/d/Games/inst-a"},
+            ]))
