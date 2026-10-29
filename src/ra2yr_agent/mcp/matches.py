@@ -90,6 +90,24 @@ class Match:
         return {"match": self.id, "name": self.name,
                 "seats": [seat.to_dict() for seat in self.seats]}
 
+    def key_of(self, seat: Seat) -> str | None:
+        """The plaintext key this seat currently accepts, when one is known."""
+        try:
+            index = self.seats.index(seat)
+        except ValueError:
+            return None
+        return self.keys[index] if index < len(self.keys) else None
+
+    def set_key(self, seat: Seat, key: str) -> None:
+        """Keep the plaintext list in step with the binding a rotation changed."""
+        try:
+            index = self.seats.index(seat)
+        except ValueError:
+            return
+        while len(self.keys) <= index:
+            self.keys.append("")
+        self.keys[index] = key
+
 
 def read_instance(target) -> dict:
     """Read one prepared directory's self-description."""
@@ -111,8 +129,12 @@ def read_instance(target) -> dict:
     if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
         raise MatchError(f"instance description has no service port: {path}")
     name = data.get("name")
+    udp = data.get("udp_port")
+    count = data.get("player_count")
     return {"seat": seat, "port": port,
             "name": name if isinstance(name, str) and name else f"Player{seat + 1}",
+            "udp_port": udp if isinstance(udp, int) and not isinstance(udp, bool) else None,
+            "player_count": count if isinstance(count, int) and not isinstance(count, bool) else None,
             "seats": data.get("seats") if isinstance(data.get("seats"), list) else []}
 
 
@@ -138,22 +160,30 @@ class MatchRegistry:
         """Register the seats described by these prepared directories."""
         if not targets:
             raise MatchError("a match needs at least one prepared directory")
-        seats = []
-        keys = []
+        entries = []
         seen_ports = set()
+        seen_targets = set()
         for target in targets:
+            directory = Path(target)
+            if str(directory) in seen_targets:
+                raise MatchError(f"{directory} is listed twice")
+            seen_targets.add(str(directory))
+            for match in self._matches.values():
+                if any(seat.target == directory for seat in match.seats):
+                    raise MatchError(f"{directory} already belongs to match {match.id}")
             info = read_instance(target)
             if info["port"] in seen_ports:
                 raise MatchError(f"two seats share service port {info['port']}")
             seen_ports.add(info["port"])
             fresh = self._take_key()
-            keys.append(fresh)
             binding = Binding(key_hash=key_hash(fresh))
-            seats.append(Seat(name=info["name"], index=info["seat"],
-                              target=Path(target), port=info["port"],
-                              manager=self._manager(Path(target)),
-                              binding=binding))
-        seats.sort(key=lambda seat: seat.index)
+            entries.append((Seat(name=info["name"], index=info["seat"],
+                                 target=directory, port=info["port"],
+                                 manager=self._manager(directory),
+                                 binding=binding), fresh))
+        entries.sort(key=lambda item: item[0].index)
+        seats = [seat for seat, _key in entries]
+        keys = [key for _seat, key in entries]
         if len({seat.index for seat in seats}) != len(seats):
             raise MatchError("two directories claim the same seat")
         match = Match(id="match-" + uuid.uuid4().hex, seats=seats, name=name, keys=keys)
@@ -256,6 +286,7 @@ class MatchRegistry:
         fresh = self._take_key()
         seat.binding.revoked.add(seat.binding.key_hash)
         seat.binding.key_hash = key_hash(fresh)
+        self._match_of(seat).set_key(seat, fresh)
         self._record(seat, "rotate", seat.binding.holder)
         return fresh
 
@@ -292,8 +323,54 @@ class MatchRegistry:
         seat.binding.holder = client
         seat.binding.epoch += 1
         seat.binding.acquired_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        self._match_of(seat).set_key(seat, fresh)
         self._record(seat, "claim", client)
         return seat, fresh, previous
+
+    def _match_of(self, seat: Seat) -> Match:
+        for match in self._matches.values():
+            if seat in match.seats:
+                return match
+        raise MatchError("seat does not belong to any match")
+
+    def retire(self, match: Match) -> None:
+        """Forget a match: its keys stop opening anything and its engines close."""
+        removed = self._matches.pop(match.id, None)
+        if removed is None:
+            return
+        for seat in removed.seats:
+            engine, seat.engine = seat.engine, None
+            close = getattr(engine, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:  # noqa: BLE001 - a dead connection must not block
+                    pass
+            seat.binding.key_hash = ""
+            seat.binding.revoked.clear()
+            seat.binding.holder = None
+            seat.binding.epoch = 0
+
+    def refresh(self, match: Match) -> bool:
+        """Re-read each seat's description; report whether anything changed."""
+        changed = False
+        for seat in match.seats:
+            info = read_instance(seat.target)
+            if info["seat"] != seat.index:
+                raise MatchError(
+                    f"{seat.target} now describes seat {info['seat']}, not {seat.index}")
+            if info["name"] != seat.name or info["port"] != seat.port:
+                seat.name = info["name"]
+                seat.port = info["port"]
+                engine, seat.engine = seat.engine, None
+                close = getattr(engine, "close", None)
+                if callable(close):
+                    try:
+                        close()
+                    except Exception:  # noqa: BLE001 - a dead connection must not block
+                        pass
+                changed = True
+        return changed
 
     def _take_key(self) -> str:
         """One fresh key that no seat in this registry has ever had."""

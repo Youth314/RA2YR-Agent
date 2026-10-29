@@ -230,3 +230,43 @@ class MatchLifecycleTest(unittest.TestCase):
         result = registry.stop(match.id, force=True)
         self.assertEqual([seat["state"] for seat in result["seats"]], ["error", "stopped"])
         self.assertTrue(result["seats"][1]["forced"])
+
+
+class KeyLifecycleTest(unittest.TestCase):
+    """The plaintext keys a host hands out always open a live seat."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.root, ignore_errors=True))
+        _instance(self.root, "a", 0, 14521)
+
+    def test_rotation_updates_the_handed_out_key(self):
+        registry = MatchRegistry(manager_factory=lambda target: None)
+        match = registry.create([self.root / "a"])
+        stale = match.key_of(match.seats[0])
+        fresh = registry.issue_key(match.seats[0])
+        self.assertNotEqual(stale, fresh)
+        self.assertEqual(match.key_of(match.seats[0]), fresh)
+        self.assertIs(registry.seat_by_key(fresh), match.seats[0])
+        self.assertIsNone(registry.seat_by_key(stale))
+
+    def test_a_retired_match_releases_its_directories(self):
+        registry = MatchRegistry(manager_factory=lambda target: None)
+        match = registry.create([self.root / "a"])
+        key = match.key_of(match.seats[0])
+        registry.retire(match)
+        self.assertEqual(registry.matches(), [])
+        self.assertIsNone(registry.seat_by_key(key))
+        again = registry.create([self.root / "a"])
+        self.assertEqual(len(again.seats), 1)
+
+    def test_refresh_picks_up_a_rewritten_description(self):
+        registry = MatchRegistry(manager_factory=lambda target: None)
+        match = registry.create([self.root / "a"])
+        (self.root / "a" / "instance.json").write_text(json.dumps({
+            "schema": 1, "seat": 0, "name": "Renamed", "port": 15000,
+            "udp_port": 1234, "seats": ["Renamed"], "player_count": 1,
+        }))
+        self.assertTrue(registry.refresh(match))
+        self.assertEqual(match.seats[0].name, "Renamed")
+        self.assertEqual(match.seats[0].port, 15000)

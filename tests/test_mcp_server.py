@@ -181,13 +181,16 @@ class SeatRoutingTest(unittest.TestCase):
                                    "params": params})
 
     def test_connect_seat_binds_the_caller_and_returns_a_new_key(self):
-        result = self._call("connect_seat", {"key": self.match.keys[0]}, "s1")
+        original = self.match.keys[0]
+        result = self._call("connect_seat", {"key": original}, "s1")
         value = result["result"]["structuredContent"]
         self.assertEqual(value["seat"], 0)
         self.assertEqual(value["epoch"], 1)
-        self.assertNotEqual(value["key"], self.match.keys[0])
+        self.assertNotEqual(value["key"], original)
+        # The registry keeps issuing only the key that still works.
+        self.assertEqual(self.match.keys[0], value["key"])
 
-        again = self._call("connect_seat", {"key": self.match.keys[0]}, "s2")
+        again = self._call("connect_seat", {"key": original}, "s2")
         self.assertTrue(again["result"]["isError"])
         self.assertIn("unknown seat key", again["result"]["content"][0]["text"])
 
@@ -289,7 +292,7 @@ class SeatRoutingTest(unittest.TestCase):
         target.mkdir()
         (target / "game-runtime-manifest.json").write_text(json.dumps({"files": []}))
         (target / "instance.json").write_text(json.dumps({
-            "schema": 1, "seat": 1, "name": "Beta", "port": 14522,
+            "schema": 1, "seat": 1, "name": "Beta", "port": 14521, "udp_port": 1235,
             "seats": ["Alpha", "Beta"], "player_count": 2,
         }))
         config = self.root / "solo.json"

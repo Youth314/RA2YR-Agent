@@ -331,37 +331,53 @@ class MCPServer:
         Keys are only returned for seats that were never claimed: a claim
         retires the key it used, and re-issuing one is what rotate_seat is for.
         """
-        from ra2yr_agent.runtime.instance import agent_count, match_instances
+        from ra2yr_agent.runtime.instance import (agent_count, agent_udp_ports,
+                                                  match_instances)
 
         config = self._current_config()
         instances = match_instances(config)
-        expected = self._agent_names(config)
-        # The slot list is authoritative when present; without it a directory
-        # list is the only statement of how many seats the match has.
         spawn = config.get("spawn")
         has_slots = isinstance(spawn, dict) and isinstance(spawn.get("players"), list)
-        total = agent_count(config) if has_slots else len(instances)
+        agents = agent_count(config) if has_slots else len(instances)
+        # Only an explicit directory list claims to cover every seat; a single
+        # target_dir is one seat of the match, and a pool derives the count.
+        if has_slots and "instances" in config and len(instances) != agents:
+            raise GameProcessError(
+                f"目录有 {len(instances)} 个，但席位表有 {agents} 个 agent；两者必须一一对应")
+        # A standalone directory is one seat of the match: its identity comes
+        # from the declared seat, not from its position in the list.
+        names = self._agent_names(config)
+        udp_ports = agent_udp_ports(config)
         for item in instances:
-            self._check_instance(item, total, expected)
+            seat = item["seat"]
+            self._check_instance(item, agents, names,
+                                 udp_port=udp_ports[seat] if seat < len(udp_ports) else None)
         directories = [item["target_dir"] for item in instances]
         match = self._registry.current(directories)
         if match is None:
+            # One directory belongs to one match: an older registration that
+            # shares a seat here (a different seat count, say) stops holding it.
+            for other in list(self._registry.matches()):
+                if any(str(seat.target) in directories for seat in other.seats):
+                    self._registry.retire(other)
             try:
                 match = self._registry.create(directories,
                                               name=str(config.get("name", "")))
             except ValueError as error:
                 raise GameProcessError(
                     f"{error}；先准备这些目录再取对局配置") from error
+        else:
+            # The directories may have been prepared again since registration.
+            self._registry.refresh(match)
         seats = []
-        for index, seat in enumerate(match.seats):
-            available = (seat.binding.epoch == 0 and seat.binding.holder is None
-                         and index < len(match.keys))
-            key = match.keys[index] if available else None
+        for seat in match.seats:
+            key = match.key_of(seat)
+            available = seat.binding.epoch == 0 and seat.binding.holder is None and bool(key)
             seats.append({"seat": seat.index, "name": seat.name,
                           "directory": str(seat.target), "port": seat.port,
                           "bound": seat.binding.holder is not None,
-                          "key": key,
-                          "prompt": None if key is None
+                          "key": key if available else None,
+                          "prompt": None if not available
                           else self._seat_prompt(seat.name, seat.index, key)})
         return {"match": match.id, "name": match.name, "seats": seats,
                 "hint": "已被认领的席位不再返回钥匙；换发请用 rotate_seat"}
@@ -383,7 +399,8 @@ class MCPServer:
                 "需要向主持汇报时用 report_to_host。")
 
     @staticmethod
-    def _check_instance(item: Mapping[str, Any], total: int, names: list[str]) -> None:
+    def _check_instance(item: Mapping[str, Any], total: int, names: list[str], *,
+                        udp_port: int | None = None) -> None:
         """Refuse a directory that was prepared for a different match."""
         from ra2yr_agent.mcp.matches import read_instance
 
@@ -395,15 +412,22 @@ class MCPServer:
         if described["seat"] != item["seat"]:
             raise GameProcessError(
                 f"{directory} 记录的是 {described['seat']} 号席位，本局应为 {item['seat']} 号；请重新准备")
-        recorded = described.get("seats")
-        if len(recorded) != total:
+        if described["port"] != item["port"]:
             raise GameProcessError(
-                f"{directory} 记录对局有 {len(recorded)} 个席位，本局为 {total} 个；请重新准备")
-        # Compare by position: an unnamed slot is fine, but a named one must sit
-        # on the seat the configuration puts it in.
-        for index, name in enumerate(names):
-            if name and (index >= len(recorded) or recorded[index] != name):
-                raise GameProcessError(f"{directory} 的席位名与当前配置不一致；请重新准备")
+                f"{directory} 记录服务端口 {described['port']}，本局应为 {item['port']}；请重新准备")
+        if udp_port is not None and described["udp_port"] not in (None, udp_port):
+            raise GameProcessError(
+                f"{directory} 记录 UDP 端口 {described['udp_port']}，本局应为 {udp_port}；请重新准备")
+        recorded = described.get("seats") or []
+        recorded_total = described.get("player_count")
+        if not isinstance(recorded_total, int) or isinstance(recorded_total, bool):
+            recorded_total = len(recorded)
+        if recorded_total != total or len(recorded) != total:
+            raise GameProcessError(
+                f"{directory} 记录对局有 {recorded_total} 个席位，本局为 {total} 个；请重新准备")
+        seat_name = names[item["seat"]] if item["seat"] < len(names) else ""
+        if seat_name and described["name"] != seat_name:
+            raise GameProcessError(f"{directory} 的席位名与当前配置不一致；请重新准备")
 
     def _relay(self, name: str, arguments: Mapping[str, Any],
                client: str | None) -> dict[str, Any]:

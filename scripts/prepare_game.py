@@ -26,7 +26,8 @@ else:
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from ra2yr_agent.runtime import process as game_process
-from ra2yr_agent.runtime.instance import DEFAULT_SERVICE_PORT, match_instances
+from ra2yr_agent.runtime.instance import (DEFAULT_SERVICE_PORT, DEFAULT_UDP_PORT,
+                                          match_instances)
 from ra2yr_agent.spawn_schema import KIND_BOOL, KIND_INT, SPAWN_FIELDS
 
 UPSTREAM = ROOT / "vendor/ra2yrcpp"
@@ -495,8 +496,6 @@ AI_COUNTRY = 1
 
 #: Slots a single-player match can describe, including the agent.
 SPAWN_SLOTS = 8
-#: First UDP port a human seat listens on when the slot does not name one.
-DEFAULT_UDP_PORT = 1234
 #: Config key holding the explicit slot list.
 PLAYERS_KEY = "players"
 #: Kinds one slot can have; every agent slot is a human player of the match.
@@ -544,6 +543,8 @@ def _check_slot(index, entry):
         slot["udp_port"] = port
     if "name" in entry:
         name = entry["name"]
+        if isinstance(name, str) and ("\n" in name or "\r" in name):
+            raise ValueError(f"spawn.players[{index}].name must be a single line")
         if not isinstance(name, str) or not name.strip() or len(name) > 39:
             raise ValueError(f"spawn.players[{index}].name must be a nonempty string "
                              "of at most 39 characters")

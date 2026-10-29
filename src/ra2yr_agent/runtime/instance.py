@@ -83,6 +83,8 @@ def load_config(path) -> dict:
 
 #: RA2YRCPP service port of the first seat when the config does not name one.
 DEFAULT_SERVICE_PORT = 14521
+#: First UDP port a human seat listens on when the slot does not name one.
+DEFAULT_UDP_PORT = 1234
 
 
 def match_instances(config) -> list[dict]:
@@ -153,6 +155,23 @@ def agent_count(config) -> int:
     # The preparation step defaults a slot type to computer, so count the same way.
     return sum(1 for entry in players if isinstance(entry, dict)
                and entry.get("type", "computer") == "agent")
+
+
+def agent_udp_ports(config) -> list[int]:
+    """UDP listen port of each agent seat: explicit, else 1234 + seat index."""
+    spawn = config.get("spawn")
+    players = spawn.get("players") if isinstance(spawn, dict) else None
+    if not isinstance(players, list):
+        return [DEFAULT_UDP_PORT]
+    ports = []
+    for entry in players:
+        if not isinstance(entry, dict) or entry.get("type", "computer") != "agent":
+            continue
+        port = entry.get("udp_port")
+        if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+            port = DEFAULT_UDP_PORT + len(ports)
+        ports.append(port)
+    return ports
 
 
 def service_port_of(config) -> int:
