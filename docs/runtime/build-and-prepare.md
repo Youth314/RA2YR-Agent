@@ -169,6 +169,25 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 
 槽位号按顺序分配：第一个 agent 是 `Multi1`，其余 agent 顺延，电脑再接在后面，空槽位不占号。多个 agent 时，每个目录还按自己 `seat` 之外的其他 agent 顺序写出 `[Other1]`、`[Other2]`……，内容是本机回环地址与对方的 `udp_port`；两端互指即可组成一局。给出 `players` 时，`color`、`ai_players`、`ai_difficulty` 三个扁平字段不再参与渲染，设置页保存槽位表时会把它们移除；没有 `players` 的老配置仍按这三个字段合成同样的槽位。
 
+### 同机多实例
+
+一场多人对局里每个席位需要一个独立目录。席位数由 `spawn.players` 中 `agent` 的个数决定，每个目录用 `seat` 指向自己那个，并各自使用不同的 `port` 与 `udp_port`：
+
+```json
+"seat": 0,
+"port": 14521,
+"spawn": {
+  "players": [
+    { "type": "agent", "name": "Alpha", "country": 0, "color": 0, "start": 0, "udp_port": 1234 },
+    { "type": "agent", "name": "Beta",  "country": 1, "color": 1, "start": 1, "udp_port": 1235 }
+  ]
+}
+```
+
+第二个目录只改三处：`target_dir`、`seat`（1）、`port`（14522）；其余字段保持相同，两份配置才会生成互指的对局。准备完成后两个目录共享同一份硬链接资源，每个目录新增的独占空间约为几十 MB。
+
+同机启动前确认：两端 `spawn.ini` 的 `[Settings] Port` 与对方 `[OtherN] Port` 互相一致；`Protocol` 与 `Seed` 相同；不要写 `[Tunnel]`；未使用的 `[OtherN]` 段整段删除，留空会被当作一名人类玩家。准备脚本生成的启动器已经跳过应用单实例互斥，因此同机可以同时运行多个实例。
+
 准备脚本另外按 CnCNet 客户端的写法补全 `[Settings]` 里恒写的键（`PlayerCount`、`SidebarHack`、`ReconnectTimeout`、`Protocol`、`FrameSendRate`、`AINamesByDifficulty`、`Observer.ShowAIOnSidebar`、`SpecialHouseIsAlly`、`DefeatedBecomesObserver`），并为每个非空槽位写 `[HouseHandicaps]`、`[HouseCountries]`、`[HouseColors]` 与 `[SpawnLocations]`。这些段落决定电脑玩家能否出现在对局里，手工删掉会让 AI 消失。
 
 布尔值必须写成 JSON 的 `true` / `false`。出生程序会识别 `True`/`False`、`Yes`/`No`、`T`/`F` 和 `1`/`0`，但写成 `"Off"` 之类的字符串会被静默忽略并退回默认值，因此这里直接拒绝。

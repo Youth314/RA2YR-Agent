@@ -109,15 +109,15 @@ profile 根（一次实例化）
 
 已验证（单元与集成）：认领后旧钥匙失效、新钥匙可用；接管使旧会话的调用被拒绝并收到通知；事件按目标会话投递且过期纪元被丢弃；未绑定会话调用游戏工具被拒绝。尚未在真实 DSH 双会话环境中跑通，属第 6 阶段验收。
 
-### 第 5 阶段：角色与权限
+### 第 5 阶段：角色与权限（已完成）
 
-连接移到 profile 根，预设行只发布该预设可见的工具；新增主持预设 `ra2yr-host`，只发布 `create_match`、`list_matches`、`start_match`、`stop_match`、`rotate_seat`、`start_game`、`get_game_status`、`stop_game`。服务端按调用方记录主持身份：第一个调用生命周期工具的会话成为主持，其他会话调用被拒绝；`create_match` 返回该对局的初始钥匙，只在创建时返回一次。
+连接移到 profile 根，预设行只发布该预设可见的工具；新增主持预设 `ra2yr-host`，只发布 `create_match`、`list_matches`、`start_match`、`stop_match`、`rotate_seat`、`start_game`、`get_game_status`、`stop_game`，另挂 `tool-subagent` 的第二个实例 `spawn_player`（基础包已占用 `subagent` 这个名字），`agentPreset: ra2yr` 让派生的玩家默认组合对战预设。服务端按调用方记录主持身份：第一个调用生命周期工具的会话成为主持，其他会话被拒绝；`create_match` 返回的初始钥匙只在创建时给出一次。
 
-已完成：拆分与根连接（一个 profile 一个 MCP 子进程，已验证）、主持预设行、主持角色、`create_match`/`list_matches`/`start_match`/`stop_match`/`rotate_seat`。
+团队工具按 Agent 注册、掩码无法隐藏，因此主持预设用分发层拒绝 `spawn_teammate`（它会继承主持预设，派生出没有意义的玩家）；`send_message`、`list_agents`、`wait_agent`、`interrupt_agent` 保留，用于驱动玩家。子会话之间暂不互相通信，消息经主持转达。
 
-主持预设额外挂载 `tool-subagent` 的第二个实例，工具名为 `spawn_player`（基础包已占用 `subagent`），`agentPreset: ra2yr` 让派生的玩家子会话默认组合对战预设；子会话之间暂不互相通信，消息经主持转达。掩码为主持保留 `spawn_player`。
+已验证：单个 MCP 子进程服务整个 profile；对战预设工具面完整、普通会话没有任何游戏工具；主持预设只看到生命周期工具与 `spawn_player`；`spawn_player` 派生的子会话能看到 `refresh_state` 等对战工具；`spawn_teammate` 被拒绝。
 
-待验证：主持会话的实际工具面与"派生玩家拿到对战预设"（重启 Host 后检查），以及"非主持调用被拒绝"在真实双会话下的表现。
+主持收到纯结算通知的步骤会被拒绝，CodeGraph 的前载注入在 RA2YR 房间被丢弃。
 
 ### 第 6 阶段：文档与测试
 
