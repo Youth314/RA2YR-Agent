@@ -769,7 +769,7 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
   const playerRows = slotsOf(spawn, SLOT_ROWS)
   const instances = Array.isArray(content.instances) ? content.instances : null
   const hasPool = Object.prototype.hasOwnProperty.call(content, 'instances_root')
-  const poolRoot = typeof content.instances_root === 'string' ? content.instances_root : '' 
+  const poolRoot = typeof content.instances_root === 'string' ? content.instances_root : ''
   const agentRows = playerRows.filter(slot => slot.type === 'agent')
 
   /** Convert an older single-directory or explicit-list document to a pool. */
