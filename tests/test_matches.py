@@ -270,3 +270,53 @@ class KeyLifecycleTest(unittest.TestCase):
         self.assertTrue(registry.refresh(match))
         self.assertEqual(match.seats[0].name, "Renamed")
         self.assertEqual(match.seats[0].port, 15000)
+
+
+class ConcurrentStartTest(unittest.TestCase):
+    """Seats launch together: one boot wait must not delay the next window."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.root, ignore_errors=True))
+        for index, name in enumerate(("a", "b", "c")):
+            _instance(self.root, name, index, 14521 + index)
+
+    def test_all_seats_start_before_any_waits(self):
+        barrier = __import__("threading").Barrier(3, timeout=2)
+
+        class Manager:
+            def __init__(self, target):
+                self.target = target
+
+            def start(self):
+                # Serial launching would time the barrier out.
+                barrier.wait()
+                return {"state": "running", "game": None}
+
+            def status(self):
+                return {"state": "stopped", "game": None}
+
+        registry = MatchRegistry(manager_factory=Manager)
+        match = registry.create([self.root / "a", self.root / "b", self.root / "c"])
+        result = registry.start(match.id)
+        self.assertEqual([seat["state"] for seat in result["seats"]],
+                         ["running", "running", "running"])
+
+    def test_one_failed_launch_does_not_cancel_the_others(self):
+        class Manager:
+            def __init__(self, target):
+                self.fails = Path(target).name == "b"
+
+            def start(self):
+                if self.fails:
+                    raise RuntimeError("boom")
+                return {"state": "running", "game": None}
+
+            def status(self):
+                return {"state": "stopped", "game": None}
+
+        registry = MatchRegistry(manager_factory=Manager)
+        match = registry.create([self.root / "a", self.root / "b", self.root / "c"])
+        result = registry.start(match.id)
+        self.assertEqual([seat["state"] for seat in result["seats"]],
+                         ["running", "error", "running"])

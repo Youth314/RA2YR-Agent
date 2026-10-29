@@ -191,16 +191,28 @@ class MatchRegistry:
         return match
 
     def start(self, match_id) -> dict:
-        """Start every seat of one match and report each result."""
+        """Start every seat of one match, all at once.
+
+        Each launch also waits for that seat's service port, so starting them
+        one by one makes every later window appear after the previous seat has
+        finished booting. The seats are independent, so they launch together and
+        each reports its own outcome.
+        """
         match = self.get(match_id)
-        results = []
-        for seat in match.seats:
-            try:
-                results.append({"seat": seat.index, **seat.manager.start()})
-            except Exception as error:  # noqa: BLE001 - report per seat, never abort
-                results.append({"seat": seat.index, "state": "error",
-                                "message": f"{type(error).__name__}: {error}"})
-        return {"match": match.id, "seats": results}
+        if not match.seats:
+            return {"match": match.id, "seats": []}
+        with ThreadPoolExecutor(max_workers=len(match.seats)) as pool:
+            outcomes = list(pool.map(self._start_seat, match.seats))
+        return {"match": match.id,
+                "seats": [{"seat": seat.index, **outcome}
+                          for seat, outcome in zip(match.seats, outcomes)]}
+
+    @staticmethod
+    def _start_seat(seat: Seat) -> dict:
+        try:
+            return seat.manager.start()
+        except Exception as error:  # noqa: BLE001 - report per seat, never abort
+            return {"state": "error", "message": f"{type(error).__name__}: {error}"}
 
     def stop(self, match_id, *, force=False) -> dict:
         """Stop every running seat of one match, all at once.
