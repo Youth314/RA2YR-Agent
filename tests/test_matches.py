@@ -180,3 +180,53 @@ class BindingTest(unittest.TestCase):
         self.assertEqual(seat.binding.holder, "session-1")
         actions = [entry["action"] for entry in self.registry.audit()]
         self.assertEqual(actions, ["claim", "rotate"])
+
+
+class MatchLifecycleTest(unittest.TestCase):
+    """One seat failing must not stop the others from starting or stopping."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.root, ignore_errors=True))
+        _instance(self.root, "a", 0, 14521)
+        _instance(self.root, "b", 1, 14522)
+
+    def test_start_reports_each_seat_and_survives_one_failure(self):
+        class Manager:
+            def __init__(self, target):
+                self.target = Path(target)
+                self.fails = target.name == "b"
+
+            def start(self):
+                if self.fails:
+                    raise RuntimeError("boom")
+                return {"state": "running", "game": None}
+
+            def status(self):
+                return {"state": "stopped", "game": None}
+
+        registry = MatchRegistry(manager_factory=Manager)
+        match = registry.create([self.root / "a", self.root / "b"])
+        result = registry.start(match.id)
+        states = [seat["state"] for seat in result["seats"]]
+        self.assertEqual(states, ["running", "error"])
+        self.assertIn("boom", result["seats"][1]["message"])
+
+    def test_stop_reports_each_seat_and_survives_one_failure(self):
+        class Manager:
+            def __init__(self, target):
+                self.fails = Path(target).name == "a"
+
+            def status(self):
+                return {"state": "running", "game": {"game_id": "g"}}
+
+            def stop(self, game_id, *, force=False):
+                if self.fails:
+                    raise RuntimeError("boom")
+                return {"game_id": game_id, "state": "stopped", "stopped": True, "forced": force}
+
+        registry = MatchRegistry(manager_factory=Manager)
+        match = registry.create([self.root / "a", self.root / "b"])
+        result = registry.stop(match.id, force=True)
+        self.assertEqual([seat["state"] for seat in result["seats"]], ["error", "stopped"])
+        self.assertTrue(result["seats"][1]["forced"])
