@@ -97,8 +97,10 @@ def match_instances(config) -> list[dict]:
         count = agent_count(config)
         if count < 1:
             raise GameProcessError("spawn.players 至少要有一个 agent 槽位，目录池才有所指")
-        return [{"target_dir": str(Path(root) / f"inst-{index + 1}"), "port": base + index,
-                 "seat": index} for index in range(count)]
+        seats = [{"target_dir": str(Path(root) / f"inst-{index + 1}"), "port": base + index,
+                  "seat": index} for index in range(count)]
+        _check_unique_ports(seats)
+        return seats
     instances = config.get("instances")
     if instances is None:
         target = config.get("target_dir")
@@ -120,7 +122,22 @@ def match_instances(config) -> list[dict]:
         if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
             raise GameProcessError(f"instances[{index}].port must be an integer from 1 to 65535")
         seats.append({"target_dir": item["target_dir"], "port": port, "seat": index})
+    _check_unique_ports(seats)
     return seats
+
+
+def _check_unique_ports(seats) -> None:
+    """Every seat needs its own service port; a collision fails at bind time."""
+    seen = set()
+    for seat in seats:
+        port = seat["port"]
+        if not 1 <= port <= 65535:
+            raise GameProcessError(
+                f"seat {seat['seat']} would use service port {port}, outside 1-65535; "
+                "lower the base port or set the instance port explicitly")
+        if port in seen:
+            raise GameProcessError(f"two seats would use service port {port}")
+        seen.add(port)
 
 
 def agent_count(config) -> int:

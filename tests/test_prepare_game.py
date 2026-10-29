@@ -1374,3 +1374,22 @@ class EmptyPoolTest(unittest.TestCase):
         with self.assertRaisesRegex(GameProcessError, "agent"):
             match_instances({"instances_root": "/mnt/d/Games/pool",
                              "spawn": {"players": [{"type": "computer"}]}})
+
+
+class PortAssignmentTest(unittest.TestCase):
+    def test_derived_ports_stay_inside_the_range(self):
+        from ra2yr_agent.runtime.instance import GameProcessError, match_instances
+
+        config = {"instances_root": "/mnt/d/Games/pool", "port": 65534,
+                  "spawn": {"players": [{"type": "agent"}, {"type": "agent"},
+                                        {"type": "agent"}]}}
+        with self.assertRaisesRegex(GameProcessError, "65535"):
+            match_instances(config)
+
+    def test_two_seats_cannot_share_a_service_port(self):
+        from ra2yr_agent.runtime.instance import GameProcessError, match_instances
+
+        config = {"instances": [{"target_dir": "/mnt/d/a", "port": 14521},
+                                {"target_dir": "/mnt/d/b", "port": 14521}]}
+        with self.assertRaisesRegex(GameProcessError, "same service port|two seats"):
+            match_instances(config)

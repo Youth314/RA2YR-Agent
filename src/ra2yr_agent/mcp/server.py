@@ -47,7 +47,7 @@ class MCPServer:
         if self._game_manager is None:
             from ra2yr_agent.runtime import GameProcessManager
 
-            self._game_manager = GameProcessManager()
+            self._game_manager = GameProcessManager(self._config_path)
         return self._game_manager
 
     def _registry_manager(self) -> Any | None:
