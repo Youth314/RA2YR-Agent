@@ -11,8 +11,10 @@ import shutil
 import struct
 import subprocess
 import sys
+import threading
 import time
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 
 if __package__:
     from . import game_display, vendor_sources
@@ -74,20 +76,32 @@ class FileDigests:
         return digest
 
 
+#: Per-thread output prefix while several directories are prepared at once.
+_REPORT = threading.local()
+
+
+def _say(line):
+    print(f"{getattr(_REPORT, 'prefix', '')}{line}", flush=True)
+
+
 @contextmanager
 def timed_stage(name):
-    """Report real stage transitions and elapsed time, including failed stages."""
+    """Report real stage transitions and elapsed time, including failed stages.
+
+    A parallel run prefixes every worker's lines except the first directory's,
+    so the settings page tracks one coherent sequence instead of a blur.
+    """
     started = time.perf_counter()
     state = "succeeded"
-    print(f"Progress: {name}=running", flush=True)
+    _say(f"Progress: {name}=running")
     try:
         yield
     except BaseException:
         state = "failed"
         raise
     finally:
-        print(f"Timing: {name}={(time.perf_counter() - started) * 1000:.0f} ms", flush=True)
-        print(f"Progress: {name}={state}", flush=True)
+        _say(f"Timing: {name}={(time.perf_counter() - started) * 1000:.0f} ms")
+        _say(f"Progress: {name}={state}")
 
 
 def windows_path(path):
@@ -124,17 +138,25 @@ def validate_target(source, target, protected=(), *, existing=False):
 def read_config(path):
     data = json.loads(path.read_text())
     required = {"source_dir", "spawner_archive", "map_file", "artifacts_dir", "windows_python"}
-    optional = {"display", "spawn", "maps_dir", "port", "seat", "target_dir", "instances"}
+    optional = {"display", "spawn", "maps_dir", "port", "seat", "target_dir", "instances",
+                "instances_root"}
     if not isinstance(data, dict):
         raise ValueError("Config must be a JSON object")
-    if "instances" not in data:
+    shapes = [key for key in ("target_dir", "instances", "instances_root") if key in data]
+    if len(shapes) > 1:
+        raise ValueError("Use only one of target_dir, instances and instances_root")
+    if not shapes:
         required = required | {"target_dir"}
     if not required <= set(data) or set(data) - required - optional:
         raise ValueError(
             f"Config requires {', '.join(sorted(required))}; "
             "only display, spawn, maps_dir, port, seat, target_dir and instances are optional")
-    if "instances" in data and "target_dir" in data:
-        raise ValueError("Use either a single target_dir or an instances list, not both")
+    if "instances_root" in data:
+        root = data["instances_root"]
+        if not isinstance(root, str) or not root:
+            raise ValueError("instances_root must be a path")
+        if not Path(root).is_absolute():
+            raise ValueError("Use an absolute WSL path for instances_root")
     if any(not isinstance(data[key], str) or not data[key] for key in required):
         raise ValueError("All config values must be nonempty strings")
     for key in required - {"windows_python"}:
@@ -741,7 +763,7 @@ INSTANCE_NAME = "instance.json"
 
 def instance_configs(config):
     """One prepared-directory config per agent slot, sharing everything else."""
-    if "instances" not in config:
+    if "instances" not in config and "instances_root" not in config:
         return [config]
     agents = seat_agents(spawn_players(config))
     seats = match_instances(config)
@@ -750,7 +772,8 @@ def instance_configs(config):
             f"instances has {len(seats)} entries but the match has {len(agents)} agent slot(s)")
     configs = []
     for item in seats:
-        derived = {key: value for key, value in config.items() if key != "instances"}
+        derived = {key: value for key, value in config.items()
+                   if key not in ("instances", "instances_root")}
         derived.update(target_dir=item["target_dir"], seat=item["seat"], port=item["port"])
         configs.append(derived)
     return configs
@@ -1101,6 +1124,44 @@ def update(config, *, repair_generated=False, only=None):
         print(f"Left in place (not part of the preparation): {', '.join(sorted(extras))}")
 
 
+def run_instances(configs, *, update_mode, repair_generated=False, only=None, jobs=None):
+    """Prepare or update every seat directory, one task per directory.
+
+    The directories share only read-only inputs: temporary files, records and
+    the launcher patch all stay inside one target, so the tasks do not race.
+    """
+    if jobs is None or jobs < 1:
+        jobs = len(configs)
+    jobs = max(1, min(jobs, len(configs), SPAWN_SLOTS))
+
+    def one(index_and_config):
+        index, config = index_and_config
+        _REPORT.prefix = "" if index == 0 else f"[inst-{index + 1}] "
+        try:
+            if update_mode:
+                update(config, repair_generated=repair_generated, only=only)
+            else:
+                prepare(config)
+            return None
+        except BaseException as error:  # noqa: BLE001 - reported after the others finish
+            return error
+        finally:
+            _REPORT.prefix = ""
+
+    if jobs == 1:
+        outcomes = [one(item) for item in enumerate(configs)]
+    else:
+        print(f"Preparing {len(configs)} directories with {jobs} workers", flush=True)
+        with ThreadPoolExecutor(max_workers=jobs) as pool:
+            outcomes = list(pool.map(one, list(enumerate(configs))))
+    failures = [(config.get("target_dir"), outcome) for config, outcome in zip(configs, outcomes)
+                if isinstance(outcome, BaseException)]
+    for directory, error in failures:
+        print(f"Failed: {directory}: {error}", file=sys.stderr)
+    if failures:
+        raise failures[0][1]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=ROOT / "config/game-runtime.local.json")
@@ -1113,6 +1174,8 @@ def main():
                         help="With --update, rewrite only spawn.ini and/or ra2yrcpp.json and "
                              "carry the rest of the record over untouched; the full "
                              "verification is skipped")
+    parser.add_argument("--jobs", type=int, default=None, metavar="N",
+                        help="Directories to prepare at once (default: one per directory)")
     args = parser.parse_args()
     try:
         if args.repair_generated and not args.update:
@@ -1126,13 +1189,11 @@ def main():
                 parser.error("--only needs at least one file name")
         with timed_stage("total"):
             config = read_config(args.config)
-            # An instances list describes a whole match: every seat directory is
-            # prepared from the same configuration, differing only in identity.
-            for one in instance_configs(config):
-                if args.update:
-                    update(one, repair_generated=args.repair_generated, only=only)
-                else:
-                    prepare(one)
+            # Every seat directory is prepared from the same configuration,
+            # differing only in identity; they are independent, so prepare them
+            # side by side.
+            run_instances(instance_configs(config), update_mode=args.update,
+                          repair_generated=args.repair_generated, only=only, jobs=args.jobs)
     except (ValueError, KeyError, OSError, subprocess.SubprocessError, zipfile.BadZipFile) as error:
         print(f"{'Update' if args.update else 'Preparation'} failed: {error}", file=sys.stderr)
         return 1

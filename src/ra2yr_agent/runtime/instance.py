@@ -89,11 +89,18 @@ def match_instances(config) -> list[dict]:
     match description; only these identity fields differ between directories,
     so ports default to the base port plus the seat index.
     """
+    root = config.get("instances_root")
+    if isinstance(root, str) and root:
+        # A pool: seat i always lives in the same directory, so changing the
+        # player count only touches the directories the match actually needs.
+        base = service_port_of(config)
+        return [{"target_dir": str(Path(root) / f"inst-{index + 1}"), "port": base + index,
+                 "seat": index} for index in range(agent_count(config))]
     instances = config.get("instances")
     if instances is None:
         target = config.get("target_dir")
         if not isinstance(target, str) or not target:
-            raise GameProcessError("game config has no target_dir or instances list")
+            raise GameProcessError("game config has no target_dir, instances or instances_root")
         return [{"target_dir": target, "port": service_port_of(config), "seat": 0}]
     if not isinstance(instances, list) or not instances:
         raise GameProcessError("instances must be a nonempty list")
@@ -107,6 +114,17 @@ def match_instances(config) -> list[dict]:
             raise GameProcessError(f"instances[{index}].port must be an integer from 1 to 65535")
         seats.append({"target_dir": item["target_dir"], "port": port, "seat": index})
     return seats
+
+
+def agent_count(config) -> int:
+    """Human seats the configuration describes; one when the slot list is implicit."""
+    spawn = config.get("spawn")
+    players = spawn.get("players") if isinstance(spawn, dict) else None
+    if not isinstance(players, list):
+        return 1
+    # The preparation step defaults a slot type to computer, so count the same way.
+    return sum(1 for entry in players if isinstance(entry, dict)
+               and entry.get("type", "computer") == "agent")
 
 
 def service_port_of(config) -> int:

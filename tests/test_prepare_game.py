@@ -1,5 +1,5 @@
 """Path and file safety checks without Windows or game resources."""
-from contextlib import contextmanager, ExitStack, redirect_stdout
+from contextlib import contextmanager, ExitStack, redirect_stderr, redirect_stdout
 import io
 import json
 import os
@@ -1235,7 +1235,7 @@ class InstanceListTest(unittest.TestCase):
             self._read(self._config())
 
     def test_instances_and_target_dir_are_mutually_exclusive(self):
-        with self.assertRaisesRegex(ValueError, "not both"):
+        with self.assertRaisesRegex(ValueError, "only one of"):
             self._read(self._config(target_dir="/mnt/d/Games/inst-a",
                                     instances=[{"target_dir": "/mnt/d/Games/inst-b"}]))
 
@@ -1243,6 +1243,55 @@ class InstanceListTest(unittest.TestCase):
         config = self._read(self._config(instances=[{"target_dir": "/mnt/d/Games/inst-a"}]))
         with self.assertRaisesRegex(ValueError, "agent slot"):
             prepare_game.instance_configs(config)
+
+    def test_a_pool_root_derives_one_directory_per_agent(self):
+        config = self._read(self._config(instances_root="/mnt/d/Games/ra2yr-instances"))
+        seats = prepare_game.instance_configs(config)
+        self.assertEqual([item["target_dir"] for item in seats],
+                         ["/mnt/d/Games/ra2yr-instances/inst-1",
+                          "/mnt/d/Games/ra2yr-instances/inst-2"])
+        self.assertEqual([(item["seat"], item["port"]) for item in seats],
+                         [(0, 14521), (1, 14522)])
+        self.assertNotIn("instances_root", seats[0])
+
+    def test_the_pool_root_must_be_absolute_and_alone(self):
+        with self.assertRaisesRegex(ValueError, "absolute"):
+            self._read(self._config(instances_root="relative"))
+        with self.assertRaisesRegex(ValueError, "only one of"):
+            self._read(self._config(instances_root="/mnt/d/Games",
+                                    target_dir="/mnt/d/Games/other"))
+
+    def test_parallel_preparation_runs_every_directory(self):
+        seen = []
+
+        def fake_prepare(config):
+            seen.append(config["target_dir"])
+
+        def fake_update(config, **_kwargs):
+            seen.append(config["target_dir"])
+
+        configs = [{"target_dir": f"/mnt/d/inst-{index}"} for index in range(3)]
+        with patch.object(prepare_game, "prepare", side_effect=fake_prepare), \
+                patch.object(prepare_game, "update", side_effect=fake_update):
+            prepare_game.run_instances(configs, update_mode=False, jobs=3)
+            prepare_game.run_instances(configs, update_mode=True, jobs=3)
+        expected = [config["target_dir"] for config in configs] * 2
+        self.assertEqual(sorted(seen), sorted(expected))
+
+    def test_one_failed_directory_does_not_hide_the_others(self):
+        configs = [{"target_dir": "/mnt/d/ok"}, {"target_dir": "/mnt/d/bad"}]
+        started = []
+
+        def fake_prepare(config):
+            started.append(config["target_dir"])
+            if config["target_dir"].endswith("bad"):
+                raise ValueError("boom")
+
+        with patch.object(prepare_game, "prepare", side_effect=fake_prepare), \
+                redirect_stderr(io.StringIO()), patch.object(prepare_game, "print"):
+            with self.assertRaisesRegex(ValueError, "boom"):
+                prepare_game.run_instances(configs, update_mode=False, jobs=2)
+        self.assertEqual(sorted(started), ["/mnt/d/bad", "/mnt/d/ok"])
 
     def test_duplicate_directories_are_rejected(self):
         with self.assertRaisesRegex(ValueError, "listed twice"):

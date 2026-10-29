@@ -167,7 +167,8 @@ class SeatRoutingTest(unittest.TestCase):
             target.mkdir()
             (target / "game-runtime-manifest.json").write_text(json.dumps({"files": []}))
             (target / "instance.json").write_text(json.dumps(
-                {"schema": 1, "seat": index, "name": name, "port": port}))
+                {"schema": 1, "seat": index, "name": name, "port": port,
+                 "seats": ["a", "b"], "player_count": 2}))
         self.registry = MatchRegistry(manager_factory=Manager, engine_factory=engine_factory)
         self.match = self.registry.create([self.root / "a", self.root / "b"])
         self.server = server_module.MCPServer(registry=self.registry)
@@ -233,6 +234,56 @@ class SeatRoutingTest(unittest.TestCase):
         self.assertTrue(denied["result"]["isError"])
         self.assertIn("only the host", denied["result"]["content"][0]["text"])
 
+    def _pool(self, names):
+        root = self.root / "pool"
+        root.mkdir(exist_ok=True)
+        for index, name in enumerate(names):
+            target = root / f"inst-{index + 1}"
+            target.mkdir(exist_ok=True)
+            (target / "game-runtime-manifest.json").write_text(json.dumps({"files": []}))
+            (target / "instance.json").write_text(json.dumps({
+                "schema": 1, "seat": index, "name": name, "port": 14521 + index,
+                "seats": names, "player_count": len(names),
+            }))
+        config = self.root / "pool.json"
+        config.write_text(json.dumps({
+            "instances_root": str(root),
+            "spawn": {"players": [{"type": "agent", "name": name} for name in names]},
+        }))
+        return config, root
+
+    def test_a_pool_root_resolves_one_seat_per_agent(self):
+        config, root = self._pool(["Alpha", "Beta"])
+        self.server._config_path = config
+        value = self._call("get_current_match", {}, "host")["result"]["structuredContent"]
+        self.assertEqual([seat["directory"] for seat in value["seats"]],
+                         [str(root / "inst-1"), str(root / "inst-2")])
+        self.assertEqual([seat["name"] for seat in value["seats"]], ["Alpha", "Beta"])
+        # Each seat carries a prompt the host can hand to a spawned player.
+        first = value["seats"][0]
+        self.assertIn("Alpha", first["prompt"])
+        self.assertIn(first["key"], first["prompt"])
+        self.assertIn("connect_seat", first["prompt"])
+
+    def test_a_stale_directory_is_refused(self):
+        config, root = self._pool(["Alpha", "Beta"])
+        (root / "inst-2" / "instance.json").write_text(json.dumps({
+            "schema": 1, "seat": 1, "name": "Beta", "port": 14522,
+            "seats": ["Alpha", "Beta", "Gamma"], "player_count": 3,
+        }))
+        self.server._config_path = config
+        result = self._call("get_current_match", {}, "host")
+        self.assertTrue(result["result"]["isError"])
+        self.assertIn("重新准备", result["result"]["content"][0]["text"])
+
+    def test_a_missing_pool_directory_is_refused(self):
+        config, root = self._pool(["Alpha", "Beta"])
+        (root / "inst-2" / "instance.json").unlink()
+        self.server._config_path = config
+        result = self._call("get_current_match", {}, "host")
+        self.assertTrue(result["result"]["isError"])
+        self.assertIn("尚未准备", result["result"]["content"][0]["text"])
+
     def test_a_claimed_seat_stops_handing_out_its_key(self):
         config = self.root / "match.json"
         config.write_text(json.dumps({
@@ -254,7 +305,7 @@ class SeatRoutingTest(unittest.TestCase):
         self.server._config_path = config
         result = self._call("get_current_match", {}, "host")
         self.assertTrue(result["result"]["isError"])
-        self.assertIn("先准备", result["result"]["content"][0]["text"])
+        self.assertIn("尚未准备", result["result"]["content"][0]["text"])
 
     def test_rotate_seat_returns_a_working_key(self):
         rotated = self._call("rotate_seat",

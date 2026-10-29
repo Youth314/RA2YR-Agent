@@ -314,10 +314,10 @@ class MCPServer:
         from ra2yr_agent.runtime.instance import match_instances
 
         config = self._current_config()
-        try:
-            instances = match_instances(config)
-        except GameProcessError as error:
-            raise GameProcessError(str(error)) from error
+        instances = match_instances(config)
+        expected = [name for name in self._agent_names(config)]
+        for item in instances:
+            self._check_instance(item, len(instances), expected, directories=None)
         directories = [item["target_dir"] for item in instances]
         match = self._registry.current(directories)
         if match is None:
@@ -331,12 +331,53 @@ class MCPServer:
         for index, seat in enumerate(match.seats):
             available = (seat.binding.epoch == 0 and seat.binding.holder is None
                          and index < len(match.keys))
+            key = match.keys[index] if available else None
             seats.append({"seat": seat.index, "name": seat.name,
                           "directory": str(seat.target), "port": seat.port,
                           "bound": seat.binding.holder is not None,
-                          "key": match.keys[index] if available else None})
+                          "key": key,
+                          "prompt": None if key is None
+                          else self._seat_prompt(seat.name, seat.index, key)})
         return {"match": match.id, "name": match.name, "seats": seats,
                 "hint": "已被认领的席位不再返回钥匙；换发请用 rotate_seat"}
+
+    @staticmethod
+    def _agent_names(config: Mapping[str, Any]) -> list[str]:
+        spawn = config.get("spawn")
+        players = spawn.get("players") if isinstance(spawn, dict) else None
+        if not isinstance(players, list):
+            return []
+        return [str(entry.get("name") or "") for entry in players
+                if isinstance(entry, dict) and entry.get("type", "computer") == "agent"]
+
+    @staticmethod
+    def _seat_prompt(name: str, index: int, key: str) -> str:
+        return (f"你是本轮对局的 {name}（{index} 号席位）。先用 connect_seat 接管这把钥匙：{key}。"
+                "接管成功后调用 get_game_info 与 get_player_state，确认自己的身份与当前帧号；"
+                "如果 stage 不是 in_game，等待并重复观测，不要据此判断玩家或单位状态。"
+                "需要向主持汇报时用 report_to_host。")
+
+    @staticmethod
+    def _check_instance(item: Mapping[str, Any], total: int, names: list[str], *,
+                        directories: Any) -> None:
+        """Refuse a directory that was prepared for a different match."""
+        from ra2yr_agent.mcp.matches import read_instance
+
+        directory = Path(item["target_dir"])
+        try:
+            described = read_instance(directory)
+        except ValueError as error:
+            raise GameProcessError(f"{directory} 尚未准备：{error}") from error
+        if described["seat"] != item["seat"]:
+            raise GameProcessError(
+                f"{directory} 记录的是 {described['seat']} 号席位，本局应为 {item['seat']} 号；请重新准备")
+        recorded = described.get("seats")
+        if len(recorded) != total:
+            raise GameProcessError(
+                f"{directory} 记录对局有 {len(recorded)} 个席位，本局为 {total} 个；请重新准备")
+        expected_names = [name for name in names if name]
+        if expected_names and recorded[:len(expected_names)] != expected_names:
+            raise GameProcessError(f"{directory} 的席位名与当前配置不一致；请重新准备")
 
     def _relay(self, name: str, arguments: Mapping[str, Any],
                client: str | None) -> dict[str, Any]:
