@@ -24,9 +24,13 @@ function sectionDigest(value) {
 /** Only game preparation inputs contribute; maps_dir is a browsing preference. */
 export function prepareSections(script, content) {
     const mapFile = typeof content.map_file === 'string' ? content.map_file : '';
+    // The directory shape decides which directories a run touches, so a pool root
+    // or an explicit list counts as a runtime input just like a target_dir.
     const paths = ['source_dir', 'target_dir', 'spawner_archive', 'artifacts_dir',
-        'windows_python', 'port']
-        .map(key => `${key}=${String(content[key] ?? '')}`).join('|');
+        'windows_python', 'port', 'instances_root',
+        `instances=${JSON.stringify(content.instances ?? null)}`]
+        .map(key => (key.startsWith('instances=') ? key : `${key}=${String(content[key] ?? '')}`))
+        .join('|');
     return {
         map: `${mapFile}|${fileDigest(mapFile)}`,
         // The seat decides which agent slot this instance plays, so it changes spawn.ini only.
