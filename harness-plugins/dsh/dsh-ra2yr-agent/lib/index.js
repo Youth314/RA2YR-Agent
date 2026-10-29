@@ -109,8 +109,11 @@ export function apply(ctx, config) {
         if (kept.length === decision.messages.length)
             return decision;
         ctx.logger.info(`dsh-ra2yr-agent: dropped ${String(decision.messages.length - kept.length)} injected message(s)`);
-        // An empty step would still cost a model call answering nothing.
-        return kept.length === 0 ? { kind: 'reject' } : { ...decision, messages: kept };
+        // Rejecting here would end the turn: a pre-step rejection discards the
+        // claimed input, and the injection is often the step's only message (it is
+        // queued after the user prompt was already consumed). An empty message list
+        // is the ordinary "continue after a tool result" shape, so keep the step.
+        return { ...decision, messages: kept };
     });
     ctx.on('agent/created', ({ agent }) => {
         policy.reconcile(agent);
