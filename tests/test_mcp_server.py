@@ -373,6 +373,40 @@ class SeatRoutingTest(unittest.TestCase):
         self.assertIn(after["match"], ids)
         self.assertNotIn(before["match"], ids)
 
+    def test_a_directory_without_a_readable_probe_is_refused(self):
+        config, root = self._pool(["Alpha", "Beta"])
+        (root / "inst-1" / "ra2yrcpp.json").write_text('{"port": "14521"}')
+        self.server._config_path = config
+        result = self._call("get_current_match", {}, "host")
+        self.assertTrue(result["result"]["isError"])
+        self.assertIn("ra2yrcpp.json", result["result"]["content"][0]["text"])
+
+    def test_a_missing_udp_port_in_the_record_is_refused(self):
+        config, root = self._pool(["Alpha", "Beta"])
+        described = json.loads((root / "inst-2" / "instance.json").read_text())
+        described.pop("udp_port")
+        (root / "inst-2" / "instance.json").write_text(json.dumps(described))
+        self.server._config_path = config
+        result = self._call("get_current_match", {}, "host")
+        self.assertTrue(result["result"]["isError"])
+        self.assertIn("UDP", result["result"]["content"][0]["text"])
+
+    def test_an_anonymous_caller_cannot_run_lifecycle_tools(self):
+        config, _root = self._pool(["Alpha", "Beta"])
+        self.server._config_path = config
+        match = self._call("get_current_match", {}, "host")["result"]["structuredContent"]
+        result = self._call("rotate_seat", {"match": match["match"], "seat": 0}, None)
+        self.assertTrue(result["result"]["isError"])
+        self.assertIn("调用方身份", result["result"]["content"][0]["text"])
+
+    def test_stop_match_rejects_a_non_boolean_force(self):
+        config, _root = self._pool(["Alpha", "Beta"])
+        self.server._config_path = config
+        match = self._call("get_current_match", {}, "host")["result"]["structuredContent"]
+        result = self._call("stop_match", {"match": match["match"], "force": "false"}, "host")
+        self.assertTrue(result["result"]["isError"])
+        self.assertIn("boolean", result["result"]["content"][0]["text"])
+
     def test_a_claimed_seat_stops_handing_out_its_key(self):
         config = self.root / "match.json"
         config.write_text(json.dumps({
