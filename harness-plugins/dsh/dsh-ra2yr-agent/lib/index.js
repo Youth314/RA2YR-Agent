@@ -83,7 +83,11 @@ export function apply(ctx, config) {
         return next();
     });
     const sourceKind = (message) => message?.source?.kind;
-    const dropped = new Set(config.dropSources.filter(kind => kind !== ''));
+    const dropped = new Set([
+        ...config.dropSources.filter(kind => kind !== ''),
+        // Only relevant mid-turn: the step-1 case above ends the turn instead.
+        'subagent-settled',
+    ]);
     // Two kinds of injection are noise inside a game room: another plugin's
     // automatic context (CodeGraph front-loads a structural excerpt into every
     // user prompt) and, for the host, a teammate's per-turn settlement notice
@@ -94,10 +98,17 @@ export function apply(ctx, config) {
         const room = host || (preset !== undefined && preset === config.presetId);
         if (!room)
             return next();
-        if (host && payload.messages.length > 0
-            && payload.messages.every(message => sourceKind(message) === 'subagent-settled')) {
-            ctx.logger.info(`dsh-ra2yr-agent: host ignored ${String(payload.messages.length)} player settlement notice(s)`);
-            return { kind: 'reject' };
+        const settlementsOnly = payload.messages.length > 0
+            && payload.messages.every(message => sourceKind(message) === 'subagent-settled');
+        if (host && settlementsOnly) {
+            // A settlement steered into a running turn must not cut that turn short:
+            // rejecting discards the claimed step, and `blocked` ends the turn. Only
+            // the notice's own first step is rejected, which is the turn the notice
+            // woke up; anywhere else the notices are simply dropped below.
+            if (payload.step === 1) {
+                ctx.logger.info(`dsh-ra2yr-agent: host ignored ${String(payload.messages.length)} player settlement notice(s)`);
+                return { kind: 'reject' };
+            }
         }
         const decision = await next();
         if (decision.kind !== 'enter' || dropped.size === 0)
