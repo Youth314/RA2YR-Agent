@@ -138,28 +138,28 @@ export function apply(ctx: Context, config: Config): void {
     'subagent-settled',
   ])
 
-  // Two kinds of injection are noise inside a game room: another plugin's
+  // Two kinds of message are noise inside a game room: another plugin's
   // automatic context (CodeGraph front-loads a structural excerpt into every
-  // user prompt) and, for the host, a teammate's per-turn settlement notice
-  // ("background subagent X finished") that would wake it on every idle.
-  ctx.on('agent/pre-step', async (payload, next) => {
-    const preset = composed(payload.agent)
-    const host = config.hostPresetId !== '' && preset === config.hostPresetId
-    const room = host || (preset !== undefined && preset === config.presetId)
-    if (!room) return next()
-    const settlementsOnly = payload.messages.length > 0
-      && payload.messages.every(message => sourceKind(message) === 'subagent-settled')
-    if (host && settlementsOnly) {
-      // A settlement steered into a running turn must not cut that turn short:
-      // rejecting discards the claimed step, and `blocked` ends the turn. Only
-      // the notice's own first step is rejected, which is the turn the notice
-      // woke up; anywhere else the notices are simply dropped below.
-      if (payload.step === 1) {
-        ctx.logger.info(
-          `dsh-ra2yr-agent: host ignored ${String(payload.messages.length)} player settlement notice(s)`)
-        return { kind: 'reject' }
-      }
+  // user prompt) and a player's per-turn settlement notice. Both are removed
+  // the moment they enter the inbox, so they never claim a turn, never wake an
+  // idle host and never interrupt a running one. Filtering at the step instead
+  // would have to reject the step (`blocked` ends the turn) or enter it empty.
+  const roomOf = (preset: string | undefined): boolean =>
+    preset !== undefined && (preset === config.presetId || preset === config.hostPresetId)
+
+  ctx.on('agent/inbox/inserted', ({ agent, message }): void => {
+    if (!roomOf(composed(agent))) return
+    const kind = sourceKind(message)
+    if (kind === undefined || !dropped.has(kind)) return
+    if (agent.inbox.remove(message.id)) {
+      ctx.logger.info(
+        `dsh-ra2yr-agent: dropped an injected ${kind} message before it entered a turn`)
     }
+  })
+
+  // Backstop for a message that a driver already claimed before the removal ran.
+  ctx.on('agent/pre-step', async (payload, next) => {
+    if (!roomOf(composed(payload.agent))) return next()
     const decision = await next()
     if (decision.kind !== 'enter' || dropped.size === 0) return decision
     const kept = decision.messages.filter(message => {
@@ -169,10 +169,7 @@ export function apply(ctx: Context, config: Config): void {
     if (kept.length === decision.messages.length) return decision
     ctx.logger.info(
       `dsh-ra2yr-agent: dropped ${String(decision.messages.length - kept.length)} injected message(s)`)
-    // Rejecting here would end the turn: a pre-step rejection discards the
-    // claimed input, and the injection is often the step's only message (it is
-    // queued after the user prompt was already consumed). An empty message list
-    // is the ordinary "continue after a tool result" shape, so keep the step.
+    // Never reject: a rejected step discards claimed work and ends the turn.
     return { ...decision, messages: kept }
   })
 
