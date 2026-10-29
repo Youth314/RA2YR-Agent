@@ -23,9 +23,10 @@ ARGUMENT = "-SPAWN"
 #: The service starts listening about three seconds after launch in practice.
 STARTUP_GRACE = 60.0
 POLL_INTERVAL = 2.0
-#: How long a polite close may take before the caller terminates the game.
-#: The window closing does not end the process, so this stays short on purpose.
-STOP_GRACE = 2.0
+#: How long the game's own close path may take before the caller terminates it.
+#: SC_CLOSE only queues an in-game quit event, which the game loop services in
+#: roughly 3-4 seconds; a shorter wait would always fall through to a kill.
+STOP_GRACE = 5.0
 
 
 def powershell(command, timeout=60):

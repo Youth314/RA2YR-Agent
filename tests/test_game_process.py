@@ -191,13 +191,15 @@ class ManagerTest(unittest.TestCase):
         self.assertFalse(report["forced"])
         self.assertEqual(report["state"], "stopped")
 
-    def test_stop_falls_back_to_the_plain_close(self):
+    def test_stop_never_destroys_the_window_while_the_process_lives(self):
+        # WM_CLOSE only destroys the window: the process keeps running and can
+        # no longer be asked to quit, so it must never be used as a fallback.
         self.running.append((4321, "2026-10-23T01:00:00"))
         game_id = self.manager.status()["game"]["game_id"]
         self.polite_exit = False
         self.manager.stop(game_id)
         self.assertEqual(self.quit, [4321])
-        self.assertEqual(self.closed, [4321])
+        self.assertEqual(self.closed, [])
 
     def test_stop_terminates_when_the_polite_close_does_not_finish(self):
         self.running.append((4321, "2026-10-23T01:00:00"))
@@ -205,7 +207,7 @@ class ManagerTest(unittest.TestCase):
         self.polite_exit = False
         report = self.manager.stop(game_id)
         self.assertEqual(self.quit, [4321])
-        self.assertEqual(self.closed, [4321])
+        self.assertEqual(self.closed, [])
         self.assertEqual(self.terminated, [4321])
         self.assertTrue(report["forced"])
         self.assertFalse(report["stopped"])

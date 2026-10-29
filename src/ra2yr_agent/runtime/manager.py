@@ -163,17 +163,15 @@ class GameProcessManager:
         if force:
             process.terminate(instance.pid)
         else:
-            # The display wrapper ends the process on SC_CLOSE; WM_CLOSE only
-            # destroys the window. Keep the plain close as a fallback for
-            # builds that ignore SC_CLOSE. A Windows-side failure here (a
-            # missing window, a PowerShell timeout) must still end in a
-            # termination rather than escaping as an opaque tool error.
+            # SC_CLOSE is an in-game event: the game loop services it a few
+            # seconds later, so a short wait always falls through. WM_CLOSE is
+            # NOT a fallback — it only destroys the window, leaving a process
+            # that still holds the service port and can no longer be asked to
+            # quit. A Windows-side failure here still ends in a termination
+            # rather than an opaque tool error.
             try:
                 process.request_quit(instance.pid)
                 exited = process.wait_for_exit(instance.pid, timeout=process.STOP_GRACE)
-                if not exited:
-                    process.request_close(instance.pid)
-                    exited = process.wait_for_exit(instance.pid, timeout=process.STOP_GRACE)
             except (OSError, RuntimeError) as error:
                 logging.getLogger(__name__).warning(
                     "polite close of %s failed: %s", instance.pid, error)

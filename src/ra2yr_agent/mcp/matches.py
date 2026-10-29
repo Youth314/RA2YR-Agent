@@ -12,6 +12,7 @@ import hashlib
 import json
 import secrets
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -172,22 +173,33 @@ class MatchRegistry:
         return {"match": match.id, "seats": results}
 
     def stop(self, match_id, *, force=False) -> dict:
-        """Stop every running seat of one match."""
+        """Stop every running seat of one match, all at once.
+
+        The seats must be asked to quit *concurrently*: the game services a
+        close request in its own loop, and the first seat to exit ends the
+        match. Any seat still running then sits on the score screen, where the
+        close event is never handled again and only a kill works.
+        """
         match = self.get(match_id)
-        results = []
-        for seat in match.seats:
-            try:
-                status = seat.manager.status()
-                game = status.get("game")
-                if game is None:
-                    results.append({"seat": seat.index, "state": "stopped"})
-                    continue
-                results.append({"seat": seat.index,
-                                **seat.manager.stop(game["game_id"], force=force)})
-            except Exception as error:  # noqa: BLE001 - report per seat, never abort
-                results.append({"seat": seat.index, "state": "error",
-                                "message": f"{type(error).__name__}: {error}"})
-        return {"match": match.id, "seats": results}
+        if not match.seats:
+            return {"match": match.id, "seats": []}
+        with ThreadPoolExecutor(max_workers=len(match.seats)) as pool:
+            outcomes = list(pool.map(
+                lambda seat: self._stop_seat(seat, force=force), match.seats))
+        return {"match": match.id,
+                "seats": [{"seat": seat.index, **outcome}
+                          for seat, outcome in zip(match.seats, outcomes)]}
+
+    @staticmethod
+    def _stop_seat(seat: Seat, *, force: bool) -> dict:
+        try:
+            status = seat.manager.status()
+            game = status.get("game")
+            if game is None:
+                return {"state": "stopped"}
+            return seat.manager.stop(game["game_id"], force=force)
+        except Exception as error:  # noqa: BLE001 - report per seat, never abort
+            return {"state": "error", "message": f"{type(error).__name__}: {error}"}
 
     def get(self, match_id) -> Match:
         match = self._matches.get(match_id)
