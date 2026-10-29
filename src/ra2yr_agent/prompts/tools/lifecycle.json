@@ -16,10 +16,10 @@
     }
   },
   "stop_game": {
-    "description": "关闭游戏进程，返回进程是否已退出；礼貌关闭（系统关闭命令、窗口关闭）失败时会自动终止进程并标记 forced。关闭游戏会丢失未保存的对局进度。只适用于只有单一实例的对局；多席位对局请用 list_matches 查看状态、start_match/stop_match 控制进程。",
+    "description": "关闭游戏进程，返回进程是否已退出；礼貌关闭（系统关闭命令）失败时会自动终止进程并标记 forced。关闭游戏会丢失未保存的对局进度。只适用于只有单一实例的对局；多席位对局请用 list_matches 查看状态、start_match/stop_match 控制进程。",
     "parameters": {
       "game_id": "要关闭的游戏实例 ID，来自 start_game 或 get_game_status；服务重启后应重新获取，不能沿用旧 ID。",
-      "force": "true 直接强制终止进程，false 请求窗口正常关闭并等待退出。"
+      "force": "true 直接强制终止进程，false 先发送系统关闭命令等待退出，超时后自动终止。"
     }
   },
   "connect_seat": {

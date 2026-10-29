@@ -580,7 +580,8 @@ def spawn_players(config):
         values = [slot[name] for slot in played]
         if len(set(values)) != len(values):
             raise ValueError(f"spawn.players has duplicate {name} values")
-    ports = [slot["udp_port"] for slot in agents if slot["udp_port"] is not None]
+    # Defaults count too: an explicit 1234 collides with the first seat's default.
+    ports = [seat_port(slot, index) for index, slot in enumerate(agents)]
     if len(set(ports)) != len(ports):
         raise ValueError("spawn.players has duplicate udp_port values")
     return slots
@@ -1101,6 +1102,10 @@ def update(config, *, repair_generated=False, only=None):
         ctx = load_context(config, existing=True)
     target = ctx["target"]
     record = read_record(target)
+    if only is not None and only & {"instance.json", "ra2yrcpp.json"}:
+        # Both files carry the service port; rewriting one alone leaves the
+        # process probe and the tool connection pointing at different ports.
+        only = set(only) | {"instance.json", "ra2yrcpp.json"}
     if only is not None:
         produced = {entry["file"] for entry in record["files"]}
         unknown = sorted(set(only) - produced)

@@ -96,7 +96,7 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 | `ra2yrcppcli.exe`、`addscn.exe` | 官方 CLI 与 loader 制备工具 |
 | `spawnmap.ini`、`spawn.ini` | 测试地图及对局配置；玩家数、资金等可由配置文件指定 |
 | `ra2yrcpp.json` | 探针配置，仅允许本机连接，端口来自配置的 `port` |
-| `instance.json` | 实例自述：席位序号、显示名、服务端口与 UDP 端口；对局注册只读这个文件 |
+| `instance.json` | 实例自述：`schema`、`seat`、`name`、`port`、`udp_port`、`seats`、`player_count`；对局注册与开赛前校验只读这个文件 |
 | `_setup/` | 所用上游 patch 脚本、补丁输入与执行日志 |
 | `game-runtime-manifest.json` | 文件角色、链接/复制/生成方式、来源与哈希清单 |
 
@@ -107,7 +107,7 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 `spawn.ini` 由准备脚本生成，**不要手工修改**：手改会让下次 `--update` 判定文件被外部改动。要调整对局条件，在运行配置里加 `spawn` 节，然后重新执行 `--update`：
 
 
-只改了 `spawn` 时，可用 `--update --only spawn.ini` 只重写对局配置；设置页在确认其他准备输入未变后自动选择该范围。它跳过整目录校验与拷贝，把其余记录原样保留，但仍校验准备输入与游戏进程。`--only` 只接受 `spawn.ini` 与 `ra2yrcpp.json`；地图、显示、启动器和 `_setup` 的变更必须使用完整 `--update`，否则会以错误拒绝。局部更新不会把未部署的配置写成已生效，记录中的源码与显示身份沿用上次完整更新的结果。
+只改了 `spawn` 时，可用 `--update --only spawn.ini` 只重写对局配置；设置页在确认其他准备输入未变后自动选择该范围。它跳过整目录校验与拷贝，把其余记录原样保留，但仍校验准备输入与游戏进程。`--only` 接受 `spawn.ini`、`ra2yrcpp.json` 与 `instance.json`；后两者记录服务端口，指定任意一个都会同时重写两个，避免进程探测与工具连接指向不同端口。地图、显示、启动器和 `_setup` 的变更必须使用完整 `--update`，否则会以错误拒绝。局部更新不会把未部署的配置写成已生效，记录中的源码与显示身份沿用上次完整更新的结果。
 
 ```json
 "spawn": {
@@ -222,7 +222,7 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json
 
 一次调用准备或更新 `instances` 里的所有目录；`--update` 同样遍历。准备完成后各目录共享同一份硬链接资源，每个目录新增的独占空间约为几十 MB。
 
-不想用 `instances` 时仍可按单目录配置逐个准备：每个目录各自写 `target_dir`、`seat`（0、1……）和不同的 `port`，其余字段保持一致。设置页的「席位目录」面板会在两种形态之间转换。
+不想用目录池时也可以显式列出目录，或按单目录配置逐个准备：单目录形态下每个目录写自己的 `target_dir`、`seat`（0、1……）和 `port`，其余字段保持一致。目录池与显式列表会按位置推导 `seat` 和 `port`（后者以 `port` 为基址），此时顶层的 `seat` 被忽略；设置页只编辑目录池，旧形态会以一条转换提示出现（按钮位于高级配置里的「席位目录」）。
 
 同机启动前确认：两端 `spawn.ini` 的 `[Settings] Port` 与对方 `[OtherN] Port` 互相一致；`Protocol` 与 `Seed` 相同；不要写 `[Tunnel]`；未使用的 `[OtherN]` 段整段删除，留空会被当作一名人类玩家。准备脚本生成的启动器已经跳过应用单实例互斥，因此同机可以同时运行多个实例。
 
@@ -250,7 +250,7 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json
 
 省略整个 `spawn` 节时使用默认值。未知键或越界值会让准备直接失败，不会写出一个引擎无法启动的配置。
 
-如果这些生成文件被手工改过，`--update` 会以 `Modified since preparation` 拒绝继续。确认改动可以丢弃后，用 `--repair-generated` 只重写本脚本自己生成的文件（`spawn.ini`、`ra2yrcpp.json`、`ddraw.ini`、启动器，以及 `_setup` 下的补丁日志）；从安装目录复制或硬链接的文件、`RA2MD.INI` 的托管字段仍受保护，这个开关不是绕过它们的手段：
+如果这些生成文件被手工改过，`--update` 会以 `Modified since preparation` 拒绝继续。确认改动可以丢弃后，用 `--repair-generated` 只重写本脚本自己生成的文件（`spawn.ini`、`ra2yrcpp.json`、`instance.json`、`ddraw.ini`、启动器，以及 `_setup` 下的补丁日志）；从安装目录复制或硬链接的文件、`RA2MD.INI` 的托管字段仍受保护，这个开关不是绕过它们的手段：
 
 ```bash
 python3 scripts/prepare_game.py --update --repair-generated

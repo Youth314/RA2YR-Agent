@@ -1393,3 +1393,33 @@ class PortAssignmentTest(unittest.TestCase):
                                 {"target_dir": "/mnt/d/b", "port": 14521}]}
         with self.assertRaisesRegex(GameProcessError, "same service port|two seats"):
             match_instances(config)
+
+
+class UdpPortTest(unittest.TestCase):
+    def test_an_explicit_port_cannot_collide_with_a_default(self):
+        config = {"spawn": {"players": [
+            {"type": "agent", "color": 0, "start": 0},
+            {"type": "agent", "color": 1, "start": 1, "udp_port": 1234},
+        ]}}
+        with self.assertRaisesRegex(ValueError, "duplicate udp_port"):
+            prepare_game.spawn_players(config)
+
+
+class ScopedPortPairTest(unittest.TestCase):
+    def test_rewriting_one_port_file_rewrites_the_other(self):
+        fixture = PrepareSafetyTests()
+        with tempfile.TemporaryDirectory() as root:
+            with fixture._offline_display_inputs(Path(root)) as (config, _source, _archive, _guard):
+                prepare_game.prepare(config)
+                target = Path(config["target_dir"])
+                config["port"] = 15000
+                before = prepare_game.read_record(target)
+                prepare_game.update(config, only={"instance.json"})
+                self.assertEqual(json.loads((target / "instance.json").read_text())["port"], 15000)
+                self.assertEqual(json.loads((target / "ra2yrcpp.json").read_text())["port"], 15000)
+                after = prepare_game.read_record(target)
+                previous = {entry["file"]: entry.get("sha256") for entry in before["files"]}
+                changed = {entry["file"] for entry in after["files"]
+                           if previous.get(entry["file"]) != entry.get("sha256")}
+                # The record itself also changes; both port files must be in step.
+                self.assertTrue({"instance.json", "ra2yrcpp.json"} <= changed, changed)
