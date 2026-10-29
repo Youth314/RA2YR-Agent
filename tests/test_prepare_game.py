@@ -961,6 +961,29 @@ class PrepareSafetyTests(unittest.TestCase):
                 self.assertEqual(spawn_entry["sha256"], prepare_game.sha256(target / "spawn.ini"))
                 self.assertEqual(self._snapshot(source), source_before)
 
+    def test_a_spawn_scope_can_rewrite_the_seat_record_too(self):
+        with tempfile.TemporaryDirectory() as root:
+            with self._offline_display_inputs(Path(root)) as (config, _source, _archive, _guard):
+                config["spawn"] = {"players": [
+                    {"type": "agent", "color": 0, "start": 0},
+                    {"type": "agent", "color": 1, "start": 1},
+                ]}
+                prepare_game.prepare(config)
+                target = Path(config["target_dir"])
+                before = self._snapshot(target)
+                # The agent count is part of spawn.ini and of the seat record; a
+                # scoped rewrite has to update both or the two disagree.
+                config["spawn"]["players"].append({"type": "agent", "color": 2, "start": 2})
+                prepare_game.update(config, only={"spawn.ini", "instance.json"})
+
+                after = self._snapshot(target)
+                record = json.loads(after["instance.json"])
+                self.assertEqual(record["player_count"], 3)
+                self.assertEqual(record["seats"], ["Player1", "Player2", "Player3"])
+                self.assertIn(b"PlayerCount=3\r\n", after["spawn.ini"])
+                self.assertEqual({name for name in before if before[name] != after[name]},
+                                 {"spawn.ini", "instance.json", prepare_game.RECORD_NAME})
+
     def test_only_rejects_files_outside_the_runtime_config_scope(self):
         with tempfile.TemporaryDirectory() as root:
             with self._offline_display_inputs(Path(root)) as (config, _source, _archive, _guard):

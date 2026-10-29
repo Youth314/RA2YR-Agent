@@ -51,9 +51,15 @@ export function prepareSections(script: string, content: Record<string, unknown>
   }
 }
 
+/**
+ * Bumped when the scope of a section changes, so a record written by an older
+ * rule cannot claim the current configuration is already prepared.
+ */
+const SCOPE_VERSION = 2
+
 /** The skip decision and scope decision share exactly the same inputs. */
 export function prepareFingerprint(sections: PrepareSections): string {
-  return sectionDigest(sections)
+  return sectionDigest({ version: SCOPE_VERSION, ...sections })
 }
 
 /**

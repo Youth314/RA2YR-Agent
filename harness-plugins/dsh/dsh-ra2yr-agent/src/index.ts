@@ -15,7 +15,7 @@
  */
 
 import { readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import { prepareFingerprint, prepareScope, prepareSections, type PrepareSections } from './prepare-scope.ts'
 
@@ -462,10 +462,11 @@ function prepareReply(configPath: string, repoRoot: string): Record<string, unkn
     }
   }
   const script = join(repoRoot, 'scripts', 'prepare_game.py')
-  const targetDir = typeof status.content.target_dir === 'string' ? status.content.target_dir : ''
+  // The record describes the configuration, which may name a whole pool, so it
+  // lives beside the file instead of inside any one prepared directory.
   const sections = prepareSections(script, status.content)
   const fingerprint = prepareFingerprint(sections)
-  const statePath = join(targetDir, PREPARE_STATE_FILE)
+  const statePath = join(dirname(configPath), PREPARE_STATE_FILE)
   const previous = readPreparedState(statePath)
   // Re-running prepare rewrites a multi-gigabyte directory for nothing when the
   // inputs are byte-identical to the last successful run.
@@ -475,7 +476,9 @@ function prepareReply(configPath: string, repoRoot: string): Record<string, unkn
   // Only the spawn block moved: rewriting spawn.ini alone skips the verification
   // and the copy pass over the whole prepared directory.
   const scope = mode === 'update' ? prepareScope(previous.sections, sections) : 'full'
-  const only = scope === 'spawn' ? ['--only', 'spawn.ini'] : []
+  // `instance.json` records the seat and the seat names, so a spawn-only change
+  // must rewrite it as well; otherwise the record disagrees with spawn.ini.
+  const only = scope === 'spawn' ? ['--only', 'spawn.ini,instance.json'] : []
   const python = process.env.RA2YR_PYTHON ?? 'python3'
   const plan: PreparePlan = {
     command: [python, script, '--config', configPath,

@@ -990,7 +990,7 @@ def build_target(ctx, writer, previous=None, only=None):
 
 #: Files a scoped update may rewrite. Everything else needs the full pass, because
 #: its dependencies (map, display, launcher inputs) are not re-established here.
-PARTIAL_FILES = frozenset({"spawn.ini", "ra2yrcpp.json"})
+PARTIAL_FILES = frozenset({"spawn.ini", "ra2yrcpp.json", "instance.json"})
 
 #: Provenance fields a scoped update cannot re-establish from the files it rewrites.
 PROVENANCE_KEYS = ("source_dir", "source_revision", "source_fingerprint",
@@ -1205,7 +1205,7 @@ def main():
                         help="With --update, rewrite the files this script generates even if "
                              "they were edited outside it; user files stay protected")
     parser.add_argument("--only", metavar="FILE[,FILE]",
-                        help="With --update, rewrite only spawn.ini and/or ra2yrcpp.json and "
+                        help="With --update, rewrite only spawn.ini, ra2yrcpp.json and/or instance.json and "
                              "carry the rest of the record over untouched; the full "
                              "verification is skipped")
     parser.add_argument("--jobs", type=int, default=None, metavar="N",

@@ -8,6 +8,7 @@
 # Game runtime build outputs and machine-specific configuration
 /build/
 /config/game-runtime.local.json
+/config/.ra2yr-prepare.json
 __pycache__/
 *.pyc
 
