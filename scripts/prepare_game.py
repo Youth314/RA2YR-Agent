@@ -23,6 +23,7 @@ else:
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from ra2yr_agent.runtime import process as game_process
+from ra2yr_agent.runtime.instance import DEFAULT_SERVICE_PORT, match_instances
 from ra2yr_agent.spawn_schema import KIND_BOOL, KIND_INT, SPAWN_FIELDS
 
 UPSTREAM = ROOT / "vendor/ra2yrcpp"
@@ -473,8 +474,6 @@ AI_COUNTRY = 1
 SPAWN_SLOTS = 8
 #: First UDP port a human seat listens on when the slot does not name one.
 DEFAULT_UDP_PORT = 1234
-#: RA2YRCPP service port when the config does not name one.
-DEFAULT_SERVICE_PORT = 14521
 #: Config key holding the explicit slot list.
 PLAYERS_KEY = "players"
 #: Kinds one slot can have; every agent slot is a human player of the match.
@@ -745,16 +744,14 @@ def instance_configs(config):
     if "instances" not in config:
         return [config]
     agents = seat_agents(spawn_players(config))
-    instances = config["instances"]
-    if len(instances) != len(agents):
+    seats = match_instances(config)
+    if len(seats) != len(agents):
         raise ValueError(
-            f"instances has {len(instances)} entries but the match has {len(agents)} agent slot(s)")
-    base = config.get("port", DEFAULT_SERVICE_PORT)
+            f"instances has {len(seats)} entries but the match has {len(agents)} agent slot(s)")
     configs = []
-    for index, item in enumerate(instances):
+    for item in seats:
         derived = {key: value for key, value in config.items() if key != "instances"}
-        derived.update(target_dir=item["target_dir"], seat=index,
-                       port=item.get("port", base + index))
+        derived.update(target_dir=item["target_dir"], seat=item["seat"], port=item["port"])
         configs.append(derived)
     return configs
 
