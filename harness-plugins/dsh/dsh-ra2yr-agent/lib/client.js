@@ -1663,7 +1663,7 @@ window.__ModuleLoader__.load({
 			/** Turn this single-instance document into a whole-match one. */
 			const enableMatch = () => {
 				const current = typeof content.target_dir === "string" ? content.target_dir : "";
-				setAt(["instances"], [current === "" ? {} : { target_dir: current }]);
+				setAt(["instances"], Array.from({ length: Math.max(1, agentRows.length) }, (_unused, index) => index === 0 && current !== "" ? { target_dir: current } : {}));
 				for (const key of ["target_dir", "seat"]) setAt([key], void 0);
 			};
 			/** Go back to the single-directory shape, keeping the first seat's path. */

@@ -53,6 +53,7 @@ python3 scripts/build_engine.py --build-dir build/game-runtime --reuse --jobs 4
 | `windows_python` | 运行上游 patch 工具的 Windows Python 程序路径 |
 | `port` | 可选，本实例 RA2YRCPP 服务端口；省略为 14521。同机多实例必须各不相同 |
 | `seat` | 可选，本目录扮演 `spawn.players` 里的第几个 agent 槽位（从 0 起）；省略为 0 |
+| `instances` | 可选，多席位对局：每个 agent 槽位一个目录，省略 `target_dir`。与 `target_dir` 二选一 |
 | `display` | 可选显示配置，省略时沿用安装目录显示方案；窗口化见[显示配置](display.md#窗口化与回退) |
 
 `source_dir`、`target_dir`、`spawner_archive`、`map_file`、`artifacts_dir` 和 `windows_python` 必须是非空字符串；前五项须为绝对 WSL 路径。`display`、`spawn` 可省略；前者沿用安装目录显示方案，后者使用下表中的默认值生成 `spawn.ini`。`maps_dir` 只用于设置页浏览，不参与游戏文件生成；实际地图始终由 `map_file` 决定。
@@ -171,20 +172,34 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 
 ### 同机多实例
 
-一场多人对局里每个席位需要一个独立目录。席位数由 `spawn.players` 中 `agent` 的个数决定，每个目录用 `seat` 指向自己那个，并各自使用不同的 `port` 与 `udp_port`：
+一场多人对局里每个席位需要一个独立目录。席位数由 `spawn.players` 中 `agent` 的个数决定，因此**一份配置可以描述整局**：共享字段只写一遍，`instances` 按席位顺序列出目录。
 
 ```json
-"seat": 0,
-"port": 14521,
+"map_file": "/mnt/d/Games/maps/duel.mmx",
 "spawn": {
   "players": [
     { "type": "agent", "name": "Alpha", "country": 0, "color": 0, "start": 0, "udp_port": 1234 },
     { "type": "agent", "name": "Beta",  "country": 1, "color": 1, "start": 1, "udp_port": 1235 }
   ]
-}
+},
+"instances": [
+  { "target_dir": "/mnt/d/Games/ra2yr-instances/inst-a" },
+  { "target_dir": "/mnt/d/Games/ra2yr-instances/inst-b", "port": 14522 }
+]
 ```
 
-第二个目录只改三处：`target_dir`、`seat`（1）、`port`（14522）；其余字段保持相同，两份配置才会生成互指的对局。准备完成后两个目录共享同一份硬链接资源，每个目录新增的独占空间约为几十 MB。
+- `instances` 与 `target_dir` 二选一；给出 `instances` 时不再需要顶层 `seat`，席位由列表顺序决定；
+- `instances` 的条目数必须等于 agent 槽位数，目录必须绝对路径且互不重复；
+- 服务端口省略时按基端口（`port`，默认 14521）加席位序号递增，也可逐条覆盖；
+- 每个目录准备时只改 `target_dir`、`seat` 与 `port`，其余字段完全相同，生成的 `spawn.ini` 才互指。
+
+```bash
+python3 scripts/prepare_game.py --config config/game-runtime.local.json
+```
+
+一次调用准备或更新 `instances` 里的所有目录；`--update` 同样遍历。准备完成后各目录共享同一份硬链接资源，每个目录新增的独占空间约为几十 MB。
+
+不想用 `instances` 时仍可按单目录配置逐个准备：每个目录各自写 `target_dir`、`seat`（0、1……）和不同的 `port`，其余字段保持一致。设置页的「席位目录」面板会在两种形态之间转换。
 
 同机启动前确认：两端 `spawn.ini` 的 `[Settings] Port` 与对方 `[OtherN] Port` 互相一致；`Protocol` 与 `Seed` 相同；不要写 `[Tunnel]`；未使用的 `[OtherN]` 段整段删除，留空会被当作一名人类玩家。准备脚本生成的启动器已经跳过应用单实例互斥，因此同机可以同时运行多个实例。
 

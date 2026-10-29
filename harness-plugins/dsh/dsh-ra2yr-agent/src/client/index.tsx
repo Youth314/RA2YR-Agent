@@ -853,7 +853,11 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
   /** Turn this single-instance document into a whole-match one. */
   const enableMatch = () => {
     const current = typeof content.target_dir === 'string' ? content.target_dir : ''
-    setAt(['instances'], [current === '' ? {} : { target_dir: current }])
+    // One directory per agent: the first reuses the single-instance path, the
+    // rest start empty so the count already matches the slot table.
+    const rows = Array.from({ length: Math.max(1, agentRows.length) },
+      (_unused, index) => (index === 0 && current !== '' ? { target_dir: current } : {}))
+    setAt(['instances'], rows)
     // Seat identity now comes from the list position, not a top-level field.
     for (const key of ['target_dir', 'seat']) setAt([key], undefined)
   }
