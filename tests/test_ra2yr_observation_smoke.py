@@ -126,7 +126,7 @@ class ObservationSmokeTest(unittest.TestCase):
                           "sell_buildings", "redeploy_building", "set_building_repair",
                           "set_primary_factory", "set_rally_point", "unload_building", "launch_superweapon", "launch_chronosphere",
                           "set_group", "query_groups", "clear_group",
-                          "create_match", "list_matches", "start_match", "stop_match",
+                          "get_current_match", "list_matches", "start_match", "stop_match",
                           "rotate_seat", "report_to_host", "message_player",
                           "start_game", "get_game_status", "connect_seat",
                           "connect_game", "stop_game"])
@@ -218,7 +218,7 @@ class ObservationSmokeTest(unittest.TestCase):
                           "sell_buildings", "redeploy_building", "set_building_repair",
                           "set_primary_factory", "set_rally_point", "unload_building", "launch_superweapon", "launch_chronosphere",
                           "set_group", "query_groups", "clear_group",
-                          "create_match", "list_matches", "start_match", "stop_match",
+                          "get_current_match", "list_matches", "start_match", "stop_match",
                           "rotate_seat", "report_to_host", "message_player",
                           "start_game", "get_game_status", "connect_seat",
                           "connect_game", "stop_game"])

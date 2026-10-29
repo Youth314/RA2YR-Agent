@@ -201,6 +201,14 @@ class MatchRegistry:
         except Exception as error:  # noqa: BLE001 - report per seat, never abort
             return {"state": "error", "message": f"{type(error).__name__}: {error}"}
 
+    def current(self, directories) -> Match | None:
+        """The match already registered for exactly these directories, in order."""
+        wanted = [str(Path(item)) for item in directories]
+        for match in self._matches.values():
+            if [str(seat.target) for seat in match.seats] == wanted:
+                return match
+        return None
+
     def get(self, match_id) -> Match:
         match = self._matches.get(match_id)
         if match is None:

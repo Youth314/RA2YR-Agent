@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import unittest
 from unittest.mock import patch
 
@@ -208,23 +209,52 @@ class SeatRoutingTest(unittest.TestCase):
         self.assertIn("does not control a seat", unbound["result"]["content"][0]["text"])
 
     def test_the_first_lifecycle_caller_becomes_host(self):
-        second = self.root / "c"
-        second.mkdir()
-        (second / "game-runtime-manifest.json").write_text("{\"files\": []}")
-        (second / "instance.json").write_text('{"schema": 1, "seat": 0, "name": "c", "port": 14523}')
+        config = self.root / "match.json"
+        config.write_text(json.dumps({
+            "instances": [{"target_dir": str(self.root / "a")},
+                          {"target_dir": str(self.root / "b")}],
+        }))
+        self.server._config_path = config
 
-        created = self._call("create_match", {"targets": [str(second)], "name": "other"}, "host")
-        self.assertFalse(created["result"].get("isError", False), created)
-        value = created["result"]["structuredContent"]
-        self.assertEqual(len(value["keys"]), 1)
+        loaded = self._call("get_current_match", {}, "host")
+        self.assertFalse(loaded["result"].get("isError", False), loaded)
+        value = loaded["result"]["structuredContent"]
+        self.assertEqual([seat["seat"] for seat in value["seats"]], [0, 1])
+        self.assertEqual([seat["directory"] for seat in value["seats"]],
+                         [str(self.root / "a"), str(self.root / "b")])
+        self.assertEqual([seat["port"] for seat in value["seats"]], [14521, 14522])
+        self.assertTrue(all(seat["key"] for seat in value["seats"]))
 
-        denied = self._call("start_match", {"match": value["match"]}, "intruder")
+        # The same configuration resolves to the same match on a second call.
+        again = self._call("get_current_match", {}, "host")
+        self.assertEqual(again["result"]["structuredContent"]["match"], value["match"])
+
+        denied = self._call("get_current_match", {}, "intruder")
         self.assertTrue(denied["result"]["isError"])
         self.assertIn("only the host", denied["result"]["content"][0]["text"])
 
-        listed = self._call("list_matches", {}, "intruder")
-        self.assertFalse(listed["result"]["isError"])
-        self.assertEqual(len(listed["result"]["structuredContent"]["matches"]), 2)
+    def test_a_claimed_seat_stops_handing_out_its_key(self):
+        config = self.root / "match.json"
+        config.write_text(json.dumps({
+            "instances": [{"target_dir": str(self.root / "a")},
+                          {"target_dir": str(self.root / "b")}],
+        }))
+        self.server._config_path = config
+        first = self._call("get_current_match", {}, "host")["result"]["structuredContent"]
+        self._call("connect_seat", {"key": first["seats"][0]["key"]}, "player")
+
+        second = self._call("get_current_match", {}, "host")["result"]["structuredContent"]
+        self.assertIsNone(second["seats"][0]["key"])
+        self.assertTrue(second["seats"][0]["bound"])
+        self.assertIsNotNone(second["seats"][1]["key"])
+
+    def test_an_unprepared_directory_is_reported_clearly(self):
+        config = self.root / "match.json"
+        config.write_text(json.dumps({"instances": [{"target_dir": str(self.root / "missing")}]}))
+        self.server._config_path = config
+        result = self._call("get_current_match", {}, "host")
+        self.assertTrue(result["result"]["isError"])
+        self.assertIn("先准备", result["result"]["content"][0]["text"])
 
     def test_rotate_seat_returns_a_working_key(self):
         rotated = self._call("rotate_seat",

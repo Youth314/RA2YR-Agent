@@ -51,17 +51,17 @@ dsh plugin add /home/youthz/ra2yr-agent/harness-plugins/dsh/dsh-ra2yr-agent --pr
 ## 开一局多人游戏
 
 1. 按[准备游戏目录](../../runtime/build-and-prepare.md#同机多实例)准备每个席位一个目录；
-2. 在「RA2YR 主持」会话里调用 `create_match`，传入这些目录，拿到对局标识与每个席位的初始钥匙；
+2. 在「RA2YR 主持」会话里调用 `get_current_match`，它读取保存的多人对局配置，返回对局标识、每个席位的运行目录、服务端口和初始钥匙；
 3. `start_match` 启动所有实例；
 4. 用 `spawn_player` 派生玩家，提示词里带上该席位的钥匙与身份；
 5. 玩家用 `connect_seat` 接管席位后即可正常调用游戏工具；
 6. 结束后 `stop_match`；需要换人时用 `rotate_seat` 换发钥匙。
 
-钥匙只在 `create_match` 时返回一次。被接管的会话会收到 `seat_lost`，之后的调用被拒绝；同一场对局里一个会话只控制一个席位。
+钥匙只在席位尚未被认领时返回；被认领后只能通过 `rotate_seat` 换发。被接管的会话会收到 `seat_lost`，之后的调用被拒绝；同一场对局里一个会话只控制一个席位。
 
 ## 主持预设
 
-「RA2YR 主持」（`id: ra2yr-host`）只发布对局生命周期工具（`create_match`、`list_matches`、`start_match`、`stop_match`、`rotate_seat`、`start_game`、`get_game_status`、`stop_game`），并额外保留 `spawn_player`，用来把玩家派生出来（`tool-subagent` 的第二个实例必须用独立工具名，base bundle 已占用 `subagent`）。
+「RA2YR 主持」（`id: ra2yr-host`）只发布对局生命周期工具（`get_current_match`、`list_matches`、`start_match`、`stop_match`、`rotate_seat`、`report_to_host`、`message_player`、`start_game`、`get_game_status`、`stop_game`），并额外保留 `spawn_player`，用来把玩家派生出来（`tool-subagent` 的第二个实例必须用独立工具名，base bundle 已占用 `subagent`）。
 
 用 `spawn_player` 派生玩家时，子会话默认组合对战预设（`agentPreset: ra2yr`），因此拿到的是完整游戏工具；主持要在提示词里把席位钥匙交给它，子会话用 `connect_seat` 接管席位。子会话之间目前不能直接通信。玩家向主持汇报用 `report_to_host`，主持向某个席位发消息用 `message_player`；两者都走 MCP 的事件投递，按会话 id 送达，不依赖团队插件。
 

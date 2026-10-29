@@ -111,7 +111,7 @@ profile 根（一次实例化）
 
 ### 第 5 阶段：角色与权限（已完成）
 
-连接移到 profile 根，预设行只发布该预设可见的工具；新增主持预设 `ra2yr-host`，只发布 `create_match`、`list_matches`、`start_match`、`stop_match`、`rotate_seat`、`start_game`、`get_game_status`、`stop_game`，另挂 `tool-subagent` 的第二个实例 `spawn_player`（基础包已占用 `subagent` 这个名字），`agentPreset: ra2yr` 让派生的玩家默认组合对战预设。服务端按调用方记录主持身份：第一个调用生命周期工具的会话成为主持，其他会话被拒绝；`create_match` 返回的初始钥匙只在创建时给出一次。
+连接移到 profile 根，预设行只发布该预设可见的工具；新增主持预设 `ra2yr-host`，只发布 `get_current_match`、`list_matches`、`start_match`、`stop_match`、`rotate_seat`、`start_game`、`get_game_status`、`stop_game`，另挂 `tool-subagent` 的第二个实例 `spawn_player`（基础包已占用 `subagent` 这个名字），`agentPreset: ra2yr` 让派生的玩家默认组合对战预设。服务端按调用方记录主持身份：第一个调用生命周期工具的会话成为主持，其他会话被拒绝；`get_current_match` 读取保存的对局配置并返回尚未被认领的席位钥匙。
 
 团队工具按 Agent 注册、掩码无法隐藏，因此主持预设用分发层拒绝 `spawn_teammate`（它会继承主持预设，派生出没有意义的玩家）；`send_message`、`list_agents`、`wait_agent`、`interrupt_agent` 保留，用于驱动玩家。子会话之间暂不互相通信：玩家用 `report_to_host` 汇报，主持用 `message_player` 发消息，两者都走 MCP 的事件投递按会话 id 送达。
 

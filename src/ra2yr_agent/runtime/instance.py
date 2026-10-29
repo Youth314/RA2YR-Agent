@@ -77,6 +77,45 @@ def load_config(path) -> dict:
     return data
 
 
+#: RA2YRCPP service port of the first seat when the config does not name one.
+DEFAULT_SERVICE_PORT = 14521
+
+
+def match_instances(config) -> list[dict]:
+    """Identity of every seat directory a match configuration describes.
+
+    A configuration either names one ``target_dir`` (a standalone instance) or an
+    ``instances`` list with one entry per agent slot. The list is the shared
+    match description; only these identity fields differ between directories,
+    so ports default to the base port plus the seat index.
+    """
+    instances = config.get("instances")
+    if instances is None:
+        target = config.get("target_dir")
+        if not isinstance(target, str) or not target:
+            raise GameProcessError("game config has no target_dir or instances list")
+        return [{"target_dir": target, "port": service_port_of(config), "seat": 0}]
+    if not isinstance(instances, list) or not instances:
+        raise GameProcessError("instances must be a nonempty list")
+    base = service_port_of(config)
+    seats = []
+    for index, item in enumerate(instances):
+        if not isinstance(item, dict) or not isinstance(item.get("target_dir"), str):
+            raise GameProcessError(f"instances[{index}] has no target_dir")
+        port = item.get("port", base + index)
+        if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+            raise GameProcessError(f"instances[{index}].port must be an integer from 1 to 65535")
+        seats.append({"target_dir": item["target_dir"], "port": port, "seat": index})
+    return seats
+
+
+def service_port_of(config) -> int:
+    port = config.get("port", DEFAULT_SERVICE_PORT)
+    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+        raise GameProcessError("port must be an integer from 1 to 65535")
+    return port
+
+
 def target_directory(config) -> tuple[Path, Path]:
     """The prepared directory and launcher, after checking the preparation marker.
 

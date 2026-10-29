@@ -18,17 +18,10 @@ from .config import ToolSettings, load_settings
 
 LIFECYCLE_TOOLS: tuple[dict[str, Any], ...] = (
     {
-        "name": "create_match",
-        "description": tool_description("create_match"),
-        "inputSchema": tool_input_schema("create_match", {
-            "type": "object",
-            "properties": {
-                "targets": {"type": "array", "minItems": 1,
-                            "items": {"type": "string", "minLength": 1}},
-                "name": {"type": "string"},
-            },
-            "required": ["targets"],
-            "additionalProperties": False,
+        "name": "get_current_match",
+        "description": tool_description("get_current_match"),
+        "inputSchema": tool_input_schema("get_current_match", {
+            "type": "object", "properties": {}, "additionalProperties": False,
         }),
     },
     {

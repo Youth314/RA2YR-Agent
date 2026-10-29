@@ -31,9 +31,11 @@ class MCPServer:
     def __init__(self, engine_port: Any | None = None, game_manager: Any | None = None,
                  output: TextIO | None = None,
                  catalog: ToolCatalog | None = None,
-                 registry: Any | None = None) -> None:
+                 registry: Any | None = None,
+                 config_path: Any | None = None) -> None:
         self._engine_port = engine_port
         self._registry = registry
+        self._config_path = config_path
         self._game_manager = game_manager or self._registry_manager()
         self._output = output
         self._catalog = catalog or build_catalog()
@@ -240,7 +242,7 @@ class MCPServer:
         }
 
     #: Operations only the host session may start.
-    HOST_ONLY = frozenset({"create_match", "start_match", "stop_match",
+    HOST_ONLY = frozenset({"get_current_match", "start_match", "stop_match",
                            "rotate_seat", "start_game", "stop_game", "connect_game"})
 
     def _require_host(self, client: str | None) -> None:
@@ -253,7 +255,7 @@ class MCPServer:
                    client: str | None = None) -> dict[str, Any]:
         if name == "connect_seat":
             return self._connect_seat(arguments, client)
-        if name in ("create_match", "start_match", "stop_match", "rotate_seat",
+        if name in ("get_current_match", "start_match", "stop_match", "rotate_seat",
                     "list_matches"):
             return self._match_lifecycle(name, arguments, client)
         if name in ("report_to_host", "message_player"):
@@ -283,6 +285,58 @@ class MCPServer:
         if not isinstance(force, bool):
             raise ValueError("force must be a boolean")
         return manager.stop(game_id, force=force)
+
+    def _current_config(self) -> dict[str, Any]:
+        """The saved run config as written, including an ``instances`` list.
+
+        ``load_config`` insists on a single ``target_dir``; a match file has
+        neither that nor a runnable instance, so it is read directly.
+        """
+        from ra2yr_agent.runtime import default_config_path
+
+        path = self._config_path if self._config_path is not None else default_config_path()
+        try:
+            data = json.loads(Path(path).read_text())
+        except OSError as error:
+            raise GameProcessError(f"cannot read game config {path}: {error}") from error
+        except (UnicodeError, json.JSONDecodeError) as error:
+            raise GameProcessError(f"invalid game config {path}: {error}") from error
+        if not isinstance(data, dict):
+            raise GameProcessError(f"game config must be a JSON object: {path}")
+        return data
+
+    def _current_match(self) -> dict[str, Any]:
+        """The match the saved configuration describes, with its seat keys.
+
+        Keys are only returned for seats that were never claimed: a claim
+        retires the key it used, and re-issuing one is what rotate_seat is for.
+        """
+        from ra2yr_agent.runtime.instance import match_instances
+
+        config = self._current_config()
+        try:
+            instances = match_instances(config)
+        except GameProcessError as error:
+            raise GameProcessError(str(error)) from error
+        directories = [item["target_dir"] for item in instances]
+        match = self._registry.current(directories)
+        if match is None:
+            try:
+                match = self._registry.create(directories,
+                                              name=str(config.get("name", "")))
+            except ValueError as error:
+                raise GameProcessError(
+                    f"{error}；先准备这些目录再取对局配置") from error
+        seats = []
+        for index, seat in enumerate(match.seats):
+            available = (seat.binding.epoch == 0 and seat.binding.holder is None
+                         and index < len(match.keys))
+            seats.append({"seat": seat.index, "name": seat.name,
+                          "directory": str(seat.target), "port": seat.port,
+                          "bound": seat.binding.holder is not None,
+                          "key": match.keys[index] if available else None})
+        return {"match": match.id, "name": match.name, "seats": seats,
+                "hint": "已被认领的席位不再返回钥匙；换发请用 rotate_seat"}
 
     def _relay(self, name: str, arguments: Mapping[str, Any],
                client: str | None) -> dict[str, Any]:
@@ -325,14 +379,8 @@ class MCPServer:
                                  "seats": [seat.to_dict() for seat in match.seats]}
                                 for match in self._registry.matches()]}
         self._require_host(client)
-        if name == "create_match":
-            targets = arguments["targets"]
-            if not isinstance(targets, list) or not targets:
-                raise ValueError("targets must be a nonempty list of prepared directories")
-            match = self._registry.create(targets, name=arguments.get("name", ""))
-            return {"match": match.id, "name": match.name,
-                    "seats": [seat.to_dict() for seat in match.seats],
-                    "keys": list(match.keys)}
+        if name == "get_current_match":
+            return self._current_match()
         match_id = arguments["match"]
         if name == "start_match":
             return self._registry.start(match_id)
@@ -408,6 +456,15 @@ def server_for_config(config_path=None) -> MCPServer:
     registry = MatchRegistry()
     if config_path is not None:
         try:
+            saved = json.loads(Path(config_path).read_text())
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            saved = None
+        if isinstance(saved, dict) and "instances" in saved:
+            # A match file names every seat; get_current_match registers them
+            # on demand so a directory that is not prepared yet cannot fail the
+            # whole server at start-up.
+            return MCPServer(registry=registry, config_path=config_path)
+        try:
             from ra2yr_agent.runtime import load_config, target_directory
 
             target, _ = target_directory(load_config(config_path))
@@ -421,7 +478,7 @@ def server_for_config(config_path=None) -> MCPServer:
                 except Exception as error:  # keep serving without it
                     logging.getLogger(__name__).warning(
                         "registered instance rejected: %s", error)
-    return MCPServer(registry=registry)
+    return MCPServer(registry=registry, config_path=config_path)
 
 
 def main(config_path=None) -> None:

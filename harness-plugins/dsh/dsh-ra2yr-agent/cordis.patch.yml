@@ -113,7 +113,7 @@
               serverName: ra2yr
               # Hosts change matches; unit orders stay with the players.
               tools:
-                - create_match
+                - get_current_match
                 - list_matches
                 - start_match
                 - stop_match
