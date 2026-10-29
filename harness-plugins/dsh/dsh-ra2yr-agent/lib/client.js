@@ -917,8 +917,6 @@ window.__ModuleLoader__.load({
 		const COUNTRY_NAMES = COUNTRIES;
 		const COLOR_NAMES = COLORS;
 		const TEAM_NAMES = TEAMS;
-		/** Base service port; seat `i` defaults to `PORT_BASE + i`. */
-		const PORT_BASE = 14521;
 		/** Text input matching the pickers, used inside table cells. */
 		const cellInput = {
 			width: "100%",
@@ -1157,75 +1155,6 @@ window.__ModuleLoader__.load({
 						]
 					}, index);
 				}) })]
-			});
-		}
-		/**
-		* The seat directories of a whole-match configuration.
-		*
-		* One row per agent slot, in seat order: the row index is the seat number the
-		* preparation step writes into each directory.
-		*/
-		function MatchInstancesEditor({ instances, prepared, onEdit }) {
-			const cell = {
-				padding: "4px 6px",
-				textAlign: "left",
-				verticalAlign: "middle"
-			};
-			const head = {
-				...cell,
-				fontWeight: 500,
-				opacity: .7
-			};
-			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("table", {
-				style: {
-					width: "100%",
-					borderCollapse: "collapse",
-					fontSize: 13
-				},
-				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("thead", { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("tr", { children: [
-					"席位",
-					"目录",
-					"服务端口",
-					"准备状态"
-				].map((label) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("th", {
-					style: head,
-					children: label
-				}, label)) }) }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("tbody", { children: instances.map((instance, index) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("tr", { children: [
-					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
-						style: cell,
-						children: index + 1
-					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
-						style: cell,
-						children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
-							value: instance.target_dir ?? "",
-							placeholder: "/mnt/d/Games/ra2yr-instances/inst-a",
-							onChange: (event) => {
-								onEdit(index, { target_dir: event.target.value });
-							},
-							style: cellInput
-						})
-					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
-						style: cell,
-						children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
-							value: instance.port === void 0 ? "" : String(instance.port),
-							placeholder: String(PORT_BASE + index),
-							onChange: (event) => {
-								const raw = event.target.value.trim();
-								onEdit(index, { port: raw === "" ? void 0 : Number(raw) });
-							},
-							style: {
-								...cellInput,
-								width: 90
-							}
-						})
-					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
-						style: cell,
-						children: prepared[index] === void 0 ? "—" : prepared[index].manifest === null ? "未准备" : prepared[index].manifest.valid ? "已准备" : "记录无效"
-					})
-				] }, index)) })]
 			});
 		}
 		/** cnc-ddraw integer fields with defaults and limits. */
@@ -1651,17 +1580,7 @@ window.__ModuleLoader__.load({
 			const instances = Array.isArray(content.instances) ? content.instances : null;
 			const poolRoot = typeof content.instances_root === "string" ? content.instances_root : null;
 			const agentRows = playerRows.filter((slot) => slot.type === "agent");
-			/** Edit one seat directory, extending the list when the row is new. */
-			const writeInstance = (index, patch) => {
-				const next = (instances ?? []).map((item) => ({ ...item }));
-				while (next.length <= index) next.push({});
-				next[index] = {
-					...next[index],
-					...patch
-				};
-				setAt(["instances"], next);
-			};
-			/** Use a directory pool: seat i is `<root>/inst-<i+1>`, derived from the slot table. */
+			/** Convert an older single-directory or explicit-list document to a pool. */
 			const enablePool = () => {
 				const current = typeof content.target_dir === "string" ? content.target_dir : "";
 				setAt(["instances_root"], current === "" ? "" : current.replace(/\/[^/]+\/?$/, ""));
@@ -1670,46 +1589,6 @@ window.__ModuleLoader__.load({
 					"seat",
 					"instances"
 				]) setAt([key], void 0);
-			};
-			const disablePool = () => {
-				setAt(["instances_root"], void 0);
-			};
-			/** Turn this single-instance document into a whole-match one. */
-			const enableMatch = () => {
-				const current = typeof content.target_dir === "string" ? content.target_dir : "";
-				setAt(["instances"], Array.from({ length: Math.max(1, agentRows.length) }, (_unused, index) => index === 0 && current !== "" ? { target_dir: current } : {}));
-				for (const key of ["target_dir", "seat"]) setAt([key], void 0);
-			};
-			/** Go back to the single-directory shape, keeping the first seat's path. */
-			const disableMatch = () => {
-				const first = instances?.[0]?.target_dir;
-				setAt(["instances"], void 0);
-				if (typeof first === "string" && first !== "") setAt(["target_dir"], first);
-			};
-			/** A new seat takes the first empty row plus a directory; both grow together. */
-			const addSeat = () => {
-				const free = playerRows.findIndex((slot) => slot.type === "empty");
-				if (free < 0) return;
-				writeSlots(playerRows.map((slot, index) => index === free ? {
-					...slot,
-					type: "agent"
-				} : slot));
-				writeInstance(agentRows.length, {});
-			};
-			/** Only the last seat is removable, so seat numbers keep matching their rows. */
-			const removeLastSeat = () => {
-				if (agentRows.length <= 1) return;
-				let last = -1;
-				playerRows.forEach((slot, index) => {
-					if (slot.type === "agent") last = index;
-				});
-				if (last < 0) return;
-				writeSlots(playerRows.map((slot, index) => index === last ? {
-					...slot,
-					type: "empty"
-				} : slot));
-				const next = (instances ?? []).slice(0, -1);
-				setAt(["instances"], next.length === 0 ? [{}] : next);
 			};
 			const slotsMismatch = mapSlots !== null && !slotsMatchMap(playerRows, mapSlots.waypoints);
 			const display = group(content, "display");
@@ -1915,113 +1794,52 @@ window.__ModuleLoader__.load({
 							tab === "match" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
 								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Panel, {
 									title: "席位目录",
-									hint: instances === null ? "当前是单实例配置：本文件只描述一个游戏目录。" : "每个 agent 槽位对应一个目录，列表顺序就是席位顺序；端口缺省从基端口递增。",
-									children: poolRoot !== null ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
-										/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
+									hint: "每个 agent 槽位对应一个目录：席位 i 使用「目录池根路径」下的 inst-<i+1>；只准备并启动本局涉及的目录，其余不动。",
+									children: poolRoot !== null ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+										style: {
+											display: "flex",
+											flexWrap: "wrap",
+											gap: 12
+										},
+										children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
 											label: "目录池根路径",
 											value: poolRoot,
 											placeholder: "/mnt/d/Games/ra2yr-instances",
 											onChange: (value) => {
 												setAt(["instances_root"], value);
 											}
-										}),
-										/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-											style: {
-												margin: 0,
-												fontSize: 12,
-												opacity: .7
-											},
-											children: agentRows.length === 0 ? "先在上方把至少一个槽位设为 Agent。" : `席位依次使用${Array.from({ length: agentRows.length }, (_unused, index) => ` inst-${index + 1}`).join("、")}；只准备并启动本局涉及的目录，其余不动。`
-										}),
-										/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-											style: {
-												display: "flex",
-												gap: 8
-											},
-											children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-												variant: "ghost",
-												size: "sm",
-												onClick: disablePool,
-												children: "改回单实例"
-											})
 										})
-									] }) : instances === null ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+										style: {
+											margin: 0,
+											fontSize: 12,
+											opacity: .7
+										},
+										children: agentRows.length === 0 ? "先在上方把至少一个槽位设为 Agent。" : `席位依次使用${Array.from({ length: agentRows.length }, (_unused, index) => ` inst-${index + 1}`).join("、")}；目录缺失时会自动创建。`
+									})] }) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 										style: {
 											display: "flex",
 											gap: 8,
 											alignItems: "center",
 											flexWrap: "wrap"
 										},
-										children: [
-											/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-												style: {
-													fontSize: 12,
-													opacity: .7
-												},
-												children: "目录在「高级配置 → 路径」里填写；多个目录打同一局时改在这里。"
-											}),
-											/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-												variant: "outline",
-												size: "sm",
-												onClick: enableMatch,
-												children: "改为多席位对局"
-											}),
-											/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-												variant: "outline",
-												size: "sm",
-												onClick: enablePool,
-												children: "改为目录池"
-											})
-										]
-									}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
-										/* @__PURE__ */ (0, react_jsx_runtime.jsx)(MatchInstancesEditor, {
-											instances,
-											prepared: status?.instances ?? [],
-											onEdit: writeInstance
-										}),
-										/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+										children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
 											style: {
-												display: "flex",
-												gap: 8,
-												flexWrap: "wrap"
-											},
-											children: [
-												/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-													variant: "outline",
-													size: "sm",
-													onClick: addSeat,
-													children: "添加席位"
-												}),
-												/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-													variant: "ghost",
-													size: "sm",
-													disabled: instances.length <= 1,
-													onClick: removeLastSeat,
-													children: "删除末位"
-												}),
-												/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-													variant: "ghost",
-													size: "sm",
-													onClick: disableMatch,
-													children: "改回单实例"
-												})
-											]
-										}),
-										/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("p", {
-											style: {
-												margin: 0,
 												fontSize: 12,
-												opacity: .6
+												opacity: .7
 											},
 											children: [
-												"席位 ",
-												Math.min(instances.length, agentRows.length),
-												" 个目录对应 ",
-												agentRows.length,
-												" 个 agent； 两者必须一致。保存后点「准备游戏」会依次准备所有目录。"
+												"当前配置使用旧形态（",
+												instances === null ? "target_dir" : "instances 列表",
+												"）； 准备与启动仍然可用，转换为目录池后只需维护一个根路径。"
 											]
-										})
-									] })
+										}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+											variant: "outline",
+											size: "sm",
+											onClick: enablePool,
+											children: "转换为目录池"
+										})]
+									})
 								}),
 								/* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Panel, {
 									title: "玩家槽位",
@@ -2215,7 +2033,7 @@ window.__ModuleLoader__.load({
 										flexWrap: "wrap",
 										gap: 12
 									},
-									children: PATH_FIELDS.filter(([key]) => !((instances !== null || poolRoot !== null) && key === "target_dir")).map(([key, label]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
+									children: PATH_FIELDS.filter(([key]) => !((poolRoot !== null || instances !== null) && key === "target_dir")).map(([key, label]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
 										label,
 										value: typeof content[key] === "string" ? content[key] : "",
 										onChange: (value) => {

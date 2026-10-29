@@ -79,11 +79,9 @@ dsh plugin add /home/youthz/ra2yr-agent/harness-plugins/dsh/dsh-ra2yr-agent --pr
 
 插件包的根入口还提供一张「RA2YR 配置」设置页，用于读写本机的 `config/game-runtime.local.json`：保存带修订号校验，不触发准备；派生文件仍由 [准备步骤](../runtime/build-and-prepare.md)重写，页面上的「准备游戏」按钮以后台任务执行该脚本并轮询结果。页面本身不校验路径是否存在或指纹是否匹配，这些由准备步骤负责。
 
-设置页有两种形态，可在「席位目录」面板里互相转换：
+设置页只编辑**目录池**一种形态：顶层写 `instances_root`，席位 `i` 使用 `<root>/inst-<i+1>`，目录数量由 agent 数量决定，不用手填路径，缺失的目录准备时自动创建。
 
-- **单实例**：顶层写 `target_dir`，描述一个游戏目录；
-- **目录池**（推荐）：顶层写 `instances_root`，席位 `i` 使用 `<root>/inst-<i+1>`，目录数量由 agent 数量决定，不用手填路径；
-- **多席位（显式）**：顶层写 `instances`，每个 agent 槽位对应一个目录，列表顺序就是席位顺序；席位数量与 agent 数量必须一致，界面只允许增删末位，避免席位号错位。
+旧配置里的 `target_dir`（单目录）和 `instances`（显式列表）仍然可以被准备脚本和 MCP 读取，但设置页只会显示一条转换提示和一个「转换为目录池」按钮；转换会按当前 `target_dir` 的上级目录猜出根路径，保存前可以修改。
 
 玩家槽位表允许把任意一行设为 Agent（可以多行），agent 行可以填显示名；这些名字会写进各自实例的 `spawn.ini`。准备状态按目录分别显示，只有全部目录都已有有效准备记录时才允许 `--update`。
 

@@ -111,15 +111,6 @@ interface PlayerSlot {
   name?: string
 }
 
-/** One seat directory of a whole-match configuration. */
-interface MatchInstance {
-  target_dir?: string | undefined
-  port?: number | undefined
-}
-
-/** Base service port; seat `i` defaults to `PORT_BASE + i`. */
-const PORT_BASE = 14521
-
 /** Text input matching the pickers, used inside table cells. */
 const cellInput: React.CSSProperties = {
   width: '100%', boxSizing: 'border-box', padding: '4px 6px', fontSize: 13,
@@ -328,67 +319,6 @@ function PlayerSlotsEditor({
             </tr>
           )
         })}
-      </tbody>
-    </table>
-  )
-}
-
-/**
- * The seat directories of a whole-match configuration.
- *
- * One row per agent slot, in seat order: the row index is the seat number the
- * preparation step writes into each directory.
- */
-function MatchInstancesEditor({
-  instances, prepared, onEdit,
-}: {
-  instances: MatchInstance[]
-  prepared: Array<{ targetDir: string, manifest: ManifestSummary | null }>
-  onEdit: (index: number, patch: Partial<MatchInstance>) => void
-}): ReactNode {
-  const cell = { padding: '4px 6px', textAlign: 'left' as const, verticalAlign: 'middle' as const }
-  const head = { ...cell, fontWeight: 500, opacity: 0.7 }
-  return (
-    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-      <thead>
-        <tr>
-          {['席位', '目录', '服务端口', '准备状态'].map(label => (
-            <th key={label} style={head}>{label}</th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {instances.map((instance, index) => (
-          <tr key={index}>
-            <td style={cell}>{index + 1}</td>
-            <td style={cell}>
-              <input
-                value={instance.target_dir ?? ''}
-                placeholder="/mnt/d/Games/ra2yr-instances/inst-a"
-                onChange={event => { onEdit(index, { target_dir: event.target.value }) }}
-                style={cellInput}
-              />
-            </td>
-            <td style={cell}>
-              <input
-                value={instance.port === undefined ? '' : String(instance.port)}
-                placeholder={String(PORT_BASE + index)}
-                onChange={(event) => {
-                  const raw = event.target.value.trim()
-                  onEdit(index, { port: raw === '' ? undefined : Number(raw) })
-                }}
-                style={{ ...cellInput, width: 90 }}
-              />
-            </td>
-            <td style={cell}>
-              {prepared[index] === undefined
-                ? '—'
-                : prepared[index].manifest === null
-                  ? '未准备'
-                  : prepared[index].manifest.valid ? '已准备' : '记录无效'}
-            </td>
-          </tr>
-        ))}
       </tbody>
     </table>
   )
@@ -837,21 +767,11 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
 
   const spawn = group(content, 'spawn')
   const playerRows = slotsOf(spawn, SLOT_ROWS)
-  const instances = Array.isArray(content.instances)
-    ? content.instances as MatchInstance[]
-    : null
+  const instances = Array.isArray(content.instances) ? content.instances : null
   const poolRoot = typeof content.instances_root === 'string' ? content.instances_root : null
   const agentRows = playerRows.filter(slot => slot.type === 'agent')
 
-  /** Edit one seat directory, extending the list when the row is new. */
-  const writeInstance = (index: number, patch: Partial<MatchInstance>) => {
-    const next = (instances ?? []).map(item => ({ ...item }))
-    while (next.length <= index) next.push({})
-    next[index] = { ...next[index], ...patch }
-    setAt(['instances'], next)
-  }
-
-  /** Use a directory pool: seat i is `<root>/inst-<i+1>`, derived from the slot table. */
+  /** Convert an older single-directory or explicit-list document to a pool. */
   const enablePool = () => {
     const current = typeof content.target_dir === 'string' ? content.target_dir : ''
     // Guess the pool from the current directory's parent; the user can edit it.
@@ -860,50 +780,6 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
     for (const key of ['target_dir', 'seat', 'instances']) setAt([key], undefined)
   }
 
-  const disablePool = () => { setAt(['instances_root'], undefined) }
-
-  /** Turn this single-instance document into a whole-match one. */
-  const enableMatch = () => {
-    const current = typeof content.target_dir === 'string' ? content.target_dir : ''
-    // One directory per agent: the first reuses the single-instance path, the
-    // rest start empty so the count already matches the slot table.
-    const rows = Array.from({ length: Math.max(1, agentRows.length) },
-      (_unused, index) => (index === 0 && current !== '' ? { target_dir: current } : {}))
-    setAt(['instances'], rows)
-    // Seat identity now comes from the list position, not a top-level field.
-    for (const key of ['target_dir', 'seat']) setAt([key], undefined)
-  }
-
-  /** Go back to the single-directory shape, keeping the first seat's path. */
-  const disableMatch = () => {
-    const first = instances?.[0]?.target_dir
-    setAt(['instances'], undefined)
-    if (typeof first === 'string' && first !== '') setAt(['target_dir'], first)
-  }
-
-  /** A new seat takes the first empty row plus a directory; both grow together. */
-  const addSeat = () => {
-    const free = playerRows.findIndex(slot => slot.type === 'empty')
-    if (free < 0) return
-    writeSlots(playerRows.map((slot, index) => (
-      index === free ? { ...slot, type: 'agent' as const } : slot
-    )))
-    writeInstance(agentRows.length, {})
-  }
-
-  /** Only the last seat is removable, so seat numbers keep matching their rows. */
-  const removeLastSeat = () => {
-    if (agentRows.length <= 1) return
-    let last = -1
-    playerRows.forEach((slot, index) => { if (slot.type === 'agent') last = index })
-    if (last < 0) return
-    // The row becomes idle rather than disappearing: later seats keep their number.
-    writeSlots(playerRows.map((slot, index) => (
-      index === last ? { ...slot, type: 'empty' as const } : slot
-    )))
-    const next = (instances ?? []).slice(0, -1)
-    setAt(['instances'], next.length === 0 ? [{}] : next)
-  }
   const slotsMismatch = mapSlots !== null && !slotsMatchMap(playerRows, mapSlots.waypoints)
   const display = group(content, 'display')
   const backend = typeof display.backend === 'string' ? display.backend : 'source'
@@ -1036,64 +912,39 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
                   >
                     {tab === 'match' && (
                       <>
-                        <Panel
+                                                <Panel
                           title="席位目录"
-                          hint={instances === null
-                            ? '当前是单实例配置：本文件只描述一个游戏目录。'
-                            : '每个 agent 槽位对应一个目录，列表顺序就是席位顺序；端口缺省从基端口递增。'}
+                          hint="每个 agent 槽位对应一个目录：席位 i 使用「目录池根路径」下的 inst-<i+1>；只准备并启动本局涉及的目录，其余不动。"
                         >
                           {poolRoot !== null
                             ? (
                                 <>
-                                  <Field
-                                    label="目录池根路径"
-                                    value={poolRoot}
-                                    placeholder="/mnt/d/Games/ra2yr-instances"
-                                    onChange={value => { setAt(['instances_root'], value) }}
-                                  />
+                                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+                                    <Field
+                                      label="目录池根路径"
+                                      value={poolRoot}
+                                      placeholder="/mnt/d/Games/ra2yr-instances"
+                                      onChange={value => { setAt(['instances_root'], value) }}
+                                    />
+                                  </div>
                                   <p style={{ margin: 0, fontSize: 12, opacity: 0.7 }}>
                                     {agentRows.length === 0
                                       ? '先在上方把至少一个槽位设为 Agent。'
                                       : `席位依次使用${Array.from({ length: agentRows.length },
-                                        (_unused, index) => ` inst-${index + 1}`).join('、')}；只准备并启动本局涉及的目录，其余不动。`}
+                                        (_unused, index) => ` inst-${index + 1}`).join('、')}；目录缺失时会自动创建。`}
                                   </p>
-                                  <div style={{ display: 'flex', gap: 8 }}>
-                                    <Button variant="ghost" size="sm" onClick={disablePool}>改回单实例</Button>
-                                  </div>
                                 </>
-                              )
-                            : instances === null
-                            ? (
-                                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                                  <span style={{ fontSize: 12, opacity: 0.7 }}>
-                                    目录在「高级配置 → 路径」里填写；多个目录打同一局时改在这里。
-                                  </span>
-                                  <Button variant="outline" size="sm" onClick={enableMatch}>
-                                    改为多席位对局
-                                  </Button>
-                                  <Button variant="outline" size="sm" onClick={enablePool}>
-                                    改为目录池
-                                  </Button>
-                                </div>
                               )
                             : (
-                                <>
-                                  <MatchInstancesEditor
-                                    instances={instances}
-                                    prepared={status?.instances ?? []}
-                                    onEdit={writeInstance}
-                                  />
-                                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                                    <Button variant="outline" size="sm" onClick={addSeat}>添加席位</Button>
-                                    <Button variant="ghost" size="sm" disabled={instances.length <= 1}
-                                      onClick={removeLastSeat}>删除末位</Button>
-                                    <Button variant="ghost" size="sm" onClick={disableMatch}>改回单实例</Button>
-                                  </div>
-                                  <p style={{ margin: 0, fontSize: 12, opacity: 0.6 }}>
-                                    席位 {Math.min(instances.length, agentRows.length)} 个目录对应 {agentRows.length} 个 agent；
-                                    两者必须一致。保存后点「准备游戏」会依次准备所有目录。
-                                  </p>
-                                </>
+                                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                                  <span style={{ fontSize: 12, opacity: 0.7 }}>
+                                    当前配置使用旧形态（{instances === null ? 'target_dir' : 'instances 列表'}）；
+                                    准备与启动仍然可用，转换为目录池后只需维护一个根路径。
+                                  </span>
+                                  <Button variant="outline" size="sm" onClick={enablePool}>
+                                    转换为目录池
+                                  </Button>
+                                </div>
                               )}
                         </Panel>
 
@@ -1245,7 +1096,7 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
 
                             <Panel title="路径">
                               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
-                                {PATH_FIELDS.filter(([key]) => !((instances !== null || poolRoot !== null) && key === 'target_dir'))
+                                {PATH_FIELDS.filter(([key]) => !((poolRoot !== null || instances !== null) && key === 'target_dir'))
                                   .map(([key, label]) => (
                                   <Field
                                     key={key}
