@@ -500,7 +500,7 @@ def server_for_config(config_path=None) -> MCPServer:
             saved = json.loads(Path(config_path).read_text())
         except (OSError, UnicodeError, json.JSONDecodeError):
             saved = None
-        if isinstance(saved, dict) and "instances" in saved:
+        if isinstance(saved, dict) and ("instances" in saved or "instances_root" in saved):
             # A match file names every seat; get_current_match registers them
             # on demand so a directory that is not prepared yet cannot fail the
             # whole server at start-up.
