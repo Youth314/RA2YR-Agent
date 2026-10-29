@@ -912,42 +912,6 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
                   >
                     {tab === 'match' && (
                       <>
-                                                <Panel
-                          title="席位目录"
-                          hint="每个 agent 槽位对应一个目录：席位 i 使用「目录池根路径」下的 inst-<i+1>；只准备并启动本局涉及的目录，其余不动。"
-                        >
-                          {poolRoot !== null
-                            ? (
-                                <>
-                                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
-                                    <Field
-                                      label="目录池根路径"
-                                      value={poolRoot}
-                                      placeholder="/mnt/d/Games/ra2yr-instances"
-                                      onChange={value => { setAt(['instances_root'], value) }}
-                                    />
-                                  </div>
-                                  <p style={{ margin: 0, fontSize: 12, opacity: 0.7 }}>
-                                    {agentRows.length === 0
-                                      ? '先在上方把至少一个槽位设为 Agent。'
-                                      : `席位依次使用${Array.from({ length: agentRows.length },
-                                        (_unused, index) => ` inst-${index + 1}`).join('、')}；目录缺失时会自动创建。`}
-                                  </p>
-                                </>
-                              )
-                            : (
-                                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                                  <span style={{ fontSize: 12, opacity: 0.7 }}>
-                                    当前配置使用旧形态（{instances === null ? 'target_dir' : 'instances 列表'}）；
-                                    准备与启动仍然可用，转换为目录池后只需维护一个根路径。
-                                  </span>
-                                  <Button variant="outline" size="sm" onClick={enablePool}>
-                                    转换为目录池
-                                  </Button>
-                                </div>
-                              )}
-                        </Panel>
-
                         <Panel
                           title="玩家槽位"
                           hint={mapSlots === null || mapSlots.startingPoints === 0
@@ -970,14 +934,6 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
                         </Panel>
 
                         <Panel title="对局" hint="未填写的字段使用准备脚本的默认值。">
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
-                            <Field
-                              label="玩家名"
-                              value={typeof spawn.name === 'string' ? spawn.name : ''}
-                              placeholder={String(SPAWN_DEFAULTS.name)}
-                              onChange={value => { setAt(['spawn', 'name'], value) }}
-                            />
-                          </div>
                           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
                             {SPAWN_SLIDERS.map(([key, label, fallback, low, high, step]) => (
                               <SliderField
@@ -1020,6 +976,44 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
                             </div>
                           )}
                         </Panel>
+
+                        {advanced && (
+                        <Panel
+                          title="席位目录"
+                          hint="每个 agent 槽位对应一个目录：席位 i 使用「目录池根路径」下的 inst-<i+1>；只准备并启动本局涉及的目录，其余不动。"
+                        >
+                          {poolRoot !== null
+                            ? (
+                                <>
+                                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+                                    <Field
+                                      label="目录池根路径"
+                                      value={poolRoot}
+                                      placeholder="/mnt/d/Games/ra2yr-instances"
+                                      onChange={value => { setAt(['instances_root'], value) }}
+                                    />
+                                  </div>
+                                  <p style={{ margin: 0, fontSize: 12, opacity: 0.7 }}>
+                                    {agentRows.length === 0
+                                      ? '先在上方把至少一个槽位设为 Agent。'
+                                      : `席位依次使用${Array.from({ length: agentRows.length },
+                                        (_unused, index) => ` inst-${index + 1}`).join('、')}；目录缺失时会自动创建。`}
+                                  </p>
+                                </>
+                              )
+                            : (
+                                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                                  <span style={{ fontSize: 12, opacity: 0.7 }}>
+                                    当前配置使用旧形态（{instances === null ? 'target_dir' : 'instances 列表'}）；
+                                    准备与启动仍然可用，转换为目录池后只需维护一个根路径。
+                                  </span>
+                                  <Button variant="outline" size="sm" onClick={enablePool}>
+                                    转换为目录池
+                                  </Button>
+                                </div>
+                              )}
+                        </Panel>
+                        )}
                       </>
                     )}
 
@@ -1086,11 +1080,13 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
                                 </select>
                               </label>
                               {backend === 'cnc-ddraw' && (
-                                <Field
-                                  label="cnc-ddraw 归档路径"
-                                  value={typeof display.archive === 'string' ? display.archive : ''}
-                                  onChange={value => { setAt(['display', 'archive'], value) }}
-                                />
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+                                  <Field
+                                    label="cnc-ddraw 归档路径"
+                                    value={typeof display.archive === 'string' ? display.archive : ''}
+                                    onChange={value => { setAt(['display', 'archive'], value) }}
+                                  />
+                                </div>
                               )}
                             </Panel>
 

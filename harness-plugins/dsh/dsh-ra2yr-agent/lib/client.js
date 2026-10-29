@@ -1792,55 +1792,6 @@ window.__ModuleLoader__.load({
 						},
 						children: [
 							tab === "match" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
-								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Panel, {
-									title: "席位目录",
-									hint: "每个 agent 槽位对应一个目录：席位 i 使用「目录池根路径」下的 inst-<i+1>；只准备并启动本局涉及的目录，其余不动。",
-									children: poolRoot !== null ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-										style: {
-											display: "flex",
-											flexWrap: "wrap",
-											gap: 12
-										},
-										children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
-											label: "目录池根路径",
-											value: poolRoot,
-											placeholder: "/mnt/d/Games/ra2yr-instances",
-											onChange: (value) => {
-												setAt(["instances_root"], value);
-											}
-										})
-									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-										style: {
-											margin: 0,
-											fontSize: 12,
-											opacity: .7
-										},
-										children: agentRows.length === 0 ? "先在上方把至少一个槽位设为 Agent。" : `席位依次使用${Array.from({ length: agentRows.length }, (_unused, index) => ` inst-${index + 1}`).join("、")}；目录缺失时会自动创建。`
-									})] }) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-										style: {
-											display: "flex",
-											gap: 8,
-											alignItems: "center",
-											flexWrap: "wrap"
-										},
-										children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-											style: {
-												fontSize: 12,
-												opacity: .7
-											},
-											children: [
-												"当前配置使用旧形态（",
-												instances === null ? "target_dir" : "instances 列表",
-												"）； 准备与启动仍然可用，转换为目录池后只需维护一个根路径。"
-											]
-										}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-											variant: "outline",
-											size: "sm",
-											onClick: enablePool,
-											children: "转换为目录池"
-										})]
-									})
-								}),
 								/* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Panel, {
 									title: "玩家槽位",
 									hint: mapSlots === null || mapSlots.startingPoints === 0 ? "还没读到地图的出生点数量，先按 8 个槽位显示。" : `这张地图能放 ${mapSlots.startingPoints} 名玩家；超出的行置灰。`,
@@ -1873,21 +1824,6 @@ window.__ModuleLoader__.load({
 									title: "对局",
 									hint: "未填写的字段使用准备脚本的默认值。",
 									children: [
-										/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-											style: {
-												display: "flex",
-												flexWrap: "wrap",
-												gap: 12
-											},
-											children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
-												label: "玩家名",
-												value: typeof spawn.name === "string" ? spawn.name : "",
-												placeholder: String(SPAWN_DEFAULTS.name),
-												onChange: (value) => {
-													setAt(["spawn", "name"], value);
-												}
-											})
-										}),
 										/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 											style: {
 												display: "flex",
@@ -1937,6 +1873,55 @@ window.__ModuleLoader__.load({
 											}, key))
 										})
 									]
+								}),
+								advanced && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Panel, {
+									title: "席位目录",
+									hint: "每个 agent 槽位对应一个目录：席位 i 使用「目录池根路径」下的 inst-<i+1>；只准备并启动本局涉及的目录，其余不动。",
+									children: poolRoot !== null ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+										style: {
+											display: "flex",
+											flexWrap: "wrap",
+											gap: 12
+										},
+										children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
+											label: "目录池根路径",
+											value: poolRoot,
+											placeholder: "/mnt/d/Games/ra2yr-instances",
+											onChange: (value) => {
+												setAt(["instances_root"], value);
+											}
+										})
+									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+										style: {
+											margin: 0,
+											fontSize: 12,
+											opacity: .7
+										},
+										children: agentRows.length === 0 ? "先在上方把至少一个槽位设为 Agent。" : `席位依次使用${Array.from({ length: agentRows.length }, (_unused, index) => ` inst-${index + 1}`).join("、")}；目录缺失时会自动创建。`
+									})] }) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+										style: {
+											display: "flex",
+											gap: 8,
+											alignItems: "center",
+											flexWrap: "wrap"
+										},
+										children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+											style: {
+												fontSize: 12,
+												opacity: .7
+											},
+											children: [
+												"当前配置使用旧形态（",
+												instances === null ? "target_dir" : "instances 列表",
+												"）； 准备与启动仍然可用，转换为目录池后只需维护一个根路径。"
+											]
+										}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+											variant: "outline",
+											size: "sm",
+											onClick: enablePool,
+											children: "转换为目录池"
+										})]
+									})
 								})
 							] }),
 							tab === "map" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Panel, {
@@ -2018,12 +2003,19 @@ window.__ModuleLoader__.load({
 											children: "cnc-ddraw（窗口化）"
 										})]
 									})]
-								}), backend === "cnc-ddraw" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
-									label: "cnc-ddraw 归档路径",
-									value: typeof display.archive === "string" ? display.archive : "",
-									onChange: (value) => {
-										setAt(["display", "archive"], value);
-									}
+								}), backend === "cnc-ddraw" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+									style: {
+										display: "flex",
+										flexWrap: "wrap",
+										gap: 12
+									},
+									children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
+										label: "cnc-ddraw 归档路径",
+										value: typeof display.archive === "string" ? display.archive : "",
+										onChange: (value) => {
+											setAt(["display", "archive"], value);
+										}
+									})
 								})]
 							}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Panel, {
 								title: "路径",
