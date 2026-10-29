@@ -258,6 +258,37 @@ class SeatRoutingTest(unittest.TestCase):
         self.assertIn('"target":"s2"', line)
         self.assertIn('"epoch":2', line)
 
+    def test_a_seat_reports_to_the_host_and_the_host_messages_a_seat(self):
+        self._call("connect_seat", {"key": self.match.keys[0]}, "host")
+        self._call("connect_seat", {"key": self.match.keys[1]}, "player")
+        self.registry.claim_host("host")
+        self.server._output = __import__("io").StringIO()
+
+        reported = self._call("report_to_host", {"text": "need backup"}, "player")
+        self.assertFalse(reported["result"].get("isError", False), reported)
+        line = self.server._output.getvalue()
+        self.assertIn('"notice":"seat_report"', line)
+        self.assertIn('"target":"host"', line)
+        self.assertIn("need backup", line)
+
+        sent = self._call("message_player",
+                          {"match": self.registry.match_of(self.match.seats[1]),
+                           "seat": 1, "text": "hold the bridge"}, "host")
+        self.assertFalse(sent["result"].get("isError", False), sent)
+        line = self.server._output.getvalue()
+        self.assertIn('"notice":"seat_message"', line)
+        self.assertIn('"target":"player"', line)
+
+    def test_only_the_host_messages_a_seat(self):
+        self._call("connect_seat", {"key": self.match.keys[0]}, "host")
+        self._call("connect_seat", {"key": self.match.keys[1]}, "player")
+        self.registry.claim_host("host")
+        denied = self._call("message_player",
+                            {"match": self.registry.match_of(self.match.seats[1]),
+                             "seat": 1, "text": "x"}, "player")
+        self.assertTrue(denied["result"]["isError"])
+        self.assertIn("only the host", denied["result"]["content"][0]["text"])
+
     def test_a_takeover_tells_the_previous_holder(self):
         self._call("connect_seat", {"key": self.match.keys[0]}, "s1")
         self.server._output = __import__("io").StringIO()

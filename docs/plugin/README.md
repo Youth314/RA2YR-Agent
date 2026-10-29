@@ -63,7 +63,7 @@ dsh plugin add /home/youthz/ra2yr-agent/harness-plugins/dsh/dsh-ra2yr-agent --pr
 
 「RA2YR 主持」（`id: ra2yr-host`）只发布对局生命周期工具（`create_match`、`list_matches`、`start_match`、`stop_match`、`rotate_seat`、`start_game`、`get_game_status`、`stop_game`），并额外保留 `spawn_player`，用来把玩家派生出来（`tool-subagent` 的第二个实例必须用独立工具名，base bundle 已占用 `subagent`）。
 
-用 `spawn_player` 派生玩家时，子会话默认组合对战预设（`agentPreset: ra2yr`），因此拿到的是完整游戏工具；主持要在提示词里把席位钥匙交给它，子会话用 `connect_seat` 接管席位。子会话之间目前不能直接通信，消息要经主持转达。
+用 `spawn_player` 派生玩家时，子会话默认组合对战预设（`agentPreset: ra2yr`），因此拿到的是完整游戏工具；主持要在提示词里把席位钥匙交给它，子会话用 `connect_seat` 接管席位。子会话之间目前不能直接通信。玩家向主持汇报用 `report_to_host`，主持向某个席位发消息用 `message_player`；两者都走 MCP 的事件投递，按会话 id 送达，不依赖团队插件。
 
 团队工具由团队插件按 Agent 注册，掩码管不到，所以主持预设用分发表单拒绝 `spawn_teammate`（它会继承主持预设、拿到没有意义的工具面）；`send_message`、`list_agents`、`wait_agent` 保留，用来驱动派生出来的玩家。
 

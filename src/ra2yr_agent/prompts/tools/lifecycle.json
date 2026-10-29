@@ -58,5 +58,19 @@
       "match": "对局标识。",
       "seat": "席位序号，来自 create_match 或 list_matches。"
     }
+  },
+  "report_to_host": {
+    "description": "把一条消息交给主持会话，用于汇报战况、请求暂停或提出问题。消息会作为事件送达主持，不会打断你自己的对局操作。",
+    "parameters": {
+      "text": "要交给主持的内容。"
+    }
+  },
+  "message_player": {
+    "description": "主持向某个席位上的玩家发一条消息。需要主持身份；席位必须已经有人接管。",
+    "parameters": {
+      "match": "对局标识，来自 create_match 或 list_matches。",
+      "seat": "席位序号。",
+      "text": "要发给该玩家的内容。"
+    }
   }
 }

@@ -118,6 +118,8 @@
                 - start_match
                 - stop_match
                 - rotate_seat
+                - report_to_host
+                - message_player
                 - start_game
                 - get_game_status
                 - stop_game

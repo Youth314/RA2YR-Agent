@@ -255,6 +255,8 @@ class MCPServer:
         if name in ("create_match", "start_match", "stop_match", "rotate_seat",
                     "list_matches"):
             return self._match_lifecycle(name, arguments, client)
+        if name in ("report_to_host", "message_player"):
+            return self._relay(name, arguments, client)
         if name in self.HOST_ONLY:
             self._require_host(client)
         manager = self._games()
@@ -280,6 +282,38 @@ class MCPServer:
         if not isinstance(force, bool):
             raise ValueError("force must be a boolean")
         return manager.stop(game_id, force=force)
+
+    def _relay(self, name: str, arguments: Mapping[str, Any],
+               client: str | None) -> dict[str, Any]:
+        """Deliver one message between a seat and the host over the event stream."""
+        if self._registry is None:
+            raise GameProcessError("no match registry is available in this process")
+        text = arguments["text"]
+        if name == "report_to_host":
+            seat = self._registry.seat_of(client)
+            if seat is None:
+                raise GameProcessError("this session does not control a seat")
+            host = self._registry.host
+            if host is None:
+                raise GameProcessError("no host is registered; a match must be created first")
+            if host == client:
+                raise GameProcessError("the host reports to the players, not to itself")
+            self._notify({"notice": "seat_report",
+                          "data": {"seat": seat.index, "name": seat.name, "text": text},
+                          "target": host, "epoch": seat.binding.epoch})
+            return {"delivered": True, "to": "host", "seat": seat.index}
+        self._require_host(client)
+        seat = next((item for item in self._registry.get(arguments["match"]).seats
+                     if item.index == arguments["seat"]), None)
+        if seat is None:
+            raise ValueError(f"match {arguments['match']} has no seat {arguments['seat']}")
+        holder = seat.binding.holder
+        if holder is None:
+            raise GameProcessError(f"seat {seat.index} has no holder yet")
+        self._notify({"notice": "seat_message",
+                      "data": {"from": "host", "text": text},
+                      "target": holder, "epoch": seat.binding.epoch})
+        return {"delivered": True, "to": seat.index}
 
     def _match_lifecycle(self, name: str, arguments: Mapping[str, Any],
                          client: str | None) -> dict[str, Any]:
