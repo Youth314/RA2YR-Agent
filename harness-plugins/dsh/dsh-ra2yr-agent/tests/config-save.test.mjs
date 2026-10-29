@@ -210,14 +210,19 @@ test('a match is prepared only when every seat directory is ready', () => {
 
   assert.deepEqual(prepareMode(match), { mode: 'create', reason: null })
 
+  // A pool mixes prepared and missing directories; one run handles both.
   mkdirSync(a)
-  assert.equal(prepareMode(match).mode, 'blocked')
-
-  for (const directory of [a, b]) {
-    mkdirSync(directory, { recursive: true })
-    writeFileSync(join(directory, MANIFEST_NAME), JSON.stringify({ files: [] }))
-  }
+  writeFileSync(join(a, MANIFEST_NAME), JSON.stringify({ files: [] }))
   assert.deepEqual(prepareMode(match), { mode: 'update', reason: null })
+
+  mkdirSync(b)
+  writeFileSync(join(b, MANIFEST_NAME), JSON.stringify({ files: [] }))
+  assert.deepEqual(prepareMode(match), { mode: 'update', reason: null })
+
+  // A directory that exists without a record is never taken over.
+  const stray = join(root, 'inst-c')
+  mkdirSync(stray)
+  assert.equal(prepareMode({ instances: [{ target_dir: a }, { target_dir: stray }] }).mode, 'blocked')
 
   assert.equal(prepareMode({ instances: [] }).mode, 'blocked')
   assert.equal(prepareMode({ instances: [{ target_dir: 'relative' }] }).mode, 'blocked')

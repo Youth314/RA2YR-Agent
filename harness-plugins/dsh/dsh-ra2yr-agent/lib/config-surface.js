@@ -294,13 +294,17 @@ export function prepareMode(content) {
     if (!directories.every(directory => directory.startsWith('/'))) {
         return { mode: 'blocked', reason: '目录必须全部是绝对路径' };
     }
+    // An existing directory the preparation never produced cannot be taken over.
+    const unprepared = directories.filter(directory => existsSync(directory) && !existsSync(join(directory, MANIFEST_NAME)));
+    if (unprepared.length > 0) {
+        return { mode: 'blocked', reason: `目录已存在但不是已准备的游戏目录：${unprepared[0]}` };
+    }
     const prepared = directories.filter(directory => existsSync(join(directory, MANIFEST_NAME)));
     if (prepared.length === directories.length)
         return { mode: 'update', reason: null };
-    const missing = directories.filter(directory => !existsSync(directory));
-    if (prepared.length === 0 && missing.length === directories.length) {
+    if (prepared.length === 0)
         return { mode: 'create', reason: null };
-    }
-    // A half-prepared match would prepare some seats and silently skip others.
-    return { mode: 'blocked', reason: '部分目录已存在或已准备，先统一处理' };
+    // A pool mixes both: the preparation updates the recorded directories and
+    // creates the missing ones in the same run.
+    return { mode: 'update', reason: null };
 }

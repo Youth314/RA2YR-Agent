@@ -1138,8 +1138,18 @@ def run_instances(configs, *, update_mode, repair_generated=False, only=None, jo
         index, config = index_and_config
         _REPORT.prefix = "" if index == 0 else f"[inst-{index + 1}] "
         try:
+            # A pool mixes prepared and missing directories: update the ones
+            # with a record, create the ones that do not exist yet, and refuse
+            # to touch an existing directory that was never prepared.
             if update_mode:
-                update(config, repair_generated=repair_generated, only=only)
+                target = Path(config["target_dir"])
+                if (target / RECORD_NAME).is_file():
+                    update(config, repair_generated=repair_generated, only=only)
+                elif target.exists():
+                    raise ValueError(f"{target} 已存在但不是已准备的游戏目录；"
+                                     "先改名或清空，或把它从目录池中排除")
+                else:
+                    prepare(config)
             else:
                 prepare(config)
             return None

@@ -665,19 +665,47 @@ class PrepareSafetyTests(unittest.TestCase):
                                   "Progress: vendor=succeeded", "Progress: inputs=succeeded"])
 
     def test_cli_dispatches_create_without_update_only_keywords(self):
-        for args in ([], ["--update"], ["--update", "--only", "spawn.ini"]):
-            with self.subTest(args=args), patch.object(prepare_game.sys, "argv", ["prepare_game.py", *args]), \
-                    patch.object(prepare_game, "read_config", return_value={}), \
-                    patch.object(prepare_game, "prepare") as create, patch.object(prepare_game, "update") as update, \
-                    patch.object(prepare_game, "print"):
-                self.assertEqual(prepare_game.main(), 0)
-                if args:
-                    create.assert_not_called()
-                    update.assert_called_once_with({}, repair_generated=False,
-                                                   only={"spawn.ini"} if "--only" in args else None)
-                else:
-                    create.assert_called_once_with({})
-                    update.assert_not_called()
+        with tempfile.TemporaryDirectory() as root:
+            prepared = Path(root) / "prepared"
+            prepared.mkdir()
+            (prepared / prepare_game.RECORD_NAME).write_text("{}")
+            for args, target in (([], Path(root) / "fresh"), (["--update"], prepared),
+                                 (["--update", "--only", "spawn.ini"], prepared)):
+                config = {"target_dir": str(target)}
+                with self.subTest(args=args), \
+                        patch.object(prepare_game.sys, "argv", ["prepare_game.py", *args]), \
+                        patch.object(prepare_game, "read_config", return_value=config), \
+                        patch.object(prepare_game, "prepare") as create, \
+                        patch.object(prepare_game, "update") as update, \
+                        patch.object(prepare_game, "print"):
+                    self.assertEqual(prepare_game.main(), 0)
+                    if args:
+                        create.assert_not_called()
+                        update.assert_called_once_with(config, repair_generated=False,
+                                                       only={"spawn.ini"} if "--only" in args else None)
+                    else:
+                        create.assert_called_once_with(config)
+                        update.assert_not_called()
+
+    def test_a_mixed_pool_creates_missing_directories_and_updates_prepared_ones(self):
+        with tempfile.TemporaryDirectory() as root:
+            prepared = Path(root) / "inst-1"
+            prepared.mkdir()
+            (prepared / prepare_game.RECORD_NAME).write_text("{}")
+            missing = Path(root) / "inst-2"
+            blocked = Path(root) / "inst-3"
+            blocked.mkdir()
+            configs = [{"target_dir": str(prepared)}, {"target_dir": str(missing)}]
+            with patch.object(prepare_game, "prepare") as create, \
+                    patch.object(prepare_game, "update") as update, patch.object(prepare_game, "print"):
+                prepare_game.run_instances(configs, update_mode=True)
+            create.assert_called_once_with(configs[1])
+            update.assert_called_once_with(configs[0], repair_generated=False, only=None)
+
+            with patch.object(prepare_game, "prepare"), patch.object(prepare_game, "update"), \
+                    redirect_stderr(io.StringIO()), patch.object(prepare_game, "print"):
+                with self.assertRaisesRegex(ValueError, "不是已准备"):
+                    prepare_game.run_instances([{"target_dir": str(blocked)}], update_mode=True)
 
     def _prepared_directory(self, base):
         target = base / "target"
