@@ -235,8 +235,9 @@ export function readStatus(configPath, origin) {
         palette: PLAYER_COLORS,
         ready: {
             configLoadable,
-            startReady: instances.every(instance => instance.manifest !== null
-                && instance.manifest.valid && instance.manifest.launcherExists),
+            startReady: configLoadable && instances.length > 0
+                && instances.every(instance => instance.manifest !== null
+                    && instance.manifest.valid && instance.manifest.launcherExists),
         },
     };
 }

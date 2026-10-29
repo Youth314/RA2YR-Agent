@@ -768,7 +768,8 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
   const spawn = group(content, 'spawn')
   const playerRows = slotsOf(spawn, SLOT_ROWS)
   const instances = Array.isArray(content.instances) ? content.instances : null
-  const poolRoot = typeof content.instances_root === 'string' ? content.instances_root : null
+  const hasPool = Object.prototype.hasOwnProperty.call(content, 'instances_root')
+  const poolRoot = typeof content.instances_root === 'string' ? content.instances_root : '' 
   const agentRows = playerRows.filter(slot => slot.type === 'agent')
 
   /** Convert an older single-directory or explicit-list document to a pool. */
@@ -776,6 +777,13 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
     const current = typeof content.target_dir === 'string' ? content.target_dir : ''
     // Guess the pool from the current directory's parent; the user can edit it.
     const guess = current === '' ? '' : current.replace(/\/[^/]+\/?$/, '')
+    const count = Math.max(1, agentRows.length)
+    const planned = Array.from({ length: count }, (_unused, index) => `${guess}/inst-${index + 1}`)
+    const confirmed = window.confirm(
+      '转换为目录池后，席位 i 将使用下列目录：\n' + planned.join('\n')
+      + '\n\n原来的 target_dir / seat / instances 会被移除；'
+      + '不属于这些名字的旧目录不会被接管，需要重新准备。继续？')
+    if (!confirmed) return
     setAt(['instances_root'], guess)
     for (const key of ['target_dir', 'seat', 'instances']) setAt([key], undefined)
   }
@@ -845,7 +853,7 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
             <Row label="可读取" value={status.ready.configLoadable ? '是' : '否'} />
             <Row label="可启动" value={status.ready.startReady ? '是' : '否'} />
             {status.parseError !== null && <Row label="解析错误" value={status.parseError} />}
-            {status.instances.length > 1 && status.instances.map((instance, index) => (
+            {status.instances.length > 0 && status.instances.map((instance, index) => (
               <Row
                 key={`${instance.targetDir}:${index}`}
                 label={`席位 ${index + 1}`}
@@ -982,7 +990,7 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
                           title="席位目录"
                           hint="每个 agent 槽位对应一个目录：席位 i 使用「目录池根路径」下的 inst-<i+1>；只准备并启动本局涉及的目录，其余不动。"
                         >
-                          {poolRoot !== null
+                          {hasPool
                             ? (
                                 <>
                                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
@@ -1092,7 +1100,9 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
 
                             <Panel title="路径">
                               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
-                                {PATH_FIELDS.filter(([key]) => !((poolRoot !== null || instances !== null) && key === 'target_dir'))
+                                {PATH_FIELDS.filter(([key]) => !(key === 'target_dir'
+                                  && (hasPool || instances !== null)
+                                  && typeof content.target_dir !== 'string'))
                                   .map(([key, label]) => (
                                   <Field
                                     key={key}

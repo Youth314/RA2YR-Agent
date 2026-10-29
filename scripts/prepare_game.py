@@ -1236,7 +1236,8 @@ def main():
                 extra = unused_pool_directories(root, configs)
                 if extra:
                     print("未参与本局的目录（未改动）：" + ", ".join(extra))
-    except (ValueError, KeyError, OSError, subprocess.SubprocessError, zipfile.BadZipFile) as error:
+    except (ValueError, KeyError, OSError, RuntimeError,
+            subprocess.SubprocessError, zipfile.BadZipFile) as error:
         print(f"{'Update' if args.update else 'Preparation'} failed: {error}", file=sys.stderr)
         return 1
     return 0

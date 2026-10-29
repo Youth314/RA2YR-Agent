@@ -217,6 +217,8 @@ class SeatRoutingTest(unittest.TestCase):
         config.write_text(json.dumps({
             "instances": [{"target_dir": str(self.root / "a")},
                           {"target_dir": str(self.root / "b")}],
+            "spawn": {"players": [{"type": "agent", "name": "a"},
+                                  {"type": "agent", "name": "b"}]},
         }))
         self.server._config_path = config
 
@@ -333,6 +335,8 @@ class SeatRoutingTest(unittest.TestCase):
         config.write_text(json.dumps({
             "instances": [{"target_dir": str(self.root / "a")},
                           {"target_dir": str(self.root / "b")}],
+            "spawn": {"players": [{"type": "agent", "name": "a"},
+                                  {"type": "agent", "name": "b"}]},
         }))
         self.server._config_path = config
         first = self._call("get_current_match", {}, "host")["result"]["structuredContent"]
@@ -345,7 +349,10 @@ class SeatRoutingTest(unittest.TestCase):
 
     def test_an_unprepared_directory_is_reported_clearly(self):
         config = self.root / "match.json"
-        config.write_text(json.dumps({"instances": [{"target_dir": str(self.root / "missing")}]}))
+        config.write_text(json.dumps({
+            "instances": [{"target_dir": str(self.root / "missing")}],
+            "spawn": {"players": [{"type": "agent", "name": "a"}]},
+        }))
         self.server._config_path = config
         result = self._call("get_current_match", {}, "host")
         self.assertTrue(result["result"]["isError"])

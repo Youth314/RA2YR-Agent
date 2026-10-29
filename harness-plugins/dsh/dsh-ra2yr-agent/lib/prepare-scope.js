@@ -25,11 +25,24 @@ function sectionDigest(value) {
 export function prepareSections(script, content) {
     const mapFile = typeof content.map_file === 'string' ? content.map_file : '';
     // The directory shape decides which directories a run touches, so a pool root
-    // or an explicit list counts as a runtime input just like a target_dir.
+    // or an explicit list counts as a runtime input just like a target_dir. Both
+    // are normalized the way the resolver reads them, so a trailing slash or a
+    // reordered object does not force a needless full pass.
+    const root = typeof content.instances_root === 'string'
+        ? content.instances_root.replace(/\/+$/, '')
+        : '';
+    const instances = Array.isArray(content.instances)
+        ? content.instances.map((entry) => {
+            if (typeof entry !== 'object' || entry === null)
+                return '';
+            const item = entry;
+            return `${String(item.target_dir ?? '').replace(/\/+$/, '')}|${String(item.port ?? '')}`;
+        }).join(',')
+        : '';
     const paths = ['source_dir', 'target_dir', 'spawner_archive', 'artifacts_dir',
-        'windows_python', 'port', 'instances_root',
-        `instances=${JSON.stringify(content.instances ?? null)}`]
-        .map(key => (key.startsWith('instances=') ? key : `${key}=${String(content[key] ?? '')}`))
+        'windows_python', 'port']
+        .map(key => `${key}=${String(content[key] ?? '')}`)
+        .concat([`instances_root=${root}`, `instances=${instances}`])
         .join('|');
     return {
         map: `${mapFile}|${fileDigest(mapFile)}`,

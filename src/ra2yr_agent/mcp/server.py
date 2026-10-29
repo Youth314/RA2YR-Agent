@@ -70,10 +70,10 @@ class MCPServer:
         if self._registry is not None:
             seats = self._registry.seats()
             if not seats:
-                raise GameProcessError(
-                    "尚未注册任何席位；先准备游戏目录并调用 get_current_match")
+                raise GameProcessError("尚未注册任何席位；先调用 get_current_match 注册当前配置")
             raise GameProcessError(
-                f"这场对局有 {len(seats)} 个席位，start_game/stop_game/get_game_status 只适用于单一实例；"
+                f"这场对局有 {len(seats)} 个席位，单实例工具"
+                "（start_game/stop_game/get_game_status/connect_game）不适用；"
                 "查看状态用 list_matches，控制进程用 start_match/stop_match")
         return self._games()
 
@@ -95,6 +95,8 @@ class MCPServer:
 
     def _seat_port(self, client: str | None) -> Any:
         seats = self._registry.seats()
+        if not seats:
+            raise GameProcessError("尚未注册任何席位；先调用 get_current_match 注册当前配置")
         if client is not None:
             seat = self._registry.seat_of(client)
             if seat is None:
@@ -297,7 +299,7 @@ class MCPServer:
             status = manager.status(game_id)
             if status.get("game") is None:
                 raise ValueError("no game is running; start it with start_game first")
-            return {**status, "connection": self._port().attach_game()}
+            return {**status, "connection": self._port(client).attach_game()}
         game_id = arguments.get("game_id")
         if not isinstance(game_id, str) or not game_id:
             raise ValueError("game_id is required")
@@ -336,12 +338,10 @@ class MCPServer:
 
         config = self._current_config()
         instances = match_instances(config)
-        spawn = config.get("spawn")
-        has_slots = isinstance(spawn, dict) and isinstance(spawn.get("players"), list)
-        agents = agent_count(config) if has_slots else len(instances)
+        agents = agent_count(config)
         # Only an explicit directory list claims to cover every seat; a single
         # target_dir is one seat of the match, and a pool derives the count.
-        if has_slots and "instances" in config and len(instances) != agents:
+        if "instances" in config and len(instances) != agents:
             raise GameProcessError(
                 f"目录有 {len(instances)} 个，但席位表有 {agents} 个 agent；两者必须一一对应")
         # A standalone directory is one seat of the match: its identity comes
@@ -535,6 +535,15 @@ class MCPServer:
                     self._output = None
 
 
+def _is_match_document(document: dict) -> bool:
+    """Whether a configuration describes a match instead of one directory."""
+    root = document.get("instances_root")
+    if isinstance(root, str) and root:
+        return True
+    instances = document.get("instances")
+    return isinstance(instances, list) and bool(instances)
+
+
 def server_for_config(config_path=None) -> MCPServer:
     """A server that always has a match registry.
 
@@ -550,7 +559,7 @@ def server_for_config(config_path=None) -> MCPServer:
             saved = json.loads(Path(config_path).read_text())
         except (OSError, UnicodeError, json.JSONDecodeError):
             saved = None
-        if isinstance(saved, dict) and ("instances" in saved or "instances_root" in saved):
+        if isinstance(saved, dict) and _is_match_document(saved):
             # A match file names every seat; get_current_match registers them
             # on demand so a directory that is not prepared yet cannot fail the
             # whole server at start-up.

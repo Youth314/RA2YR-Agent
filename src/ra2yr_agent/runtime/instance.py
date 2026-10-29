@@ -153,8 +153,11 @@ def agent_count(config) -> int:
     if not isinstance(players, list):
         return 1
     # The preparation step defaults a slot type to computer, so count the same way.
-    return sum(1 for entry in players if isinstance(entry, dict)
-               and entry.get("type", "computer") == "agent")
+    agents = sum(1 for entry in players if isinstance(entry, dict)
+                 and entry.get("type", "computer") == "agent")
+    if agents > 8:
+        raise GameProcessError("spawn.players may describe at most 8 slots")
+    return agents
 
 
 def agent_udp_ports(config) -> list[int]:

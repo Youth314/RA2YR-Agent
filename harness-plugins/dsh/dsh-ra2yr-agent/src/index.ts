@@ -26,7 +26,8 @@ import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
-import { ConfigConflictError, defaultRepoRoot, prepareMode, readStatus, resolveConfigPath, saveConfig } from './config-surface.ts'
+import { ConfigConflictError, MANIFEST_NAME, defaultRepoRoot, prepareMode, readStatus,
+  resolveConfigPath, saveConfig, targetDirectories } from './config-surface.ts'
 import { type ConfigIssue, validateConfig } from './config-validate.ts'
 import { announceMode, registerModeContext } from './mode.ts'
 import { MAP_METHODS, mapReply } from './map-rpc.ts'
@@ -442,6 +443,36 @@ const runner = new PrepareRunner()
  * @param repoRoot - checkout root holding `scripts/prepare_game.py`.
  * @returns the job snapshot, or a refusal when the config cannot be prepared.
  */
+/**
+ * Whether a scoped update can rewrite the generated files of every seat.
+ * @param content - the configuration being prepared.
+ * @returns false when a record predates one of those files, forcing a full pass.
+ */
+function scopedUpdateCovers(content: Record<string, unknown>): boolean {
+  const directories = targetDirectories(content)
+  if (directories.length === 0) return false
+  for (const directory of directories) {
+    try {
+      const record: unknown = JSON.parse(readFileSync(join(directory, MANIFEST_NAME), 'utf8'))
+      const files = (record as { files?: unknown } | null)?.files
+      if (!Array.isArray(files)) return false
+      const names = files.map(entry => (entry as { file?: unknown } | null)?.file)
+      for (const required of ['spawn.ini', 'ra2yrcpp.json', 'instance.json']) {
+        if (!names.includes(required)) return false
+      }
+    } catch {
+      return false
+    }
+  }
+  return true
+}
+
+/**
+ * Start a preparation run against the file on disk.
+ * @param configPath - absolute config path.
+ * @param repoRoot - checkout root holding `scripts/prepare_game.py`.
+ * @returns the job snapshot, or a refusal when the config cannot be prepared.
+ */
 function prepareReply(configPath: string, repoRoot: string): Record<string, unknown> {
   const status = readStatus(configPath, 'default')
   if (status.content === null) {
@@ -470,15 +501,18 @@ function prepareReply(configPath: string, repoRoot: string): Record<string, unkn
   const previous = readPreparedState(statePath)
   // Re-running prepare rewrites a multi-gigabyte directory for nothing when the
   // inputs are byte-identical to the last successful run.
-  if (mode === 'update' && previous.fingerprint === fingerprint) {
+  if (mode === 'update' && previous.fingerprint === fingerprint && status.ready.startReady) {
     return { ok: true, value: { accepted: false, skipped: true, mode, fingerprint } }
   }
   // Only the spawn block moved: rewriting spawn.ini alone skips the verification
   // and the copy pass over the whole prepared directory.
   const scope = mode === 'update' ? prepareScope(previous.sections, sections) : 'full'
-  // `instance.json` records the seat and the seat names, so a spawn-only change
-  // must rewrite it as well; otherwise the record disagrees with spawn.ini.
-  const only = scope === 'spawn' ? ['--only', 'spawn.ini,instance.json'] : []
+  // A spawn-only change must rewrite every generated runtime file, or the
+  // record, the spawn configuration and the service port drift apart. It can
+  // only be scoped when each record already lists those files.
+  const only = scope === 'spawn' && scopedUpdateCovers(status.content)
+    ? ['--only', 'spawn.ini,ra2yrcpp.json,instance.json']
+    : []
   const python = process.env.RA2YR_PYTHON ?? 'python3'
   const plan: PreparePlan = {
     command: [python, script, '--config', configPath,
