@@ -228,6 +228,9 @@ class MCPServer:
                 return self._error(request_id, -32601, "Method not found")
         except (TypeError, ValueError) as exc:
             return self._error(request_id, -32602, str(exc))
+        except Exception:  # noqa: BLE001 - one bad request must not end the session
+            logging.getLogger(__name__).exception("request failed")
+            return self._error(request_id, -32603, "internal error")
         return {"jsonrpc": "2.0", "id": request_id, "result": result}
 
     def _call_tool(self, params: Mapping[str, Any]) -> dict[str, Any]:
@@ -552,6 +555,16 @@ class MCPServer:
                 "key": key, "epoch": seat.binding.epoch, "displaced": displaced,
                 "directory": str(seat.target), "port": seat.port}
 
+    def _answer(self, line: str) -> dict[str, Any] | None:
+        """Decode and dispatch one input line."""
+        if len(line) > MAX_LINE_LENGTH:
+            return self._error(None, -32700, "Message too large")
+        try:
+            message = json.loads(line)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return self._error(None, -32700, "Parse error")
+        return self.handle(message)
+
     def run(self, input_stream: TextIO | None = None, output_stream: TextIO | None = None) -> None:
         source = input_stream or sys.stdin
         sink = output_stream or sys.stdout
@@ -559,15 +572,14 @@ class MCPServer:
             self._output = sink
         try:
             for line in source:
-                if len(line) > MAX_LINE_LENGTH:
-                    response = self._error(None, -32700, "Message too large")
-                else:
-                    try:
-                        message = json.loads(line)
-                    except (json.JSONDecodeError, UnicodeDecodeError):
-                        response = self._error(None, -32700, "Parse error")
-                    else:
-                        response = self.handle(message)
+                # A protocol server outlives any single request: one bad line
+                # must not take the whole session, and therefore every tool,
+                # down with it.
+                try:
+                    response = self._answer(line)
+                except Exception:  # noqa: BLE001 - the stream stays open
+                    logging.getLogger(__name__).exception("unhandled request error")
+                    response = self._error(None, -32603, "internal error")
                 if response is not None:
                     self._write(response)
         finally:
@@ -649,6 +661,9 @@ def main(config_path=None) -> None:
     except BrokenPipeError:
         # The parent stopped reading; there is nowhere left to report this.
         pass
+    except Exception:  # noqa: BLE001 - a crash must leave a trace for the operator
+        logging.getLogger(__name__).exception("MCP server stopped on an unexpected error")
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":
