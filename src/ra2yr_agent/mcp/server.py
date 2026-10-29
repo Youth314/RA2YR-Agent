@@ -221,8 +221,9 @@ class MCPServer:
                 value = self._lifecycle(name, arguments, client)
             except (ValueError, GameProcessError, RA2YRCppError) as exc:
                 return self._tool_error(str(exc))
-            except Exception:
-                return self._tool_error("game process operation failed")
+            except Exception as error:  # noqa: BLE001 - keep the stream alive
+                logging.getLogger(__name__).exception("game process operation failed")
+                return self._tool_error(f"game process operation failed: {type(error).__name__}")
         else:
             try:
                 if action.validate is not None:

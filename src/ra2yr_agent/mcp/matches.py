@@ -183,8 +183,9 @@ class MatchRegistry:
                     continue
                 results.append({"seat": seat.index,
                                 **seat.manager.stop(game["game_id"], force=force)})
-            except (GameProcessError, OSError) as error:
-                results.append({"seat": seat.index, "state": "error", "message": str(error)})
+            except Exception as error:  # noqa: BLE001 - report per seat, never abort
+                results.append({"seat": seat.index, "state": "error",
+                                "message": f"{type(error).__name__}: {error}"})
         return {"match": match.id, "seats": results}
 
     def get(self, match_id) -> Match:
