@@ -92,7 +92,8 @@ class ObservationSmokeTest(unittest.TestCase):
                     timeout=10, check=True,
                 )
             if any(message.get("method") == "notifications/initialized" for message in messages):
-                self.assertIn("could not start RA2YR event receiver:", process.stderr)
+                # No seat is registered here, so no event stream is started at all;
+                # what matters is that the entry point stays silent and healthy.
                 self.assertNotIn("Traceback", process.stderr)
             else:
                 self.assertEqual(process.stderr, "")

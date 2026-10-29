@@ -94,6 +94,9 @@ class MCPServer:
         port = self._registry.engine(seat)
         port.set_notice_sink(lambda envelope, seat=seat: self._notify_seat(seat, envelope))
         self._catalog.install(port)
+        start = getattr(port, "start_events", None)
+        if callable(start):
+            start()
         return port
 
     def _port(self, client: str | None = None) -> Any:
@@ -128,6 +131,9 @@ class MCPServer:
                 self._output.flush()
 
     def _start_events(self) -> None:
+        if self._registry is not None and len(self._registry.seats()) != 1:
+            # Seats start their own stream when first used.
+            return
         try:
             start = getattr(self._port(), "start_events", None)
             if callable(start):
