@@ -368,7 +368,8 @@ export function prepareMode(content: Record<string, unknown>): { mode: PrepareMo
   const unprepared = directories.filter(directory =>
     existsSync(directory) && !existsSync(join(directory, MANIFEST_NAME)))
   if (unprepared.length > 0) {
-    return { mode: 'blocked', reason: `目录已存在但不是已准备的游戏目录：${unprepared[0]}` }
+    return { mode: 'blocked', reason: `目录已存在但不是已准备的游戏目录：${unprepared[0]}；`
+      + '把它删除或改名后重试，准备不会接管别人的目录' }
   }
   const prepared = directories.filter(directory => existsSync(join(directory, MANIFEST_NAME)))
   if (prepared.length === directories.length) return { mode: 'update', reason: null }
