@@ -6,6 +6,7 @@ from contextlib import contextmanager
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import struct
@@ -1136,6 +1137,17 @@ def update(config, *, repair_generated=False, only=None):
         print(f"Left in place (not part of the preparation): {', '.join(sorted(extras))}")
 
 
+def unused_pool_directories(root, configs):
+    """Seat directories under a pool root that this match does not use."""
+    used = {Path(config["target_dir"]).name for config in configs}
+    try:
+        names = [path.name for path in Path(root).iterdir() if path.is_dir()]
+    except OSError:
+        return []
+    return sorted(name for name in names
+                  if re.fullmatch(r"inst-\d+", name) and name not in used)
+
+
 def run_instances(configs, *, update_mode, repair_generated=False, only=None, jobs=None):
     """Prepare or update every seat directory, one task per directory.
 
@@ -1214,8 +1226,15 @@ def main():
             # Every seat directory is prepared from the same configuration,
             # differing only in identity; they are independent, so prepare them
             # side by side.
-            run_instances(instance_configs(config), update_mode=args.update,
+            configs = instance_configs(config)
+            run_instances(configs, update_mode=args.update,
                           repair_generated=args.repair_generated, only=only, jobs=args.jobs)
+            root = config.get("instances_root")
+            if isinstance(root, str) and root:
+                # Report, never touch: a directory outside this match is not ours to manage.
+                extra = unused_pool_directories(root, configs)
+                if extra:
+                    print("未参与本局的目录（未改动）：" + ", ".join(extra))
     except (ValueError, KeyError, OSError, subprocess.SubprocessError, zipfile.BadZipFile) as error:
         print(f"{'Update' if args.update else 'Preparation'} failed: {error}", file=sys.stderr)
         return 1

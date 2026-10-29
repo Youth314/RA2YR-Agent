@@ -1327,3 +1327,18 @@ class InstanceListTest(unittest.TestCase):
                 {"target_dir": "/mnt/d/Games/inst-a"},
                 {"target_dir": "/mnt/d/Games/inst-a"},
             ]))
+
+
+class PoolDirectoriesTest(unittest.TestCase):
+    """A pool reports the directories it does not manage, without touching them."""
+
+    def test_unused_pool_directories_are_reported(self):
+        with tempfile.TemporaryDirectory() as root:
+            for name in ("inst-1", "inst-2", "inst-9", "other", "inst-x"):
+                (Path(root) / name).mkdir()
+            unused = prepare_game.unused_pool_directories(
+                root, [{"target_dir": str(Path(root) / "inst-1")}])
+            self.assertEqual(unused, ["inst-2", "inst-9"])
+
+    def test_a_missing_root_reports_nothing(self):
+        self.assertEqual(prepare_game.unused_pool_directories("/definitely/not/here", []), [])
