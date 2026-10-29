@@ -1574,7 +1574,7 @@ window.__ModuleLoader__.load({
 			};
 			const prepare = (0, react.useCallback)(async () => {
 				if (status === null) return;
-				if (!window.confirm("准备会按配置重写目标目录，并要求游戏已关闭。继续？")) return;
+				if (!window.confirm("准备会按配置重写对应的游戏目录，并要求游戏已关闭。继续？")) return;
 				setBusy(true);
 				setNotice(null);
 				try {
