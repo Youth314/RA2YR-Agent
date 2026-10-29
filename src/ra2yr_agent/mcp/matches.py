@@ -85,6 +85,8 @@ class Match:
     name: str = ""
     #: Initial plaintext keys, in seat order; a host hands them out.
     keys: list[str] = field(default_factory=list)
+    #: Whether any seat of this match was started and not stopped since.
+    running: bool = False
 
     def to_dict(self) -> dict:
         return {"match": self.id, "name": self.name,
@@ -203,6 +205,7 @@ class MatchRegistry:
             return {"match": match.id, "seats": []}
         with ThreadPoolExecutor(max_workers=len(match.seats)) as pool:
             outcomes = list(pool.map(self._start_seat, match.seats))
+        match.running = any(outcome.get("state") == "running" for outcome in outcomes)
         return {"match": match.id,
                 "seats": [{"seat": seat.index, **outcome}
                           for seat, outcome in zip(match.seats, outcomes)]}
@@ -228,6 +231,7 @@ class MatchRegistry:
         with ThreadPoolExecutor(max_workers=len(match.seats)) as pool:
             outcomes = list(pool.map(
                 lambda seat: self._stop_seat(seat, force=force), match.seats))
+        match.running = False
         return {"match": match.id,
                 "seats": [{"seat": seat.index, **outcome}
                           for seat, outcome in zip(match.seats, outcomes)]}
@@ -281,17 +285,35 @@ class MatchRegistry:
         return self._host
 
     def claim_host(self, client) -> None:
-        """Lifecycle operations require the host; the first caller becomes it."""
+        """Lifecycle operations require the host while a match is running.
+
+        With no running match there is nothing to protect, so whichever session
+        arrives first takes the role; that also unsticks a host session that is
+        gone but never released.
+        """
         if not isinstance(client, str) or not client:
             raise MatchError("this operation needs a caller identity")
-        if self._host is None:
+        if self._host is None or not self._running():
+            if self._host != client:
+                self._audit.append({"action": "host", "client": client, "seat": None,
+                                    "match": "", "epoch": 0,
+                                    "at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
             self._host = client
-            self._audit.append({"action": "host", "client": client, "seat": None,
-                                "match": "", "epoch": 0,
-                                "at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
             return
         if self._host != client:
             raise MatchError("only the host session may change matches")
+
+    def _running(self) -> bool:
+        return any(match.running for match in self._matches.values())
+
+    def release_host(self) -> None:
+        """Forget the host binding so a later session can take it."""
+        if self._host is None:
+            return
+        previous, self._host = self._host, None
+        self._audit.append({"action": "release-host", "client": previous, "seat": None,
+                            "match": "", "epoch": 0,
+                            "at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
 
     def issue_key(self, seat: Seat) -> str:
         """Rotate one seat's key without taking control of it (host operation)."""

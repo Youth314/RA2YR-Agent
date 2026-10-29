@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from ra2yr_agent.mcp import server as server_module
@@ -226,6 +228,10 @@ class SeatRoutingTest(unittest.TestCase):
         loaded = self._call("get_current_match", {}, "host")
         self.assertFalse(loaded["result"].get("isError", False), loaded)
         value = loaded["result"]["structuredContent"]
+        # With no match running any session may take the role, so protection
+        # starts once play does.
+        for match in self.server._registry.matches():
+            match.running = True
         self.assertEqual([seat["seat"] for seat in value["seats"]], [0, 1])
         self.assertEqual([seat["directory"] for seat in value["seats"]],
                          [str(self.root / "a"), str(self.root / "b")])
@@ -522,10 +528,39 @@ class SeatRoutingTest(unittest.TestCase):
         self.assertFalse(reply["result"].get("isError", False), reply)
         self.assertEqual(reply["result"]["structuredContent"]["state"], "stopped")
 
+    def test_the_host_can_step_down_for_a_new_session(self):
+        config, _root = self._pool(["Alpha", "Beta"])
+        self.server._config_path = config
+        claimed = self._call("get_current_match", {}, "old-host")
+        self.assertFalse(claimed["result"].get("isError", False), claimed)
+        for match in self.server._registry.matches():
+            match.running = True
+
+        denied = self._call("get_current_match", {}, "new-host")
+        self.assertTrue(denied["result"]["isError"])
+        self.assertIn("only the host", denied["result"]["content"][0]["text"])
+
+        release = self._call("release_host", {}, "old-host")
+        self.assertFalse(release["result"].get("isError", False), release)
+        self.assertTrue(release["result"]["structuredContent"]["released"])
+
+        accepted = self._call("get_current_match", {}, "new-host")
+        self.assertFalse(accepted["result"].get("isError", False), accepted)
+
+    def test_only_the_host_may_release(self):
+        config, _root = self._pool(["Alpha", "Beta"])
+        self.server._config_path = config
+        self._call("get_current_match", {}, "host")
+        result = self._call("release_host", {}, "other")
+        self.assertTrue(result["result"]["isError"])
+        self.assertIn("only the host", result["result"]["content"][0]["text"])
+
     def test_only_the_host_messages_a_seat(self):
         self._call("connect_seat", {"key": self.match.keys[0]}, "host")
         self._call("connect_seat", {"key": self.match.keys[1]}, "player")
         self.registry.claim_host("host")
+        for match in self.registry.matches():
+            match.running = True
         denied = self._call("message_player",
                             {"match": self.registry.match_of(self.match.seats[1]),
                              "seat": 1, "text": "x"}, "player")
@@ -543,3 +578,55 @@ class SeatRoutingTest(unittest.TestCase):
         self.assertIn('"target":"s1"', line)
         lost = self._call("get_player_state", {}, "s1")
         self.assertTrue(lost["result"]["isError"])
+
+
+class HostLeaseTest(unittest.TestCase):
+    """The host role is protected only while a match actually runs."""
+
+    def test_a_new_session_takes_over_when_nothing_runs(self):
+        from ra2yr_agent.mcp.matches import MatchRegistry
+
+        registry = MatchRegistry()
+        registry.claim_host("first")
+        # Starting a match protects the role; stopping it releases the claim.
+        match = type("M", (), {"running": True})()
+        registry._matches["m"] = match
+        with self.assertRaisesRegex(ValueError, "only the host"):
+            registry.claim_host("second")
+        match.running = False
+        registry.claim_host("second")
+        self.assertEqual(registry.host, "second")
+
+    def test_stop_releases_the_lease(self):
+        from ra2yr_agent.mcp.matches import MatchRegistry
+
+        class Manager:
+            def __init__(self, target):
+                pass
+
+            def status(self):
+                return {"state": "running", "game": {"game_id": "g"}}
+
+            def start(self):
+                return {"state": "running", "game": None}
+
+            def stop(self, game_id, *, force=False):
+                return {"state": "stopped", "stopped": True, "forced": force}
+
+        registry = MatchRegistry(manager_factory=Manager)
+        target = Path(tempfile.mkdtemp()) / "a"
+        target.mkdir()
+        (target / "game-runtime-manifest.json").write_text(json.dumps({"files": []}))
+        (target / "instance.json").write_text(json.dumps(
+            {"schema": 1, "seat": 0, "name": "a", "port": 14521,
+             "seats": ["a"], "player_count": 1}))
+        match = registry.create([target])
+        registry.claim_host("host")
+        registry.start(match.id)
+        self.assertTrue(match.running)
+        with self.assertRaisesRegex(ValueError, "only the host"):
+            registry.claim_host("second")
+        registry.stop(match.id)
+        self.assertFalse(match.running)
+        registry.claim_host("second")
+        self.assertEqual(registry.host, "second")

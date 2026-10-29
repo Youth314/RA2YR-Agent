@@ -22,6 +22,8 @@ export interface OpenedConnection {
     readonly tools: readonly Tool[];
     /** Call one tool on behalf of a session. */
     call(name: string, args: unknown, agent: Agent | undefined, signal: AbortSignal | undefined): Promise<CallToolResult>;
+    /** Call one tool on behalf of a session id that no longer has an Agent. */
+    callAs(caller: string, name: string, args: unknown): Promise<CallToolResult>;
     /** Close the transport. */
     dispose(): Promise<void>;
 }

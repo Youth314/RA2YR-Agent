@@ -291,6 +291,8 @@ class MCPServer:
                    client: str | None = None) -> dict[str, Any]:
         if name == "connect_seat":
             return self._connect_seat(arguments, client)
+        if name == "release_host":
+            return self._release_host(client)
         if name in ("get_current_match", "start_match", "stop_match", "rotate_seat",
                     "list_matches"):
             return self._match_lifecycle(name, arguments, client)
@@ -321,6 +323,15 @@ class MCPServer:
         if not isinstance(force, bool):
             raise ValueError("force must be a boolean")
         return manager.stop(game_id, force=force)
+
+    def _release_host(self, client: str | None) -> dict[str, Any]:
+        """Let the host step down, so a new session can take the role."""
+        if self._registry is None or self._registry.host is None:
+            return {"released": False, "host": None}
+        if client is None or self._registry.host != client:
+            raise GameProcessError("only the host session may release the host role")
+        self._registry.release_host()
+        return {"released": True, "host": None}
 
     def _current_config(self) -> dict[str, Any]:
         """The saved run config as written, including an ``instances`` list.

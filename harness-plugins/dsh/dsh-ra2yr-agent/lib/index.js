@@ -122,6 +122,12 @@ export function apply(ctx, config) {
         // Never reject: a rejected step discards claimed work and ends the turn.
         return { ...decision, messages: kept };
     });
+    // A host session that is closed or deleted must not keep the role: the MCP
+    // process outlives it, and every later host session would be refused.
+    ctx.on('agent/disposed', ({ agent }) => {
+        const connection = ctx.get('ra2yrConnection');
+        connection?.releaseHost?.(String(agent.session.id));
+    });
     ctx.on('agent/created', ({ agent }) => {
         policy.reconcile(agent);
         const pending = pendingModes.get(String(agent.session.id));

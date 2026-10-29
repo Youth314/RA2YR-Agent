@@ -114,6 +114,7 @@
               # Hosts change matches; unit orders stay with the players.
               tools:
                 - get_current_match
+                - release_host
                 - list_matches
                 - start_match
                 - stop_match

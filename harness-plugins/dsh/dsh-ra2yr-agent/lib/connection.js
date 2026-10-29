@@ -49,6 +49,20 @@ export class Ra2yrConnection extends Service {
                 void connection.dispose();
         }, 'ra2yr-connection.dispose');
     }
+    /**
+     * Give up the host role on behalf of a session that was just disposed.
+     *
+     * Without this a closed host session keeps the role for the life of the MCP
+     * process, and every later host session is refused.
+     */
+    releaseHost(sessionId) {
+        const connection = this.opened;
+        if (connection === undefined || sessionId === '')
+            return;
+        void connection.callAs(sessionId, 'release_host', {}).catch(() => {
+            // A server without the tool, or a session that was not the host.
+        });
+    }
     /** Resolve once the child process answered `initialize`. */
     async whenReady() {
         await this.started;

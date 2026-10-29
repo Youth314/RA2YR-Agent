@@ -57,24 +57,30 @@ export async function open(ctx, config, onEvent, onConnectGame = () => { }) {
         : `### MCP server: ${config.serverName}\n\n${serverText}`;
     const tools = (await client.listTools(undefined, { cacheMode: 'refresh' })).tools;
     let closed = false;
+    const invoke = async (caller, agent, name, args, signal) => {
+        const tool = tools.find(candidate => candidate.name === name);
+        const result = await client.callTool({ name, arguments: args, _meta: { [CLIENT_META]: caller } }, {
+            ...(signal === undefined ? {} : { signal }),
+            ...(tool === undefined ? {} : { toolDefinition: tool }),
+            timeout: config.toolCallTimeoutMs,
+        });
+        // Whoever connects owns a legacy server's events; a failed call keeps the
+        // previous owner. Seat-aware servers target events themselves.
+        if (name === 'connect_game' && !result.isError)
+            onConnectGame(agent);
+        return result;
+    };
     return {
         instructions,
         tools,
         async call(name, args, agent, signal) {
             // The server routes by caller, so the session identity travels out of
             // band in `_meta`; it must never be a model-settable argument.
-            const caller = agent === undefined ? '' : String(agent.session.id);
-            const tool = tools.find(candidate => candidate.name === name);
-            const result = await client.callTool({ name, arguments: args, _meta: { [CLIENT_META]: caller } }, {
-                ...(signal === undefined ? {} : { signal }),
-                ...(tool === undefined ? {} : { toolDefinition: tool }),
-                timeout: config.toolCallTimeoutMs,
-            });
-            // Whoever connects owns a legacy server's events; a failed call keeps the
-            // previous owner. Seat-aware servers target events themselves.
-            if (name === 'connect_game' && !result.isError)
-                onConnectGame(agent);
-            return result;
+            return invoke(agent === undefined ? '' : String(agent.session.id), agent, name, args, signal);
+        },
+        async callAs(caller, name, args) {
+            // Released sessions have no Agent left, so only their identity remains.
+            return invoke(caller, undefined, name, args, undefined);
         },
         async dispose() {
             if (closed)

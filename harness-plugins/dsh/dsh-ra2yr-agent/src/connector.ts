@@ -45,6 +45,8 @@ export interface OpenedConnection {
   /** Call one tool on behalf of a session. */
   call(name: string, args: unknown, agent: Agent | undefined,
        signal: AbortSignal | undefined): Promise<CallToolResult>
+  /** Call one tool on behalf of a session id that no longer has an Agent. */
+  callAs(caller: string, name: string, args: unknown): Promise<CallToolResult>
   /** Close the transport. */
   dispose(): Promise<void>
 }
@@ -86,26 +88,34 @@ export async function open(
   const tools = (await client.listTools(undefined, { cacheMode: 'refresh' })).tools
   let closed = false
 
+  const invoke = async (caller: string, agent: Agent | undefined, name: string,
+                       args: unknown, signal: AbortSignal | undefined): Promise<CallToolResult> => {
+    const tool = tools.find(candidate => candidate.name === name)
+    const result = await client.callTool(
+      { name, arguments: args as Record<string, unknown>, _meta: { [CLIENT_META]: caller } },
+      {
+        ...(signal === undefined ? {} : { signal }),
+        ...(tool === undefined ? {} : { toolDefinition: tool }),
+        timeout: config.toolCallTimeoutMs,
+      },
+    )
+    // Whoever connects owns a legacy server's events; a failed call keeps the
+    // previous owner. Seat-aware servers target events themselves.
+    if (name === 'connect_game' && !result.isError) onConnectGame(agent)
+    return result
+  }
+
   return {
     instructions,
     tools,
     async call(name, args, agent, signal): Promise<CallToolResult> {
       // The server routes by caller, so the session identity travels out of
       // band in `_meta`; it must never be a model-settable argument.
-      const caller = agent === undefined ? '' : String(agent.session.id)
-      const tool = tools.find(candidate => candidate.name === name)
-      const result = await client.callTool(
-        { name, arguments: args as Record<string, unknown>, _meta: { [CLIENT_META]: caller } },
-        {
-          ...(signal === undefined ? {} : { signal }),
-          ...(tool === undefined ? {} : { toolDefinition: tool }),
-          timeout: config.toolCallTimeoutMs,
-        },
-      )
-      // Whoever connects owns a legacy server's events; a failed call keeps the
-      // previous owner. Seat-aware servers target events themselves.
-      if (name === 'connect_game' && !result.isError) onConnectGame(agent)
-      return result
+      return invoke(agent === undefined ? '' : String(agent.session.id), agent, name, args, signal)
+    },
+    async callAs(caller, name, args): Promise<CallToolResult> {
+      // Released sessions have no Agent left, so only their identity remains.
+      return invoke(caller, undefined, name, args, undefined)
     },
     async dispose(): Promise<void> {
       if (closed) return

@@ -18,6 +18,13 @@ from .config import ToolSettings, load_settings
 
 LIFECYCLE_TOOLS: tuple[dict[str, Any], ...] = (
     {
+        "name": "release_host",
+        "description": tool_description("release_host"),
+        "inputSchema": tool_input_schema("release_host", {
+            "type": "object", "properties": {}, "additionalProperties": False,
+        }),
+    },
+    {
         "name": "get_current_match",
         "description": tool_description("get_current_match"),
         "inputSchema": tool_input_schema("get_current_match", {
