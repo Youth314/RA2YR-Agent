@@ -107,6 +107,24 @@ interface PlayerSlot {
   team: number
   start: number
   difficulty: number
+  /** In-game name; empty means the preparation step derives one. */
+  name?: string
+}
+
+/** One seat directory of a whole-match configuration. */
+interface MatchInstance {
+  target_dir?: string | undefined
+  port?: number | undefined
+}
+
+/** Base service port; seat `i` defaults to `PORT_BASE + i`. */
+const PORT_BASE = 14521
+
+/** Text input matching the pickers, used inside table cells. */
+const cellInput: React.CSSProperties = {
+  width: '100%', boxSizing: 'border-box', padding: '4px 6px', fontSize: 13,
+  borderRadius: 6, border: '1px solid rgba(128,128,128,0.35)', background: 'transparent',
+  color: 'inherit',
 }
 
 /** A fresh row for one table position. */
@@ -166,7 +184,7 @@ function Picker({
 }: {
   value: string
   label: string
-  options: Array<{ id: string; label: string }>
+  options: ReadonlyArray<{ id: string; label: string }>
   disabled?: boolean
   onChange: (id: string) => void
 }): ReactNode {
@@ -220,7 +238,7 @@ function PlayerSlotsEditor({
     <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
       <thead>
         <tr>
-          {['位置', '类型', '国家', '颜色', '队伍', '起始点'].map(label => (
+          {['位置', '类型', '名字', '国家', '颜色', '队伍', '起始点'].map(label => (
             <th key={label} style={head}>{label}</th>
           ))}
         </tr>
@@ -250,15 +268,26 @@ function PlayerSlotsEditor({
                 <Picker
                   value={kind}
                   label={SLOT_KINDS.find(option => option.id === kind)?.label ?? '空'}
-                  options={index === 0
-                    ? SLOT_KINDS.filter(option => option.id === 'agent')
-                    : SLOT_KINDS.filter(option => option.id !== 'agent')}
+                  options={SLOT_KINDS}
                   disabled={!enabled}
                   onChange={(id) => {
                     const next = SLOT_KINDS.find(option => option.id === id) ?? SLOT_KINDS[4]!
                     update(index, { type: next.type, difficulty: next.difficulty })
                   }}
                 />
+              </td>
+              <td style={cell}>
+                {kind === 'agent'
+                  ? (
+                      <input
+                        value={slot.name ?? ''}
+                        placeholder={`玩家 ${index + 1}`}
+                        maxLength={39}
+                        onChange={event => { update(index, { name: event.target.value }) }}
+                        style={cellInput}
+                      />
+                    )
+                  : '—'}
               </td>
               <td style={cell}>
                 <Picker
@@ -304,6 +333,67 @@ function PlayerSlotsEditor({
   )
 }
 
+/**
+ * The seat directories of a whole-match configuration.
+ *
+ * One row per agent slot, in seat order: the row index is the seat number the
+ * preparation step writes into each directory.
+ */
+function MatchInstancesEditor({
+  instances, prepared, onEdit,
+}: {
+  instances: MatchInstance[]
+  prepared: Array<{ targetDir: string, manifest: ManifestSummary | null }>
+  onEdit: (index: number, patch: Partial<MatchInstance>) => void
+}): ReactNode {
+  const cell = { padding: '4px 6px', textAlign: 'left' as const, verticalAlign: 'middle' as const }
+  const head = { ...cell, fontWeight: 500, opacity: 0.7 }
+  return (
+    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+      <thead>
+        <tr>
+          {['席位', '目录', '服务端口', '准备状态'].map(label => (
+            <th key={label} style={head}>{label}</th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {instances.map((instance, index) => (
+          <tr key={index}>
+            <td style={cell}>{index + 1}</td>
+            <td style={cell}>
+              <input
+                value={instance.target_dir ?? ''}
+                placeholder="/mnt/d/Games/ra2yr-instances/inst-a"
+                onChange={event => { onEdit(index, { target_dir: event.target.value }) }}
+                style={cellInput}
+              />
+            </td>
+            <td style={cell}>
+              <input
+                value={instance.port === undefined ? '' : String(instance.port)}
+                placeholder={String(PORT_BASE + index)}
+                onChange={(event) => {
+                  const raw = event.target.value.trim()
+                  onEdit(index, { port: raw === '' ? undefined : Number(raw) })
+                }}
+                style={{ ...cellInput, width: 90 }}
+              />
+            </td>
+            <td style={cell}>
+              {prepared[index] === undefined
+                ? '—'
+                : prepared[index].manifest === null
+                  ? '未准备'
+                  : prepared[index].manifest.valid ? '已准备' : '记录无效'}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+
 /** cnc-ddraw integer fields with defaults and limits. */
 const DISPLAY_INTS: Array<[string, string, number, number, number]> = [
   ['width', '渲染宽度', 1280, 640, 8192],
@@ -319,6 +409,17 @@ const DISPLAY_BOOLS: Array<[string, string]> = [
   ['resizable', '可缩放'],
 ]
 
+/** One prepared directory's record, as the host reports it. */
+interface ManifestSummary {
+  path: string
+  exists: boolean
+  valid: boolean
+  targetDir: string | null
+  launcherExists: boolean
+  fileCount: number | null
+  error: string | null
+}
+
 /** What the host reports; mirrors `config-surface.ts`. */
 interface ConfigStatus {
   path: string
@@ -329,15 +430,8 @@ interface ConfigStatus {
   mtimeMs: number | null
   content: Record<string, unknown> | null
   parseError: string | null
-  manifest: {
-    path: string
-    exists: boolean
-    valid: boolean
-    targetDir: string | null
-    launcherExists: boolean
-    fileCount: number | null
-    error: string | null
-  } | null
+  manifest: ManifestSummary | null
+  instances: Array<{ targetDir: string, manifest: ManifestSummary | null }>
   ready: { configLoadable: boolean, startReady: boolean }
   palette: PlayerColor[]
 }
@@ -743,6 +837,57 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
 
   const spawn = group(content, 'spawn')
   const playerRows = slotsOf(spawn, SLOT_ROWS)
+  const instances = Array.isArray(content.instances)
+    ? content.instances as MatchInstance[]
+    : null
+  const agentRows = playerRows.filter(slot => slot.type === 'agent')
+
+  /** Edit one seat directory, extending the list when the row is new. */
+  const writeInstance = (index: number, patch: Partial<MatchInstance>) => {
+    const next = (instances ?? []).map(item => ({ ...item }))
+    while (next.length <= index) next.push({})
+    next[index] = { ...next[index], ...patch }
+    setAt(['instances'], next)
+  }
+
+  /** Turn this single-instance document into a whole-match one. */
+  const enableMatch = () => {
+    const current = typeof content.target_dir === 'string' ? content.target_dir : ''
+    setAt(['instances'], [current === '' ? {} : { target_dir: current }])
+    // Seat identity now comes from the list position, not a top-level field.
+    for (const key of ['target_dir', 'seat']) setAt([key], undefined)
+  }
+
+  /** Go back to the single-directory shape, keeping the first seat's path. */
+  const disableMatch = () => {
+    const first = instances?.[0]?.target_dir
+    setAt(['instances'], undefined)
+    if (typeof first === 'string' && first !== '') setAt(['target_dir'], first)
+  }
+
+  /** A new seat takes the first empty row plus a directory; both grow together. */
+  const addSeat = () => {
+    const free = playerRows.findIndex(slot => slot.type === 'empty')
+    if (free < 0) return
+    writeSlots(playerRows.map((slot, index) => (
+      index === free ? { ...slot, type: 'agent' as const } : slot
+    )))
+    writeInstance(agentRows.length, {})
+  }
+
+  /** Only the last seat is removable, so seat numbers keep matching their rows. */
+  const removeLastSeat = () => {
+    if (agentRows.length <= 1) return
+    let last = -1
+    playerRows.forEach((slot, index) => { if (slot.type === 'agent') last = index })
+    if (last < 0) return
+    // The row becomes idle rather than disappearing: later seats keep their number.
+    writeSlots(playerRows.map((slot, index) => (
+      index === last ? { ...slot, type: 'empty' as const } : slot
+    )))
+    const next = (instances ?? []).slice(0, -1)
+    setAt(['instances'], next.length === 0 ? [{}] : next)
+  }
   const slotsMismatch = mapSlots !== null && !slotsMatchMap(playerRows, mapSlots.waypoints)
   const display = group(content, 'display')
   const backend = typeof display.backend === 'string' ? display.backend : 'source'
@@ -808,6 +953,15 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
             <Row label="可读取" value={status.ready.configLoadable ? '是' : '否'} />
             <Row label="可启动" value={status.ready.startReady ? '是' : '否'} />
             {status.parseError !== null && <Row label="解析错误" value={status.parseError} />}
+            {status.instances.length > 1 && status.instances.map((instance, index) => (
+              <Row
+                key={`${instance.targetDir}:${index}`}
+                label={`席位 ${index + 1}`}
+                value={`${instance.targetDir}（${instance.manifest === null
+                  ? '未准备'
+                  : instance.manifest.valid ? '已准备' : '记录无效'}）`}
+              />
+            ))}
             {manifest !== null && (
               <Row
                 label="准备记录"
@@ -866,6 +1020,44 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
                   >
                     {tab === 'match' && (
                       <>
+                        <Panel
+                          title="席位目录"
+                          hint={instances === null
+                            ? '当前是单实例配置：本文件只描述一个游戏目录。'
+                            : '每个 agent 槽位对应一个目录，列表顺序就是席位顺序；端口缺省从基端口递增。'}
+                        >
+                          {instances === null
+                            ? (
+                                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                                  <span style={{ fontSize: 12, opacity: 0.7 }}>
+                                    目录在「高级配置 → 路径」里填写；要让多个目录打同一局，改在这里。
+                                  </span>
+                                  <Button variant="outline" size="sm" onClick={enableMatch}>
+                                    改为多席位对局
+                                  </Button>
+                                </div>
+                              )
+                            : (
+                                <>
+                                  <MatchInstancesEditor
+                                    instances={instances}
+                                    prepared={status?.instances ?? []}
+                                    onEdit={writeInstance}
+                                  />
+                                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                                    <Button variant="outline" size="sm" onClick={addSeat}>添加席位</Button>
+                                    <Button variant="ghost" size="sm" disabled={instances.length <= 1}
+                                      onClick={removeLastSeat}>删除末位</Button>
+                                    <Button variant="ghost" size="sm" onClick={disableMatch}>改回单实例</Button>
+                                  </div>
+                                  <p style={{ margin: 0, fontSize: 12, opacity: 0.6 }}>
+                                    席位 {Math.min(instances.length, agentRows.length)} 个目录对应 {agentRows.length} 个 agent；
+                                    两者必须一致。保存后点「准备游戏」会依次准备所有目录。
+                                  </p>
+                                </>
+                              )}
+                        </Panel>
+
                         <Panel
                           title="玩家槽位"
                           hint={mapSlots === null || mapSlots.startingPoints === 0
@@ -1014,14 +1206,15 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
 
                             <Panel title="路径">
                               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
-                                {PATH_FIELDS.map(([key, label]) => (
+                                {PATH_FIELDS.filter(([key]) => !(instances !== null && key === 'target_dir'))
+                                  .map(([key, label]) => (
                                   <Field
                                     key={key}
                                     label={label}
                                     value={typeof content[key] === 'string' ? content[key] as string : ''}
                                     onChange={value => { setAt([key], value) }}
                                   />
-                                ))}
+                                  ))}
                               </div>
                               <p style={{ margin: 0, fontSize: 12, opacity: 0.6 }}>
                                 改路径不会迁移已准备的目录；windows_python 会被准备脚本拼进命令执行，改前确认来源可信。

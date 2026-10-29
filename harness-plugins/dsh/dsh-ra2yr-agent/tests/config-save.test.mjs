@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { ConfigConflictError, prepareMode, revisionOf, saveConfig } from '../lib/config-surface.js'
+import {
+  ConfigConflictError, MANIFEST_NAME, prepareMode, readStatus, revisionOf, saveConfig,
+} from '../lib/config-surface.js'
 import { renderConfig, validateConfig } from '../lib/config-validate.js'
 import { SPAWN_FIELDS } from '../lib/spawn-fields.generated.js'
 
@@ -116,9 +118,13 @@ test('the slot list is validated like the preparation step', () => {
   assert.deepEqual(errors(validateConfig(slots(agent, computer))), [])
   assert.deepEqual(errors(validateConfig(slots(agent, { type: 'empty' }))), [])
 
-  const twoAgents = errors(validateConfig(slots(agent, { ...computer, type: 'agent' })))
-  assert.equal(twoAgents[0]?.code, 'count')
+  // Several agent slots are the whole point of a match; a match without one is not.
+  assert.deepEqual(errors(validateConfig(slots(agent, { ...computer, type: 'agent' }))), [])
   assert.equal(errors(validateConfig(slots(computer)))[0]?.code, 'count')
+  assert.equal(errors(validateConfig(slots({ type: 'agent', name: '' })))[0]?.code, 'type')
+  assert.equal(errors(validateConfig(slots({ type: 'agent', name: 'x'.repeat(40) })))[0]?.code, 'length')
+  assert.equal(errors(validateConfig(slots({ type: 'agent', udp_port: 0 })))[0]?.code, 'type')
+  assert.deepEqual(errors(validateConfig(slots({ type: 'agent', name: 'Alpha', udp_port: 1240 }))), [])
 
   const duplicateColor = errors(validateConfig(slots(agent, { ...computer, color: 0 })))
   assert.equal(duplicateColor[0]?.code, 'duplicate')
@@ -131,8 +137,86 @@ test('the slot list is validated like the preparation step', () => {
   assert.equal(errors(validateConfig(slots(agent, ...Array.from({ length: 8 }, () => ({ type: 'empty' })))))[0]?.code, 'count')
 })
 
+test('an instances list replaces target_dir for a whole match', () => {
+  const { target_dir: _ignored, ...shared } = base
+  const match = {
+    ...shared,
+    spawn: { players: [{ type: 'agent', color: 0, start: 0 }, { type: 'agent', color: 1, start: 1 }] },
+    instances: [{ target_dir: '/mnt/d/Games/inst-a' }, { target_dir: '/mnt/d/Games/inst-b', port: 15000 }],
+  }
+  assert.deepEqual(validateConfig(match), [])
+
+  // A match file without target_dir is expected; both at once is not.
+  assert.equal(errors(validateConfig({ ...match, target_dir: '/mnt/d/Games/inst-a' }))[0]?.code, 'conflict')
+
+  // One directory per agent slot.
+  const short = { ...match, instances: [{ target_dir: '/mnt/d/Games/inst-a' }] }
+  assert.equal(errors(validateConfig(short))[0]?.code, 'count')
+
+  const relative = { ...match, instances: [{ target_dir: 'inst-a' }, { target_dir: '/mnt/d/Games/inst-b' }] }
+  assert.equal(errors(validateConfig(relative))[0]?.code, 'not-absolute')
+
+  const duplicate = {
+    ...match,
+    instances: [{ target_dir: '/mnt/d/Games/inst-a' }, { target_dir: '/mnt/d/Games/inst-a' }],
+  }
+  assert.equal(errors(validateConfig(duplicate))[0]?.code, 'duplicate')
+
+  const badPort = {
+    ...match,
+    instances: [{ target_dir: '/mnt/d/Games/inst-a', port: 70000 }, { target_dir: '/mnt/d/Games/inst-b' }],
+  }
+  assert.equal(errors(validateConfig(badPort))[0]?.code, 'type')
+
+  const unknown = {
+    ...match,
+    instances: [{ target_dir: '/mnt/d/Games/inst-a', seat: 0 }, { target_dir: '/mnt/d/Games/inst-b' }],
+  }
+  assert.equal(errors(validateConfig(unknown))[0]?.code, 'unknown-key')
+
+  const empty = { ...match, instances: [] }
+  assert.equal(errors(validateConfig(empty))[0]?.code, 'count')
+})
+
 test('renderConfig writes two-space JSON with a trailing newline', () => {
   assert.equal(renderConfig({ a: 1 }), '{\n  "a": 1\n}\n')
+})
+
+test('a match is prepared only when every seat directory is ready', () => {
+  const root = mkdtempSync(join(tmpdir(), 'ra2yr-match-'))
+  const a = join(root, 'inst-a')
+  const b = join(root, 'inst-b')
+  const match = { instances: [{ target_dir: a }, { target_dir: b, port: 15000 }] }
+
+  assert.deepEqual(prepareMode(match), { mode: 'create', reason: null })
+
+  mkdirSync(a)
+  assert.equal(prepareMode(match).mode, 'blocked')
+
+  for (const directory of [a, b]) {
+    mkdirSync(directory, { recursive: true })
+    writeFileSync(join(directory, MANIFEST_NAME), JSON.stringify({ files: [] }))
+  }
+  assert.deepEqual(prepareMode(match), { mode: 'update', reason: null })
+
+  assert.equal(prepareMode({ instances: [] }).mode, 'blocked')
+  assert.equal(prepareMode({ instances: [{ target_dir: 'relative' }] }).mode, 'blocked')
+})
+
+test('status reports every seat directory of a match', () => {
+  const { root, configPath } = scratch()
+  const a = join(root, 'inst-a')
+  const b = join(root, 'inst-b')
+  writeFileSync(configPath, JSON.stringify({
+    ...base,
+    target_dir: undefined,
+    instances: [{ target_dir: a }, { target_dir: b }],
+  }))
+
+  const status = readStatus(configPath, 'env')
+  assert.deepEqual(status.instances.map(instance => instance.targetDir), [a, b])
+  assert.equal(status.ready.configLoadable, true)
+  assert.equal(status.ready.startReady, false)
 })
 
 test('the first save creates the file and reports both revisions', () => {

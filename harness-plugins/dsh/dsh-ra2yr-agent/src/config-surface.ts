@@ -43,6 +43,13 @@ export interface ManifestSummary {
   error: string | null
 }
 
+/** One seat directory of a whole-match configuration. */
+export interface InstanceSummary {
+  targetDir: string
+  /** Absent when the entry named no usable path. */
+  manifest: ManifestSummary | null
+}
+
 /** One status snapshot of the config file and the prepared instance. */
 export interface ConfigStatus {
   path: string
@@ -57,6 +64,8 @@ export interface ConfigStatus {
   parseError: string | null
   /** Absent when the config names no usable `target_dir`. */
   manifest: ManifestSummary | null
+  /** Every seat directory the document names, with its preparation record. */
+  instances: InstanceSummary[]
   /** Lobby colours the page offers for `spawn.color`. */
   palette: readonly PlayerColor[]
   ready: {
@@ -65,6 +74,24 @@ export interface ConfigStatus {
     /** Mirrors `runtime.instance.target_directory`: prepared directory plus launcher. */
     startReady: boolean
   }
+}
+
+/**
+ * Every seat directory the document names, in order.
+ * @param content - parsed configuration document.
+ * @returns the `instances` paths, or the single `target_dir`.
+ */
+export function targetDirectories(content: Record<string, unknown> | null): string[] {
+  if (content === null) return []
+  const instances = content.instances
+  if (Array.isArray(instances)) {
+    return instances
+      .map(entry => (typeof entry === 'object' && entry !== null
+        ? (entry as { target_dir?: unknown }).target_dir
+        : undefined))
+      .filter((path): path is string => typeof path === 'string')
+  }
+  return typeof content.target_dir === 'string' ? [content.target_dir] : []
 }
 
 /** Checkout root of this bundle: `<repo>/harness-plugins/dsh/dsh-ra2yr-agent/lib` → `<repo>`. */
@@ -206,6 +233,7 @@ export function readStatus(configPath: string, origin: ConfigOrigin): ConfigStat
       content: null,
       parseError: error instanceof Error ? error.message : String(error),
       manifest: null,
+      instances: [],
       palette: PLAYER_COLORS,
       ready: { configLoadable: false, startReady: false },
     }
@@ -229,10 +257,15 @@ export function readStatus(configPath: string, origin: ConfigOrigin): ConfigStat
   } catch (error: unknown) {
     parseError = error instanceof Error ? error.message : String(error)
   }
-  const targetDir = typeof content?.target_dir === 'string' ? content.target_dir : null
-  // Same shape check as runtime.instance.load_config: object plus absolute target_dir.
-  const configLoadable = content !== null && targetDir !== null && targetDir.startsWith('/')
-  const manifest = configLoadable ? readManifest(targetDir) : null
+  const directories = targetDirectories(content)
+  // Same shape check as build-and-prepare: every seat needs an absolute path.
+  const configLoadable = content !== null && directories.length > 0
+    && directories.every(directory => directory.startsWith('/'))
+  const instances: InstanceSummary[] = directories.map(directory => ({
+    targetDir: directory,
+    manifest: directory.startsWith('/') ? readManifest(directory) : null,
+  }))
+  const manifest = configLoadable ? readManifest(directories[0]!) : null
   return {
     path: configPath,
     origin,
@@ -243,10 +276,12 @@ export function readStatus(configPath: string, origin: ConfigOrigin): ConfigStat
     content,
     parseError,
     manifest,
+    instances,
     palette: PLAYER_COLORS,
     ready: {
       configLoadable,
-      startReady: manifest !== null && manifest.valid && manifest.launcherExists,
+      startReady: instances.every(instance => instance.manifest !== null
+        && instance.manifest.valid && instance.manifest.launcherExists),
     },
   }
 }
@@ -307,11 +342,19 @@ export function saveConfig(
  * @returns the mode and, when blocked, why.
  */
 export function prepareMode(content: Record<string, unknown>): { mode: PrepareMode, reason: string | null } {
-  const targetDir = typeof content.target_dir === 'string' ? content.target_dir : ''
-  if (targetDir === '' || !targetDir.startsWith('/')) {
-    return { mode: 'blocked', reason: 'target_dir 尚未填写为绝对路径' }
+  const directories = targetDirectories(content)
+  if (directories.length === 0) {
+    return { mode: 'blocked', reason: '尚未填写目录' }
   }
-  if (!existsSync(targetDir)) return { mode: 'create', reason: null }
-  if (existsSync(join(targetDir, MANIFEST_NAME))) return { mode: 'update', reason: null }
-  return { mode: 'blocked', reason: 'target_dir 已存在但不是已准备的游戏目录' }
+  if (!directories.every(directory => directory.startsWith('/'))) {
+    return { mode: 'blocked', reason: '目录必须全部是绝对路径' }
+  }
+  const prepared = directories.filter(directory => existsSync(join(directory, MANIFEST_NAME)))
+  if (prepared.length === directories.length) return { mode: 'update', reason: null }
+  const missing = directories.filter(directory => !existsSync(directory))
+  if (prepared.length === 0 && missing.length === directories.length) {
+    return { mode: 'create', reason: null }
+  }
+  // A half-prepared match would prepare some seats and silently skip others.
+  return { mode: 'blocked', reason: '部分目录已存在或已准备，先统一处理' }
 }

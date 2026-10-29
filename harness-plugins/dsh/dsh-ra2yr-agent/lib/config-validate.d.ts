@@ -19,7 +19,9 @@ export interface ConfigIssue {
 /** Required top-level keys; preparation refuses a file without all of them. */
 export declare const REQUIRED_KEYS: readonly ["source_dir", "target_dir", "spawner_archive", "map_file", "artifacts_dir", "windows_python"];
 /** Optional top-level keys. */
-export declare const OPTIONAL_KEYS: readonly ["display", "spawn", "maps_dir", "port", "seat"];
+export declare const OPTIONAL_KEYS: readonly ["display", "spawn", "maps_dir", "port", "seat", "instances"];
+/** Required keys of a whole-match document; `target_dir` lives in `instances`. */
+export declare const MATCH_REQUIRED_KEYS: ("source_dir" | "spawner_archive" | "map_file" | "artifacts_dir" | "windows_python")[];
 /**
  * Validate one candidate document.
  * @param value - parsed JSON the page wants to save.

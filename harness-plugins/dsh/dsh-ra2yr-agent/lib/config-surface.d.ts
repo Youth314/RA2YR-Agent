@@ -29,6 +29,12 @@ export interface ManifestSummary {
     fileCount: number | null;
     error: string | null;
 }
+/** One seat directory of a whole-match configuration. */
+export interface InstanceSummary {
+    targetDir: string;
+    /** Absent when the entry named no usable path. */
+    manifest: ManifestSummary | null;
+}
 /** One status snapshot of the config file and the prepared instance. */
 export interface ConfigStatus {
     path: string;
@@ -43,6 +49,8 @@ export interface ConfigStatus {
     parseError: string | null;
     /** Absent when the config names no usable `target_dir`. */
     manifest: ManifestSummary | null;
+    /** Every seat directory the document names, with its preparation record. */
+    instances: InstanceSummary[];
     /** Lobby colours the page offers for `spawn.color`. */
     palette: readonly PlayerColor[];
     ready: {
@@ -52,6 +60,12 @@ export interface ConfigStatus {
         startReady: boolean;
     };
 }
+/**
+ * Every seat directory the document names, in order.
+ * @param content - parsed configuration document.
+ * @returns the `instances` paths, or the single `target_dir`.
+ */
+export declare function targetDirectories(content: Record<string, unknown> | null): string[];
 /** Checkout root of this bundle: `<repo>/harness-plugins/dsh/dsh-ra2yr-agent/lib` → `<repo>`. */
 export declare function defaultRepoRoot(): string;
 /**
