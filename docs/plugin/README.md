@@ -50,10 +50,10 @@ dsh plugin add /home/youthz/ra2yr-agent/harness-plugins/dsh/dsh-ra2yr-agent --pr
 
 ## 开一局多人游戏
 
-1. 在「RA2YR 配置」页填一份对局配置：玩家槽位里放好每个 agent（名字、国家、颜色、出生点），「席位目录」里一行一个目录（端口缺省从 14521 递增），保存后点「准备游戏」——准备步骤会遍历所有目录；手工配置的写法见[同机多实例](../../runtime/build-and-prepare.md#同机多实例)；
-2. 在「RA2YR 主持」会话里调用 `get_current_match`，它读取保存的多人对局配置，返回对局标识、每个席位的运行目录、服务端口和初始钥匙；
-3. `start_match` 启动所有实例；
-4. 用 `spawn_player` 派生玩家，提示词里带上该席位的钥匙与身份；
+1. 在「RA2YR 配置」页填一份对局配置：玩家槽位里放好每个 agent（名字、国家、颜色、出生点），席位目录选择「改为目录池」并填根路径（席位 `i` 用 `<root>/inst-<i+1>`），保存后点「准备游戏」——准备步骤按 agent 数量并行准备对应目录，其余目录不动；手工配置的写法见[同机多实例](../../runtime/build-and-prepare.md#同机多实例)；
+2. 在「RA2YR 主持」会话里调用 `get_current_match`：它返回席位数量（决定要派生几个玩家）、每个席位的目录与端口、尚未被认领的钥匙，以及每席位一段可直接转发的起始提示词；目录没准备好或与配置不一致时会要求重新准备；
+3. `start_match` 启动本局涉及的实例；
+4. 用 `spawn_player` 派生玩家，把该席位的 `prompt` 原样作为提示词传入；
 5. 玩家用 `connect_seat` 接管席位后即可正常调用游戏工具；
 6. 结束后 `stop_match`；需要换人时用 `rotate_seat` 换发钥匙。
 
@@ -82,7 +82,8 @@ dsh plugin add /home/youthz/ra2yr-agent/harness-plugins/dsh/dsh-ra2yr-agent --pr
 设置页有两种形态，可在「席位目录」面板里互相转换：
 
 - **单实例**：顶层写 `target_dir`，描述一个游戏目录；
-- **多席位**：顶层写 `instances`，每个 agent 槽位对应一个目录，列表顺序就是席位顺序；席位数量与 agent 数量必须一致，界面只允许增删末位，避免席位号错位。
+- **目录池**（推荐）：顶层写 `instances_root`，席位 `i` 使用 `<root>/inst-<i+1>`，目录数量由 agent 数量决定，不用手填路径；
+- **多席位（显式）**：顶层写 `instances`，每个 agent 槽位对应一个目录，列表顺序就是席位顺序；席位数量与 agent 数量必须一致，界面只允许增删末位，避免席位号错位。
 
 玩家槽位表允许把任意一行设为 Agent（可以多行），agent 行可以填显示名；这些名字会写进各自实例的 `spawn.ini`。准备状态按目录分别显示，只有全部目录都已有有效准备记录时才允许 `--update`。
 

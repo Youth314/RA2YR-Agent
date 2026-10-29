@@ -840,6 +840,7 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
   const instances = Array.isArray(content.instances)
     ? content.instances as MatchInstance[]
     : null
+  const poolRoot = typeof content.instances_root === 'string' ? content.instances_root : null
   const agentRows = playerRows.filter(slot => slot.type === 'agent')
 
   /** Edit one seat directory, extending the list when the row is new. */
@@ -849,6 +850,17 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
     next[index] = { ...next[index], ...patch }
     setAt(['instances'], next)
   }
+
+  /** Use a directory pool: seat i is `<root>/inst-<i+1>`, derived from the slot table. */
+  const enablePool = () => {
+    const current = typeof content.target_dir === 'string' ? content.target_dir : ''
+    // Guess the pool from the current directory's parent; the user can edit it.
+    const guess = current === '' ? '' : current.replace(/\/[^/]+\/?$/, '')
+    setAt(['instances_root'], guess)
+    for (const key of ['target_dir', 'seat', 'instances']) setAt([key], undefined)
+  }
+
+  const disablePool = () => { setAt(['instances_root'], undefined) }
 
   /** Turn this single-instance document into a whole-match one. */
   const enableMatch = () => {
@@ -1030,14 +1042,37 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
                             ? '当前是单实例配置：本文件只描述一个游戏目录。'
                             : '每个 agent 槽位对应一个目录，列表顺序就是席位顺序；端口缺省从基端口递增。'}
                         >
-                          {instances === null
+                          {poolRoot !== null
                             ? (
-                                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                                <>
+                                  <Field
+                                    label="目录池根路径"
+                                    value={poolRoot}
+                                    placeholder="/mnt/d/Games/ra2yr-instances"
+                                    onChange={value => { setAt(['instances_root'], value) }}
+                                  />
+                                  <p style={{ margin: 0, fontSize: 12, opacity: 0.7 }}>
+                                    {agentRows.length === 0
+                                      ? '先在上方把至少一个槽位设为 Agent。'
+                                      : `席位依次使用${Array.from({ length: agentRows.length },
+                                        (_unused, index) => ` inst-${index + 1}`).join('、')}；只准备并启动本局涉及的目录，其余不动。`}
+                                  </p>
+                                  <div style={{ display: 'flex', gap: 8 }}>
+                                    <Button variant="ghost" size="sm" onClick={disablePool}>改回单实例</Button>
+                                  </div>
+                                </>
+                              )
+                            : instances === null
+                            ? (
+                                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                                   <span style={{ fontSize: 12, opacity: 0.7 }}>
-                                    目录在「高级配置 → 路径」里填写；要让多个目录打同一局，改在这里。
+                                    目录在「高级配置 → 路径」里填写；多个目录打同一局时改在这里。
                                   </span>
                                   <Button variant="outline" size="sm" onClick={enableMatch}>
                                     改为多席位对局
+                                  </Button>
+                                  <Button variant="outline" size="sm" onClick={enablePool}>
+                                    改为目录池
                                   </Button>
                                 </div>
                               )
@@ -1210,7 +1245,7 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
 
                             <Panel title="路径">
                               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
-                                {PATH_FIELDS.filter(([key]) => !(instances !== null && key === 'target_dir'))
+                                {PATH_FIELDS.filter(([key]) => !((instances !== null || poolRoot !== null) && key === 'target_dir'))
                                   .map(([key, label]) => (
                                   <Field
                                     key={key}

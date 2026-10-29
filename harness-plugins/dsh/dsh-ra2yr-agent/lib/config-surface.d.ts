@@ -66,6 +66,8 @@ export interface ConfigStatus {
  * @returns the `instances` paths, or the single `target_dir`.
  */
 export declare function targetDirectories(content: Record<string, unknown> | null): string[];
+/** Human seats the document describes; one when the slot list is implicit. */
+export declare function agentCount(content: Record<string, unknown> | null): number;
 /** Checkout root of this bundle: `<repo>/harness-plugins/dsh/dsh-ra2yr-agent/lib` → `<repo>`. */
 export declare function defaultRepoRoot(): string;
 /**

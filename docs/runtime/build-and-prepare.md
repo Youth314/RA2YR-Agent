@@ -53,7 +53,8 @@ python3 scripts/build_engine.py --build-dir build/game-runtime --reuse --jobs 4
 | `windows_python` | 运行上游 patch 工具的 Windows Python 程序路径 |
 | `port` | 可选，本实例 RA2YRCPP 服务端口；省略为 14521。同机多实例必须各不相同 |
 | `seat` | 可选，本目录扮演 `spawn.players` 里的第几个 agent 槽位（从 0 起）；省略为 0 |
-| `instances` | 可选，多席位对局：每个 agent 槽位一个目录，省略 `target_dir`。与 `target_dir` 二选一 |
+| `instances` | 可选，显式列出每个 agent 槽位的目录；与 `target_dir`、`instances_root` 三选一 |
+| `instances_root` | 可选，目录池根路径：席位 `i` 使用 `<root>/inst-<i+1>`；与上面两项三选一 |
 | `display` | 可选显示配置，省略时沿用安装目录显示方案；窗口化见[显示配置](display.md#窗口化与回退) |
 
 `source_dir`、`target_dir`、`spawner_archive`、`map_file`、`artifacts_dir` 和 `windows_python` 必须是非空字符串；前五项须为绝对 WSL 路径。`display`、`spawn` 可省略；前者沿用安装目录显示方案，后者使用下表中的默认值生成 `spawn.ini`。`maps_dir` 只用于设置页浏览，不参与游戏文件生成；实际地图始终由 `map_file` 决定。
@@ -172,7 +173,29 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 
 ### 同机多实例
 
-一场多人对局里每个席位需要一个独立目录。席位数由 `spawn.players` 中 `agent` 的个数决定，因此**一份配置可以描述整局**：共享字段只写一遍，`instances` 按席位顺序列出目录。
+一场多人对局里每个席位需要一个独立目录。席位数由 `spawn.players` 中 `agent` 的个数决定，因此**一份配置可以描述整局**。推荐用目录池：只写根路径，席位与目录按位置对应。
+
+```json
+"instances_root": "/mnt/d/Games/ra2yr-instances",
+"spawn": {
+  "players": [
+    { "type": "agent", "name": "Alpha", "country": 0, "color": 0, "start": 0 },
+    { "type": "agent", "name": "Beta",  "country": 1, "color": 1, "start": 1 }
+  ]
+}
+```
+
+席位 `i` 固定使用 `<instances_root>/inst-<i+1>`，准备脚本按 agent 数量创建或更新这几个目录，**其余目录一律不碰**。人数增减只影响对应的那几行；改完重新准备即可。目录之间没有固定身份，玩家名由配置写进各自目录。
+
+准备会按目录并行执行，默认每个目录一个任务，可用 `--jobs` 限制并发：
+
+```bash
+python3 scripts/prepare_game.py --config config/game-runtime.local.json --jobs 2
+```
+
+各目录的临时文件、清单与启动器补丁都在各自目录内，共享输入只读，因此并行互不冲突；磁盘较慢时可以调低并发。
+
+也可以显式列出目录，或只描述一个目录：
 
 ```json
 "map_file": "/mnt/d/Games/maps/duel.mmx",

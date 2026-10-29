@@ -31,7 +31,8 @@ export const REQUIRED_KEYS = [
 ] as const
 
 /** Optional top-level keys. */
-export const OPTIONAL_KEYS = ['display', 'spawn', 'maps_dir', 'port', 'seat', 'instances'] as const
+export const OPTIONAL_KEYS = ['display', 'spawn', 'maps_dir', 'port', 'seat', 'instances',
+  'instances_root'] as const
 
 /** Required keys of a whole-match document; `target_dir` lives in `instances`. */
 export const MATCH_REQUIRED_KEYS = REQUIRED_KEYS.filter(key => key !== 'target_dir')
@@ -390,19 +391,23 @@ export function validateConfig(value: unknown): ConfigIssue[] {
     return issues
   }
   const hasInstances = Object.prototype.hasOwnProperty.call(value, 'instances')
-  if (hasInstances && Object.prototype.hasOwnProperty.call(value, 'target_dir')) {
+  const hasRoot = Object.prototype.hasOwnProperty.call(value, 'instances_root')
+  const shapes = ['target_dir', 'instances', 'instances_root']
+    .filter(key => Object.prototype.hasOwnProperty.call(value, key))
+  if (shapes.length > 1) {
     issues.push({
-      path: 'instances', code: 'conflict', severity: 'error',
-      message: 'instances 与 target_dir 只能二选一：多席位用 instances，单实例用 target_dir',
+      path: shapes[1]!, code: 'conflict', severity: 'error',
+      message: `${shapes.join('、')} 只能选一种：目录池用 instances_root，显式列表用 instances，`
+        + '单实例用 target_dir',
     })
   }
-  const requiredKeys: readonly string[] = hasInstances ? MATCH_REQUIRED_KEYS : REQUIRED_KEYS
+  const requiredKeys: readonly string[] = hasInstances || hasRoot ? MATCH_REQUIRED_KEYS : REQUIRED_KEYS
   const allowed = new Set<string>([...REQUIRED_KEYS, ...OPTIONAL_KEYS])
   for (const key of Object.keys(value)) {
     if (!allowed.has(key)) {
       issues.push({
         path: key, code: 'unknown-key', severity: 'error',
-        message: `不支持顶层字段 ${key}（只允许路径字段与 display、spawn、maps_dir、port、seat、instances）`,
+        message: `不支持顶层字段 ${key}（只允许路径字段与 display、spawn、maps_dir、port、seat、instances、instances_root）`,
       })
     }
   }
@@ -458,6 +463,20 @@ export function validateConfig(value: unknown): ConfigIssue[] {
   if (value.display !== undefined) checkDisplay(value.display, issues)
   if (value.spawn !== undefined) checkSpawn(value.spawn, issues)
   if (hasInstances) checkInstances(value.instances, issues, agentCount(value.spawn))
+  if (hasRoot) {
+    const root = value.instances_root
+    if (typeof root !== 'string' || root === '') {
+      issues.push({
+        path: 'instances_root', code: 'required', severity: 'error',
+        message: 'instances_root 尚未填写',
+      })
+    } else if (!isAbsolute(root)) {
+      issues.push({
+        path: 'instances_root', code: 'not-absolute', severity: 'error',
+        message: 'instances_root 必须是绝对路径',
+      })
+    }
+  }
   return issues
 }
 

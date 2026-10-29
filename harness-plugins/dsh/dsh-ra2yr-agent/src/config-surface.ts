@@ -83,6 +83,11 @@ export interface ConfigStatus {
  */
 export function targetDirectories(content: Record<string, unknown> | null): string[] {
   if (content === null) return []
+  const root = content.instances_root
+  if (typeof root === 'string' && root !== '') {
+    const base = root.replace(/\/+$/, '')
+    return Array.from({ length: agentCount(content) }, (_unused, index) => `${base}/inst-${index + 1}`)
+  }
   const instances = content.instances
   if (Array.isArray(instances)) {
     return instances
@@ -92,6 +97,16 @@ export function targetDirectories(content: Record<string, unknown> | null): stri
       .filter((path): path is string => typeof path === 'string')
   }
   return typeof content.target_dir === 'string' ? [content.target_dir] : []
+}
+
+/** Human seats the document describes; one when the slot list is implicit. */
+export function agentCount(content: Record<string, unknown> | null): number {
+  const spawn = content?.spawn
+  if (typeof spawn !== 'object' || spawn === null) return 1
+  const players = (spawn as { players?: unknown }).players
+  if (!Array.isArray(players)) return 1
+  return players.filter(entry => typeof entry === 'object' && entry !== null
+    && ((entry as { type?: unknown }).type ?? 'computer') === 'agent').length
 }
 
 /** Checkout root of this bundle: `<repo>/harness-plugins/dsh/dsh-ra2yr-agent/lib` → `<repo>`. */

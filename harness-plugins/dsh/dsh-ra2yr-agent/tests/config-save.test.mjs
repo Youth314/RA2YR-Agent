@@ -178,6 +178,26 @@ test('an instances list replaces target_dir for a whole match', () => {
   assert.equal(errors(validateConfig(empty))[0]?.code, 'count')
 })
 
+test('a pool root names the seat directories instead of listing them', () => {
+  const { target_dir: _ignored, ...shared } = base
+  const match = { ...shared, instances_root: '/mnt/d/Games/ra2yr-instances' }
+  assert.deepEqual(validateConfig(match), [])
+
+  assert.equal(errors(validateConfig({ ...match, target_dir: '/mnt/d/Games/x' }))[0]?.code, 'conflict')
+  assert.equal(errors(validateConfig({ ...match, instances: [{ target_dir: '/mnt/d/Games/x' }] }))[0]?.code,
+    'conflict')
+  assert.equal(errors(validateConfig({ ...match, instances_root: 'relative' }))[0]?.code, 'not-absolute')
+  assert.equal(errors(validateConfig({ ...match, instances_root: '' }))[0]?.code, 'required')
+
+  // The agent count drives how many directories the pool is expected to hold,
+  // so an agents-only match needs no directory bookkeeping at all.
+  const twoAgents = {
+    ...match,
+    spawn: { players: [{ type: 'agent', color: 0, start: 0 }, { type: 'agent', color: 1, start: 1 }] },
+  }
+  assert.deepEqual(validateConfig(twoAgents), [])
+})
+
 test('renderConfig writes two-space JSON with a trailing newline', () => {
   assert.equal(renderConfig({ a: 1 }), '{\n  "a": 1\n}\n')
 })

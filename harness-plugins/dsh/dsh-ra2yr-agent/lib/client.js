@@ -1649,6 +1649,7 @@ window.__ModuleLoader__.load({
 			const spawn = group(content, "spawn");
 			const playerRows = slotsOf(spawn, SLOT_ROWS);
 			const instances = Array.isArray(content.instances) ? content.instances : null;
+			const poolRoot = typeof content.instances_root === "string" ? content.instances_root : null;
 			const agentRows = playerRows.filter((slot) => slot.type === "agent");
 			/** Edit one seat directory, extending the list when the row is new. */
 			const writeInstance = (index, patch) => {
@@ -1659,6 +1660,19 @@ window.__ModuleLoader__.load({
 					...patch
 				};
 				setAt(["instances"], next);
+			};
+			/** Use a directory pool: seat i is `<root>/inst-<i+1>`, derived from the slot table. */
+			const enablePool = () => {
+				const current = typeof content.target_dir === "string" ? content.target_dir : "";
+				setAt(["instances_root"], current === "" ? "" : current.replace(/\/[^/]+\/?$/, ""));
+				for (const key of [
+					"target_dir",
+					"seat",
+					"instances"
+				]) setAt([key], void 0);
+			};
+			const disablePool = () => {
+				setAt(["instances_root"], void 0);
 			};
 			/** Turn this single-instance document into a whole-match one. */
 			const enableMatch = () => {
@@ -1902,24 +1916,63 @@ window.__ModuleLoader__.load({
 								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Panel, {
 									title: "席位目录",
 									hint: instances === null ? "当前是单实例配置：本文件只描述一个游戏目录。" : "每个 agent 槽位对应一个目录，列表顺序就是席位顺序；端口缺省从基端口递增。",
-									children: instances === null ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-										style: {
-											display: "flex",
-											gap: 8,
-											alignItems: "center"
-										},
-										children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									children: poolRoot !== null ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+										/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
+											label: "目录池根路径",
+											value: poolRoot,
+											placeholder: "/mnt/d/Games/ra2yr-instances",
+											onChange: (value) => {
+												setAt(["instances_root"], value);
+											}
+										}),
+										/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 											style: {
+												margin: 0,
 												fontSize: 12,
 												opacity: .7
 											},
-											children: "目录在「高级配置 → 路径」里填写；要让多个目录打同一局，改在这里。"
-										}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-											variant: "outline",
-											size: "sm",
-											onClick: enableMatch,
-											children: "改为多席位对局"
-										})]
+											children: agentRows.length === 0 ? "先在上方把至少一个槽位设为 Agent。" : `席位依次使用${Array.from({ length: agentRows.length }, (_unused, index) => ` inst-${index + 1}`).join("、")}；只准备并启动本局涉及的目录，其余不动。`
+										}),
+										/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+											style: {
+												display: "flex",
+												gap: 8
+											},
+											children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+												variant: "ghost",
+												size: "sm",
+												onClick: disablePool,
+												children: "改回单实例"
+											})
+										})
+									] }) : instances === null ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+										style: {
+											display: "flex",
+											gap: 8,
+											alignItems: "center",
+											flexWrap: "wrap"
+										},
+										children: [
+											/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+												style: {
+													fontSize: 12,
+													opacity: .7
+												},
+												children: "目录在「高级配置 → 路径」里填写；多个目录打同一局时改在这里。"
+											}),
+											/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+												variant: "outline",
+												size: "sm",
+												onClick: enableMatch,
+												children: "改为多席位对局"
+											}),
+											/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+												variant: "outline",
+												size: "sm",
+												onClick: enablePool,
+												children: "改为目录池"
+											})
+										]
 									}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
 										/* @__PURE__ */ (0, react_jsx_runtime.jsx)(MatchInstancesEditor, {
 											instances,
@@ -2162,7 +2215,7 @@ window.__ModuleLoader__.load({
 										flexWrap: "wrap",
 										gap: 12
 									},
-									children: PATH_FIELDS.filter(([key]) => !(instances !== null && key === "target_dir")).map(([key, label]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
+									children: PATH_FIELDS.filter(([key]) => !((instances !== null || poolRoot !== null) && key === "target_dir")).map(([key, label]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
 										label,
 										value: typeof content[key] === "string" ? content[key] : "",
 										onChange: (value) => {
