@@ -22,7 +22,9 @@
 
 ## `stop_game`
 
-必填 `game_id`，可选 `force`。默认先发送系统关闭命令（`WM_SYSCOMMAND`/`SC_CLOSE`）：窗口层在收到它时结束进程，进程在 2 秒内退出则返回 `stopped=true`、`forced=false`；未退出则退回普通窗口关闭（`WM_CLOSE`）再等 2 秒；仍未退出就**自动终止**并返回 `forced=true`，调用方不需要再调一次。普通窗口关闭只销毁窗口，实测这个构建之后游戏仍在 `IN_GAME` 运行并继续持有桥接端口，因此窗口或端口都不能作为退出判据。`force=true` 跳过礼貌关闭直接终止。终止后若进程仍未消失，返回 `stopped=false` 并说明需要人工检查。
+必填 `game_id`，可选 `force`。默认发送系统关闭命令（`WM_SYSCOMMAND`/`SC_CLOSE`）：这个构建把它当作**游戏内退出事件**，由游戏循环在约 3–4 秒后执行退出，因此等待 5 秒；期间退出则返回 `stopped=true`、`forced=false`，否则**自动终止**并返回 `forced=true`，调用方不需要再调一次。不会使用普通窗口关闭（`WM_CLOSE`）：它只销毁窗口，进程继续存活并持有桥接端口，反而失去后续礼貌关闭的手段。`force=true` 跳过礼貌关闭直接终止。终止后若进程仍未消失，返回 `stopped=false` 并说明需要人工检查。
+
+进入结算画面（`STAGE_EXIT_GAME`）后游戏循环已退出，关闭事件不会被处理，此时只能终止，返回的 `forced=true` 属预期。多席位对局要先结束整局再关进程，`stop_match` 因此**并行**向所有席位发起关闭，避免先退出的席位把其余席位推进结算画面。
 
 关闭游戏会丢弃未保存的对局进度。进程退出阶段的实现细节与异常排查见[游戏侧运行环境](README.md)。
 
@@ -30,17 +32,23 @@
 
 对外的进程句柄，形如 `game-<32 位十六进制>`。内部同时绑定 PID、进程创建时间和启动器绝对路径，因此 PID 被系统复用后不会被当成同一个游戏：身份不一致时拒绝停止，并重新分配新的 `game_id`。
 
-`game_id` 只保存在当前 MCP 进程内。服务重启后无法恢复旧句柄，需重新调用 `get_game_status`／`start_game` 获取新值。
+`game_id` 只保存在当前 MCP 进程内。服务重启后无法恢复旧句柄，需重新调用 `get_game_status`／`start_game` 获取新值；多席位对局改用 `list_matches`／`start_match`。
+
+## 席位
+
+同一场对局可以有多个席位，每个席位由一份准备目录与一个服务端口组成。`connect_seat` 接受一把席位钥匙：认领成功后旧钥匙立即作废并返回新钥匙，同一场对局中一个调用方只控制一个席位。事件带有目标会话与席位纪元，只有当前持有者会收到；被接管的会话收到 `seat_lost`，之后的调用被拒绝。
+
+单席位且尚未绑定时，第一个调用方直接接管该席位，不需要钥匙；注册表里还没有席位时，先调用 `get_current_match`。
 
 ## 配置与前提
 
-配置来自 `RA2YR_GAME_CONFIG` 指向的 JSON 文件，未设置时使用仓库内 `config/game-runtime.local.json`；字段定义见[准备游戏目录](build-and-prepare.md#准备游戏目录)。目标目录必须存在、含 `game-runtime-manifest.json` 与启动器，否则拒绝操作。
+配置来自 `RA2YR_GAME_CONFIG` 指向的 JSON 文件，未设置时使用仓库内 `config/game-runtime.local.json`；字段定义见[准备游戏目录](build-and-prepare.md#准备游戏目录)。一份配置可以描述一个目录，也可以描述一场对局（目录池 `instances_root`）：后者由 `get_current_match` 注册席位，每个席位的工具句柄、目录与服务端口互不共享。目标目录必须存在、含 `game-runtime-manifest.json` 与启动器，否则拒绝操作。
 
 这里只做结构检查，不重新校验文件哈希；完整性校验由 `prepare_game.py --update` 负责。
 
 ## 限制
 
-- 只管理一个实例：发现同一启动器路径下存在多个进程时会报错，而不是任选其一。
+- 每个席位只管理自己的目录与进程：同一启动器路径下出现多个进程会报错，而不是任选其一；席位之间不共享连接，可同时启动、查询与停止。
 - 进程操作依赖 Windows 侧的 PowerShell 与 `taskkill`，只能在能够访问该 Windows 环境时使用。
 - 正常关闭请求会让游戏进入自身退出流程；本机实测中进程确实退出，但 Windows 同时记录了 `DDRAW.dll`（DDrawCompat）的应用程序错误。工具据进程是否消失报告 `stopped`，不判断退出过程是否干净。需要排查退出问题时先看该记录。
 

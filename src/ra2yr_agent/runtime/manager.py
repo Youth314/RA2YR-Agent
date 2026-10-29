@@ -7,6 +7,7 @@ never treated as the same game.
 
 from __future__ import annotations
 
+import logging
 import uuid
 from dataclasses import replace
 from pathlib import Path
@@ -34,15 +35,33 @@ TERMINATE_GRACE = 10.0
 
 
 class GameProcessManager:
-    def __init__(self, config_path=None) -> None:
-        self._config_path = Path(config_path) if config_path is not None else default_config_path()
+    """Lifecycle of one prepared directory, named by a config or by the directory.
+
+    A registry that already knows the directory (an instance created from a
+    match description) does not need a config file, so both entry points share
+    the same discovery and identity rules.
+    """
+
+    def __init__(self, config_path=None, *, target=None) -> None:
+        if target is not None:
+            if config_path is not None:
+                raise ValueError("pass either a config path or a target directory")
+            self._config_path = None
+            self._target = Path(target)
+        else:
+            self._config_path = (Path(config_path) if config_path is not None
+                                 else default_config_path())
+            self._target = None
         self._instances: dict[str, GameInstance] = {}
 
     # -- discovery ---------------------------------------------------------
 
     def _settings(self):
-        config = load_config(self._config_path)
-        target, executable = target_directory(config)
+        if self._target is not None:
+            target, executable = target_directory({"target_dir": str(self._target)})
+        else:
+            config = load_config(self._config_path)
+            target, executable = target_directory(config)
         return target, executable, process.service_port(target)
 
     def _discover(self, executable):
@@ -144,15 +163,22 @@ class GameProcessManager:
         if force:
             process.terminate(instance.pid)
         else:
-            # The display wrapper ends the process on SC_CLOSE; WM_CLOSE only
-            # destroys the window. Keep the plain close as a fallback for
-            # builds that ignore SC_CLOSE.
-            process.request_quit(instance.pid)
-            if not process.wait_for_exit(instance.pid, timeout=process.STOP_GRACE):
-                process.request_close(instance.pid)
-                if not process.wait_for_exit(instance.pid, timeout=process.STOP_GRACE):
-                    process.terminate(instance.pid)
-                    forced = True
+            # SC_CLOSE is an in-game event: the game loop services it a few
+            # seconds later, so a short wait always falls through. WM_CLOSE is
+            # NOT a fallback — it only destroys the window, leaving a process
+            # that still holds the service port and can no longer be asked to
+            # quit. A Windows-side failure here still ends in a termination
+            # rather than an opaque tool error.
+            try:
+                process.request_quit(instance.pid)
+                exited = process.wait_for_exit(instance.pid, timeout=process.STOP_GRACE)
+            except (OSError, RuntimeError) as error:
+                logging.getLogger(__name__).warning(
+                    "polite close of %s failed: %s", instance.pid, error)
+                exited = False
+            if not exited:
+                process.terminate(instance.pid)
+                forced = True
         if process.wait_for_exit(instance.pid, timeout=TERMINATE_GRACE):
             del self._instances[game_id]
             return {"game_id": game_id, "state": str(GameProcessState.STOPPED),

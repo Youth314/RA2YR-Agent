@@ -92,7 +92,8 @@ class ObservationSmokeTest(unittest.TestCase):
                     timeout=10, check=True,
                 )
             if any(message.get("method") == "notifications/initialized" for message in messages):
-                self.assertIn("could not start RA2YR event receiver:", process.stderr)
+                # No seat is registered here, so no event stream is started at all;
+                # what matters is that the entry point stays silent and healthy.
                 self.assertNotIn("Traceback", process.stderr)
             else:
                 self.assertEqual(process.stderr, "")
@@ -125,7 +126,10 @@ class ObservationSmokeTest(unittest.TestCase):
                           "sell_buildings", "redeploy_building", "set_building_repair",
                           "set_primary_factory", "set_rally_point", "unload_building", "launch_superweapon", "launch_chronosphere",
                           "set_group", "query_groups", "clear_group",
-                          "start_game", "get_game_status", "connect_game", "stop_game"])
+                          "release_host", "get_current_match", "list_matches", "start_match", "stop_match",
+                          "rotate_seat", "report_to_host", "message_player",
+                          "start_game", "get_game_status", "connect_seat",
+                          "connect_game", "stop_game"])
         self.assertEqual(responses[2]["result"], {})
         self.assertTrue(responses[3]["result"]["isError"])
         self.assertIn("unsupported", responses[3]["result"]["content"][0]["text"])
@@ -214,7 +218,10 @@ class ObservationSmokeTest(unittest.TestCase):
                           "sell_buildings", "redeploy_building", "set_building_repair",
                           "set_primary_factory", "set_rally_point", "unload_building", "launch_superweapon", "launch_chronosphere",
                           "set_group", "query_groups", "clear_group",
-                          "start_game", "get_game_status", "connect_game", "stop_game"])
+                          "release_host", "get_current_match", "list_matches", "start_match", "stop_match",
+                          "rotate_seat", "report_to_host", "message_player",
+                          "start_game", "get_game_status", "connect_seat",
+                          "connect_game", "stop_game"])
         query_tool = tools["result"]["tools"][3]
         self.assertEqual(set(query_tool["inputSchema"]["properties"]),
                          {"id", "type_name", "owner", "visible", "fields"})

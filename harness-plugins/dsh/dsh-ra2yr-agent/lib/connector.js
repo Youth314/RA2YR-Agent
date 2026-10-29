@@ -1,18 +1,19 @@
 /**
- * MCP connection for one server, with server notifications surfaced.
+ * One MCP connection, owned by the profile-root row.
  *
  * The stock bridge keeps its SDK client private and drops
- * `notifications/message`, so this module opens its own connection. It only
- * depends on the package's public tool-definition helper and the MCP SDK, so
- * the built output never imports another package's TypeScript sources.
+ * `notifications/message`, so this module opens its own connection. It does not
+ * register tools: a preset row publishes the subset that preset is allowed to
+ * see, which is what lets two presets share one child process.
  *
- * @module
+ * @module dsh-ra2yr-agent/connector
  */
-import { createMcpToolDefinition } from '@deepseek-ai/dsh-mcp-client';
 import { scrubbedParentEnv } from '@deepseek-ai/dsh-subprocess';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { LoggingMessageNotificationParamsSchema } from '@modelcontextprotocol/core';
+/** Metadata key the server reads the calling session from. */
+export const CLIENT_META = 'ra2yr/client';
 /** Build the transport selected by config. */
 function createTransport(config) {
     if (config.transport === 'streamable-http') {
@@ -27,60 +28,19 @@ function createTransport(config) {
         env: { ...scrubbedParentEnv(), ...config.env },
     });
 }
-/** Model-facing name for one upstream tool. */
-function publicName(serverName, rawName) {
-    return `mcp__${serverName}__${rawName}`;
-}
-/** Register every listed tool and return their disposers. */
-async function registerTools(client, ctx, config, onConnectGame) {
-    const disposers = new Map();
-    if (client.getServerCapabilities()?.tools === undefined)
-        return disposers;
-    const response = await client.listTools(undefined, { cacheMode: 'refresh' });
-    const definitions = response.tools.map((tool) => [
-        publicName(config.serverName, tool.name),
-        createMcpToolDefinition(ctx, {
-            name: publicName(config.serverName, tool.name),
-            rawName: tool.name,
-            description: tool.description ?? '',
-            inputSchema: tool.inputSchema,
-            outputSchema: tool.outputSchema,
-            taskRequired: tool.execution?.taskSupport === 'required',
-            call: async (args, execution) => {
-                const result = await client.callTool({ name: tool.name, arguments: args }, { signal: execution.signal, timeout: config.toolCallTimeoutMs, toolDefinition: tool });
-                // Whoever connects owns this connection's events; a failed call keeps
-                // the previous owner.
-                if (tool.name === 'connect_game' && !result.isError)
-                    onConnectGame(execution.agent);
-                return result;
-            },
-        }),
-    ]);
-    try {
-        for (const [name, definition] of definitions) {
-            disposers.set(name, ctx.tools.register(definition));
-        }
-    }
-    catch (error) {
-        for (const dispose of disposers.values())
-            dispose();
-        disposers.clear();
-        ctx.logger.error(`dsh-ra2yr-agent(${config.serverName}): tool registration failed: ${String(error)}`);
-        throw error;
-    }
-    return disposers;
-}
 /**
- * Connect once and publish the server's tools on `ctx.tools`.
+ * Open the connection once.
  *
  * `notifications/message` params go straight to `onEvent`; a throwing handler
- * is logged instead of breaking the transport.
- * @param ctx - plugin context owning the tool registrations.
- * @param config - resolved server and policy config.
+ * is logged instead of breaking the transport. A successful `connect_game`
+ * reports the calling session to `onConnectGame`.
+ * @param ctx - plugin context owning the child process.
+ * @param config - resolved server config.
  * @param onEvent - receiver for each notification's params.
+ * @param onConnectGame - receiver for the session that attached the game.
  * @returns the live connection handle.
  */
-export async function connect(ctx, config, onEvent, onConnectGame = () => { }) {
+export async function open(ctx, config, onEvent, onConnectGame = () => { }) {
     const client = new Client({ name: 'dsh-ra2yr-agent', version: '0.1.0' }, { capabilities: {} });
     client.setNotificationHandler('notifications/message', { params: LoggingMessageNotificationParamsSchema }, (params) => {
         try {
@@ -91,21 +51,41 @@ export async function connect(ctx, config, onEvent, onConnectGame = () => { }) {
         }
     });
     await client.connect(createTransport(config));
-    const disposers = await registerTools(client, ctx, config, onConnectGame);
     const serverText = client.getInstructions()?.trimEnd() ?? '';
     const instructions = serverText === ''
         ? ''
         : `### MCP server: ${config.serverName}\n\n${serverText}`;
+    const tools = (await client.listTools(undefined, { cacheMode: 'refresh' })).tools;
     let closed = false;
+    const invoke = async (caller, agent, name, args, signal) => {
+        const tool = tools.find(candidate => candidate.name === name);
+        const result = await client.callTool({ name, arguments: args, _meta: { [CLIENT_META]: caller } }, {
+            ...(signal === undefined ? {} : { signal }),
+            ...(tool === undefined ? {} : { toolDefinition: tool }),
+            timeout: config.toolCallTimeoutMs,
+        });
+        // Whoever connects owns a legacy server's events; a failed call keeps the
+        // previous owner. Seat-aware servers target events themselves.
+        if (name === 'connect_game' && !result.isError)
+            onConnectGame(agent);
+        return result;
+    };
     return {
-        instructions: () => instructions,
+        instructions,
+        tools,
+        async call(name, args, agent, signal) {
+            // The server routes by caller, so the session identity travels out of
+            // band in `_meta`; it must never be a model-settable argument.
+            return invoke(agent === undefined ? '' : String(agent.session.id), agent, name, args, signal);
+        },
+        async callAs(caller, name, args) {
+            // Released sessions have no Agent left, so only their identity remains.
+            return invoke(caller, undefined, name, args, undefined);
+        },
         async dispose() {
             if (closed)
                 return;
             closed = true;
-            for (const dispose of disposers.values())
-                dispose();
-            disposers.clear();
             await client.close();
         },
     };

@@ -31,7 +31,11 @@ export const REQUIRED_KEYS = [
 ] as const
 
 /** Optional top-level keys. */
-export const OPTIONAL_KEYS = ['display', 'spawn', 'maps_dir'] as const
+export const OPTIONAL_KEYS = ['display', 'spawn', 'maps_dir', 'port', 'seat', 'instances',
+  'instances_root'] as const
+
+/** Required keys of a whole-match document; `target_dir` lives in `instances`. */
+export const MATCH_REQUIRED_KEYS = REQUIRED_KEYS.filter(key => key !== 'target_dir')
 
 /** The authoritative field list, generated from the Python schema. */
 const SPAWN_INT: Record<string, [number, number]> = Object.fromEntries(
@@ -158,7 +162,7 @@ function checkPlayers(value: unknown, issues: ConfigIssue[]): void {
       return
     }
     for (const key of Object.keys(entry)) {
-      if (key !== 'type' && !(key in SLOT_RANGES)) {
+      if (key !== 'type' && key !== 'name' && key !== 'udp_port' && !(key in SLOT_RANGES)) {
         issues.push({
           path: `${at}.${key}`, code: 'unknown-key', severity: 'error',
           message: `${at} 不支持字段 ${key}`,
@@ -189,6 +193,34 @@ function checkPlayers(value: unknown, issues: ConfigIssue[]): void {
         })
       }
     }
+    if (entry.name !== undefined) {
+      const label = entry.name
+      if (typeof label !== 'string' || label.trim() === '') {
+        issues.push({
+          path: `${at}.name`, code: 'type', severity: 'error',
+          message: `${at}.name 必须是非空字符串`,
+        })
+      } else if (label.length > 39) {
+        issues.push({
+          path: `${at}.name`, code: 'length', severity: 'error',
+          message: `${at}.name 最多 39 个字符`,
+        })
+      } else if (label.includes('\n') || label.includes('\r')) {
+        issues.push({
+          path: `${at}.name`, code: 'newline', severity: 'error',
+          message: `${at}.name 必须是单行`,
+        })
+      }
+    }
+    if (entry.udp_port !== undefined) {
+      const port = entry.udp_port
+      if (!isInteger(port) || port < 1 || port > 65535) {
+        issues.push({
+          path: `${at}.udp_port`, code: 'type', severity: 'error',
+          message: `${at}.udp_port 必须是 1 到 65535 的整数`,
+        })
+      }
+    }
     if (kind === 'empty') return
     for (const name of ['color', 'start'] as const) {
       const raw = entry[name]
@@ -205,10 +237,81 @@ function checkPlayers(value: unknown, issues: ConfigIssue[]): void {
       }
     }
   })
-  if (agents !== 1) {
+  if (agents === 0) {
     issues.push({
       path: 'spawn.players', code: 'count', severity: 'error',
-      message: 'spawn.players 必须恰好包含一个 agent 槽位',
+      message: 'spawn.players 至少要有一个 agent 槽位',
+    })
+  }
+}
+
+/** How many agent slots the spawn block describes (one when it is implicit). */
+function agentCount(spawn: unknown): number {
+  if (!isPlainObject(spawn) || !Array.isArray(spawn.players)) return 1
+  return spawn.players.filter(entry => isPlainObject(entry) && (entry.type ?? 'computer') === 'agent')
+    .length
+}
+
+/** Validate the whole-match `instances` list; `prepare_game.instance_configs`. */
+function checkInstances(value: unknown, issues: ConfigIssue[], agents: number): void {
+  if (!Array.isArray(value)) {
+    issues.push({
+      path: 'instances', code: 'type', severity: 'error', message: 'instances 必须是数组',
+    })
+    return
+  }
+  if (value.length === 0 || value.length > MAX_SLOTS) {
+    issues.push({
+      path: 'instances', code: 'count', severity: 'error',
+      message: `instances 需要 1 到 ${MAX_SLOTS} 个条目`,
+    })
+  }
+  const seen = new Set<string>()
+  value.forEach((entry, index) => {
+    const at = `instances[${index}]`
+    if (!isPlainObject(entry)) {
+      issues.push({ path: at, code: 'type', severity: 'error', message: `${at} 必须是对象` })
+      return
+    }
+    for (const key of Object.keys(entry)) {
+      if (key !== 'target_dir' && key !== 'port') {
+        issues.push({
+          path: `${at}.${key}`, code: 'unknown-key', severity: 'error',
+          message: `${at} 不支持字段 ${key}`,
+        })
+      }
+    }
+    const directory = entry.target_dir
+    if (typeof directory !== 'string' || directory === '') {
+      issues.push({
+        path: `${at}.target_dir`, code: 'required', severity: 'error',
+        message: `${at}.target_dir 尚未填写`,
+      })
+    } else if (!isAbsolute(directory)) {
+      issues.push({
+        path: `${at}.target_dir`, code: 'not-absolute', severity: 'error',
+        message: `${at}.target_dir 必须是绝对路径`,
+      })
+    } else if (seen.has(directory)) {
+      issues.push({
+        path: `${at}.target_dir`, code: 'duplicate', severity: 'error',
+        message: `${at}.target_dir 与前面的条目重复`,
+      })
+    } else {
+      seen.add(directory)
+    }
+    const port = entry.port
+    if (port !== undefined && (!isInteger(port) || port < 1 || port > 65535)) {
+      issues.push({
+        path: `${at}.port`, code: 'type', severity: 'error',
+        message: `${at}.port 必须是 1 到 65535 的整数`,
+      })
+    }
+  })
+  if (value.length !== agents) {
+    issues.push({
+      path: 'instances', code: 'count', severity: 'error',
+      message: `instances 有 ${value.length} 个目录，但席位表有 ${agents} 个 agent；两者必须一一对应`,
     })
   }
 }
@@ -287,16 +390,28 @@ export function validateConfig(value: unknown): ConfigIssue[] {
     issues.push({ path: '', code: 'type', severity: 'error', message: '配置必须是 JSON 对象' })
     return issues
   }
+  const hasInstances = Object.prototype.hasOwnProperty.call(value, 'instances')
+  const hasRoot = Object.prototype.hasOwnProperty.call(value, 'instances_root')
+  const shapes = ['target_dir', 'instances', 'instances_root']
+    .filter(key => Object.prototype.hasOwnProperty.call(value, key))
+  if (shapes.length > 1) {
+    issues.push({
+      path: shapes[1]!, code: 'conflict', severity: 'error',
+      message: `${shapes.join('、')} 只能选一种：目录池用 instances_root，显式列表用 instances，`
+        + '单实例用 target_dir',
+    })
+  }
+  const requiredKeys: readonly string[] = hasInstances || hasRoot ? MATCH_REQUIRED_KEYS : REQUIRED_KEYS
   const allowed = new Set<string>([...REQUIRED_KEYS, ...OPTIONAL_KEYS])
   for (const key of Object.keys(value)) {
     if (!allowed.has(key)) {
       issues.push({
         path: key, code: 'unknown-key', severity: 'error',
-        message: `不支持顶层字段 ${key}（只允许六个必填路径字段与 display、spawn、maps_dir）`,
+        message: `不支持顶层字段 ${key}（只允许路径字段与 display、spawn、maps_dir、port、seat、instances、instances_root）`,
       })
     }
   }
-  for (const key of REQUIRED_KEYS) {
+  for (const key of requiredKeys) {
     const field = value[key]
     if (field === undefined) {
       issues.push({ path: key, code: 'required', severity: 'error', message: `${key} 缺失` })
@@ -333,8 +448,35 @@ export function validateConfig(value: unknown): ConfigIssue[] {
       })
     }
   }
+  if (Object.prototype.hasOwnProperty.call(value, 'port')) {
+    const field = value.port
+    if (typeof field !== 'number' || !Number.isInteger(field) || field < 1 || field > 65535) {
+      issues.push({ path: 'port', code: 'type', severity: 'error', message: 'port 必须是 1 到 65535 的整数' })
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(value, 'seat')) {
+    const field = value.seat
+    if (typeof field !== 'number' || !Number.isInteger(field) || field < 0 || field > 7) {
+      issues.push({ path: 'seat', code: 'type', severity: 'error', message: 'seat 必须是 0 到 7 的整数' })
+    }
+  }
   if (value.display !== undefined) checkDisplay(value.display, issues)
   if (value.spawn !== undefined) checkSpawn(value.spawn, issues)
+  if (hasInstances) checkInstances(value.instances, issues, agentCount(value.spawn))
+  if (hasRoot) {
+    const root = value.instances_root
+    if (typeof root !== 'string' || root === '') {
+      issues.push({
+        path: 'instances_root', code: 'required', severity: 'error',
+        message: 'instances_root 尚未填写',
+      })
+    } else if (!isAbsolute(root)) {
+      issues.push({
+        path: 'instances_root', code: 'not-absolute', severity: 'error',
+        message: 'instances_root 必须是绝对路径',
+      })
+    }
+  }
   return issues
 }
 

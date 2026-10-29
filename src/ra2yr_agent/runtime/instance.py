@@ -71,10 +71,142 @@ def load_config(path) -> dict:
         raise GameProcessError(f"game config must be a JSON object: {path}")
     target = data.get("target_dir")
     if not isinstance(target, str) or not target:
+        if "instances_root" in data or "instances" in data:
+            raise GameProcessError(
+                f"game config describes a directory pool, not a single directory: {path}; "
+                "use the match tools (get_current_match/start_match) or name one target_dir")
         raise GameProcessError(f"game config has no target_dir: {path}")
     if not Path(target).is_absolute():
         raise GameProcessError(f"target_dir must be an absolute path: {target}")
     return data
+
+
+#: RA2YRCPP service port of the first seat when the config does not name one.
+DEFAULT_SERVICE_PORT = 14521
+#: First UDP port a human seat listens on when the slot does not name one.
+DEFAULT_UDP_PORT = 1234
+
+
+def match_instances(config) -> list[dict]:
+    """Identity of every seat directory a match configuration describes.
+
+    A configuration either names one ``target_dir`` (a standalone instance) or an
+    ``instances`` list with one entry per agent slot. The list is the shared
+    match description; only these identity fields differ between directories,
+    so ports default to the base port plus the seat index.
+    """
+    root = config.get("instances_root")
+    if isinstance(root, str) and root:
+        # A pool: seat i always lives in the same directory, so changing the
+        # player count only touches the directories the match actually needs.
+        base = service_port_of(config)
+        count = agent_count(config)
+        if count < 1:
+            raise GameProcessError("spawn.players 至少要有一个 agent 槽位，目录池才有所指")
+        seats = [{"target_dir": str(Path(root) / f"inst-{index + 1}"), "port": base + index,
+                  "seat": index} for index in range(count)]
+        _check_unique_ports(seats)
+        return seats
+    instances = config.get("instances")
+    if instances is None:
+        target = config.get("target_dir")
+        if not isinstance(target, str) or not target:
+            raise GameProcessError("game config has no target_dir, instances or instances_root")
+        # A standalone directory still declares which agent slot it plays.
+        seat = config.get("seat", 0)
+        if isinstance(seat, bool) or not isinstance(seat, int) or not 0 <= seat < 8:
+            raise GameProcessError("seat must be an integer from 0 to 7")
+        return [{"target_dir": target, "port": service_port_of(config), "seat": seat}]
+    if not isinstance(instances, list) or not instances:
+        raise GameProcessError("instances must be a nonempty list")
+    base = service_port_of(config)
+    seats = []
+    for index, item in enumerate(instances):
+        if not isinstance(item, dict) or not isinstance(item.get("target_dir"), str):
+            raise GameProcessError(f"instances[{index}] has no target_dir")
+        port = item.get("port", base + index)
+        if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+            raise GameProcessError(f"instances[{index}].port must be an integer from 1 to 65535")
+        seats.append({"target_dir": item["target_dir"], "port": port, "seat": index})
+    _check_unique_ports(seats)
+    return seats
+
+
+def _check_unique_ports(seats) -> None:
+    """Every seat needs its own service port; a collision fails at bind time."""
+    seen = set()
+    for seat in seats:
+        port = seat["port"]
+        if not 1 <= port <= 65535:
+            raise GameProcessError(
+                f"seat {seat['seat']} would use service port {port}, outside 1-65535; "
+                "lower the base port or set the instance port explicitly")
+        if port in seen:
+            raise GameProcessError(f"two seats would use service port {port}")
+        seen.add(port)
+
+
+def agent_count(config) -> int:
+    """Human seats the configuration describes; one when the slot list is implicit."""
+    spawn = config.get("spawn")
+    players = spawn.get("players") if isinstance(spawn, dict) else None
+    if not isinstance(players, list):
+        return 1
+    # The preparation step defaults a slot type to computer, so count the same way.
+    agents = sum(1 for entry in players if isinstance(entry, dict)
+                 and entry.get("type", "computer") == "agent")
+    if agents > 8:
+        raise GameProcessError("spawn.players may describe at most 8 slots")
+    return agents
+
+
+def seat_names(config) -> list[str]:
+    """In-game name of every agent seat, with the preparation's defaults.
+
+    An unnamed slot is named after its seat (the flat ``spawn.name`` only for a
+    single-seat match), which is exactly what the preparation writes.
+    """
+    spawn = config.get("spawn")
+    spawn = spawn if isinstance(spawn, dict) else {}
+    flat = spawn.get("name")
+    flat = flat if isinstance(flat, str) and flat else "Agent"
+    players = spawn.get("players")
+    if not isinstance(players, list):
+        return [flat]
+    agents = [entry for entry in players
+              if isinstance(entry, dict) and entry.get("type", "computer") == "agent"]
+    names = []
+    for index, entry in enumerate(agents):
+        name = entry.get("name")
+        if isinstance(name, str) and name:
+            names.append(name)
+        else:
+            names.append(flat if len(agents) == 1 else f"Player{index + 1}")
+    return names
+
+
+def agent_udp_ports(config) -> list[int]:
+    """UDP listen port of each agent seat: explicit, else 1234 + seat index."""
+    spawn = config.get("spawn")
+    players = spawn.get("players") if isinstance(spawn, dict) else None
+    if not isinstance(players, list):
+        return [DEFAULT_UDP_PORT]
+    ports = []
+    for entry in players:
+        if not isinstance(entry, dict) or entry.get("type", "computer") != "agent":
+            continue
+        port = entry.get("udp_port")
+        if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+            port = DEFAULT_UDP_PORT + len(ports)
+        ports.append(port)
+    return ports
+
+
+def service_port_of(config) -> int:
+    port = config.get("port", DEFAULT_SERVICE_PORT)
+    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+        raise GameProcessError("port must be an integer from 1 to 65535")
+    return port
 
 
 def target_directory(config) -> tuple[Path, Path]:

@@ -8,6 +8,19 @@ import { prepareFingerprint, prepareScope, prepareSections } from '../lib/prepar
 
 const base = { spawn: 'spawn-a', map: 'map-a', display: 'display-a', runtime: 'runtime-a' }
 
+test('the directory shape is a prepared input', t => {
+  const root = mkdtempSync(join(tmpdir(), 'ra2yr-scope-pool-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const script = join(root, 'prepare_game.py')
+  writeFileSync(script, 'script')
+  const pool = { instances_root: '/mnt/d/Games/pool-a', spawn: { players: [] } }
+  const moved = { ...pool, instances_root: '/mnt/d/Games/pool-b' }
+  const base = prepareSections(script, pool)
+  assert.notEqual(prepareFingerprint(base), prepareFingerprint(prepareSections(script, moved)))
+  // Changing only the pool root still requires a full pass, not a spawn rewrite.
+  assert.equal(prepareScope(base, prepareSections(script, moved)), 'full')
+})
+
 test('only prepared inputs affect skip and scope; browsing directories do not', t => {
   const root = mkdtempSync(join(tmpdir(), 'ra2yr-prepare-scope-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
@@ -40,7 +53,7 @@ test('an unchanged preparation still needs the full path', () => {
   assert.equal(prepareScope(base, { ...base }), 'full')
 })
 
-test('only the spawn block changing narrows the update to spawn.ini', () => {
+test('only the spawn block changing narrows the update to the generated runtime files', () => {
   assert.equal(prepareScope(base, { ...base, spawn: 'spawn-b' }), 'spawn')
 })
 

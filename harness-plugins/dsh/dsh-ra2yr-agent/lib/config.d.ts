@@ -34,6 +34,11 @@ export interface Config {
      * `connect_game` owns the events and is resolved at connect time.
      */
     targetSession: string;
+    /**
+     * Upstream tool names a preset may publish. Empty publishes every tool; the
+     * connection row ignores this field.
+     */
+    tools: string[];
 }
 /** Schema with the defaults the loader applies before `apply` runs. */
 export declare const Config: z<Partial<Config>, Config>;

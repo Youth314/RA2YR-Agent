@@ -25,4 +25,5 @@ export const Config = z.object({
     failOnStartupError: z.boolean().default(false),
     maxPending: z.number().step(1).min(1).default(DEFAULT_MAX_PENDING),
     targetSession: z.string().default(''),
+    tools: z.array(String).default([]),
 });

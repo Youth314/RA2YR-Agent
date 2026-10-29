@@ -15,6 +15,8 @@ from ra2yr_agent.runtime import GameProcessError, GameProcessManager  # noqa: E4
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=ROOT / "config/game-runtime.local.json")
+    parser.add_argument("--target", type=Path,
+                        help="operate on this prepared directory instead of the configured one")
     actions = parser.add_subparsers(dest="action", required=True)
     actions.add_parser("start", help="launch the prepared game")
     actions.add_parser("status", help="report the game processes and the service port")
@@ -22,7 +24,8 @@ def main():
     actions.add_parser("stop", help="kill the processes started from the configured directory")
     args = parser.parse_args()
 
-    manager = GameProcessManager(args.config)
+    manager = (GameProcessManager(target=args.target) if args.target is not None
+               else GameProcessManager(args.config))
     try:
         if args.action == "start":
             _print_start(manager.start())

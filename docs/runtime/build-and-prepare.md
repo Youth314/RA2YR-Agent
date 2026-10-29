@@ -51,9 +51,15 @@ python3 scripts/build_engine.py --build-dir build/game-runtime --reuse --jobs 4
 | `maps_dir` | 可选地图选择目录，绝对 WSL 路径；省略或留空不启用列表，详见[设置页地图选择](../../harness-plugins/dsh/dsh-ra2yr-agent/README.md#地图选择) |
 | `artifacts_dir` | 含构建清单和程序的产物目录，使用绝对 WSL 路径 |
 | `windows_python` | 运行上游 patch 工具的 Windows Python 程序路径 |
+| `port` | 可选；单目录形态是本实例服务端口，目录池形态是**基址**（席位 `i` 用 `port + i`），显式 `instances` 可为每项单独指定。省略为 14521 |
+| `seat` | 可选，**仅单目录形态**：本目录扮演 `spawn.players` 里的第几个 agent 槽位（从 0 起）。目录池与显式列表按位置推导，顶层 `seat` 被忽略 |
+| `instances` | 可选，显式列出每个 agent 槽位的目录；与 `target_dir`、`instances_root` 三选一 |
+| `instances_root` | 可选，目录池根路径：席位 `i` 使用 `<root>/inst-<i+1>`；与上面两项三选一 |
 | `display` | 可选显示配置，省略时沿用安装目录显示方案；窗口化见[显示配置](display.md#窗口化与回退) |
 
-`source_dir`、`target_dir`、`spawner_archive`、`map_file`、`artifacts_dir` 和 `windows_python` 必须是非空字符串；前五项须为绝对 WSL 路径。`display`、`spawn` 可省略；前者沿用安装目录显示方案，后者使用下表中的默认值生成 `spawn.ini`。`maps_dir` 只用于设置页浏览，不参与游戏文件生成；实际地图始终由 `map_file` 决定。
+`source_dir`、`spawner_archive`、`map_file`、`artifacts_dir` 和 `windows_python` 必须是非空字符串；其中四项须为绝对 WSL 路径。`target_dir`、`instances`、`instances_root` 三选一：单目录形态必须写 `target_dir`，后两者描述整场对局。`display`、`spawn` 可省略；前者沿用安装目录显示方案，后者使用下表中的默认值生成 `spawn.ini`。`maps_dir` 只用于设置页浏览，不参与游戏文件生成；实际地图始终由 `map_file` 决定。
+
+单目录形态下，`port` 与 `seat` 让同一份对局描述可以准备出多个目录：每个目录用 `seat` 选择自己扮演的真人槽位，准备脚本据此写出自己的 `[Settings]` 与指向其他席位的 `[OtherN]` 段。同机多实例时每个目录的 `port` 与各席位的 UDP 端口都必须互不重复。目录池与显式列表则由位置和基址推导这两项。
 
 地图 .mmx/.yro 是容器，不能直接当作 `map_file`。准备入口复制所提供的解包地图并记录来源和哈希。
 
@@ -85,11 +91,12 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 | `DDrawCompat.ini` | source 显示方案从安装复制的配置；切换到 cnc-ddraw 后保留但不生效 |
 | `ddraw.ini`、`cnc-ddraw.LICENSE` | 窗口化配置及上游 MIT 许可；只在选择 cnc-ddraw 时部署 |
 | `gamemd-spawn.exe`、`cncnet5.dll` | 固定指纹归档中的非 hardened spawner |
-| `gamemd-spawn-ra2yrcpp.exe` | 上游 patch 工具生成的启动程序 |
+| `gamemd-spawn-ra2yrcpp.exe` | 上游 patch 工具生成的启动程序，并跳过应用单实例互斥 |
 | `libra2yrcpp.dll` | 游戏进程内的 hooks、状态读取与 WebSocket 服务 |
 | `ra2yrcppcli.exe`、`addscn.exe` | 官方 CLI 与 loader 制备工具 |
 | `spawnmap.ini`、`spawn.ini` | 测试地图及对局配置；玩家数、资金等可由配置文件指定 |
-| `ra2yrcpp.json` | 探针配置，仅允许本机连接，端口 14521 |
+| `ra2yrcpp.json` | 探针配置，仅允许本机连接，端口来自配置的 `port` |
+| `instance.json` | 实例自述：`schema`、`seat`、`name`、`port`、`udp_port`、`seats`、`player_count`；对局注册与开赛前校验只读这个文件 |
 | `_setup/` | 所用上游 patch 脚本、补丁输入与执行日志 |
 | `game-runtime-manifest.json` | 文件角色、链接/复制/生成方式、来源与哈希清单 |
 
@@ -100,7 +107,7 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 `spawn.ini` 由准备脚本生成，**不要手工修改**：手改会让下次 `--update` 判定文件被外部改动。要调整对局条件，在运行配置里加 `spawn` 节，然后重新执行 `--update`：
 
 
-只改了 `spawn` 时，可用 `--update --only spawn.ini` 只重写对局配置；设置页在确认其他准备输入未变后自动选择该范围。它跳过整目录校验与拷贝，把其余记录原样保留，但仍校验准备输入与游戏进程。`--only` 只接受 `spawn.ini` 与 `ra2yrcpp.json`；地图、显示、启动器和 `_setup` 的变更必须使用完整 `--update`，否则会以错误拒绝。局部更新不会把未部署的配置写成已生效，记录中的源码与显示身份沿用上次完整更新的结果。
+只改了 `spawn` 时，可用 `--update --only spawn.ini,ra2yrcpp.json,instance.json` 只重写对局配置与实例自述（席位名或人数变化必须带上 `instance.json`）；设置页在确认其他准备输入未变后自动选择该范围。它跳过整目录校验与拷贝，把其余记录原样保留，但仍校验准备输入与游戏进程。`--only` 接受 `spawn.ini`、`ra2yrcpp.json` 与 `instance.json`；后两者记录服务端口，指定任意一个都会同时重写两个，避免进程探测与工具连接指向不同端口。地图、显示、启动器和 `_setup` 的变更必须使用完整 `--update`，否则会以错误拒绝。局部更新不会把未部署的配置写成已生效，记录中的源码与显示身份沿用上次完整更新的结果。
 
 ```json
 "spawn": {
@@ -137,7 +144,7 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 
 ### 玩家槽位
 
-`spawn.players` 描述每个座位，最多 8 个，第一个必须是 agent：
+`spawn.players` 描述每个座位，最多 8 个，至少要有一个 agent。一个 agent 就是一个真人玩家；同机多实例联机时每个目录用 `seat` 指向自己的那个 agent：
 
 ```json
 "spawn": {
@@ -151,7 +158,9 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 
 | 字段 | 范围 | 说明 |
 | --- | --- | --- |
-| `type` | `agent` / `computer` / `empty` | 只有一个 agent；空槽位不占槽位号 |
+| `type` | `agent` / `computer` / `empty` | agent 是真人席位，可以多个；空槽位不占槽位号 |
+| `name` | 1–39 字符、单行 | 真人席位显示名，写进 `[Settings] Name` 与其他实例的 `[OtherN] Name`；省略时按席位命名为 `Player1`、`Player2`…（单席位沿用 `spawn.name`） |
+| `udp_port` | 1–65535 | 该席位的 UDP 监听端口；省略时按 1234 + 席位序号，非空之间不能重复 |
 | `country` | 0–9 | 地图 `[Houses]` 顺序：美国、韩国、法国、德国、英国、利比亚、伊拉克、古巴、俄罗斯、尤里 |
 | `color` | 0–7 | 大厅颜色；非空槽位之间不能重复 |
 | `team` | 0–4 | 0 表示不组队；同队成员互相写入 `[MultiN_Alliances]` |
@@ -160,7 +169,62 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 
 字段、默认值、范围与槽位词汇只在一处声明：[`src/ra2yr_agent/spawn_schema.py`](../../src/ra2yr_agent/spawn_schema.py)。设置页与宿主校验读的是由 `scripts/gen_spawn_fields.py` 生成的 `spawn-fields.generated.ts`，改完 schema 后运行该脚本并提交结果（`tests/test_spawn_fields.py` 会在生成物过期时失败）。
 
-槽位号按顺序分配：agent 是 `Multi1`，电脑依次 `Multi2`、`Multi3`……空槽位不占号。给出 `players` 时，`color`、`ai_players`、`ai_difficulty` 三个扁平字段不再参与渲染，设置页保存槽位表时会把它们移除；没有 `players` 的老配置仍按这三个字段合成同样的槽位。
+槽位号按顺序分配：第一个 agent 是 `Multi1`，其余 agent 顺延，电脑再接在后面，空槽位不占号。多个 agent 时，每个目录还按自己 `seat` 之外的其他 agent 顺序写出 `[Other1]`、`[Other2]`……，内容是本机回环地址与对方的 `udp_port`；两端互指即可组成一局。给出 `players` 时，`color`、`ai_players`、`ai_difficulty` 三个扁平字段不再参与渲染，设置页保存槽位表时会把它们移除；没有 `players` 的老配置仍按这三个字段合成同样的槽位。
+
+### 同机多实例
+
+一场多人对局里每个席位需要一个独立目录。席位数由 `spawn.players` 中 `agent` 的个数决定，因此**一份配置可以描述整局**。推荐用目录池：只写根路径，席位与目录按位置对应。
+
+```json
+"instances_root": "/mnt/d/Games/ra2yr-instances",
+"spawn": {
+  "players": [
+    { "type": "agent", "name": "Alpha", "country": 0, "color": 0, "start": 0 },
+    { "type": "agent", "name": "Beta",  "country": 1, "color": 1, "start": 1 }
+  ]
+}
+```
+
+席位 `i` 固定使用 `<instances_root>/inst-<i+1>`，准备脚本按 agent 数量创建或更新这几个目录，**其余目录一律不碰**。人数增减只影响对应的那几行；改完重新准备即可。目录之间没有固定身份，玩家名由配置写进各自目录。
+
+准备会按目录并行执行，默认每个目录一个任务，可用 `--jobs` 限制并发：
+
+```bash
+python3 scripts/prepare_game.py --config config/game-runtime.local.json --jobs 2
+```
+
+各目录的临时文件、清单与启动器补丁都在各自目录内，共享输入只读，因此并行互不冲突；磁盘较慢时可以调低并发。
+
+也可以显式列出目录，或只描述一个目录：
+
+```json
+"map_file": "/mnt/d/Games/maps/duel.mmx",
+"spawn": {
+  "players": [
+    { "type": "agent", "name": "Alpha", "country": 0, "color": 0, "start": 0, "udp_port": 1234 },
+    { "type": "agent", "name": "Beta",  "country": 1, "color": 1, "start": 1, "udp_port": 1235 }
+  ]
+},
+"instances": [
+  { "target_dir": "/mnt/d/Games/ra2yr-instances/inst-a" },
+  { "target_dir": "/mnt/d/Games/ra2yr-instances/inst-b", "port": 14522 }
+]
+```
+
+- `instances` 与 `target_dir` 二选一；给出 `instances` 时不再需要顶层 `seat`，席位由列表顺序决定；
+- `instances` 的条目数必须等于 agent 槽位数，目录必须绝对路径且互不重复；
+- 服务端口省略时按基端口（`port`，默认 14521）加席位序号递增，也可逐条覆盖；
+- 每个目录准备时只改 `target_dir`、`seat` 与 `port`，其余字段完全相同，生成的 `spawn.ini` 才互指。
+
+```bash
+python3 scripts/prepare_game.py --config config/game-runtime.local.json
+```
+
+一次调用准备或更新 `instances` 里的所有目录；`--update` 同样遍历。准备完成后各目录共享同一份硬链接资源，每个目录新增的独占空间约为几十 MB。
+
+不想用目录池时也可以显式列出目录，或按单目录配置逐个准备：单目录形态下每个目录写自己的 `target_dir`、`seat`（0、1……）和 `port`，其余字段保持一致。目录池与显式列表会按位置推导 `seat` 和 `port`（后者以 `port` 为基址），此时顶层的 `seat` 被忽略；设置页只编辑目录池，旧形态会以一条转换提示出现（按钮位于高级配置里的「席位目录」）。
+
+同机启动前确认：两端 `spawn.ini` 的 `[Settings] Port` 与对方 `[OtherN] Port` 互相一致；`Protocol` 与 `Seed` 相同；不要写 `[Tunnel]`；未使用的 `[OtherN]` 段整段删除，留空会被当作一名人类玩家。准备脚本生成的启动器已经跳过应用单实例互斥，因此同机可以同时运行多个实例。
 
 准备脚本另外按 CnCNet 客户端的写法补全 `[Settings]` 里恒写的键（`PlayerCount`、`SidebarHack`、`ReconnectTimeout`、`Protocol`、`FrameSendRate`、`AINamesByDifficulty`、`Observer.ShowAIOnSidebar`、`SpecialHouseIsAlly`、`DefeatedBecomesObserver`），并为每个非空槽位写 `[HouseHandicaps]`、`[HouseCountries]`、`[HouseColors]` 与 `[SpawnLocations]`。这些段落决定电脑玩家能否出现在对局里，手工删掉会让 AI 消失。
 
@@ -186,7 +250,7 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 
 省略整个 `spawn` 节时使用默认值。未知键或越界值会让准备直接失败，不会写出一个引擎无法启动的配置。
 
-如果这些生成文件被手工改过，`--update` 会以 `Modified since preparation` 拒绝继续。确认改动可以丢弃后，用 `--repair-generated` 只重写本脚本自己生成的文件（`spawn.ini`、`ra2yrcpp.json`、`ddraw.ini`、启动器，以及 `_setup` 下的补丁日志）；从安装目录复制或硬链接的文件、`RA2MD.INI` 的托管字段仍受保护，这个开关不是绕过它们的手段：
+如果这些生成文件被手工改过，`--update` 会以 `Modified since preparation` 拒绝继续。确认改动可以丢弃后，用 `--repair-generated` 只重写本脚本自己生成的文件（`spawn.ini`、`ra2yrcpp.json`、`instance.json`、`ddraw.ini`、启动器，以及 `_setup` 下的补丁日志）；从安装目录复制或硬链接的文件、`RA2MD.INI` 的托管字段仍受保护，这个开关不是绕过它们的手段：
 
 ```bash
 python3 scripts/prepare_game.py --update --repair-generated

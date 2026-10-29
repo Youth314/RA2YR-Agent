@@ -36,8 +36,8 @@ export interface PolicyEnvironment<A extends MaskAgent> {
 
 /** Policy configuration resolved from the plugin row. */
 export interface PolicyConfig {
-  /** Preset whose Agents keep only this server's tools. */
-  readonly presetId: string
+  /** Presets whose Agents keep only this server's tools. */
+  readonly presetIds: readonly string[]
   /** Model-facing name prefix that identifies this server's tools. */
   readonly toolPrefix: string
 }
@@ -174,7 +174,11 @@ export class SurfacePolicy<A extends MaskAgent> {
     // Read the registry only after dropping the previous mask: a review mask
     // hides this server's tools, so filtering the masked view would produce an
     // empty battle list and leave the Agent unmasked.
-    const composed = this.#environment.composedPreset(agent) === this.#config.presetId
+    const preset = this.#environment.composedPreset(agent)
+    const composed = preset !== undefined && this.#config.presetIds.includes(preset)
+    // Only this server's own tools are named: `restrict()` resolves names
+    // against the GLOBAL registry, so a tool registered inside the preset scope
+    // would be rejected as unknown. Those scope-local tools stay visible anyway.
     const allow = composed
       ? this.#environment.visibleToolNames(agent)
           .filter(name => name.startsWith(this.#config.toolPrefix))
@@ -184,6 +188,11 @@ export class SurfacePolicy<A extends MaskAgent> {
     // An empty list means this server's tools are not registered yet: masking
     // now would hide every inherited tool, so wait for the registry change.
     if (signature === '') return
-    this.#masks.set(agent, { signature, kind: 'battle', dispose: agent.ctx.tools.restrict({ allow }) })
+    try {
+      this.#masks.set(agent, { signature, kind: 'battle', dispose: agent.ctx.tools.restrict({ allow }) })
+    } catch {
+      // A registry that moved between reading and applying leaves the Agent
+      // unmasked, which is the safer half-state than a broken reconciliation.
+    }
   }
 }

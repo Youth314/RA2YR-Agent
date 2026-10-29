@@ -22,6 +22,40 @@ export const CONFIG_ENV = 'RA2YR_GAME_CONFIG';
 export const MANIFEST_NAME = 'game-runtime-manifest.json';
 /** Launcher the preparation step produces. */
 export const LAUNCHER_NAME = 'gamemd-spawn-ra2yrcpp.exe';
+/**
+ * Every seat directory the document names, in order.
+ * @param content - parsed configuration document.
+ * @returns the `instances` paths, or the single `target_dir`.
+ */
+export function targetDirectories(content) {
+    if (content === null)
+        return [];
+    const root = content.instances_root;
+    if (typeof root === 'string' && root !== '') {
+        const base = root.replace(/\/+$/, '');
+        return Array.from({ length: agentCount(content) }, (_unused, index) => `${base}/inst-${index + 1}`);
+    }
+    const instances = content.instances;
+    if (Array.isArray(instances)) {
+        return instances
+            .map(entry => (typeof entry === 'object' && entry !== null
+            ? entry.target_dir
+            : undefined))
+            .filter((path) => typeof path === 'string');
+    }
+    return typeof content.target_dir === 'string' ? [content.target_dir] : [];
+}
+/** Human seats the document describes; one when the slot list is implicit. */
+export function agentCount(content) {
+    const spawn = content?.spawn;
+    if (typeof spawn !== 'object' || spawn === null)
+        return 1;
+    const players = spawn.players;
+    if (!Array.isArray(players))
+        return 1;
+    return players.filter(entry => typeof entry === 'object' && entry !== null
+        && (entry.type ?? 'computer') === 'agent').length;
+}
 /** Checkout root of this bundle: `<repo>/harness-plugins/dsh/dsh-ra2yr-agent/lib` → `<repo>`. */
 export function defaultRepoRoot() {
     return fileURLToPath(new URL('../../../../', import.meta.url));
@@ -151,6 +185,7 @@ export function readStatus(configPath, origin) {
             content: null,
             parseError: error instanceof Error ? error.message : String(error),
             manifest: null,
+            instances: [],
             palette: PLAYER_COLORS,
             ready: { configLoadable: false, startReady: false },
         };
@@ -177,10 +212,15 @@ export function readStatus(configPath, origin) {
     catch (error) {
         parseError = error instanceof Error ? error.message : String(error);
     }
-    const targetDir = typeof content?.target_dir === 'string' ? content.target_dir : null;
-    // Same shape check as runtime.instance.load_config: object plus absolute target_dir.
-    const configLoadable = content !== null && targetDir !== null && targetDir.startsWith('/');
-    const manifest = configLoadable ? readManifest(targetDir) : null;
+    const directories = targetDirectories(content);
+    // Same shape check as build-and-prepare: every seat needs an absolute path.
+    const configLoadable = content !== null && directories.length > 0
+        && directories.every(directory => directory.startsWith('/'));
+    const instances = directories.map(directory => ({
+        targetDir: directory,
+        manifest: directory.startsWith('/') ? readManifest(directory) : null,
+    }));
+    const manifest = configLoadable ? readManifest(directories[0]) : null;
     return {
         path: configPath,
         origin,
@@ -191,10 +231,13 @@ export function readStatus(configPath, origin) {
         content,
         parseError,
         manifest,
+        instances,
         palette: PLAYER_COLORS,
         ready: {
             configLoadable,
-            startReady: manifest !== null && manifest.valid && manifest.launcherExists,
+            startReady: configLoadable && instances.length > 0
+                && instances.every(instance => instance.manifest !== null
+                    && instance.manifest.valid && instance.manifest.launcherExists),
         },
     };
 }
@@ -245,13 +288,25 @@ export function saveConfig(configPath, baseRevision, content) {
  * @returns the mode and, when blocked, why.
  */
 export function prepareMode(content) {
-    const targetDir = typeof content.target_dir === 'string' ? content.target_dir : '';
-    if (targetDir === '' || !targetDir.startsWith('/')) {
-        return { mode: 'blocked', reason: 'target_dir 尚未填写为绝对路径' };
+    const directories = targetDirectories(content);
+    if (directories.length === 0) {
+        return { mode: 'blocked', reason: '尚未填写目录' };
     }
-    if (!existsSync(targetDir))
-        return { mode: 'create', reason: null };
-    if (existsSync(join(targetDir, MANIFEST_NAME)))
+    if (!directories.every(directory => directory.startsWith('/'))) {
+        return { mode: 'blocked', reason: '目录必须全部是绝对路径' };
+    }
+    // An existing directory the preparation never produced cannot be taken over.
+    const unprepared = directories.filter(directory => existsSync(directory) && !existsSync(join(directory, MANIFEST_NAME)));
+    if (unprepared.length > 0) {
+        return { mode: 'blocked', reason: `目录已存在但不是已准备的游戏目录：${unprepared[0]}；`
+                + '把它删除或改名后重试，准备不会接管别人的目录' };
+    }
+    const prepared = directories.filter(directory => existsSync(join(directory, MANIFEST_NAME)));
+    if (prepared.length === directories.length)
         return { mode: 'update', reason: null };
-    return { mode: 'blocked', reason: 'target_dir 已存在但不是已准备的游戏目录' };
+    if (prepared.length === 0)
+        return { mode: 'create', reason: null };
+    // A pool mixes both: the preparation updates the recorded directories and
+    // creates the missing ones in the same run.
+    return { mode: 'update', reason: null };
 }

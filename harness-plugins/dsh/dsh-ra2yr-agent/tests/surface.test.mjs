@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { SurfacePolicy } from '../lib/policy.js'
 
 const PREFIX = 'mcp__ra2yr__'
-const CONFIG = { presetId: 'ra2yr', toolPrefix: PREFIX }
+const CONFIG = { presetIds: ['ra2yr'], toolPrefix: PREFIX }
 
 /** Agent stand-in recording every restriction with its own disposal state. */
 const fakeAgent = (record, onRestrict) => {
@@ -160,4 +160,20 @@ test('a disposed Agent stops being tracked as released', () => {
   policy.release(agent)
   policy.forget(agent)
   assert.equal(policy.isReleased(agent), false)
+})
+
+test('a rejected restrict leaves the Agent unmasked instead of throwing', () => {
+  const record = []
+  const policy = new SurfacePolicy(fakeEnvironment({
+    schemasOf: () => [`${PREFIX}get_game_info`],
+  }), CONFIG)
+  const rejecting = {
+    ctx: { tools: { restrict() { throw new Error('unknown global tool') } } },
+  }
+  assert.doesNotThrow(() => policy.reconcile(rejecting))
+  assert.deepEqual(liveMasks(record), [])
+
+  // A later reconciliation still works once the registry settles.
+  policy.reconcile(fakeAgent(record))
+  assert.deepEqual(liveMasks(record), [[`${PREFIX}get_game_info`]])
 })

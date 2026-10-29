@@ -917,6 +917,17 @@ window.__ModuleLoader__.load({
 		const COUNTRY_NAMES = COUNTRIES;
 		const COLOR_NAMES = COLORS;
 		const TEAM_NAMES = TEAMS;
+		/** Text input matching the pickers, used inside table cells. */
+		const cellInput = {
+			width: "100%",
+			boxSizing: "border-box",
+			padding: "4px 6px",
+			fontSize: 13,
+			borderRadius: 6,
+			border: "1px solid rgba(128,128,128,0.35)",
+			background: "transparent",
+			color: "inherit"
+		};
 		/** A fresh row for one table position. */
 		function emptySlot(index) {
 			return {
@@ -1030,6 +1041,7 @@ window.__ModuleLoader__.load({
 				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("thead", { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("tr", { children: [
 					"位置",
 					"类型",
+					"名字",
 					"国家",
 					"颜色",
 					"队伍",
@@ -1063,7 +1075,7 @@ window.__ModuleLoader__.load({
 								children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Picker, {
 									value: kind,
 									label: SLOT_KINDS.find((option) => option.id === kind)?.label ?? "空",
-									options: index === 0 ? SLOT_KINDS.filter((option) => option.id === "agent") : SLOT_KINDS.filter((option) => option.id !== "agent"),
+									options: SLOT_KINDS,
 									disabled: !enabled,
 									onChange: (id) => {
 										const next = SLOT_KINDS.find((option) => option.id === id) ?? SLOT_KINDS[4];
@@ -1073,6 +1085,18 @@ window.__ModuleLoader__.load({
 										});
 									}
 								})
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
+								style: cell,
+								children: kind === "agent" ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+									value: slot.name ?? "",
+									placeholder: `玩家 ${index + 1}`,
+									maxLength: 39,
+									onChange: (event) => {
+										update(index, { name: event.target.value });
+									},
+									style: cellInput
+								}) : "—"
 							}),
 							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
 								style: cell,
@@ -1479,7 +1503,7 @@ window.__ModuleLoader__.load({
 			};
 			const prepare = (0, react.useCallback)(async () => {
 				if (status === null) return;
-				if (!window.confirm("准备会按配置重写目标目录，并要求游戏已关闭。继续？")) return;
+				if (!window.confirm("准备会按配置重写对应的游戏目录，并要求游戏已关闭。继续？")) return;
 				setBusy(true);
 				setNotice(null);
 				try {
@@ -1553,6 +1577,24 @@ window.__ModuleLoader__.load({
 			]);
 			const spawn = group(content, "spawn");
 			const playerRows = slotsOf(spawn, SLOT_ROWS);
+			const instances = Array.isArray(content.instances) ? content.instances : null;
+			const hasPool = Object.prototype.hasOwnProperty.call(content, "instances_root");
+			const poolRoot = typeof content.instances_root === "string" ? content.instances_root : "";
+			const agentRows = playerRows.filter((slot) => slot.type === "agent");
+			/** Convert an older single-directory or explicit-list document to a pool. */
+			const enablePool = () => {
+				const current = typeof content.target_dir === "string" ? content.target_dir : "";
+				const guess = current === "" ? "" : current.replace(/\/[^/]+\/?$/, "");
+				const count = Math.max(1, agentRows.length);
+				const planned = Array.from({ length: count }, (_unused, index) => `${guess}/inst-${index + 1}`);
+				if (!window.confirm("转换为目录池后，席位 i 将使用下列目录：\n" + planned.join("\n") + "\n\n原来的 target_dir / seat / instances 会被移除；不属于这些名字的旧目录不会被接管，需要重新准备。继续？")) return;
+				setAt(["instances_root"], guess);
+				for (const key of [
+					"target_dir",
+					"seat",
+					"instances"
+				]) setAt([key], void 0);
+			};
 			const slotsMismatch = mapSlots !== null && !slotsMatchMap(playerRows, mapSlots.waypoints);
 			const display = group(content, "display");
 			const backend = typeof display.backend === "string" ? display.backend : "source";
@@ -1687,6 +1729,10 @@ window.__ModuleLoader__.load({
 								label: "解析错误",
 								value: status.parseError
 							}),
+							status.instances.length > 0 && status.instances.map((instance, index) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
+								label: `席位 ${index + 1}`,
+								value: `${instance.targetDir}（${instance.manifest === null ? "未准备" : instance.manifest.valid ? "已准备" : "记录无效"}）`
+							}, `${instance.targetDir}:${index}`)),
 							manifest !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
 								label: "准备记录",
 								value: manifest.exists ? `${manifest.valid ? "有效" : "无效"}（${manifest.fileCount ?? 0} 个文件，启动器${manifest.launcherExists ? "存在" : "缺失"}）` : "不存在"
@@ -1750,102 +1796,139 @@ window.__ModuleLoader__.load({
 							gap: 14
 						},
 						children: [
-							tab === "match" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Panel, {
-								title: "玩家槽位",
-								hint: mapSlots === null || mapSlots.startingPoints === 0 ? "还没读到地图的出生点数量，先按 8 个槽位显示。" : `这张地图能放 ${mapSlots.startingPoints} 名玩家；超出的行置灰。`,
-								children: [slotsMismatch && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-									role: "alert",
-									style: {
-										display: "flex",
-										flexWrap: "wrap",
-										gap: 8,
-										alignItems: "center"
-									},
-									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-										style: { color: "#e5484d" },
-										children: "已有玩家超出地图容量或出生点无效，准备前请调整。"
-									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-										variant: "outline",
-										size: "sm",
-										onClick: () => {
-											writeSlots(fitSlotsToMap(playerRows, mapSlots.waypoints));
+							tab === "match" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+								/* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Panel, {
+									title: "玩家槽位",
+									hint: mapSlots === null || mapSlots.startingPoints === 0 ? "还没读到地图的出生点数量，先按 8 个槽位显示。" : `这张地图能放 ${mapSlots.startingPoints} 名玩家；超出的行置灰。`,
+									children: [slotsMismatch && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+										role: "alert",
+										style: {
+											display: "flex",
+											flexWrap: "wrap",
+											gap: 8,
+											alignItems: "center"
 										},
-										children: "清空超额槽位并重排出生点"
+										children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+											style: { color: "#e5484d" },
+											children: "已有玩家超出地图容量或出生点无效，准备前请调整。"
+										}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+											variant: "outline",
+											size: "sm",
+											onClick: () => {
+												writeSlots(fitSlotsToMap(playerRows, mapSlots.waypoints));
+											},
+											children: "清空超额槽位并重排出生点"
+										})]
+									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(PlayerSlotsEditor, {
+										slots: playerRows,
+										mapSlots,
+										onChange: writeSlots
 									})]
-								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(PlayerSlotsEditor, {
-									slots: playerRows,
-									mapSlots,
-									onChange: writeSlots
-								})]
-							}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Panel, {
-								title: "对局",
-								hint: "未填写的字段使用准备脚本的默认值。",
-								children: [
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+								}),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Panel, {
+									title: "对局",
+									hint: "未填写的字段使用准备脚本的默认值。",
+									children: [
+										/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+											style: {
+												display: "flex",
+												flexWrap: "wrap",
+												gap: 12
+											},
+											children: SPAWN_SLIDERS.map(([key, label, fallback, low, high, step]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(SliderField, {
+												label: `${label}（${low}–${high}）`,
+												value: intValue(spawn, key),
+												fallback,
+												min: low,
+												max: high,
+												...step === void 0 ? {} : { step },
+												onChange: (value) => {
+													numberAt(["spawn", key], value);
+												}
+											}, key))
+										}),
+										/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+											style: {
+												display: "grid",
+												gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))",
+												gap: "8px 16px"
+											},
+											children: SPAWN_BOOLS.map(([key, label, fallback]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Checkbox, {
+												label,
+												checked: spawn[key] === void 0 ? fallback : spawn[key] === true,
+												onChange: (next) => {
+													setAt(["spawn", key], next);
+												}
+											}, key))
+										}),
+										advanced && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+											style: {
+												display: "flex",
+												flexWrap: "wrap",
+												gap: 12
+											},
+											children: SPAWN_ADVANCED_INTS.map(([key, label, low, high]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
+												numeric: true,
+												label: `${label}（${low}–${high}）`,
+												value: intValue(spawn, key),
+												placeholder: String(SPAWN_DEFAULTS[key]),
+												onChange: (value) => {
+													numberAt(["spawn", key], value);
+												}
+											}, key))
+										})
+									]
+								}),
+								advanced && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Panel, {
+									title: "席位目录",
+									hint: "每个 agent 槽位对应一个目录：席位 i 使用「目录池根路径」下的 inst-<i+1>；只准备并启动本局涉及的目录，其余不动。",
+									children: hasPool ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 										style: {
 											display: "flex",
 											flexWrap: "wrap",
 											gap: 12
 										},
 										children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
-											label: "玩家名",
-											value: typeof spawn.name === "string" ? spawn.name : "",
-											placeholder: String(SPAWN_DEFAULTS.name),
+											label: "目录池根路径",
+											value: poolRoot,
+											placeholder: "/mnt/d/Games/ra2yr-instances",
 											onChange: (value) => {
-												setAt(["spawn", "name"], value);
+												setAt(["instances_root"], value);
 											}
 										})
-									}),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+										style: {
+											margin: 0,
+											fontSize: 12,
+											opacity: .7
+										},
+										children: agentRows.length === 0 ? "先在上方把至少一个槽位设为 Agent。" : `席位依次使用${Array.from({ length: agentRows.length }, (_unused, index) => ` inst-${index + 1}`).join("、")}；目录缺失时会自动创建。`
+									})] }) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 										style: {
 											display: "flex",
-											flexWrap: "wrap",
-											gap: 12
+											gap: 8,
+											alignItems: "center",
+											flexWrap: "wrap"
 										},
-										children: SPAWN_SLIDERS.map(([key, label, fallback, low, high, step]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(SliderField, {
-											label: `${label}（${low}–${high}）`,
-											value: intValue(spawn, key),
-											fallback,
-											min: low,
-											max: high,
-											...step === void 0 ? {} : { step },
-											onChange: (value) => {
-												numberAt(["spawn", key], value);
-											}
-										}, key))
-									}),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-										style: {
-											display: "grid",
-											gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))",
-											gap: "8px 16px"
-										},
-										children: SPAWN_BOOLS.map(([key, label, fallback]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Checkbox, {
-											label,
-											checked: spawn[key] === void 0 ? fallback : spawn[key] === true,
-											onChange: (next) => {
-												setAt(["spawn", key], next);
-											}
-										}, key))
-									}),
-									advanced && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-										style: {
-											display: "flex",
-											flexWrap: "wrap",
-											gap: 12
-										},
-										children: SPAWN_ADVANCED_INTS.map(([key, label, low, high]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
-											numeric: true,
-											label: `${label}（${low}–${high}）`,
-											value: intValue(spawn, key),
-											placeholder: String(SPAWN_DEFAULTS[key]),
-											onChange: (value) => {
-												numberAt(["spawn", key], value);
-											}
-										}, key))
+										children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+											style: {
+												fontSize: 12,
+												opacity: .7
+											},
+											children: [
+												"当前配置使用旧形态（",
+												instances === null ? "target_dir" : "instances 列表",
+												"）； 准备与启动仍然可用，转换为目录池后只需维护一个根路径。"
+											]
+										}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+											variant: "outline",
+											size: "sm",
+											onClick: enablePool,
+											children: "转换为目录池"
+										})]
 									})
-								]
-							})] }),
+								})
+							] }),
 							tab === "map" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Panel, {
 								title: "地图",
 								hint: "选择只修改草稿；请先保存，再准备游戏。",
@@ -1925,12 +2008,19 @@ window.__ModuleLoader__.load({
 											children: "cnc-ddraw（窗口化）"
 										})]
 									})]
-								}), backend === "cnc-ddraw" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
-									label: "cnc-ddraw 归档路径",
-									value: typeof display.archive === "string" ? display.archive : "",
-									onChange: (value) => {
-										setAt(["display", "archive"], value);
-									}
+								}), backend === "cnc-ddraw" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+									style: {
+										display: "flex",
+										flexWrap: "wrap",
+										gap: 12
+									},
+									children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
+										label: "cnc-ddraw 归档路径",
+										value: typeof display.archive === "string" ? display.archive : "",
+										onChange: (value) => {
+											setAt(["display", "archive"], value);
+										}
+									})
 								})]
 							}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Panel, {
 								title: "路径",
@@ -1940,7 +2030,7 @@ window.__ModuleLoader__.load({
 										flexWrap: "wrap",
 										gap: 12
 									},
-									children: PATH_FIELDS.map(([key, label]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
+									children: PATH_FIELDS.filter(([key]) => !(key === "target_dir" && (hasPool || instances !== null) && typeof content.target_dir !== "string")).map(([key, label]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
 										label,
 										value: typeof content[key] === "string" ? content[key] : "",
 										onChange: (value) => {

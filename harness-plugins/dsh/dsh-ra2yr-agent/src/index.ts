@@ -15,7 +15,7 @@
  */
 
 import { readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import { prepareFingerprint, prepareScope, prepareSections, type PrepareSections } from './prepare-scope.ts'
 
@@ -26,7 +26,8 @@ import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
-import { ConfigConflictError, defaultRepoRoot, prepareMode, readStatus, resolveConfigPath, saveConfig } from './config-surface.ts'
+import { ConfigConflictError, MANIFEST_NAME, defaultRepoRoot, prepareMode, readStatus,
+  resolveConfigPath, saveConfig, targetDirectories } from './config-surface.ts'
 import { type ConfigIssue, validateConfig } from './config-validate.ts'
 import { announceMode, registerModeContext } from './mode.ts'
 import { MAP_METHODS, mapReply } from './map-rpc.ts'
@@ -45,20 +46,29 @@ export const inject = ['tools', 'agents']
 export interface Config {
   /** Preset whose Agents keep only this server's tools and sections. */
   presetId: string
+  /** Preset that only runs the match lifecycle. */
+  hostPresetId: string
   /** Model-facing name prefix that identifies this server's tools. */
   toolPrefix: string
   /** Exact system-prompt section names this preset's Agents may carry. */
   keepSections: string[]
   /** Checkout root used to locate `config/game-runtime.local.json`; empty resolves it from this module. */
   repoRoot: string
+  /** Injected message source kinds that a RA2YR turn drops instead of reading. */
+  dropSources: string[]
+  /** Tools the host preset may not call; picking a wrong spawner is the real risk. */
+  denyInHost: string[]
 }
 
 /** Schema with the defaults the loader applies before `apply` runs. */
 export const Config = z.object({
   presetId: z.string().default('ra2yr'),
+  hostPresetId: z.string().default('ra2yr-host'),
   toolPrefix: z.string().default('mcp__ra2yr__'),
   keepSections: z.array(String).default([...DEFAULT_KEPT_SECTIONS]),
   repoRoot: z.string().default(''),
+  dropSources: z.array(String).default(['plugin:dsh-codegraph']),
+  denyInHost: z.array(String).default(['spawn_teammate']),
 }) as unknown as z<Partial<Config>, Config>
 
 /** Absolute path of the client RPC channel this bundle owns. */
@@ -103,7 +113,74 @@ export function apply(ctx: Context, config: Config): void {
     composedPreset: composed,
     visibleToolNames: agent => ctx.tools.schemas(agent).map(tool => tool.name),
     liveAgents: () => ctx.agents.list(),
-  }, config)
+  }, {
+    presetIds: [config.presetId, config.hostPresetId].filter(id => id !== ''),
+    toolPrefix: config.toolPrefix,
+  })
+
+  // Agent-scoped tools (the Team plugin registers them per Agent) are out of
+  // reach of the mask, so the host's forbidden calls are refused at dispatch:
+  // a teammate would inherit the host preset instead of composing the battle one.
+  const denyInHost = new Set(config.denyInHost.filter(name => name !== ''))
+  ctx.on('tools/pre-execute', async (exec, next) => {
+    const agent = exec.agent as Agent | undefined
+    if (agent !== undefined && denyInHost.has(exec.name)
+        && composed(agent) === config.hostPresetId) {
+      return { kind: 'deny', reason: `主持会话不使用 ${exec.name}；派生玩家请用 spawn_player。` }
+    }
+    return next()
+  })
+
+  const sourceKind = (message: unknown): string | undefined =>
+    (message as { source?: { kind?: unknown } } | undefined)?.source?.kind as string | undefined
+  const dropped = new Set([
+    ...config.dropSources.filter(kind => kind !== ''),
+    // Only relevant mid-turn: the step-1 case above ends the turn instead.
+    'subagent-settled',
+  ])
+
+  // Two kinds of message are noise inside a game room: another plugin's
+  // automatic context (CodeGraph front-loads a structural excerpt into every
+  // user prompt) and a player's per-turn settlement notice. Both are removed
+  // the moment they enter the inbox, so they never claim a turn, never wake an
+  // idle host and never interrupt a running one. Filtering at the step instead
+  // would have to reject the step (`blocked` ends the turn) or enter it empty.
+  const roomOf = (preset: string | undefined): boolean =>
+    preset !== undefined && (preset === config.presetId || preset === config.hostPresetId)
+
+  ctx.on('agent/inbox/inserted', ({ agent, message }): void => {
+    if (!roomOf(composed(agent))) return
+    const kind = sourceKind(message)
+    if (kind === undefined || !dropped.has(kind)) return
+    if (agent.inbox.remove(message.id)) {
+      ctx.logger.info(
+        `dsh-ra2yr-agent: dropped an injected ${kind} message before it entered a turn`)
+    }
+  })
+
+  // Backstop for a message that a driver already claimed before the removal ran.
+  ctx.on('agent/pre-step', async (payload, next) => {
+    if (!roomOf(composed(payload.agent))) return next()
+    const decision = await next()
+    if (decision.kind !== 'enter' || dropped.size === 0) return decision
+    const kept = decision.messages.filter(message => {
+      const kind = sourceKind(message)
+      return kind === undefined || !dropped.has(kind)
+    })
+    if (kept.length === decision.messages.length) return decision
+    ctx.logger.info(
+      `dsh-ra2yr-agent: dropped ${String(decision.messages.length - kept.length)} injected message(s)`)
+    // Never reject: a rejected step discards claimed work and ends the turn.
+    return { ...decision, messages: kept }
+  })
+
+  // A host session that is closed or deleted must not keep the role: the MCP
+  // process outlives it, and every later host session would be refused.
+  ctx.on('agent/disposed', ({ agent }) => {
+    const connection = ctx.get('ra2yrConnection') as
+      { releaseHost?: (sessionId: string) => void } | undefined
+    connection?.releaseHost?.(String(agent.session.id))
+  })
 
   ctx.on('agent/created', ({ agent }): undefined => {
     policy.reconcile(agent)
@@ -132,7 +209,9 @@ export function apply(ctx: Context, config: Config): void {
   // narrows them here; the tool mask above cannot reach this registry.
   ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
     const agent = context.agent
-    if (agent === undefined || composed(agent) !== config.presetId) return next()
+    if (agent === undefined) return next()
+    const preset = composed(agent)
+    if (preset !== config.presetId && preset !== config.hostPresetId) return next()
     // Review mode is an ordinary editing session with the game tools removed,
     // so it keeps the sections the mounted tool plugins registered.
     if (policy.isReleased(agent)) return next()
@@ -372,6 +451,36 @@ const runner = new PrepareRunner()
  * @param repoRoot - checkout root holding `scripts/prepare_game.py`.
  * @returns the job snapshot, or a refusal when the config cannot be prepared.
  */
+/**
+ * Whether a scoped update can rewrite the generated files of every seat.
+ * @param content - the configuration being prepared.
+ * @returns false when a record predates one of those files, forcing a full pass.
+ */
+function scopedUpdateCovers(content: Record<string, unknown>): boolean {
+  const directories = targetDirectories(content)
+  if (directories.length === 0) return false
+  for (const directory of directories) {
+    try {
+      const record: unknown = JSON.parse(readFileSync(join(directory, MANIFEST_NAME), 'utf8'))
+      const files = (record as { files?: unknown } | null)?.files
+      if (!Array.isArray(files)) return false
+      const names = files.map(entry => (entry as { file?: unknown } | null)?.file)
+      for (const required of ['spawn.ini', 'ra2yrcpp.json', 'instance.json']) {
+        if (!names.includes(required)) return false
+      }
+    } catch {
+      return false
+    }
+  }
+  return true
+}
+
+/**
+ * Start a preparation run against the file on disk.
+ * @param configPath - absolute config path.
+ * @param repoRoot - checkout root holding `scripts/prepare_game.py`.
+ * @returns the job snapshot, or a refusal when the config cannot be prepared.
+ */
 function prepareReply(configPath: string, repoRoot: string): Record<string, unknown> {
   const status = readStatus(configPath, 'default')
   if (status.content === null) {
@@ -392,20 +501,26 @@ function prepareReply(configPath: string, repoRoot: string): Record<string, unkn
     }
   }
   const script = join(repoRoot, 'scripts', 'prepare_game.py')
-  const targetDir = typeof status.content.target_dir === 'string' ? status.content.target_dir : ''
+  // The record describes the configuration, which may name a whole pool, so it
+  // lives beside the file instead of inside any one prepared directory.
   const sections = prepareSections(script, status.content)
   const fingerprint = prepareFingerprint(sections)
-  const statePath = join(targetDir, PREPARE_STATE_FILE)
+  const statePath = join(dirname(configPath), PREPARE_STATE_FILE)
   const previous = readPreparedState(statePath)
   // Re-running prepare rewrites a multi-gigabyte directory for nothing when the
   // inputs are byte-identical to the last successful run.
-  if (mode === 'update' && previous.fingerprint === fingerprint) {
+  if (mode === 'update' && previous.fingerprint === fingerprint && status.ready.startReady) {
     return { ok: true, value: { accepted: false, skipped: true, mode, fingerprint } }
   }
   // Only the spawn block moved: rewriting spawn.ini alone skips the verification
   // and the copy pass over the whole prepared directory.
   const scope = mode === 'update' ? prepareScope(previous.sections, sections) : 'full'
-  const only = scope === 'spawn' ? ['--only', 'spawn.ini'] : []
+  // A spawn-only change must rewrite every generated runtime file, or the
+  // record, the spawn configuration and the service port drift apart. It can
+  // only be scoped when each record already lists those files.
+  const only = scope === 'spawn' && scopedUpdateCovers(status.content)
+    ? ['--only', 'spawn.ini,ra2yrcpp.json,instance.json']
+    : []
   const python = process.env.RA2YR_PYTHON ?? 'python3'
   const plan: PreparePlan = {
     command: [python, script, '--config', configPath,

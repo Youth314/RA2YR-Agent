@@ -24,18 +24,42 @@ function sectionDigest(value) {
 /** Only game preparation inputs contribute; maps_dir is a browsing preference. */
 export function prepareSections(script, content) {
     const mapFile = typeof content.map_file === 'string' ? content.map_file : '';
-    const paths = ['source_dir', 'target_dir', 'spawner_archive', 'artifacts_dir', 'windows_python']
-        .map(key => `${key}=${String(content[key] ?? '')}`).join('|');
+    // The directory shape decides which directories a run touches, so a pool root
+    // or an explicit list counts as a runtime input just like a target_dir. Both
+    // are normalized the way the resolver reads them, so a trailing slash or a
+    // reordered object does not force a needless full pass.
+    const root = typeof content.instances_root === 'string'
+        ? content.instances_root.replace(/\/+$/, '')
+        : '';
+    const instances = Array.isArray(content.instances)
+        ? content.instances.map((entry) => {
+            if (typeof entry !== 'object' || entry === null)
+                return '';
+            const item = entry;
+            return `${String(item.target_dir ?? '').replace(/\/+$/, '')}|${String(item.port ?? '')}`;
+        }).join(',')
+        : '';
+    const paths = ['source_dir', 'target_dir', 'spawner_archive', 'artifacts_dir',
+        'windows_python', 'port']
+        .map(key => `${key}=${String(content[key] ?? '')}`)
+        .concat([`instances_root=${root}`, `instances=${instances}`])
+        .join('|');
     return {
         map: `${mapFile}|${fileDigest(mapFile)}`,
-        spawn: sectionDigest(content.spawn),
+        // The seat decides which agent slot this instance plays, so it changes spawn.ini only.
+        spawn: sectionDigest({ spawn: content.spawn, seat: content.seat }),
         display: sectionDigest(content.display),
         runtime: `${fileDigest(script)}|${paths}`,
     };
 }
+/**
+ * Bumped when the scope of a section changes, so a record written by an older
+ * rule cannot claim the current configuration is already prepared.
+ */
+const SCOPE_VERSION = 2;
 /** The skip decision and scope decision share exactly the same inputs. */
 export function prepareFingerprint(sections) {
-    return sectionDigest(sections);
+    return sectionDigest({ version: SCOPE_VERSION, ...sections });
 }
 /**
  * Decide how much work the changed sections require.

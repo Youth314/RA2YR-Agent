@@ -1,0 +1,460 @@
+"""Matches: several prepared instances driven by one server.
+
+A match is a group of seats, each backed by its own prepared directory. The
+registry owns the connections, so a game restart re-attaches instead of losing
+the registration: seats keep their identity while the port behind them is
+probed again.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import secrets
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+
+from ra2yr_agent.runtime import GameProcessManager, GameProcessError
+from ra2yr_agent.runtime.instance import MANIFEST_NAME
+
+#: Written by the preparation step next to the preparation record.
+INSTANCE_NAME = "instance.json"
+#: The only instance description this module understands.
+INSTANCE_SCHEMA = 1
+
+
+class MatchError(ValueError):
+    """A match or seat could not be registered or resolved."""
+
+
+def new_key() -> str:
+    """A seat key: unguessable, short enough to pass in a message."""
+    return secrets.token_urlsafe(24)
+
+
+def key_hash(key: str) -> str:
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()
+
+
+@dataclass
+class Binding:
+    """Who controls one seat, and which key is current.
+
+    The key itself is never stored: only its hash, plus the hashes that already
+    bought a claim, so a transfer cannot be undone with the old string.
+    """
+
+    key_hash: str = ""
+    holder: str | None = None
+    epoch: int = 0
+    acquired_at: str = ""
+    revoked: set[str] = field(default_factory=set)
+
+    def to_dict(self) -> dict:
+        return {"holder": self.holder, "epoch": self.epoch,
+                "acquired_at": self.acquired_at, "bound": self.holder is not None}
+
+
+@dataclass
+class Seat:
+    """One player slot of a match, backed by one prepared directory."""
+
+    name: str
+    index: int
+    target: Path
+    port: int
+    manager: GameProcessManager
+    engine: object | None = field(default=None, repr=False)
+    binding: Binding = field(default_factory=Binding)
+
+    def to_dict(self) -> dict:
+        return {"seat": self.index, "name": self.name,
+                "directory": str(self.target), "port": self.port,
+                **self.binding.to_dict()}
+
+
+@dataclass
+class Match:
+    """A group of seats that play together."""
+
+    id: str
+    seats: list[Seat]
+    name: str = ""
+    #: Initial plaintext keys, in seat order; a host hands them out.
+    keys: list[str] = field(default_factory=list)
+    #: Whether any seat of this match was started and not stopped since.
+    running: bool = False
+
+    def to_dict(self) -> dict:
+        return {"match": self.id, "name": self.name,
+                "seats": [seat.to_dict() for seat in self.seats]}
+
+    def key_of(self, seat: Seat) -> str | None:
+        """The plaintext key this seat currently accepts, when one is known."""
+        try:
+            index = self.seats.index(seat)
+        except ValueError:
+            return None
+        return self.keys[index] if index < len(self.keys) else None
+
+    def set_key(self, seat: Seat, key: str) -> None:
+        """Keep the plaintext list in step with the binding a rotation changed."""
+        try:
+            index = self.seats.index(seat)
+        except ValueError:
+            return
+        while len(self.keys) <= index:
+            self.keys.append("")
+        self.keys[index] = key
+
+
+def read_instance(target) -> dict:
+    """Read one prepared directory's self-description."""
+    target = Path(target)
+    path = target / INSTANCE_NAME
+    if not path.is_file():
+        raise MatchError(f"not a registered instance: {path} is missing")
+    if not (target / MANIFEST_NAME).is_file():
+        raise MatchError(f"not a prepared game directory: {target}")
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, UnicodeError, json.JSONDecodeError) as error:
+        raise MatchError(f"unreadable instance description {path}: {error}") from error
+    if not isinstance(data, dict) or data.get("schema") != INSTANCE_SCHEMA:
+        raise MatchError(f"unsupported instance description: {path}")
+    seat, port = data.get("seat"), data.get("port")
+    if isinstance(seat, bool) or not isinstance(seat, int) or seat < 0:
+        raise MatchError(f"instance description has no seat: {path}")
+    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+        raise MatchError(f"instance description has no service port: {path}")
+    name = data.get("name")
+    udp = data.get("udp_port")
+    count = data.get("player_count")
+    return {"seat": seat, "port": port,
+            "name": name if isinstance(name, str) and name else f"Player{seat + 1}",
+            "udp_port": udp if isinstance(udp, int) and not isinstance(udp, bool) else None,
+            "player_count": count if isinstance(count, int) and not isinstance(count, bool) else None,
+            "seats": data.get("seats") if isinstance(data.get("seats"), list) else []}
+
+
+class MatchRegistry:
+    """Every match this server knows, and the connection behind each seat."""
+
+    def __init__(self, *, manager_factory=None, engine_factory=None) -> None:
+        self._matches: dict[str, Match] = {}
+        self._audit: list[dict] = []
+        self._host: str | None = None
+        self._manager = manager_factory or (lambda target: GameProcessManager(target=target))
+        self._engine_factory = engine_factory or self._default_engine
+
+    @staticmethod
+    def _default_engine(seat: Seat):
+        from ra2yr_agent.engine_port import EnginePort
+
+        return EnginePort(port=seat.port)
+
+    # -- registration ------------------------------------------------------
+
+    def create(self, targets, name="") -> Match:
+        """Register the seats described by these prepared directories."""
+        if not targets:
+            raise MatchError("a match needs at least one prepared directory")
+        entries = []
+        seen_ports = set()
+        seen_targets = set()
+        for target in targets:
+            directory = Path(target)
+            if str(directory) in seen_targets:
+                raise MatchError(f"{directory} is listed twice")
+            seen_targets.add(str(directory))
+            for match in self._matches.values():
+                if any(seat.target == directory for seat in match.seats):
+                    raise MatchError(f"{directory} already belongs to match {match.id}")
+            info = read_instance(target)
+            if info["port"] in seen_ports:
+                raise MatchError(f"two seats share service port {info['port']}")
+            seen_ports.add(info["port"])
+            fresh = self._take_key()
+            binding = Binding(key_hash=key_hash(fresh))
+            entries.append((Seat(name=info["name"], index=info["seat"],
+                                 target=directory, port=info["port"],
+                                 manager=self._manager(directory),
+                                 binding=binding), fresh))
+        entries.sort(key=lambda item: item[0].index)
+        seats = [seat for seat, _key in entries]
+        keys = [key for _seat, key in entries]
+        if len({seat.index for seat in seats}) != len(seats):
+            raise MatchError("two directories claim the same seat")
+        match = Match(id="match-" + uuid.uuid4().hex, seats=seats, name=name, keys=keys)
+        self._matches[match.id] = match
+        return match
+
+    def start(self, match_id) -> dict:
+        """Start every seat of one match, all at once.
+
+        Each launch also waits for that seat's service port, so starting them
+        one by one makes every later window appear after the previous seat has
+        finished booting. The seats are independent, so they launch together and
+        each reports its own outcome.
+        """
+        match = self.get(match_id)
+        if not match.seats:
+            return {"match": match.id, "seats": []}
+        with ThreadPoolExecutor(max_workers=len(match.seats)) as pool:
+            outcomes = list(pool.map(self._start_seat, match.seats))
+        match.running = any(outcome.get("state") == "running" for outcome in outcomes)
+        return {"match": match.id,
+                "seats": [{"seat": seat.index, **outcome}
+                          for seat, outcome in zip(match.seats, outcomes)]}
+
+    @staticmethod
+    def _start_seat(seat: Seat) -> dict:
+        try:
+            return seat.manager.start()
+        except Exception as error:  # noqa: BLE001 - report per seat, never abort
+            return {"state": "error", "message": f"{type(error).__name__}: {error}"}
+
+    def stop(self, match_id, *, force=False) -> dict:
+        """Stop every running seat of one match, all at once.
+
+        The seats must be asked to quit *concurrently*: the game services a
+        close request in its own loop, and the first seat to exit ends the
+        match. Any seat still running then sits on the score screen, where the
+        close event is never handled again and only a kill works.
+        """
+        match = self.get(match_id)
+        if not match.seats:
+            return {"match": match.id, "seats": []}
+        with ThreadPoolExecutor(max_workers=len(match.seats)) as pool:
+            outcomes = list(pool.map(
+                lambda seat: self._stop_seat(seat, force=force), match.seats))
+        match.running = False
+        return {"match": match.id,
+                "seats": [{"seat": seat.index, **outcome}
+                          for seat, outcome in zip(match.seats, outcomes)]}
+
+    @staticmethod
+    def _stop_seat(seat: Seat, *, force: bool) -> dict:
+        try:
+            status = seat.manager.status()
+            game = status.get("game")
+            if game is None:
+                return {"state": "stopped"}
+            return seat.manager.stop(game["game_id"], force=force)
+        except Exception as error:  # noqa: BLE001 - report per seat, never abort
+            return {"state": "error", "message": f"{type(error).__name__}: {error}"}
+
+    def current(self, directories) -> Match | None:
+        """The match already registered for exactly these directories, in order."""
+        wanted = [str(Path(item)) for item in directories]
+        for match in self._matches.values():
+            if [str(seat.target) for seat in match.seats] == wanted:
+                return match
+        return None
+
+    def get(self, match_id) -> Match:
+        match = self._matches.get(match_id)
+        if match is None:
+            raise MatchError(f"unknown match {match_id}")
+        return match
+
+    def seats(self, match_id=None) -> list[Seat]:
+        if match_id is not None:
+            return self.get(match_id).seats
+        return [seat for match in self._matches.values() for seat in match.seats]
+
+    def matches(self) -> list[Match]:
+        return list(self._matches.values())
+
+    def _fresh_key(self) -> str:
+        """A key whose hash appears nowhere in this registry, past or present."""
+        while True:
+            candidate = new_key()
+            digest = key_hash(candidate)
+            if not any(digest == seat.binding.key_hash or digest in seat.binding.revoked
+                       for seat in self.seats()):
+                return candidate
+
+    # -- host --------------------------------------------------------------
+
+    @property
+    def host(self) -> str | None:
+        return self._host
+
+    def claim_host(self, client) -> None:
+        """Lifecycle operations require the host while a match is running.
+
+        With no running match there is nothing to protect, so whichever session
+        arrives first takes the role; that also unsticks a host session that is
+        gone but never released.
+        """
+        if not isinstance(client, str) or not client:
+            raise MatchError("this operation needs a caller identity")
+        if self._host is None or not self._running():
+            if self._host != client:
+                self._audit.append({"action": "host", "client": client, "seat": None,
+                                    "match": "", "epoch": 0,
+                                    "at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+            self._host = client
+            return
+        if self._host != client:
+            raise MatchError("only the host session may change matches")
+
+    def _running(self) -> bool:
+        return any(match.running for match in self._matches.values())
+
+    def release_host(self) -> None:
+        """Forget the host binding so a later session can take it."""
+        if self._host is None:
+            return
+        previous, self._host = self._host, None
+        self._audit.append({"action": "release-host", "client": previous, "seat": None,
+                            "match": "", "epoch": 0,
+                            "at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+
+    def issue_key(self, seat: Seat) -> str:
+        """Rotate one seat's key without taking control of it (host operation)."""
+        fresh = self._take_key()
+        seat.binding.revoked.add(seat.binding.key_hash)
+        seat.binding.key_hash = key_hash(fresh)
+        self._match_of(seat).set_key(seat, fresh)
+        self._record(seat, "rotate", seat.binding.holder)
+        return fresh
+
+    def seat_by_key(self, key) -> Seat | None:
+        if not isinstance(key, str) or not key:
+            return None
+        digest = key_hash(key)
+        return next((seat for seat in self.seats() if seat.binding.key_hash == digest), None)
+
+    def seat_of(self, client) -> Seat | None:
+        if not isinstance(client, str) or not client:
+            return None
+        return next((seat for seat in self.seats() if seat.binding.holder == client), None)
+
+    def claim(self, key, client) -> tuple[Seat, str, str | None]:
+        """Bind ``client`` to the seat this key opens, replacing any previous holder.
+
+        The key that bought the claim is retired and a new one is returned, so a
+        displaced session cannot take the seat back with the string it still has.
+        """
+        if not isinstance(client, str) or not client:
+            raise MatchError("claiming a seat needs a caller identity")
+        seat = self.seat_by_key(key)
+        if seat is None:
+            raise MatchError("unknown seat key")
+        previous = seat.binding.holder
+        for other in self.seats():
+            if other is not seat and other.binding.holder == client:
+                other.binding.holder = None
+                self._record(other, "release", client)
+        seat.binding.revoked.add(seat.binding.key_hash)
+        fresh = self._take_key()
+        seat.binding.key_hash = key_hash(fresh)
+        seat.binding.holder = client
+        seat.binding.epoch += 1
+        seat.binding.acquired_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        self._match_of(seat).set_key(seat, fresh)
+        self._record(seat, "claim", client)
+        return seat, fresh, previous
+
+    def _match_of(self, seat: Seat) -> Match:
+        for match in self._matches.values():
+            if seat in match.seats:
+                return match
+        raise MatchError("seat does not belong to any match")
+
+    def retire(self, match: Match) -> None:
+        """Forget a match: its keys stop opening anything and its engines close."""
+        removed = self._matches.pop(match.id, None)
+        if removed is None:
+            return
+        for seat in removed.seats:
+            engine, seat.engine = seat.engine, None
+            close = getattr(engine, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:  # noqa: BLE001 - a dead connection must not block
+                    pass
+            seat.binding.key_hash = ""
+            seat.binding.revoked.clear()
+            seat.binding.holder = None
+            seat.binding.epoch = 0
+
+    def refresh(self, match: Match) -> bool:
+        """Re-read each seat's description; report whether anything changed."""
+        changed = False
+        for seat in match.seats:
+            info = read_instance(seat.target)
+            if info["seat"] != seat.index:
+                raise MatchError(
+                    f"{seat.target} now describes seat {info['seat']}, not {seat.index}")
+            if info["name"] != seat.name or info["port"] != seat.port:
+                seat.name = info["name"]
+                seat.port = info["port"]
+                engine, seat.engine = seat.engine, None
+                close = getattr(engine, "close", None)
+                if callable(close):
+                    try:
+                        close()
+                    except Exception:  # noqa: BLE001 - a dead connection must not block
+                        pass
+                changed = True
+        return changed
+
+    def _take_key(self) -> str:
+        """One fresh key that no seat in this registry has ever had."""
+        return self._fresh_key()
+
+    def _record(self, seat: Seat, action: str, client) -> None:
+        self._audit.append({"seat": seat.index, "match": self.match_of(seat),
+                            "action": action, "client": client,
+                            "epoch": seat.binding.epoch,
+                            "at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+
+    def match_of(self, seat: Seat) -> str:
+        for match in self._matches.values():
+            if seat in match.seats:
+                return match.id
+        return ""
+
+    def audit(self) -> list[dict]:
+        return list(self._audit)
+
+    # -- connections -------------------------------------------------------
+
+    def engine(self, seat: Seat):
+        """The connection for one seat, created once and re-attached on restart."""
+        if seat.engine is None:
+            seat.engine = self._engine_factory(seat)
+        return seat.engine
+
+    def attach(self, seat: Seat) -> dict:
+        """Attach the command channel to whatever the directory is running now."""
+        engine = self.engine(seat)
+        return engine.attach_game()
+
+    def status(self, match_id=None) -> dict:
+        matches = [self.get(match_id)] if match_id is not None else self.matches()
+        report = []
+        for match in matches:
+            seats = []
+            for seat in match.seats:
+                try:
+                    seats.append({**seat.to_dict(), **seat.manager.status()})
+                except (GameProcessError, OSError) as error:
+                    seats.append({**seat.to_dict(), "state": "error", "message": str(error)})
+            report.append({"match": match.id, "name": match.name, "seats": seats})
+        return {"matches": report}
+
+    def close(self) -> None:
+        for seat in self.seats():
+            engine, seat.engine = seat.engine, None
+            close = getattr(engine, "close", None)
+            if callable(close):
+                close()
+        self._matches.clear()

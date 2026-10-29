@@ -6,12 +6,16 @@ from contextlib import contextmanager
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
+import threading
 import time
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 
 if __package__:
     from . import game_display, vendor_sources
@@ -22,6 +26,8 @@ else:
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from ra2yr_agent.runtime import process as game_process
+from ra2yr_agent.runtime.instance import (DEFAULT_SERVICE_PORT, DEFAULT_UDP_PORT,
+                                          match_instances)
 from ra2yr_agent.spawn_schema import KIND_BOOL, KIND_INT, SPAWN_FIELDS
 
 UPSTREAM = ROOT / "vendor/ra2yrcpp"
@@ -72,20 +78,32 @@ class FileDigests:
         return digest
 
 
+#: Per-thread output prefix while several directories are prepared at once.
+_REPORT = threading.local()
+
+
+def _say(line):
+    print(f"{getattr(_REPORT, 'prefix', '')}{line}", flush=True)
+
+
 @contextmanager
 def timed_stage(name):
-    """Report real stage transitions and elapsed time, including failed stages."""
+    """Report real stage transitions and elapsed time, including failed stages.
+
+    A parallel run prefixes every worker's lines except the first directory's,
+    so the settings page tracks one coherent sequence instead of a blur.
+    """
     started = time.perf_counter()
     state = "succeeded"
-    print(f"Progress: {name}=running", flush=True)
+    _say(f"Progress: {name}=running")
     try:
         yield
     except BaseException:
         state = "failed"
         raise
     finally:
-        print(f"Timing: {name}={(time.perf_counter() - started) * 1000:.0f} ms", flush=True)
-        print(f"Progress: {name}={state}", flush=True)
+        _say(f"Timing: {name}={(time.perf_counter() - started) * 1000:.0f} ms")
+        _say(f"Progress: {name}={state}")
 
 
 def windows_path(path):
@@ -121,17 +139,63 @@ def validate_target(source, target, protected=(), *, existing=False):
 
 def read_config(path):
     data = json.loads(path.read_text())
-    required = {"source_dir", "target_dir", "spawner_archive", "map_file", "artifacts_dir", "windows_python"}
-    optional = {"display", "spawn", "maps_dir"}
-    if not isinstance(data, dict) or not required <= set(data) or set(data) - required - optional:
+    required = {"source_dir", "spawner_archive", "map_file", "artifacts_dir", "windows_python"}
+    optional = {"display", "spawn", "maps_dir", "port", "seat", "target_dir", "instances",
+                "instances_root"}
+    if not isinstance(data, dict):
+        raise ValueError("Config must be a JSON object")
+    shapes = [key for key in ("target_dir", "instances", "instances_root") if key in data]
+    if len(shapes) > 1:
+        raise ValueError("Use only one of target_dir, instances and instances_root")
+    if not shapes:
+        required = required | {"target_dir"}
+    if not required <= set(data) or set(data) - required - optional:
         raise ValueError(
             f"Config requires {', '.join(sorted(required))}; "
-            "only display, spawn and maps_dir are optional")
+            "only display, spawn, maps_dir, port, seat, target_dir and instances are optional")
+    if "instances_root" in data:
+        root = data["instances_root"]
+        if not isinstance(root, str) or not root:
+            raise ValueError("instances_root must be a path")
+        if not Path(root).is_absolute():
+            raise ValueError("Use an absolute WSL path for instances_root")
     if any(not isinstance(data[key], str) or not data[key] for key in required):
         raise ValueError("All config values must be nonempty strings")
     for key in required - {"windows_python"}:
         if not Path(data[key]).is_absolute():
             raise ValueError(f"Use an absolute WSL path for {key}")
+    if "port" in data:
+        port = data["port"]
+        if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+            raise ValueError("port must be an integer from 1 to 65535")
+    if "seat" in data:
+        seat = data["seat"]
+        if isinstance(seat, bool) or not isinstance(seat, int) or not 0 <= seat < SPAWN_SLOTS:
+            raise ValueError(f"seat must be an integer from 0 to {SPAWN_SLOTS - 1}")
+    if "instances" in data:
+        instances = data["instances"]
+        if not isinstance(instances, list) or not instances:
+            raise ValueError("instances must be a nonempty list")
+        seen = set()
+        for index, item in enumerate(instances):
+            if not isinstance(item, dict):
+                raise ValueError(f"instances[{index}] must be an object")
+            unknown = set(item) - {"target_dir", "port"}
+            if unknown:
+                raise ValueError(f"instances[{index}] has unknown field(s): "
+                                 + ", ".join(sorted(unknown)))
+            directory = item.get("target_dir")
+            if not isinstance(directory, str) or not directory:
+                raise ValueError(f"instances[{index}].target_dir must be a path")
+            if not Path(directory).is_absolute():
+                raise ValueError(f"Use an absolute WSL path for instances[{index}].target_dir")
+            if Path(directory).resolve() in seen:
+                raise ValueError(f"instances[{index}].target_dir is listed twice")
+            seen.add(Path(directory).resolve())
+            if "port" in item:
+                port = item["port"]
+                if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+                    raise ValueError(f"instances[{index}].port must be an integer from 1 to 65535")
     if "maps_dir" in data:
         maps_dir = data["maps_dir"]
         if not isinstance(maps_dir, str):
@@ -434,7 +498,7 @@ AI_COUNTRY = 1
 SPAWN_SLOTS = 8
 #: Config key holding the explicit slot list.
 PLAYERS_KEY = "players"
-#: Kinds one slot can have; only the agent slot is human-controlled.
+#: Kinds one slot can have; every agent slot is a human player of the match.
 SLOT_AGENT, SLOT_COMPUTER, SLOT_EMPTY = "agent", "computer", "empty"
 SLOT_KINDS = (SLOT_AGENT, SLOT_COMPUTER, SLOT_EMPTY)
 #: Countries in the order the map lists its houses.
@@ -443,16 +507,19 @@ SPAWN_COUNTRIES = 10
 SPAWN_TEAMS = 4
 
 
-def _slot(kind, *, country=AI_COUNTRY, color=0, team=0, start=0, difficulty=1):
+def _slot(kind, *, country=AI_COUNTRY, color=0, team=0, start=0, difficulty=1,
+          udp_port=None, name=None):
     return {"type": kind, "country": country, "color": color, "team": team,
-            "start": start, "difficulty": difficulty}
+            "start": start, "difficulty": difficulty, "udp_port": udp_port,
+            "name": name}
 
 
 def _check_slot(index, entry):
     """Validate one slot before it can reach the spawner."""
     if not isinstance(entry, dict):
         raise ValueError(f"spawn.players[{index}] must be an object")
-    unknown = set(entry) - {"type", "country", "color", "team", "start", "difficulty"}
+    unknown = set(entry) - {"type", "country", "color", "team", "start",
+                            "difficulty", "udp_port", "name"}
     if unknown:
         raise ValueError(f"spawn.players[{index}] has unknown field(s): "
                          + ", ".join(sorted(unknown)))
@@ -468,11 +535,25 @@ def _check_slot(index, entry):
             raise ValueError(f"spawn.players[{index}].{name} must be an integer "
                              f"from 0 to {limit - 1}")
         slot[name] = value
+    if "udp_port" in entry:
+        port = entry["udp_port"]
+        if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+            raise ValueError(f"spawn.players[{index}].udp_port must be an integer "
+                             "from 1 to 65535")
+        slot["udp_port"] = port
+    if "name" in entry:
+        name = entry["name"]
+        if isinstance(name, str) and ("\n" in name or "\r" in name):
+            raise ValueError(f"spawn.players[{index}].name must be a single line")
+        if not isinstance(name, str) or not name.strip() or len(name) > 39:
+            raise ValueError(f"spawn.players[{index}].name must be a nonempty string "
+                             "of at most 39 characters")
+        slot["name"] = name
     return slot
 
 
 def spawn_players(config):
-    """The match slots in order: one agent, then the configured computers.
+    """The match slots in order: one or more agents, then the configured computers.
 
     Without an explicit ``players`` list the flat settings describe the same
     shape, so a configuration written before slot lists still renders.
@@ -492,33 +573,83 @@ def spawn_players(config):
         raise ValueError(f"spawn.players may describe at most {SPAWN_SLOTS} slots")
     slots = [_check_slot(index, entry) for index, entry in enumerate(entries)]
     agents = [slot for slot in slots if slot["type"] == SLOT_AGENT]
-    if len(agents) != 1:
-        raise ValueError("spawn.players must contain exactly one agent slot")
+    if not agents:
+        raise ValueError("spawn.players must contain at least one agent slot")
     played = [slot for slot in slots if slot["type"] != SLOT_EMPTY]
     for name in ("color", "start"):
         values = [slot[name] for slot in played]
         if len(set(values)) != len(values):
             raise ValueError(f"spawn.players has duplicate {name} values")
+    # Defaults count too: an explicit 1234 collides with the first seat's default.
+    ports = [seat_port(slot, index) for index, slot in enumerate(agents)]
+    if len(set(ports)) != len(ports):
+        raise ValueError("spawn.players has duplicate udp_port values")
     return slots
 
 
+def seat_agents(players):
+    """Human seats in slot order; the seat index is a position in this list."""
+    return [slot for slot in players if slot["type"] == SLOT_AGENT]
+
+
+def seat_name(settings, agents, index):
+    """One seat's in-game name: explicit, else the legacy field, else its seat number.
+
+    A multi-seat match must not give every seat the same default name, and the
+    name written into spawn.ini has to match the name recorded in instance.json.
+    """
+    explicit = agents[index].get("name")
+    if explicit:
+        return explicit
+    return settings["name"] if len(agents) == 1 else f"Player{index + 1}"
+
+
+def seat_port(seat, index):
+    """UDP listen port for one agent seat; explicit values win."""
+    return seat["udp_port"] if seat["udp_port"] is not None else DEFAULT_UDP_PORT + index
+
+
 def spawn_config(config, map_bytes=b""):
-    """Render spawn.ini from the fixed header, the overrides and the slots."""
+    """Render this instance's spawn.ini from the fixed header, overrides and slots."""
     settings = spawn_settings(config)
     players = spawn_players(config)
-    agent = next(slot for slot in players if slot["type"] == SLOT_AGENT)
+    agents = seat_agents(players)
+    seat = config.get("seat", 0)
+    if seat >= len(agents):
+        raise ValueError(f"seat {seat} is out of range; the match has "
+                         f"{len(agents)} agent slot(s)")
+    local = agents[seat]
     values = dict(SPAWN_HEADER)
     values.update(SPAWN_FORCED)
     for setting, (key, _, _) in SPAWN_SETTINGS.items():
         values[key] = str(settings[setting])
-    # The slot list decides these three, whatever the flat fields say.
-    values["PlayerCount"] = str(sum(1 for slot in players if slot["type"] == SLOT_AGENT))
-    values["Side"] = str(agent["country"])
-    values["Color"] = str(agent["color"])
+    # The slot list decides these, whatever the flat fields say.
+    values["Name"] = seat_name(settings, agents, seat)
+    values["PlayerCount"] = str(len(agents))
+    values["Side"] = str(local["country"])
+    values["Color"] = str(local["color"])
+    values["Port"] = str(seat_port(local, seat))
     values["AIPlayers"] = str(sum(1 for slot in players if slot["type"] == SLOT_COMPUTER))
     lines = ["[Settings]"]
-    for key in SPAWN_ORDER:
+    seen = set()
+    for key in (*SPAWN_ORDER, "Port"):
+        if key in seen:
+            continue
+        seen.add(key)
         lines.append(f"{key}={values[key]}")
+    for index, slot in enumerate(agents):
+        if index == seat:
+            continue
+        node = index + 1 if index < seat else index
+        lines.extend((
+            f"[Other{node}]",
+            f"Name={seat_name(settings, agents, index)}",
+            f"Side={slot['country']}",
+            f"Color={slot['color']}",
+            "IsSpectator=No",
+            "Ip=127.0.0.1",
+            f"Port={seat_port(slot, index)}",
+        ))
     return "\n".join(lines) + "\n" + spawn_footer(players, starting_waypoints(map_bytes))
 
 
@@ -640,8 +771,52 @@ def spawn_footer(players, waypoints=()):
     return "\n".join(lines) + "\n" if lines else ""
 
 
-def probe_config():
-    return json.dumps({"port": 14521, "allowedHostsRegex": "127\\.0\\.0\\.1",
+#: Written next to the preparation record so a manager can describe this
+#: instance without the run config that produced it.
+INSTANCE_NAME = "instance.json"
+
+
+def instance_configs(config):
+    """One prepared-directory config per agent slot, sharing everything else."""
+    if "instances" not in config and "instances_root" not in config:
+        return [config]
+    agents = seat_agents(spawn_players(config))
+    seats = match_instances(config)
+    if len(seats) != len(agents):
+        raise ValueError(
+            f"instances has {len(seats)} entries but the match has {len(agents)} agent slot(s)")
+    configs = []
+    for item in seats:
+        derived = {key: value for key, value in config.items()
+                   if key not in ("instances", "instances_root")}
+        derived.update(target_dir=item["target_dir"], seat=item["seat"], port=item["port"])
+        configs.append(derived)
+    return configs
+
+
+def instance_config(config):
+    """Describe the seat this directory plays, for match registration."""
+    players = spawn_players(config)
+    agents = seat_agents(players)
+    seat = config.get("seat", 0)
+    if seat >= len(agents):
+        raise ValueError(f"seat {seat} is out of range; the match has "
+                         f"{len(agents)} agent slot(s)")
+    local = agents[seat]
+    return {
+        "schema": 1,
+        "seat": seat,
+        "name": seat_name(spawn_settings(config), agents, seat),
+        "port": config.get("port", DEFAULT_SERVICE_PORT),
+        "udp_port": seat_port(local, seat),
+        "seats": [seat_name(spawn_settings(config), agents, index)
+                  for index in range(len(agents))],
+        "player_count": len(agents),
+    }
+
+
+def probe_config(port=DEFAULT_SERVICE_PORT):
+    return json.dumps({"port": port, "allowedHostsRegex": "127\\.0\\.0\\.1",
                        "logFilename": "ra2yrcpp.log"}, indent=2) + "\n"
 
 
@@ -656,6 +831,51 @@ def patch_loader(ctx, output):
     result = powershell(command)
     (setup / LOADER_LOGS[0]).write_text(result.stdout)
     (setup / LOADER_LOGS[1]).write_text(result.stderr)
+
+
+#: WinMain creates a named mutex and exits when another instance already owns it.
+#: Upstream skips the same call from a hook at this address; a jump to the
+#: instruction after the mutex block is the static equivalent. Both values are
+#: relative to the image base, because the launcher is rebased during patching.
+MUTEX_JUMP_RVA = 0x2BBE56
+MUTEX_SKIP_RVA = 0x2BBEE3
+MUTEX_ORIGINAL = bytes.fromhex("68140f8400")
+
+
+def _file_offset_for_va(blob, va):
+    """Map a virtual address to a file offset using the PE section table."""
+    if len(blob) < 0x40 or blob[:2] != b"MZ":
+        raise ValueError("launcher is not a PE file")
+    header = struct.unpack_from("<I", blob, 0x3C)[0]
+    if blob[header:header + 4] != b"PE\0\0":
+        raise ValueError("launcher has no PE signature")
+    sections = struct.unpack_from("<H", blob, header + 6)[0]
+    optional = struct.unpack_from("<H", blob, header + 20)[0]
+    table = header + 24 + optional
+    for index in range(sections):
+        entry = table + index * 40
+        virtual_size, virtual_address, raw_size, raw_pointer = struct.unpack_from(
+            "<IIII", blob, entry + 8)
+        span = max(virtual_size, raw_size)
+        if virtual_address <= va < virtual_address + span:
+            return raw_pointer + (va - virtual_address)
+    raise ValueError(f"address {va:#x} is outside every PE section")
+
+
+def apply_mutex_skip(path):
+    """Let a second game instance start by skipping the application mutex.
+
+    The jump keeps the launcher's size, so every recorded hash still describes
+    the file that runs; a changed instruction layout is refused rather than
+    patched blindly.
+    """
+    blob = bytearray(path.read_bytes())
+    offset = _file_offset_for_va(blob, MUTEX_JUMP_RVA)
+    if bytes(blob[offset:offset + len(MUTEX_ORIGINAL)]) != MUTEX_ORIGINAL:
+        raise ValueError("launcher does not contain the expected mutex check")
+    displacement = MUTEX_SKIP_RVA - (MUTEX_JUMP_RVA + 5)
+    blob[offset:offset + 5] = b"\xe9" + struct.pack("<i", displacement)
+    path.write_bytes(blob)
 
 
 def previous_entry(record, name):
@@ -679,12 +899,14 @@ def loader_entry(ctx, writer, previous):
     else:
         for name in LOADER_LOGS:
             writer.digests.invalidate(setup / name)
-        writer.generate(LAUNCHER, lambda temp: patch_loader(ctx, temp))
+        writer.generate(LAUNCHER, lambda temp: (patch_loader(ctx, temp),
+                                                apply_mutex_skip(temp)))
     if not output.is_file() or output.stat().st_size <= (target / "gamemd-spawn.exe").stat().st_size:
         raise ValueError("Loader patch did not produce the expected new executable")
     return {"file": LAUNCHER, "role": "game-launcher", "method": "generated",
             "source": "pinned patch_gamemd.py + patches.txt + addscn + spawner",
-            "inputs": inputs, "sha256": writer.digests.digest(output)}
+            "patches": ["mutex-skip"], "inputs": inputs,
+            "sha256": writer.digests.digest(output)}
 
 
 def build_target(ctx, writer, previous=None, only=None):
@@ -746,7 +968,11 @@ def build_target(ctx, writer, previous=None, only=None):
         generated["spawn.ini"] = writer.bytes(
             "spawn.ini", spawn_config(ctx["config"], ctx["map_data"]).replace("\n", "\r\n").encode())
     if wanted("ra2yrcpp.json"):
-        generated["ra2yrcpp.json"] = writer.bytes("ra2yrcpp.json", probe_config().encode())
+        generated["ra2yrcpp.json"] = writer.bytes(
+            "ra2yrcpp.json", probe_config(ctx["config"].get("port", DEFAULT_SERVICE_PORT)).encode())
+    if wanted(INSTANCE_NAME):
+        generated[INSTANCE_NAME] = writer.bytes(
+            INSTANCE_NAME, (json.dumps(instance_config(ctx["config"]), indent=2) + "\n").encode())
     for name, digest in generated.items():
         entries.append({"file": name, "role": "runtime-config", "method": "generated",
                         "sha256": digest})
@@ -766,7 +992,7 @@ def build_target(ctx, writer, previous=None, only=None):
 
 #: Files a scoped update may rewrite. Everything else needs the full pass, because
 #: its dependencies (map, display, launcher inputs) are not re-established here.
-PARTIAL_FILES = frozenset({"spawn.ini", "ra2yrcpp.json"})
+PARTIAL_FILES = frozenset({"spawn.ini", "ra2yrcpp.json", "instance.json"})
 
 #: Provenance fields a scoped update cannot re-establish from the files it rewrites.
 PROVENANCE_KEYS = ("source_dir", "source_revision", "source_fingerprint",
@@ -876,6 +1102,10 @@ def update(config, *, repair_generated=False, only=None):
         ctx = load_context(config, existing=True)
     target = ctx["target"]
     record = read_record(target)
+    if only is not None and only & {"instance.json", "ra2yrcpp.json"}:
+        # Both files carry the service port; rewriting one alone leaves the
+        # process probe and the tool connection pointing at different ports.
+        only = set(only) | {"instance.json", "ra2yrcpp.json"}
     if only is not None:
         produced = {entry["file"] for entry in record["files"]}
         unknown = sorted(set(only) - produced)
@@ -913,6 +1143,65 @@ def update(config, *, repair_generated=False, only=None):
         print(f"Left in place (not part of the preparation): {', '.join(sorted(extras))}")
 
 
+def unused_pool_directories(root, configs):
+    """Seat directories under a pool root that this match does not use."""
+    used = {Path(config["target_dir"]).name for config in configs}
+    try:
+        names = [path.name for path in Path(root).iterdir() if path.is_dir()]
+    except OSError:
+        return []
+    return sorted(name for name in names
+                  if re.fullmatch(r"inst-\d+", name) and name not in used)
+
+
+def run_instances(configs, *, update_mode, repair_generated=False, only=None, jobs=None):
+    """Prepare or update every seat directory, one task per directory.
+
+    The directories share only read-only inputs: temporary files, records and
+    the launcher patch all stay inside one target, so the tasks do not race.
+    """
+    if jobs is None or jobs < 1:
+        jobs = len(configs)
+    jobs = max(1, min(jobs, len(configs), SPAWN_SLOTS))
+
+    def one(index_and_config):
+        index, config = index_and_config
+        _REPORT.prefix = "" if index == 0 else f"[inst-{index + 1}] "
+        try:
+            # A pool mixes prepared and missing directories: update the ones
+            # with a record, create the ones that do not exist yet, and refuse
+            # to touch an existing directory that was never prepared.
+            if update_mode:
+                target = Path(config["target_dir"])
+                if (target / RECORD_NAME).is_file():
+                    update(config, repair_generated=repair_generated, only=only)
+                elif target.exists():
+                    raise ValueError(f"{target} 已存在但不是已准备的游戏目录；"
+                                     "先改名或清空，或把它从目录池中排除")
+                else:
+                    prepare(config)
+            else:
+                prepare(config)
+            return None
+        except BaseException as error:  # noqa: BLE001 - reported after the others finish
+            return error
+        finally:
+            _REPORT.prefix = ""
+
+    if jobs == 1:
+        outcomes = [one(item) for item in enumerate(configs)]
+    else:
+        print(f"Preparing {len(configs)} directories with {jobs} workers", flush=True)
+        with ThreadPoolExecutor(max_workers=jobs) as pool:
+            outcomes = list(pool.map(one, list(enumerate(configs))))
+    failures = [(config.get("target_dir"), outcome) for config, outcome in zip(configs, outcomes)
+                if isinstance(outcome, BaseException)]
+    for directory, error in failures:
+        print(f"Failed: {directory}: {error}", file=sys.stderr)
+    if failures:
+        raise failures[0][1]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=ROOT / "config/game-runtime.local.json")
@@ -922,9 +1211,11 @@ def main():
                         help="With --update, rewrite the files this script generates even if "
                              "they were edited outside it; user files stay protected")
     parser.add_argument("--only", metavar="FILE[,FILE]",
-                        help="With --update, rewrite only spawn.ini and/or ra2yrcpp.json and "
+                        help="With --update, rewrite only spawn.ini, ra2yrcpp.json and/or instance.json and "
                              "carry the rest of the record over untouched; the full "
                              "verification is skipped")
+    parser.add_argument("--jobs", type=int, default=None, metavar="N",
+                        help="Directories to prepare at once (default: one per directory)")
     args = parser.parse_args()
     try:
         if args.repair_generated and not args.update:
@@ -938,11 +1229,20 @@ def main():
                 parser.error("--only needs at least one file name")
         with timed_stage("total"):
             config = read_config(args.config)
-            if args.update:
-                update(config, repair_generated=args.repair_generated, only=only)
-            else:
-                prepare(config)
-    except (ValueError, KeyError, OSError, subprocess.SubprocessError, zipfile.BadZipFile) as error:
+            # Every seat directory is prepared from the same configuration,
+            # differing only in identity; they are independent, so prepare them
+            # side by side.
+            configs = instance_configs(config)
+            run_instances(configs, update_mode=args.update,
+                          repair_generated=args.repair_generated, only=only, jobs=args.jobs)
+            root = config.get("instances_root")
+            if isinstance(root, str) and root:
+                # Report, never touch: a directory outside this match is not ours to manage.
+                extra = unused_pool_directories(root, configs)
+                if extra:
+                    print("未参与本局的目录（未改动）：" + ", ".join(extra))
+    except (ValueError, KeyError, OSError, RuntimeError,
+            subprocess.SubprocessError, zipfile.BadZipFile) as error:
         print(f"{'Update' if args.update else 'Preparation'} failed: {error}", file=sys.stderr)
         return 1
     return 0

@@ -1,0 +1,322 @@
+"""Match registration reads prepared directories and re-attaches connections."""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from ra2yr_agent.mcp.matches import MatchError, MatchRegistry, read_instance
+
+
+def _instance(root: Path, name: str, seat: int, port: int) -> Path:
+    target = root / name
+    target.mkdir()
+    (target / "game-runtime-manifest.json").write_text(json.dumps({"files": []}))
+    (target / "instance.json").write_text(json.dumps({
+        "schema": 1, "seat": seat, "name": name, "port": port,
+        "udp_port": 1234 + seat, "seats": ["a", "b"], "player_count": 2,
+    }))
+    return target
+
+
+class FakeManager:
+    def __init__(self, target):
+        self.target = Path(target)
+        self.calls = []
+
+    def status(self):
+        self.calls.append("status")
+        return {"state": "stopped", "game": None, "directory": str(self.target), "port": 0}
+
+
+class FakeEngine:
+    def __init__(self, seat):
+        self.seat = seat
+        self.attached = 0
+        self.closed = False
+
+    def attach_game(self):
+        self.attached += 1
+        return {"connection": "ok"}
+
+    def close(self):
+        self.closed = True
+
+
+class MatchRegistryTest(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.root, ignore_errors=True))
+        self.engines = []
+        self.managers = []
+
+        def manager(target):
+            made = FakeManager(target)
+            self.managers.append(made)
+            return made
+
+        def engine(seat):
+            made = FakeEngine(seat)
+            self.engines.append(made)
+            return made
+
+        self.registry = MatchRegistry(manager_factory=manager, engine_factory=engine)
+
+    def test_a_match_keeps_seats_in_order_with_their_own_ports(self):
+        first = _instance(self.root, "a", 0, 14521)
+        second = _instance(self.root, "b", 1, 14522)
+        match = self.registry.create([second, first], name="duel")
+
+        self.assertEqual([seat.index for seat in match.seats], [0, 1])
+        self.assertEqual([seat.port for seat in match.seats], [14521, 14522])
+        self.assertEqual([seat.name for seat in match.seats], ["a", "b"])
+        self.assertEqual(self.registry.seats(match.id)[0].target, first)
+
+    def test_duplicate_ports_or_seats_are_refused(self):
+        _instance(self.root, "a", 0, 14521)
+        _instance(self.root, "b", 1, 14521)
+        with self.assertRaisesRegex(MatchError, "share service port"):
+            self.registry.create([self.root / "a", self.root / "b"])
+
+        _instance(self.root, "c", 0, 14523)
+        with self.assertRaisesRegex(MatchError, "same seat"):
+            self.registry.create([self.root / "a", self.root / "c"])
+
+    def test_an_unprepared_directory_is_refused(self):
+        empty = self.root / "empty"
+        empty.mkdir()
+        with self.assertRaisesRegex(MatchError, "instance.json is missing"):
+            read_instance(empty)
+        (empty / "instance.json").write_text("{}")
+        with self.assertRaisesRegex(MatchError, "not a prepared game directory"):
+            read_instance(empty)
+
+    def test_the_engine_is_created_once_and_reused_after_a_restart(self):
+        _instance(self.root, "a", 0, 14521)
+        match = self.registry.create([self.root / "a"])
+        seat = match.seats[0]
+
+        self.registry.attach(seat)
+        self.registry.attach(seat)
+        self.assertEqual(len(self.engines), 1)
+        self.assertEqual(self.engines[0].attached, 2)
+
+    def test_status_reports_every_match_and_closes_connections(self):
+        _instance(self.root, "a", 0, 14521)
+        _instance(self.root, "b", 1, 14522)
+        self.registry.create([self.root / "a", self.root / "b"])
+        report = self.registry.status()
+        self.assertEqual(len(report["matches"]), 1)
+        self.assertEqual(len(report["matches"][0]["seats"]), 2)
+
+        self.registry.attach(self.registry.seats()[0])
+        self.registry.close()
+        self.assertTrue(self.engines[0].closed)
+        self.assertEqual(self.registry.seats(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class BindingTest(unittest.TestCase):
+    """A seat key buys exactly one claim; the claim returns a replacement."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.root, ignore_errors=True))
+        self.registry = MatchRegistry(manager_factory=FakeManager,
+                                      engine_factory=lambda seat: FakeEngine(seat))
+        _instance(self.root, "a", 0, 14521)
+        _instance(self.root, "b", 1, 14522)
+        self.match = self.registry.create([self.root / "a", self.root / "b"])
+
+    def test_a_claim_retires_the_key_it_used(self):
+        first = self.match.keys[0]
+        seat, fresh, displaced = self.registry.claim(first, "session-1")
+
+        self.assertEqual(seat.index, 0)
+        self.assertIsNone(displaced)
+        self.assertEqual(seat.binding.holder, "session-1")
+        self.assertEqual(seat.binding.epoch, 1)
+        self.assertNotEqual(fresh, first)
+        self.assertIsNone(self.registry.seat_by_key(first))
+        self.assertIs(self.registry.seat_by_key(fresh), seat)
+        self.assertIs(self.registry.seat_of("session-1"), seat)
+
+    def test_a_transfer_displaces_the_previous_holder_and_bumps_the_epoch(self):
+        _, first, _ = self.registry.claim(self.match.keys[0], "session-1")
+        seat, second, displaced = self.registry.claim(first, "session-2")
+
+        self.assertEqual(displaced, "session-1")
+        self.assertEqual(seat.binding.holder, "session-2")
+        self.assertEqual(seat.binding.epoch, 2)
+        self.assertIsNone(self.registry.seat_by_key(first))
+        self.assertIsNone(self.registry.seat_of("session-1"))
+        self.assertIs(self.registry.seat_of("session-2"), seat)
+        self.assertIsNotNone(self.registry.seat_by_key(second))
+
+    def test_unknown_keys_are_rejected(self):
+        with self.assertRaisesRegex(MatchError, "unknown seat key"):
+            self.registry.claim("not-a-key", "session-1")
+        with self.assertRaisesRegex(MatchError, "caller identity"):
+            self.registry.claim(self.match.keys[0], "")
+
+    def test_claiming_another_seat_releases_the_previous_one(self):
+        seat_a, _, _ = self.registry.claim(self.match.keys[0], "session-1")
+        seat_b, _, _ = self.registry.claim(self.match.keys[1], "session-1")
+
+        self.assertIsNone(seat_a.binding.holder)
+        self.assertEqual(seat_b.binding.holder, "session-1")
+        self.assertIs(self.registry.seat_of("session-1"), seat_b)
+
+    def test_rotation_and_audit(self):
+        seat, _, _ = self.registry.claim(self.match.keys[0], "session-1")
+        rotated = self.registry.issue_key(seat)
+
+        self.assertIsNotNone(self.registry.seat_by_key(rotated))
+        self.assertEqual(seat.binding.holder, "session-1")
+        actions = [entry["action"] for entry in self.registry.audit()]
+        self.assertEqual(actions, ["claim", "rotate"])
+
+
+class MatchLifecycleTest(unittest.TestCase):
+    """One seat failing must not stop the others from starting or stopping."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.root, ignore_errors=True))
+        _instance(self.root, "a", 0, 14521)
+        _instance(self.root, "b", 1, 14522)
+
+    def test_start_reports_each_seat_and_survives_one_failure(self):
+        class Manager:
+            def __init__(self, target):
+                self.target = Path(target)
+                self.fails = target.name == "b"
+
+            def start(self):
+                if self.fails:
+                    raise RuntimeError("boom")
+                return {"state": "running", "game": None}
+
+            def status(self):
+                return {"state": "stopped", "game": None}
+
+        registry = MatchRegistry(manager_factory=Manager)
+        match = registry.create([self.root / "a", self.root / "b"])
+        result = registry.start(match.id)
+        states = [seat["state"] for seat in result["seats"]]
+        self.assertEqual(states, ["running", "error"])
+        self.assertIn("boom", result["seats"][1]["message"])
+
+    def test_stop_reports_each_seat_and_survives_one_failure(self):
+        class Manager:
+            def __init__(self, target):
+                self.fails = Path(target).name == "a"
+
+            def status(self):
+                return {"state": "running", "game": {"game_id": "g"}}
+
+            def stop(self, game_id, *, force=False):
+                if self.fails:
+                    raise RuntimeError("boom")
+                return {"game_id": game_id, "state": "stopped", "stopped": True, "forced": force}
+
+        registry = MatchRegistry(manager_factory=Manager)
+        match = registry.create([self.root / "a", self.root / "b"])
+        result = registry.stop(match.id, force=True)
+        self.assertEqual([seat["state"] for seat in result["seats"]], ["error", "stopped"])
+        self.assertTrue(result["seats"][1]["forced"])
+
+
+class KeyLifecycleTest(unittest.TestCase):
+    """The plaintext keys a host hands out always open a live seat."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.root, ignore_errors=True))
+        _instance(self.root, "a", 0, 14521)
+
+    def test_rotation_updates_the_handed_out_key(self):
+        registry = MatchRegistry(manager_factory=lambda target: None)
+        match = registry.create([self.root / "a"])
+        stale = match.key_of(match.seats[0])
+        fresh = registry.issue_key(match.seats[0])
+        self.assertNotEqual(stale, fresh)
+        self.assertEqual(match.key_of(match.seats[0]), fresh)
+        self.assertIs(registry.seat_by_key(fresh), match.seats[0])
+        self.assertIsNone(registry.seat_by_key(stale))
+
+    def test_a_retired_match_releases_its_directories(self):
+        registry = MatchRegistry(manager_factory=lambda target: None)
+        match = registry.create([self.root / "a"])
+        key = match.key_of(match.seats[0])
+        registry.retire(match)
+        self.assertEqual(registry.matches(), [])
+        self.assertIsNone(registry.seat_by_key(key))
+        again = registry.create([self.root / "a"])
+        self.assertEqual(len(again.seats), 1)
+
+    def test_refresh_picks_up_a_rewritten_description(self):
+        registry = MatchRegistry(manager_factory=lambda target: None)
+        match = registry.create([self.root / "a"])
+        (self.root / "a" / "instance.json").write_text(json.dumps({
+            "schema": 1, "seat": 0, "name": "Renamed", "port": 15000,
+            "udp_port": 1234, "seats": ["Renamed"], "player_count": 1,
+        }))
+        self.assertTrue(registry.refresh(match))
+        self.assertEqual(match.seats[0].name, "Renamed")
+        self.assertEqual(match.seats[0].port, 15000)
+
+
+class ConcurrentStartTest(unittest.TestCase):
+    """Seats launch together: one boot wait must not delay the next window."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.root, ignore_errors=True))
+        for index, name in enumerate(("a", "b", "c")):
+            _instance(self.root, name, index, 14521 + index)
+
+    def test_all_seats_start_before_any_waits(self):
+        barrier = __import__("threading").Barrier(3, timeout=2)
+
+        class Manager:
+            def __init__(self, target):
+                self.target = target
+
+            def start(self):
+                # Serial launching would time the barrier out.
+                barrier.wait()
+                return {"state": "running", "game": None}
+
+            def status(self):
+                return {"state": "stopped", "game": None}
+
+        registry = MatchRegistry(manager_factory=Manager)
+        match = registry.create([self.root / "a", self.root / "b", self.root / "c"])
+        result = registry.start(match.id)
+        self.assertEqual([seat["state"] for seat in result["seats"]],
+                         ["running", "running", "running"])
+
+    def test_one_failed_launch_does_not_cancel_the_others(self):
+        class Manager:
+            def __init__(self, target):
+                self.fails = Path(target).name == "b"
+
+            def start(self):
+                if self.fails:
+                    raise RuntimeError("boom")
+                return {"state": "running", "game": None}
+
+            def status(self):
+                return {"state": "stopped", "game": None}
+
+        registry = MatchRegistry(manager_factory=Manager)
+        match = registry.create([self.root / "a", self.root / "b", self.root / "c"])
+        result = registry.start(match.id)
+        self.assertEqual([seat["state"] for seat in result["seats"]],
+                         ["running", "error", "running"])

@@ -45,6 +45,11 @@ export interface Config {
    * `connect_game` owns the events and is resolved at connect time.
    */
   targetSession: string
+  /**
+   * Upstream tool names a preset may publish. Empty publishes every tool; the
+   * connection row ignores this field.
+   */
+  tools: string[]
 }
 
 /** Schema with the defaults the loader applies before `apply` runs. */
@@ -61,4 +66,5 @@ export const Config = z.object({
   failOnStartupError: z.boolean().default(false),
   maxPending: z.number().step(1).min(1).default(DEFAULT_MAX_PENDING),
   targetSession: z.string().default(''),
+  tools: z.array(String).default([]),
 }) as unknown as z<Partial<Config>, Config>

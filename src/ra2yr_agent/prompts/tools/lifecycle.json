@@ -1,25 +1,77 @@
 {
   "start_game": {
-    "description": "启动已准备好的游戏实例；若已在运行，则返回现有实例。启动游戏进程不会开始对局，也不会改变当前会话。",
+    "description": "启动已准备好的游戏实例；若已在运行，则返回现有实例。启动游戏进程不会开始对局，也不会改变当前会话。只适用于只有单一实例的对局；多席位对局请用 list_matches 查看状态、start_match/stop_match 控制进程。",
     "parameters": {}
   },
   "get_game_status": {
-    "description": "读取游戏进程 ID、运行状态及观测服务是否就绪。engine_ready 只表示端口正在监听，不代表已进入对局。",
+    "description": "读取游戏进程 ID、运行状态及观测服务是否就绪。engine_ready 只表示端口正在监听，不代表已进入对局。只适用于只有单一实例的对局；多席位对局请用 list_matches 查看状态、start_match/stop_match 控制进程。",
     "parameters": {
       "game_id": "要查询的游戏实例 ID，来自 start_game 或 get_game_status；省略或为 null 时查询当前实例，未知 ID 会报错。"
     }
   },
   "connect_game": {
-    "description": "将命令通道连接到当前运行的游戏实例，可安全重复调用。游戏重启后，或错误提示连接已失效时调用。返回实例 ID、游戏实例是否发生变化，以及连接状态。",
+    "description": "将命令通道连接到当前运行的游戏实例，可安全重复调用。游戏重启后，或错误提示连接已失效时调用。返回实例 ID、游戏实例是否发生变化，以及连接状态。只适用于只有单一实例的对局；多席位对局请用 list_matches 查看状态、start_match/stop_match 控制进程。",
     "parameters": {
       "game_id": "要连接的游戏实例 ID，来自 start_game 或 get_game_status；省略或为 null 时连接当前实例。"
     }
   },
   "stop_game": {
-    "description": "关闭游戏进程，返回进程是否已退出；礼貌关闭（系统关闭命令、窗口关闭）失败时会自动终止进程并标记 forced。关闭游戏会丢失未保存的对局进度。",
+    "description": "关闭游戏进程，返回进程是否已退出；礼貌关闭（系统关闭命令）失败时会自动终止进程并标记 forced。关闭游戏会丢失未保存的对局进度。只适用于只有单一实例的对局；多席位对局请用 list_matches 查看状态、start_match/stop_match 控制进程。",
     "parameters": {
       "game_id": "要关闭的游戏实例 ID，来自 start_game 或 get_game_status；服务重启后应重新获取，不能沿用旧 ID。",
-      "force": "true 直接强制终止进程，false 请求窗口正常关闭并等待退出。"
+      "force": "true 直接强制终止进程，false 先发送系统关闭命令等待退出，超时后自动终止。"
     }
+  },
+  "connect_seat": {
+    "description": "凭席位钥匙接管一场对局中的一个玩家席位。成功后旧钥匙立即作废，返回一把新钥匙；被接管的会话失去该席位的控制权。同一场对局中每个会话只能控制一个席位，接管新席位会放开原来的席位。",
+    "parameters": {
+      "key": "席位钥匙，由主持或上一位持钥者提供。作废或未知的钥匙会被拒绝。"
+    }
+  },
+  "list_matches": {
+    "description": "列出当前进程登记的对局、席位、服务端口与各席位的持有状态。只读。",
+    "parameters": {}
+  },
+  "start_match": {
+    "description": "启动一场对局的所有实例，并逐个报告结果。需要主持身份。",
+    "parameters": {
+      "match": "对局标识，来自 get_current_match 或 list_matches。"
+    }
+  },
+  "stop_match": {
+    "description": "关闭一场对局的所有实例。需要主持身份。",
+    "parameters": {
+      "match": "对局标识，来自 get_current_match 或 list_matches。",
+      "force": "true 直接强制终止，false 先请求正常关闭再终止。"
+    }
+  },
+  "rotate_seat": {
+    "description": "为某个席位换发新钥匙并作废旧钥匙，用于钥匙丢失或原持有者消失。席位当前持有者会被保留，只换钥匙；需要主持身份。",
+    "parameters": {
+      "match": "对局标识。",
+      "seat": "席位序号，来自 get_current_match 或 list_matches。"
+    }
+  },
+  "report_to_host": {
+    "description": "把一条消息交给主持会话，用于汇报战况、请求暂停或提出问题。消息会作为事件送达主持，不会打断你自己的对局操作。",
+    "parameters": {
+      "text": "要交给主持的内容。"
+    }
+  },
+  "message_player": {
+    "description": "主持向某个席位上的玩家发一条消息。需要主持身份；席位必须已经有人接管。",
+    "parameters": {
+      "match": "对局标识，来自 get_current_match 或 list_matches。",
+      "seat": "席位序号。",
+      "text": "要发给该玩家的内容。"
+    }
+  },
+  "get_current_match": {
+    "description": "读取当前保存的多人对局配置：返回席位数量、每个席位对应的运行目录与服务端口、尚未被认领的席位钥匙，以及可直接交给派生玩家作为起始提示词的一段文字。同一次配置重复调用返回同一场对局；已被认领的席位不再返回钥匙，需要时用 rotate_seat 换发。目录尚未准备或与当前配置不一致时会要求重新准备，不会返回一场错误的对局。",
+    "parameters": {}
+  },
+  "release_host": {
+    "description": "主持主动放弃主持身份，让之后调用生命周期工具的会话接任。关闭或删除主持会话时插件会自动调用它；主持身份被一个已不存在的会话占住时，可以新建会话后由旧会话释放，或重启 MCP。",
+    "parameters": {}
   }
 }

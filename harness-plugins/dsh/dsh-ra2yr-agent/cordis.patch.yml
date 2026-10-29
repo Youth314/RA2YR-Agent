@@ -1,17 +1,29 @@
-# Bundle patch: put the RA2YR MCP bridge behind a battle Agent preset.
+# Bundle patch: one MCP connection at the profile root, published into presets.
 #
-# The game tools are registered inside the `ra2yr` preset, so a Session that
-# does not select that preset never sees them. The package's root row (`dsh-ra2yr-agent`) then narrows the
-# preset's Agents to this server's tools: `ctx.tools.restrict()` drops every
-# other inherited tool from the prompt, the lookup and the dispatch table, which
-# is what keeps the profile's GitHub, CodeGraph and generic MCP tooling out of a
-# battle turn.
+# A preset realm does not inherit host tool plugins (agents are parented to the
+# preset's own composition), so a row mounted inside the preset would open its
+# own child process per preset. The connection therefore lives at the profile
+# root and is published as a service; each preset mounts a `tools` row that
+# publishes the subset it may see. Two presets share one process and one
+# binding table, and a session without a `tools` row sees no game tools at all.
 #
-# This server has exactly one row, and that row lives inside the preset. A
-# second row in the host plane would open a second connection and deliver every
-# event twice; a profile therefore patches machine paths through the
-# RA2YR_PYTHON and RA2YR_AGENT_ROOT defaults rather than by row id.
+# The package's root row (`dsh-ra2yr-agent`) then narrows each RA2YR preset's
+# Agents to this server's tools: `ctx.tools.restrict()` drops every other
+# mounted tool from the prompt, the lookup and the dispatch table.
 - insert:
+    - id: ra2yr-connection
+      name: 'dsh-ra2yr-agent/connection'
+      config:
+        serverName: ra2yr
+        transport: stdio
+        command: !!js process.env.RA2YR_PYTHON || '/usr/bin/python3'
+        args: [ 'scripts/run_mcp.py' ]
+        cwd: !!js process.env.RA2YR_AGENT_ROOT || '/home/youthz/ra2yr-agent'
+        # Queued events tolerated before the batch is delivered immediately.
+        maxPending: 32
+        # Empty: the bridge targets events by seat holder, or by connect_game.
+        targetSession: ''
+
     - id: preset-ra2yr
       name: '@deepseek-ai/dsh-agent-preset'
       config:
@@ -63,23 +75,61 @@
           - id: tool-skill
             name: '@deepseek-ai/dsh-tool-skill'
 
-          - id: ra2yr-mcp
-            name: 'dsh-ra2yr-agent/mcp'
+          - id: ra2yr-tools
+            name: 'dsh-ra2yr-agent/tools'
             config:
               serverName: ra2yr
-              transport: stdio
-              command: !!js process.env.RA2YR_PYTHON || '/usr/bin/python3'
-              args: [ 'scripts/run_mcp.py' ]
-              cwd: !!js process.env.RA2YR_AGENT_ROOT || '/home/youthz/ra2yr-agent'
-              # Queued events tolerated before the batch is delivered immediately.
-              maxPending: 32
-              # Empty discovers the session carrying this server's tools.
-              targetSession: ''
+              # Empty publishes every tool the server listed.
+              tools: []
+
+    - id: preset-ra2yr-host
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: ra2yr-host
+        name: RA2YR 主持
+        description: 只带对局生命周期工具的主持会话。
+        order: 6
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              includeRuntimeContext: false
+              prefix: 你是《红色警戒 2：尤里的复仇》的主持 Agent：建立对局、用 spawn_player 派生玩家并把席位钥匙交给它们、启动与关闭实例，自己不操作部队。
+
+          - id: ra2yr-subagent
+            name: '@deepseek-ai/dsh-tool-subagent'
+            config:
+              provider: spawn
+              # The base bundle already owns the global `subagent` name, and two
+              # instances of this plugin must register distinct names.
+              toolName: spawn_player
+              # A spawned player composes the battle preset even when the host
+              # leaves the preset parameter out.
+              agentPreset: ra2yr
+
+          - id: ra2yr-tools
+            name: 'dsh-ra2yr-agent/tools'
+            config:
+              serverName: ra2yr
+              # Hosts change matches; unit orders stay with the players.
+              tools:
+                - get_current_match
+                - release_host
+                - list_matches
+                - start_match
+                - stop_match
+                - rotate_seat
+                - report_to_host
+                - message_player
+                - start_game
+                - get_game_status
+                - stop_game
 
     - id: ra2yr-agent
       name: 'dsh-ra2yr-agent'
       config:
         presetId: ra2yr
+        hostPresetId: ra2yr-host
         toolPrefix: mcp__ra2yr__
         # Every other section belongs to a plugin this preset does not carry:
         # CodeGraph, the GitHub MCP server, MCP resources, deliverable and

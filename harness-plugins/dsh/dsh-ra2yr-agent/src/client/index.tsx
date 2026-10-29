@@ -107,6 +107,15 @@ interface PlayerSlot {
   team: number
   start: number
   difficulty: number
+  /** In-game name; empty means the preparation step derives one. */
+  name?: string
+}
+
+/** Text input matching the pickers, used inside table cells. */
+const cellInput: React.CSSProperties = {
+  width: '100%', boxSizing: 'border-box', padding: '4px 6px', fontSize: 13,
+  borderRadius: 6, border: '1px solid rgba(128,128,128,0.35)', background: 'transparent',
+  color: 'inherit',
 }
 
 /** A fresh row for one table position. */
@@ -166,7 +175,7 @@ function Picker({
 }: {
   value: string
   label: string
-  options: Array<{ id: string; label: string }>
+  options: ReadonlyArray<{ id: string; label: string }>
   disabled?: boolean
   onChange: (id: string) => void
 }): ReactNode {
@@ -220,7 +229,7 @@ function PlayerSlotsEditor({
     <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
       <thead>
         <tr>
-          {['位置', '类型', '国家', '颜色', '队伍', '起始点'].map(label => (
+          {['位置', '类型', '名字', '国家', '颜色', '队伍', '起始点'].map(label => (
             <th key={label} style={head}>{label}</th>
           ))}
         </tr>
@@ -250,15 +259,26 @@ function PlayerSlotsEditor({
                 <Picker
                   value={kind}
                   label={SLOT_KINDS.find(option => option.id === kind)?.label ?? '空'}
-                  options={index === 0
-                    ? SLOT_KINDS.filter(option => option.id === 'agent')
-                    : SLOT_KINDS.filter(option => option.id !== 'agent')}
+                  options={SLOT_KINDS}
                   disabled={!enabled}
                   onChange={(id) => {
                     const next = SLOT_KINDS.find(option => option.id === id) ?? SLOT_KINDS[4]!
                     update(index, { type: next.type, difficulty: next.difficulty })
                   }}
                 />
+              </td>
+              <td style={cell}>
+                {kind === 'agent'
+                  ? (
+                      <input
+                        value={slot.name ?? ''}
+                        placeholder={`玩家 ${index + 1}`}
+                        maxLength={39}
+                        onChange={event => { update(index, { name: event.target.value }) }}
+                        style={cellInput}
+                      />
+                    )
+                  : '—'}
               </td>
               <td style={cell}>
                 <Picker
@@ -319,6 +339,17 @@ const DISPLAY_BOOLS: Array<[string, string]> = [
   ['resizable', '可缩放'],
 ]
 
+/** One prepared directory's record, as the host reports it. */
+interface ManifestSummary {
+  path: string
+  exists: boolean
+  valid: boolean
+  targetDir: string | null
+  launcherExists: boolean
+  fileCount: number | null
+  error: string | null
+}
+
 /** What the host reports; mirrors `config-surface.ts`. */
 interface ConfigStatus {
   path: string
@@ -329,15 +360,8 @@ interface ConfigStatus {
   mtimeMs: number | null
   content: Record<string, unknown> | null
   parseError: string | null
-  manifest: {
-    path: string
-    exists: boolean
-    valid: boolean
-    targetDir: string | null
-    launcherExists: boolean
-    fileCount: number | null
-    error: string | null
-  } | null
+  manifest: ManifestSummary | null
+  instances: Array<{ targetDir: string, manifest: ManifestSummary | null }>
   ready: { configLoadable: boolean, startReady: boolean }
   palette: PlayerColor[]
 }
@@ -670,7 +694,7 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
 
   const prepare = useCallback(async () => {
     if (status === null) return
-    if (!window.confirm('准备会按配置重写目标目录，并要求游戏已关闭。继续？')) return
+    if (!window.confirm('准备会按配置重写对应的游戏目录，并要求游戏已关闭。继续？')) return
     setBusy(true)
     setNotice(null)
     try {
@@ -743,6 +767,27 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
 
   const spawn = group(content, 'spawn')
   const playerRows = slotsOf(spawn, SLOT_ROWS)
+  const instances = Array.isArray(content.instances) ? content.instances : null
+  const hasPool = Object.prototype.hasOwnProperty.call(content, 'instances_root')
+  const poolRoot = typeof content.instances_root === 'string' ? content.instances_root : ''
+  const agentRows = playerRows.filter(slot => slot.type === 'agent')
+
+  /** Convert an older single-directory or explicit-list document to a pool. */
+  const enablePool = () => {
+    const current = typeof content.target_dir === 'string' ? content.target_dir : ''
+    // Guess the pool from the current directory's parent; the user can edit it.
+    const guess = current === '' ? '' : current.replace(/\/[^/]+\/?$/, '')
+    const count = Math.max(1, agentRows.length)
+    const planned = Array.from({ length: count }, (_unused, index) => `${guess}/inst-${index + 1}`)
+    const confirmed = window.confirm(
+      '转换为目录池后，席位 i 将使用下列目录：\n' + planned.join('\n')
+      + '\n\n原来的 target_dir / seat / instances 会被移除；'
+      + '不属于这些名字的旧目录不会被接管，需要重新准备。继续？')
+    if (!confirmed) return
+    setAt(['instances_root'], guess)
+    for (const key of ['target_dir', 'seat', 'instances']) setAt([key], undefined)
+  }
+
   const slotsMismatch = mapSlots !== null && !slotsMatchMap(playerRows, mapSlots.waypoints)
   const display = group(content, 'display')
   const backend = typeof display.backend === 'string' ? display.backend : 'source'
@@ -808,6 +853,15 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
             <Row label="可读取" value={status.ready.configLoadable ? '是' : '否'} />
             <Row label="可启动" value={status.ready.startReady ? '是' : '否'} />
             {status.parseError !== null && <Row label="解析错误" value={status.parseError} />}
+            {status.instances.length > 0 && status.instances.map((instance, index) => (
+              <Row
+                key={`${instance.targetDir}:${index}`}
+                label={`席位 ${index + 1}`}
+                value={`${instance.targetDir}（${instance.manifest === null
+                  ? '未准备'
+                  : instance.manifest.valid ? '已准备' : '记录无效'}）`}
+              />
+            ))}
             {manifest !== null && (
               <Row
                 label="准备记录"
@@ -889,14 +943,6 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
 
                         <Panel title="对局" hint="未填写的字段使用准备脚本的默认值。">
                           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
-                            <Field
-                              label="玩家名"
-                              value={typeof spawn.name === 'string' ? spawn.name : ''}
-                              placeholder={String(SPAWN_DEFAULTS.name)}
-                              onChange={value => { setAt(['spawn', 'name'], value) }}
-                            />
-                          </div>
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
                             {SPAWN_SLIDERS.map(([key, label, fallback, low, high, step]) => (
                               <SliderField
                                 key={key}
@@ -938,6 +984,44 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
                             </div>
                           )}
                         </Panel>
+
+                        {advanced && (
+                        <Panel
+                          title="席位目录"
+                          hint="每个 agent 槽位对应一个目录：席位 i 使用「目录池根路径」下的 inst-<i+1>；只准备并启动本局涉及的目录，其余不动。"
+                        >
+                          {hasPool
+                            ? (
+                                <>
+                                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+                                    <Field
+                                      label="目录池根路径"
+                                      value={poolRoot}
+                                      placeholder="/mnt/d/Games/ra2yr-instances"
+                                      onChange={value => { setAt(['instances_root'], value) }}
+                                    />
+                                  </div>
+                                  <p style={{ margin: 0, fontSize: 12, opacity: 0.7 }}>
+                                    {agentRows.length === 0
+                                      ? '先在上方把至少一个槽位设为 Agent。'
+                                      : `席位依次使用${Array.from({ length: agentRows.length },
+                                        (_unused, index) => ` inst-${index + 1}`).join('、')}；目录缺失时会自动创建。`}
+                                  </p>
+                                </>
+                              )
+                            : (
+                                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                                  <span style={{ fontSize: 12, opacity: 0.7 }}>
+                                    当前配置使用旧形态（{instances === null ? 'target_dir' : 'instances 列表'}）；
+                                    准备与启动仍然可用，转换为目录池后只需维护一个根路径。
+                                  </span>
+                                  <Button variant="outline" size="sm" onClick={enablePool}>
+                                    转换为目录池
+                                  </Button>
+                                </div>
+                              )}
+                        </Panel>
+                        )}
                       </>
                     )}
 
@@ -1004,24 +1088,29 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
                                 </select>
                               </label>
                               {backend === 'cnc-ddraw' && (
-                                <Field
-                                  label="cnc-ddraw 归档路径"
-                                  value={typeof display.archive === 'string' ? display.archive : ''}
-                                  onChange={value => { setAt(['display', 'archive'], value) }}
-                                />
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+                                  <Field
+                                    label="cnc-ddraw 归档路径"
+                                    value={typeof display.archive === 'string' ? display.archive : ''}
+                                    onChange={value => { setAt(['display', 'archive'], value) }}
+                                  />
+                                </div>
                               )}
                             </Panel>
 
                             <Panel title="路径">
                               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
-                                {PATH_FIELDS.map(([key, label]) => (
+                                {PATH_FIELDS.filter(([key]) => !(key === 'target_dir'
+                                  && (hasPool || instances !== null)
+                                  && typeof content.target_dir !== 'string'))
+                                  .map(([key, label]) => (
                                   <Field
                                     key={key}
                                     label={label}
                                     value={typeof content[key] === 'string' ? content[key] as string : ''}
                                     onChange={value => { setAt([key], value) }}
                                   />
-                                ))}
+                                  ))}
                               </div>
                               <p style={{ margin: 0, fontSize: 12, opacity: 0.6 }}>
                                 改路径不会迁移已准备的目录；windows_python 会被准备脚本拼进命令执行，改前确认来源可信。
