@@ -330,6 +330,47 @@ class SeatRoutingTest(unittest.TestCase):
         value = self._call("get_current_match", {}, "host")["result"]["structuredContent"]
         self.assertEqual([seat["name"] for seat in value["seats"]], ["Alpha", "Bob"])
 
+    def test_a_rotated_seat_hands_out_the_new_key(self):
+        config, _root = self._pool(["Alpha", "Beta"])
+        self.server._config_path = config
+        first = self._call("get_current_match", {}, "host")["result"]["structuredContent"]
+        rotated = self._call("rotate_seat",
+                             {"match": first["match"], "seat": 0}, "host")
+        self.assertFalse(rotated["result"].get("isError", False), rotated)
+        fresh = rotated["result"]["structuredContent"]["key"]
+        again = self._call("get_current_match", {}, "host")["result"]["structuredContent"]
+        self.assertEqual(again["seats"][0]["key"], fresh)
+        # The prompt must carry the key that actually opens the seat.
+        self.assertIn(fresh, again["seats"][0]["prompt"])
+        self.assertNotEqual(again["seats"][0]["key"], first["seats"][0]["key"])
+
+    def test_a_changed_seat_count_replaces_the_old_match(self):
+        config, root = self._pool(["Alpha", "Beta"])
+        self.server._config_path = config
+        before = self._call("get_current_match", {}, "host")["result"]["structuredContent"]
+        self.assertEqual(len(before["seats"]), 2)
+
+        # One player now: only inst-1 is part of the match, and the old
+        # registration must not keep owning it.
+        (root / "inst-2" / "instance.json").unlink()
+        # A shrinking match re-prepares the remaining directories.
+        (root / "inst-1" / "instance.json").write_text(json.dumps({
+            "schema": 1, "seat": 0, "name": "Alpha", "port": 14521,
+            "udp_port": 1234, "seats": ["Alpha"], "player_count": 1,
+        }))
+        config.write_text(json.dumps({
+            "instances_root": str(root),
+            "spawn": {"players": [{"type": "agent", "name": "Alpha"}]},
+        }))
+        after = self._call("get_current_match", {}, "host")["result"]["structuredContent"]
+        self.assertEqual(len(after["seats"]), 1)
+        self.assertNotEqual(after["match"], before["match"])
+
+        listed = self._call("list_matches", {}, "host")["result"]["structuredContent"]
+        ids = [item["match"] for item in listed["matches"]]
+        self.assertIn(after["match"], ids)
+        self.assertNotIn(before["match"], ids)
+
     def test_a_claimed_seat_stops_handing_out_its_key(self):
         config = self.root / "match.json"
         config.write_text(json.dumps({
