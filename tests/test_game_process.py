@@ -309,3 +309,12 @@ class ServerLifecycleTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PoolConfigTest(unittest.TestCase):
+    def test_a_pool_config_points_at_the_match_tools(self):
+        with tempfile.TemporaryDirectory() as root:
+            config = Path(root) / "pool.json"
+            config.write_text(json.dumps({"instances_root": "/mnt/d/Games/pool"}))
+            with self.assertRaisesRegex(GameProcessError, "directory pool"):
+                instance.load_config(config)

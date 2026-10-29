@@ -71,6 +71,10 @@ def load_config(path) -> dict:
         raise GameProcessError(f"game config must be a JSON object: {path}")
     target = data.get("target_dir")
     if not isinstance(target, str) or not target:
+        if "instances_root" in data or "instances" in data:
+            raise GameProcessError(
+                f"game config describes a directory pool, not a single directory: {path}; "
+                "use the match tools (get_current_match/start_match) or name one target_dir")
         raise GameProcessError(f"game config has no target_dir: {path}")
     if not Path(target).is_absolute():
         raise GameProcessError(f"target_dir must be an absolute path: {target}")
