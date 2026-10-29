@@ -35,6 +35,7 @@ python3 scripts/run_game.py stop       # 强制结束本目录启动的进程
 - 帧号不推进：先查是否进入对局、是否人为暂停；source 显示方案失焦可能暂停，可用 `run_game.py focus` 排查。窗口化仍失焦暂停时，核对加载的 DLL、有效 exe 配置段及 `CNC_DDRAW_CONFIG_FILE`，不要只看窗口外观。
 - `ra2yrcpp.log` 出现大量 `unknown TypeClass: 18`：解析器未处理 `AbstractType::IsotileType`，属常态噪声，不影响其他类型。
 - 实验目录出现清单外文件：游戏自身写出的 `ra2yrcpp.log`、`DDrawCompat-*.log` 和崩溃报告；`--update` 会列出但不处理它们。
+- 目录池配置下 `run_game.py` 报“describes a directory pool”：这个命令行只操作单一目录，改用 `run_game.py --target <已准备目录> …`，或用 MCP 的 `start_match`/`list_matches`。
 - 同机多实例中一方停在加载：核对两份 `spawn.ini` 是否互指（各自的 `[Settings] Port`、对方的 `[OtherN] Ip/Port`），并确认 `Protocol`、`Seed` 与地图一致；空的 `[OtherN]` 段会被当成一名人类玩家，未使用的段必须整段删除。
 - 第二个实例刚启动就退出、已有窗口被拉到前台：说明该目录的启动器仍带应用单实例互斥，确认它是由准备脚本生成的。
 - 多实例连不上自己的服务端口：每个目录的 `port` 与各席位 `udp_port` 必须唯一；端口被占用时 socket 绑定失败不会报错，表现为连接被拒绝，先用 `run_game.py status` 核对实际端口。

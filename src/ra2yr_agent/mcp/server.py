@@ -129,7 +129,18 @@ class MCPServer:
         if self._engine_port is None:
             from ra2yr_agent.engine_port import EnginePort
 
-            self._engine_port = EnginePort(notice_sink=self._notify)
+            port = None
+            if self._config_path is not None:
+                from ra2yr_agent.runtime.instance import service_port_of
+
+                try:
+                    port = service_port_of(self._current_config())
+                except (GameProcessError, ValueError) as error:
+                    logging.getLogger(__name__).warning(
+                        "cannot read the configured port: %s", error)
+            self._engine_port = (EnginePort(notice_sink=self._notify, port=port)
+                                 if port is not None
+                                 else EnginePort(notice_sink=self._notify))
         else:
             self._engine_port.set_notice_sink(self._notify)
         if not self._events_attached:
@@ -415,6 +426,18 @@ class MCPServer:
         if described["port"] != item["port"]:
             raise GameProcessError(
                 f"{directory} 记录服务端口 {described['port']}，本局应为 {item['port']}；请重新准备")
+        # The process probe reads its port from ra2yrcpp.json while the tools
+        # connect with instance.json; both must name the same service.
+        try:
+            probe = json.loads((directory / "ra2yrcpp.json").read_text())
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            probe = None
+        if isinstance(probe, dict):
+            probe_port = probe.get("port")
+            if (isinstance(probe_port, int) and not isinstance(probe_port, bool)
+                    and probe_port != item["port"]):
+                raise GameProcessError(
+                    f"{directory} 的 ra2yrcpp.json 服务端口 {probe_port} 与记录不一致；请重新准备")
         if udp_port is not None and described["udp_port"] not in (None, udp_port):
             raise GameProcessError(
                 f"{directory} 记录 UDP 端口 {described['udp_port']}，本局应为 {udp_port}；请重新准备")

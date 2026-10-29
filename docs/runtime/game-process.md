@@ -42,7 +42,7 @@
 
 ## 配置与前提
 
-配置来自 `RA2YR_GAME_CONFIG` 指向的 JSON 文件，未设置时使用仓库内 `config/game-runtime.local.json`；字段定义见[准备游戏目录](build-and-prepare.md#准备游戏目录)。一份配置对应一个实例：同机多实例时每个目录各有一份配置，各自的工具句柄、目录与服务端口互不共享。目标目录必须存在、含 `game-runtime-manifest.json` 与启动器，否则拒绝操作。
+配置来自 `RA2YR_GAME_CONFIG` 指向的 JSON 文件，未设置时使用仓库内 `config/game-runtime.local.json`；字段定义见[准备游戏目录](build-and-prepare.md#准备游戏目录)。一份配置可以描述一个目录，也可以描述一场对局（目录池 `instances_root`）：后者由 `get_current_match` 注册席位，每个席位的工具句柄、目录与服务端口互不共享。目标目录必须存在、含 `game-runtime-manifest.json` 与启动器，否则拒绝操作。
 
 这里只做结构检查，不重新校验文件哈希；完整性校验由 `prepare_game.py --update` 负责。
 

@@ -1,22 +1,22 @@
 {
   "start_game": {
-    "description": "启动已准备好的游戏实例；若已在运行，则返回现有实例。启动游戏进程不会开始对局，也不会改变当前会话。",
+    "description": "启动已准备好的游戏实例；若已在运行，则返回现有实例。启动游戏进程不会开始对局，也不会改变当前会话。只适用于只有单一实例的对局；多席位对局请用 list_matches 查看状态、start_match/stop_match 控制进程。",
     "parameters": {}
   },
   "get_game_status": {
-    "description": "读取游戏进程 ID、运行状态及观测服务是否就绪。engine_ready 只表示端口正在监听，不代表已进入对局。",
+    "description": "读取游戏进程 ID、运行状态及观测服务是否就绪。engine_ready 只表示端口正在监听，不代表已进入对局。只适用于只有单一实例的对局；多席位对局请用 list_matches 查看状态、start_match/stop_match 控制进程。",
     "parameters": {
       "game_id": "要查询的游戏实例 ID，来自 start_game 或 get_game_status；省略或为 null 时查询当前实例，未知 ID 会报错。"
     }
   },
   "connect_game": {
-    "description": "将命令通道连接到当前运行的游戏实例，可安全重复调用。游戏重启后，或错误提示连接已失效时调用。返回实例 ID、游戏实例是否发生变化，以及连接状态。",
+    "description": "将命令通道连接到当前运行的游戏实例，可安全重复调用。游戏重启后，或错误提示连接已失效时调用。返回实例 ID、游戏实例是否发生变化，以及连接状态。只适用于只有单一实例的对局；多席位对局请用 list_matches 查看状态、start_match/stop_match 控制进程。",
     "parameters": {
       "game_id": "要连接的游戏实例 ID，来自 start_game 或 get_game_status；省略或为 null 时连接当前实例。"
     }
   },
   "stop_game": {
-    "description": "关闭游戏进程，返回进程是否已退出；礼貌关闭（系统关闭命令、窗口关闭）失败时会自动终止进程并标记 forced。关闭游戏会丢失未保存的对局进度。",
+    "description": "关闭游戏进程，返回进程是否已退出；礼貌关闭（系统关闭命令、窗口关闭）失败时会自动终止进程并标记 forced。关闭游戏会丢失未保存的对局进度。只适用于只有单一实例的对局；多席位对局请用 list_matches 查看状态、start_match/stop_match 控制进程。",
     "parameters": {
       "game_id": "要关闭的游戏实例 ID，来自 start_game 或 get_game_status；服务重启后应重新获取，不能沿用旧 ID。",
       "force": "true 直接强制终止进程，false 请求窗口正常关闭并等待退出。"
