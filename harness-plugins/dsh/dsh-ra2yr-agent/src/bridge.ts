@@ -16,6 +16,7 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
+import { deliverToSettled as handoff } from './handoff.js'
 import { PendingQueue, deliversImmediately } from './pending.js'
 import { readEnvelope } from './notice.js'
 import type { NoticeEnvelope } from './notice.js'
@@ -76,6 +77,13 @@ export function createBridge(ctx: Context, config: BridgeConfig): Bridge {
   // One queue per targeted session: a seat's events belong to its holder, and a
   // seat transfer must not leak the previous holder's backlog into the new one.
   const channels = new Map<string, { queue: PendingQueue, epoch: number }>()
+  // A settled subagent's Agent is torn down; only its session survives. Remember
+  // who its parent is, so a later notice can be delivered by cold resume.
+  const parents = new Map<string, string>()
+  ctx.on('agent/created', ({ agent }) => {
+    const parent = agent.session.header.parentSession
+    if (parent !== undefined) parents.set(String(agent.session.id), String(parent))
+  })
 
   const channel = (id: string): { queue: PendingQueue, epoch: number } => {
     let found = channels.get(id)
@@ -95,8 +103,41 @@ export function createBridge(ctx: Context, config: BridgeConfig): Bridge {
     return owner
   }
 
-  const render = (entries: readonly QueueEntry[]): string =>
-    `[${config.serverName}] ${String(entries.length)} 类事件\n${JSON.stringify(entries)}`
+  const render = (entries: readonly QueueEntry[]): string => {
+    // A peer message is one sentence, not a payload to parse.
+    const spoken = entries.map((entry) => {
+      const sample = entry.samples[0]
+      const data = sample?.data
+      if (typeof data !== 'object' || data === null) return undefined
+      const text = (data as { text?: unknown }).text
+      if (typeof text !== 'string' || text === '') return undefined
+      const from = entry.notice === 'seat_report'
+        ? `${String((data as { name?: unknown }).name ?? '玩家')} 的汇报`
+        : '主持消息'
+      return `[${config.serverName}] ${from}：${text}`
+    })
+    if (spoken.length === entries.length && spoken.every(line => line !== undefined)) {
+      return spoken.join('\n')
+    }
+    return `[${config.serverName}] ${String(entries.length)} 类事件\n${JSON.stringify(entries)}`
+  }
+
+  /** Deliver through the subagent service when a settled child is targeted. */
+  const deliverToSettled = async (to: string, entries: readonly QueueEntry[]): Promise<boolean> => {
+    const parentId = parents.get(to)
+    return handoff({
+      parentOf: () => (parentId === undefined ? undefined : ctx.agents.get(SessionId(parentId))),
+      sender: () => {
+        const service = ctx.get('subagents') as
+          { sendMessage?: (parent: Agent, id: SessionId, content: { type: 'text', text: string }[],
+            options: { signal: AbortSignal }) => Promise<unknown> } | undefined
+        if (service?.sendMessage === undefined) return undefined
+        return (parent, target, text, signal) => service.sendMessage!(
+          parent as Agent, SessionId(target), [{ type: 'text', text }], { signal })
+      },
+      warn: message => { ctx.logger.warn(`dsh-ra2yr-agent(${config.serverName}): ${message}`) },
+    }, to, render(entries))
+  }
 
   const message = (entries: readonly QueueEntry[], urgent: boolean): UserMessage =>
     createUserMessage({
@@ -175,8 +216,18 @@ export function createBridge(ctx: Context, config: BridgeConfig): Bridge {
         routed.epoch = envelope.epoch
       }
       const agent = agentFor(envelope.target)
-      if (agent !== undefined
-          && deliversImmediately(urgent, agent.status, routed.queue.size, config.maxPending)) {
+      if (agent === undefined) {
+        // The holder may be a settled subagent: resume it instead of queueing a
+        // message only a live Agent could ever drain.
+        void deliverToSettled(envelope.target, [entry]).then((delivered) => {
+          if (delivered) return
+          routed.queue.push(entry)
+          ctx.logger.warn(`dsh-ra2yr-agent(${config.serverName}): no live session holds `
+            + 'that seat; the event waits for it to run again')
+        })
+        return
+      }
+      if (deliversImmediately(urgent, agent.status, routed.queue.size, config.maxPending)) {
         routed.queue.push(entry)
         void flushQueue(agent, routed.queue, urgent)
         return
