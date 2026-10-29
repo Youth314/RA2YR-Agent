@@ -94,8 +94,11 @@ def match_instances(config) -> list[dict]:
         # A pool: seat i always lives in the same directory, so changing the
         # player count only touches the directories the match actually needs.
         base = service_port_of(config)
+        count = agent_count(config)
+        if count < 1:
+            raise GameProcessError("spawn.players 至少要有一个 agent 槽位，目录池才有所指")
         return [{"target_dir": str(Path(root) / f"inst-{index + 1}"), "port": base + index,
-                 "seat": index} for index in range(agent_count(config))]
+                 "seat": index} for index in range(count)]
     instances = config.get("instances")
     if instances is None:
         target = config.get("target_dir")

@@ -1365,3 +1365,12 @@ class PoolDirectoriesTest(unittest.TestCase):
 
     def test_a_missing_root_reports_nothing(self):
         self.assertEqual(prepare_game.unused_pool_directories("/definitely/not/here", []), [])
+
+
+class EmptyPoolTest(unittest.TestCase):
+    def test_a_pool_without_an_agent_is_refused(self):
+        from ra2yr_agent.runtime.instance import GameProcessError, match_instances
+
+        with self.assertRaisesRegex(GameProcessError, "agent"):
+            match_instances({"instances_root": "/mnt/d/Games/pool",
+                             "spawn": {"players": [{"type": "computer"}]}})
