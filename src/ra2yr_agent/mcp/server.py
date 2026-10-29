@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import sys
+from pathlib import Path
 from threading import RLock
 from collections.abc import Mapping
 from typing import Any, TextIO
@@ -354,25 +355,32 @@ class MCPServer:
                     self._output = None
 
 
-def server_for_config(config_path) -> MCPServer:
-    """One server bound to the instance described by ``config_path``.
+def server_for_config(config_path=None) -> MCPServer:
+    """A server that always has a match registry.
 
-    The service port comes from that instance's ``ra2yrcpp.json``, so the
-    process manager and the tool connection always agree on the target.
+    The registry exists even when no game is prepared, so match tools stay
+    available; the configured instance, when it describes itself, is registered
+    as one extra seat.
     """
-    from ra2yr_agent.engine_port import EnginePort
-    from ra2yr_agent.runtime import GameProcessManager, load_config, target_directory
-    from ra2yr_agent.runtime.process import service_port
-
     from ra2yr_agent.mcp.matches import INSTANCE_NAME, MatchRegistry
 
-    target, _ = target_directory(load_config(config_path))
-    if (target / INSTANCE_NAME).is_file():
-        registry = MatchRegistry()
-        registry.create([target])
-        return MCPServer(registry=registry)
-    return MCPServer(engine_port=EnginePort(port=service_port(target)),
-                     game_manager=GameProcessManager(config_path))
+    registry = MatchRegistry()
+    if config_path is not None:
+        try:
+            from ra2yr_agent.runtime import load_config, target_directory
+
+            target, _ = target_directory(load_config(config_path))
+        except Exception as error:  # a missing game must not stop MCP
+            logging.getLogger(__name__).warning(
+                "no game instance is registered at start-up: %s", error)
+        else:
+            if (target / INSTANCE_NAME).is_file():
+                try:
+                    registry.create([target])
+                except Exception as error:  # keep serving without it
+                    logging.getLogger(__name__).warning(
+                        "registered instance rejected: %s", error)
+    return MCPServer(registry=registry)
 
 
 def main(config_path=None) -> None:
@@ -383,7 +391,12 @@ def main(config_path=None) -> None:
     and the catalog on its way out.
     """
     try:
-        (server_for_config(config_path) if config_path is not None else MCPServer()).run()
+        if config_path is None:
+            from ra2yr_agent.runtime import default_config_path
+
+            default = default_config_path()
+            config_path = default if Path(default).is_file() else None
+        server_for_config(config_path).run()
     except KeyboardInterrupt:
         pass
     except BrokenPipeError:
