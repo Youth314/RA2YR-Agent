@@ -589,6 +589,18 @@ def seat_agents(players):
     return [slot for slot in players if slot["type"] == SLOT_AGENT]
 
 
+def seat_name(settings, agents, index):
+    """One seat's in-game name: explicit, else the legacy field, else its seat number.
+
+    A multi-seat match must not give every seat the same default name, and the
+    name written into spawn.ini has to match the name recorded in instance.json.
+    """
+    explicit = agents[index].get("name")
+    if explicit:
+        return explicit
+    return settings["name"] if len(agents) == 1 else f"Player{index + 1}"
+
+
 def seat_port(seat, index):
     """UDP listen port for one agent seat; explicit values win."""
     return seat["udp_port"] if seat["udp_port"] is not None else DEFAULT_UDP_PORT + index
@@ -609,7 +621,7 @@ def spawn_config(config, map_bytes=b""):
     for setting, (key, _, _) in SPAWN_SETTINGS.items():
         values[key] = str(settings[setting])
     # The slot list decides these, whatever the flat fields say.
-    values["Name"] = local.get("name") or settings["name"]
+    values["Name"] = seat_name(settings, agents, seat)
     values["PlayerCount"] = str(len(agents))
     values["Side"] = str(local["country"])
     values["Color"] = str(local["color"])
@@ -628,7 +640,7 @@ def spawn_config(config, map_bytes=b""):
         node = index + 1 if index < seat else index
         lines.extend((
             f"[Other{node}]",
-            f"Name={slot.get('name') or f'Player{node + 1}'}",
+            f"Name={seat_name(settings, agents, index)}",
             f"Side={slot['country']}",
             f"Color={slot['color']}",
             "IsSpectator=No",
@@ -791,11 +803,11 @@ def instance_config(config):
     return {
         "schema": 1,
         "seat": seat,
-        "name": local.get("name") or spawn_settings(config)["name"],
+        "name": seat_name(spawn_settings(config), agents, seat),
         "port": config.get("port", DEFAULT_SERVICE_PORT),
         "udp_port": seat_port(local, seat),
-        "seats": [slot.get("name") or f"Player{index + 1}"
-                  for index, slot in enumerate(agents)],
+        "seats": [seat_name(spawn_settings(config), agents, index)
+                  for index in range(len(agents))],
         "player_count": len(agents),
     }
 
