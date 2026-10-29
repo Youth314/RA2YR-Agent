@@ -360,6 +360,40 @@ class SeatRoutingTest(unittest.TestCase):
         self.assertIn('"notice":"seat_message"', line)
         self.assertIn('"target":"player"', line)
 
+    def test_single_instance_tools_do_not_read_a_pool_config(self):
+        # A pool configuration has no target_dir, so the legacy tools must not
+        # hand it to the configuration loader: they report what to use instead.
+        result = self._call("get_game_status", {}, "host")
+        self.assertTrue(result["result"]["isError"])
+        message = result["result"]["content"][0]["text"]
+        self.assertIn("list_matches", message)
+        self.assertNotIn("target_dir", message)
+
+    def test_single_instance_tools_still_work_with_one_seat(self):
+        from ra2yr_agent.mcp.matches import MatchRegistry
+
+        class Solo:
+            def __init__(self, target):
+                self.target = target
+
+            def status(self, game_id=None):
+                return {"state": "stopped", "game": None,
+                        "directory": str(self.target), "port": 0}
+
+        one = MatchRegistry(manager_factory=Solo)
+        target = self.root / "solo"
+        target.mkdir()
+        (target / "game-runtime-manifest.json").write_text(json.dumps({"files": []}))
+        (target / "instance.json").write_text(json.dumps(
+            {"schema": 1, "seat": 0, "name": "solo", "port": 14521}))
+        one.create([target])
+        server = server_module.MCPServer(registry=one)
+        reply = server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                               "params": {"name": "get_game_status", "arguments": {},
+                                          "_meta": {"ra2yr/client": "host"}}})
+        self.assertFalse(reply["result"].get("isError", False), reply)
+        self.assertEqual(reply["result"]["structuredContent"]["state"], "stopped")
+
     def test_only_the_host_messages_a_seat(self):
         self._call("connect_seat", {"key": self.match.keys[0]}, "host")
         self._call("connect_seat", {"key": self.match.keys[1]}, "player")

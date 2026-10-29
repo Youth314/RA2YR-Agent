@@ -57,6 +57,26 @@ class MCPServer:
         seats = self._registry.seats()
         return seats[0].manager if len(seats) == 1 else None
 
+    def _legacy_manager(self) -> Any:
+        """The process manager the single-instance tools operate on.
+
+        A match may hold several seats and no single ``target_dir``, so those
+        tools cannot pick one implicitly; they say so instead of failing deep
+        inside the configuration loader.
+        """
+        manager = self._registry_manager()
+        if manager is not None:
+            return manager
+        if self._registry is not None:
+            seats = self._registry.seats()
+            if not seats:
+                raise GameProcessError(
+                    "尚未注册任何席位；先准备游戏目录并调用 get_current_match")
+            raise GameProcessError(
+                f"这场对局有 {len(seats)} 个席位，start_game/stop_game/get_game_status 只适用于单一实例；"
+                "查看状态用 list_matches，控制进程用 start_match/stop_match")
+        return self._games()
+
     @staticmethod
     def _client(params: Mapping[str, Any]) -> str | None:
         """The calling session, carried out of band so models cannot set it."""
@@ -262,7 +282,7 @@ class MCPServer:
             return self._relay(name, arguments, client)
         if name in self.HOST_ONLY:
             self._require_host(client)
-        manager = self._games()
+        manager = self._legacy_manager()
         if name == "start_game":
             return manager.start()
         if name == "get_game_status":
