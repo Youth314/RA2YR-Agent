@@ -1,6 +1,6 @@
 # 开发说明
 
-仓库提供游戏侧构建、准备脚本及标准库离线测试，运行条件见[游戏侧运行环境](runtime/README.md)。GitHub Actions 工作流运行计划格式与收尾、vendor 完整性、离线测试和 PR 差异空白检查，详情见[贡献指南](../CONTRIBUTING.md#合并条件)。
+仓库提供游戏侧构建、准备脚本及标准库离线测试，运行条件见[游戏侧运行环境](runtime/README.md)。GitHub Actions 工作流运行计划收尾、vendor 完整性、离线测试和 PR 差异空白检查，详情见[贡献指南](../CONTRIBUTING.md#合并条件)。
 
 ## 工作入口
 
@@ -15,7 +15,6 @@
 
 ## 检查
 
-- 计划格式检查：执行 `python3 scripts/check_plan_format.py`，检查 `drafts/` 与 `active/` 下的 Markdown 计划。
 - CI 检查：从仓库根目录执行 `CI_DIFF_BASE=main ./scripts/check-ci.sh`，要求目标分支已存在于本地。
 - 本地未提交和已暂存差异：分别执行 `git diff --check` 与 `git diff --cached --check`。
 
