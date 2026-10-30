@@ -172,7 +172,7 @@ class GameProcessManager:
             try:
                 process.request_quit(instance.pid)
                 exited = process.wait_for_exit(instance.pid, timeout=process.STOP_GRACE)
-            except (OSError, RuntimeError) as error:
+            except Exception as error:  # noqa: BLE001 - a wait failure must fall back
                 logging.getLogger(__name__).warning(
                     "polite close of %s failed: %s", instance.pid, error)
                 exited = False

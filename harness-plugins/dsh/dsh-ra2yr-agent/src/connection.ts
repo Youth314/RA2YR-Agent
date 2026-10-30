@@ -40,9 +40,19 @@ declare module '@deepseek-ai/cordis' {
 export class Ra2yrConnection extends Service {
   static inject = ['agents', 'sessions']
 
-  private readonly started: Promise<OpenedConnection>
-  private opened: OpenedConnection | undefined
-  private failure: unknown
+  // Plain properties, never `#private`: Cordis serves a Service through views
+  // created from its prototype, and a private brand check fails on a view —
+  // every call would throw "Receiver must be an instance of class ...".
+  // Mutable life lives in one shared object so a view and the instance agree.
+  private readonly state: {
+    started: Promise<void>
+    opened: OpenedConnection | undefined
+    connecting: Promise<OpenedConnection> | undefined
+    failure: unknown
+  } = { started: Promise.resolve(), opened: undefined, connecting: undefined, failure: undefined }
+  private readonly hostContext: Context
+  private readonly settings: Config
+  private readonly bridge: ReturnType<typeof createBridge>
 
   constructor(ctx: Context, config: Config) {
     super(ctx, 'ra2yrConnection')
@@ -51,23 +61,79 @@ export class Ra2yrConnection extends Service {
       maxPending: config.maxPending,
       targetSession: config.targetSession,
     })
-    this.started = open(ctx, config, bridge.notify, bridge.setOwner).then(
-      (connection) => {
-        this.opened = connection
-        return connection
-      },
-      (error: unknown) => {
-        this.failure = error
-        throw error
-      },
-    )
-    // A rejection nobody awaited must not crash the profile.
-    this.started.catch(() => {})
+    this.settings = config
+    this.hostContext = ctx
+    this.bridge = bridge
+    this.state.started = this.waitReady()
+    this.state.started.catch(() => {})
     ctx.effect(() => () => {
-      const connection = this.opened
-      this.opened = undefined
+      const connection = this.state.opened
+      this.state.opened = undefined
       if (connection !== undefined) void connection.dispose()
     }, 'ra2yr-connection.dispose')
+  }
+
+  /**
+   * Open one child process, or reuse the live one.
+   *
+   * A stdio server that dies takes its tools with it until the profile is
+   * reloaded; reopening on the next call keeps a crash from ending the session.
+   */
+  private connect(): Promise<OpenedConnection> {
+    const state = this.state
+    if (state.opened !== undefined) return Promise.resolve(state.opened)
+    if (state.connecting !== undefined) return state.connecting
+    state.connecting = open(this.hostContext, this.settings, this.bridge.notify,
+      this.bridge.setOwner, () => { state.opened = undefined })
+      .then((connection) => {
+        state.opened = connection
+        state.connecting = undefined
+        return connection
+      }, (error: unknown) => {
+        state.connecting = undefined
+        state.failure = error
+        throw error
+      })
+    return state.connecting
+  }
+
+  /**
+   * Connect, retrying until the child answers.
+   *
+   * A failed launch used to leave the profile without tools for the rest of
+   * its life: nothing published them, so nothing ever asked the connection
+   * again. Retrying turns a slow or transient start into a delay instead of a
+   * dead end, and the delay is what the operator sees in the log.
+   */
+  private async waitReady(): Promise<void> {
+    let attempt = 0
+    for (;;) {
+      try {
+        await this.connect()
+        return
+      } catch (error: unknown) {
+        attempt += 1
+        this.hostContext.logger.error(
+          `dsh-ra2yr-agent: cannot start the ${this.settings.serverName} MCP server `
+          + `(attempt ${String(attempt)}): ${String(error)}`)
+        const delay = Math.min(1000 * 2 ** Math.min(attempt - 1, 4), 15_000)
+        await new Promise(resolve => setTimeout(resolve, delay))
+      }
+    }
+  }
+
+  /** Run one call, reopening once when the transport under it has died. */
+  private async use<T>(action: (connection: OpenedConnection) => Promise<T>): Promise<T> {
+    const connection = await this.connect()
+    try {
+      return await action(connection)
+    } catch (error: unknown) {
+      this.state.opened = undefined
+      this.state.connecting = undefined
+      void connection.dispose().catch(() => {})
+      const retried = await this.connect()
+      return action(retried)
+    }
   }
 
   /**
@@ -77,38 +143,37 @@ export class Ra2yrConnection extends Service {
    * process, and every later host session is refused.
    */
   releaseHost(sessionId: string): void {
-    const connection = this.opened
+    const connection = this.state.opened
     if (connection === undefined || sessionId === '') return
-    void connection.callAs(sessionId, 'release_host', {}).catch(() => {
+    void this.use(current => current.callAs(sessionId, 'release_host', {})).catch(() => {
       // A server without the tool, or a session that was not the host.
     })
   }
 
   /** Resolve once the child process answered `initialize`. */
   async whenReady(): Promise<void> {
-    await this.started
+    await this.state.started
   }
 
   /** Server instructions, empty until the connection is ready. */
   instructions(): string {
-    return this.opened?.instructions ?? ''
+    return this.state.opened?.instructions ?? ''
   }
 
   /** Tools the server listed at connect time. */
   tools(): readonly Tool[] {
-    return this.opened?.tools ?? []
+    return this.state.opened?.tools ?? []
   }
 
   /** Start-up failure, if any, so the tools row can report it instead of hanging. */
   get startupFailure(): unknown {
-    return this.failure
+    return this.state.failure
   }
 
   /** Call one tool on behalf of a session. */
   async call(tool: string, args: unknown, agent: Agent | undefined,
              signal: AbortSignal | undefined): Promise<CallToolResult> {
-    const connection = await this.started
-    return connection.call(tool, args, agent, signal)
+    return this.use(connection => connection.call(tool, args, agent, signal))
   }
 }
 

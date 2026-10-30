@@ -26,7 +26,39 @@ function createTransport(config) {
         args: config.args,
         cwd: config.cwd,
         env: { ...scrubbedParentEnv(), ...config.env },
+        // The child's traceback is the only explanation a transport death has.
+        stderr: 'pipe',
     });
+}
+/**
+ * Forward a child's stderr, keeping the last lines for the death message.
+ *
+ * A stdio MCP server reports a crash only on stderr; without a listener the
+ * traceback disappears with the pipe and the Host just sees its tools vanish.
+ * @param serverName - server whose lines these are.
+ * @returns the attach and report actions.
+ */
+function createStderrTail(serverName) {
+    const lines = [];
+    return {
+        attach(stream) {
+            stream?.on('data', (chunk) => {
+                for (const line of String(chunk).split(/\r?\n/)) {
+                    if (line.trim() === '')
+                        continue;
+                    process.stderr.write(`[${serverName}] ${line}\n`);
+                    lines.push(line);
+                    if (lines.length > 20)
+                        lines.shift();
+                }
+            });
+            stream?.on('error', () => { });
+        },
+        report(headline) {
+            const detail = lines.length === 0 ? '' : `\n${lines.join('\n')}`;
+            process.stderr.write(`dsh-ra2yr-agent: ${headline}${detail}\n`);
+        },
+    };
 }
 /**
  * Open the connection once.
@@ -40,7 +72,7 @@ function createTransport(config) {
  * @param onConnectGame - receiver for the session that attached the game.
  * @returns the live connection handle.
  */
-export async function open(ctx, config, onEvent, onConnectGame = () => { }) {
+export async function open(ctx, config, onEvent, onConnectGame = () => { }, onClose = () => { }) {
     const client = new Client({ name: 'dsh-ra2yr-agent', version: '0.1.0' }, { capabilities: {} });
     client.setNotificationHandler('notifications/message', { params: LoggingMessageNotificationParamsSchema }, (params) => {
         try {
@@ -50,7 +82,18 @@ export async function open(ctx, config, onEvent, onConnectGame = () => { }) {
             ctx.logger.warn(`dsh-ra2yr-agent(${config.serverName}): event handler failed: ${String(error)}`);
         }
     });
-    await client.connect(createTransport(config));
+    const transport = createTransport(config);
+    const tail = createStderrTail(config.serverName);
+    if (transport instanceof StdioClientTransport)
+        tail.attach(transport.stderr);
+    await client.connect(transport);
+    client.onclose = () => {
+        tail.report(`MCP server "${config.serverName}" disconnected`);
+        onClose();
+    };
+    client.onerror = (error) => {
+        tail.report(`MCP server "${config.serverName}" failed: ${String(error)}`);
+    };
     const serverText = client.getInstructions()?.trimEnd() ?? '';
     const instructions = serverText === ''
         ? ''

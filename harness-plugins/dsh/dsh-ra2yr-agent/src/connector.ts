@@ -33,7 +33,42 @@ function createTransport(config: Config): Transport {
     args: config.args,
     cwd: config.cwd,
     env: { ...scrubbedParentEnv(), ...config.env },
+    // The child's traceback is the only explanation a transport death has.
+    stderr: 'pipe',
   })
+}
+
+/**
+ * Forward a child's stderr, keeping the last lines for the death message.
+ *
+ * A stdio MCP server reports a crash only on stderr; without a listener the
+ * traceback disappears with the pipe and the Host just sees its tools vanish.
+ * @param serverName - server whose lines these are.
+ * @returns the attach and report actions.
+ */
+function createStderrTail(serverName: string): {
+  attach(stream: { on(event: 'data', handler: (chunk: Buffer | string) => void): unknown
+    on(event: 'error', handler: () => void): unknown } | null | undefined): void
+  report(headline: string): void
+} {
+  const lines: string[] = []
+  return {
+    attach(stream) {
+      stream?.on('data', (chunk: Buffer | string) => {
+        for (const line of String(chunk).split(/\r?\n/)) {
+          if (line.trim() === '') continue
+          process.stderr.write(`[${serverName}] ${line}\n`)
+          lines.push(line)
+          if (lines.length > 20) lines.shift()
+        }
+      })
+      stream?.on('error', () => {})
+    },
+    report(headline) {
+      const detail = lines.length === 0 ? '' : `\n${lines.join('\n')}`
+      process.stderr.write(`dsh-ra2yr-agent: ${headline}${detail}\n`)
+    },
+  }
 }
 
 /** A connected server: its description, its tools and the call path. */
@@ -68,6 +103,7 @@ export async function open(
   config: Config,
   onEvent: (params: unknown) => void,
   onConnectGame: (agent: unknown) => void = () => {},
+  onClose: () => void = () => {},
 ): Promise<OpenedConnection> {
   const client = new Client({ name: 'dsh-ra2yr-agent', version: '0.1.0' }, { capabilities: {} })
   client.setNotificationHandler('notifications/message',
@@ -80,7 +116,17 @@ export async function open(
       }
     })
 
-  await client.connect(createTransport(config))
+  const transport = createTransport(config)
+  const tail = createStderrTail(config.serverName)
+  if (transport instanceof StdioClientTransport) tail.attach(transport.stderr)
+  await client.connect(transport)
+  client.onclose = () => {
+    tail.report(`MCP server "${config.serverName}" disconnected`)
+    onClose()
+  }
+  client.onerror = (error: unknown) => {
+    tail.report(`MCP server "${config.serverName}" failed: ${String(error)}`)
+  }
   const serverText = client.getInstructions()?.trimEnd() ?? ''
   const instructions = serverText === ''
     ? ''

@@ -231,7 +231,10 @@ class MatchRegistry:
         with ThreadPoolExecutor(max_workers=len(match.seats)) as pool:
             outcomes = list(pool.map(
                 lambda seat: self._stop_seat(seat, force=force), match.seats))
-        match.running = False
+        # A seat that survived, or whose stop failed, may still be playing: the
+        # lease follows reality, not the intent.
+        match.running = any(outcome.get("state") in ("running", "error")
+                            for outcome in outcomes)
         return {"match": match.id,
                 "seats": [{"seat": seat.index, **outcome}
                           for seat, outcome in zip(match.seats, outcomes)]}
@@ -246,6 +249,13 @@ class MatchRegistry:
             return seat.manager.stop(game["game_id"], force=force)
         except Exception as error:  # noqa: BLE001 - report per seat, never abort
             return {"state": "error", "message": f"{type(error).__name__}: {error}"}
+
+    def mark_ended(self, seat: Seat) -> None:
+        """Release the match after its game reported that it exited."""
+        for match in self._matches.values():
+            if seat in match.seats:
+                match.running = False
+                return
 
     def current(self, directories) -> Match | None:
         """The match already registered for exactly these directories, in order."""

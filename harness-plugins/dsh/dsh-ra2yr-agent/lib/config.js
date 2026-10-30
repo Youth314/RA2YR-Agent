@@ -10,7 +10,9 @@ const SERVER_NAME_PATTERN = /^[A-Za-z0-9_-]{1,32}$/;
 /** Default cap on queued events before the bridge forces a delivery. */
 const DEFAULT_MAX_PENDING = 32;
 /** Timeout for individual MCP tool calls, matching the stock bridge. */
-const DEFAULT_TOOL_CALL_TIMEOUT_MS = 60_000;
+// A cold start launches every seat and waits for each service port; a
+// multi-seat launch legitimately takes longer than a minute.
+const DEFAULT_TOOL_CALL_TIMEOUT_MS = 180_000;
 /** Schema with the defaults the loader applies before `apply` runs. */
 export const Config = z.object({
     transport: z.union(['stdio', 'streamable-http']).default('stdio'),

@@ -2,6 +2,10 @@
 
 本页包含实验目录的命令行操作和排错信息。首次构建与准备见[构建与准备游戏目录](build-and-prepare.md)，MCP 进程工具见[游戏进程生命周期接口](game-process.md)。
 
+### 游戏工具突然从会话里消失
+
+MCP 子进程的传输关闭后，DSH 会移除该服务器发布的工具。Host 控制台会打印 `dsh-ra2yr-agent: MCP server "ra2yr" disconnected` 并重放子进程最后 20 行 stderr；插件的下一次调用会自动重新连接并重试一次，不需要重载插件。若重连持续失败，先看那段 stderr 里的 Python traceback。
+
 ## 启动与清理
 
 进程管理位于 [runtime 包](../../src/ra2yr_agent/runtime/manager.py)，同时提供给 MCP 的[游戏进程生命周期接口](game-process.md)和下面的命令行。启动经 PowerShell 与绝对路径完成，`cmd /c start` 从 WSL 启动会静默失败；进程归属按可执行文件路径核对，其他目录中的同名程序不会被误杀。

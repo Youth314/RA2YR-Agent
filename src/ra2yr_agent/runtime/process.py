@@ -106,14 +106,20 @@ def service_port(target):
 
 
 def wait_for_service(port, *, grace=STARTUP_GRACE, interval=POLL_INTERVAL,
-                     probe=probe_port, sleep=time.sleep, now=time.monotonic, report=print):
+                     probe=probe_port, sleep=time.sleep, now=time.monotonic, report=None):
+    """Poll until the service accepts a connection, or the grace period ends.
+
+    ``report`` is caller-supplied and silent by default: this runs inside the
+    MCP server, whose stdout carries the protocol and nothing else.
+    """
     deadline = now() + grace
     while True:
         if probe(port):
             return True
         if now() >= deadline:
             return False
-        report(f"waiting for the service on port {port} ...")
+        if report is not None:
+            report(f"waiting for the service on port {port} ...")
         sleep(interval)
 
 

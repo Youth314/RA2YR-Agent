@@ -67,9 +67,9 @@ class RA2YRCppAsyncClient:
     def close(self) -> None:
         self.retire()
 
-    def _rpc(self, envelope) -> object:
+    def _rpc(self, envelope, deadline: float | None = None) -> object:
         self._connection.send(envelope.SerializeToString())
-        payload = self._connection.recv()
+        payload = self._connection.recv(deadline)
         response = self._proto.core.Response()
         try:
             response.ParseFromString(payload)
@@ -82,14 +82,14 @@ class RA2YRCppAsyncClient:
             raise RA2YRCppError("RA2YRCpp rejected command")
         return response
 
-    def _poll(self, queue_id: int) -> object:
+    def _poll(self, queue_id: int, deadline: float | None = None) -> object:
         core = self._proto.core
         args = core.PollResults()
         args.args.queue_id = queue_id
         args.args.timeout = POLL_TIMEOUT_MS
         request = core.Command(command_type=core.POLL_BLOCKING)
         request.command.Pack(args)
-        response = self._rpc(request)
+        response = self._rpc(request, deadline)
         polled = core.PollResults()
         if not response.body.Unpack(polled):
             raise RA2YRCppError("RA2YRCpp returned an unexpected poll response")
@@ -125,7 +125,7 @@ class RA2YRCppAsyncClient:
                 raise RA2YRCppError("RA2YRCpp returned an unexpected response type")
             deadline = time.monotonic() + self._timeout
             while time.monotonic() < deadline:
-                polled = self._poll(ack.queue_id)
+                polled = self._poll(ack.queue_id, deadline)
                 for result in polled.result.results:
                     if result.command_id != ack.id:
                         continue

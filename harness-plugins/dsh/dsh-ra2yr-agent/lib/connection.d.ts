@@ -31,10 +31,29 @@ declare module '@deepseek-ai/cordis' {
  */
 export declare class Ra2yrConnection extends Service {
     static inject: string[];
-    private readonly started;
-    private opened;
-    private failure;
+    private readonly state;
+    private readonly hostContext;
+    private readonly settings;
+    private readonly bridge;
     constructor(ctx: Context, config: Config);
+    /**
+     * Open one child process, or reuse the live one.
+     *
+     * A stdio server that dies takes its tools with it until the profile is
+     * reloaded; reopening on the next call keeps a crash from ending the session.
+     */
+    private connect;
+    /**
+     * Connect, retrying until the child answers.
+     *
+     * A failed launch used to leave the profile without tools for the rest of
+     * its life: nothing published them, so nothing ever asked the connection
+     * again. Retrying turns a slow or transient start into a delay instead of a
+     * dead end, and the delay is what the operator sees in the log.
+     */
+    private waitReady;
+    /** Run one call, reopening once when the transport under it has died. */
+    private use;
     /**
      * Give up the host role on behalf of a session that was just disposed.
      *

@@ -35,7 +35,7 @@ class FakeConnection:
     def send(self, payload):
         self.sent.append(payload)
 
-    def recv(self):
+    def recv(self, deadline=None):
         if not self.replies:
             raise AssertionError("the client read more replies than the test provided")
         return self.replies.pop(0)
@@ -176,7 +176,7 @@ class AsyncClientTests(unittest.TestCase):
         client, connection = self.build([])
         calls = iter([ack(), TimeoutError("poll result lost")])
 
-        def recv():
+        def recv(deadline=None):
             reply = next(calls)
             if isinstance(reply, Exception):
                 raise reply
