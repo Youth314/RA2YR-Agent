@@ -23,10 +23,14 @@ export const inject = ['agents', 'sessions'];
  */
 export class Ra2yrConnection extends Service {
     static inject = ['agents', 'sessions'];
-    started;
-    opened;
-    connecting;
-    failure;
+    // Plain properties, never `#private`: Cordis serves a Service through views
+    // created from its prototype, and a private brand check fails on a view —
+    // every call would throw "Receiver must be an instance of class ...".
+    // Mutable life lives in one shared object so a view and the instance agree.
+    state = { started: Promise.resolve(), opened: undefined, connecting: undefined, failure: undefined };
+    hostContext;
+    settings;
+    bridge;
     constructor(ctx, config) {
         super(ctx, 'ra2yrConnection');
         const bridge = createBridge(ctx, {
@@ -34,43 +38,41 @@ export class Ra2yrConnection extends Service {
             maxPending: config.maxPending,
             targetSession: config.targetSession,
         });
-        this.#config = config;
-        this.#ctx = ctx;
-        this.#bridge = bridge;
-        this.started = this.#waitReady();
-        this.started.catch(() => { });
+        this.settings = config;
+        this.hostContext = ctx;
+        this.bridge = bridge;
+        this.state.started = this.waitReady();
+        this.state.started.catch(() => { });
         ctx.effect(() => () => {
-            const connection = this.opened;
-            this.opened = undefined;
+            const connection = this.state.opened;
+            this.state.opened = undefined;
             if (connection !== undefined)
                 void connection.dispose();
         }, 'ra2yr-connection.dispose');
     }
-    #ctx;
-    #config;
-    #bridge;
     /**
      * Open one child process, or reuse the live one.
      *
      * A stdio server that dies takes its tools with it until the profile is
      * reloaded; reopening on the next call keeps a crash from ending the session.
      */
-    #connect() {
-        if (this.opened !== undefined)
-            return Promise.resolve(this.opened);
-        if (this.connecting !== undefined)
-            return this.connecting;
-        this.connecting = open(this.#ctx, this.#config, this.#bridge.notify, this.#bridge.setOwner, () => { this.opened = undefined; })
+    connect() {
+        const state = this.state;
+        if (state.opened !== undefined)
+            return Promise.resolve(state.opened);
+        if (state.connecting !== undefined)
+            return state.connecting;
+        state.connecting = open(this.hostContext, this.settings, this.bridge.notify, this.bridge.setOwner, () => { state.opened = undefined; })
             .then((connection) => {
-            this.opened = connection;
-            this.connecting = undefined;
+            state.opened = connection;
+            state.connecting = undefined;
             return connection;
         }, (error) => {
-            this.connecting = undefined;
-            this.failure = error;
+            state.connecting = undefined;
+            state.failure = error;
             throw error;
         });
-        return this.connecting;
+        return state.connecting;
     }
     /**
      * Connect, retrying until the child answers.
@@ -80,16 +82,16 @@ export class Ra2yrConnection extends Service {
      * again. Retrying turns a slow or transient start into a delay instead of a
      * dead end, and the delay is what the operator sees in the log.
      */
-    async #waitReady() {
+    async waitReady() {
         let attempt = 0;
         for (;;) {
             try {
-                await this.#connect();
+                await this.connect();
                 return;
             }
             catch (error) {
                 attempt += 1;
-                this.#ctx.logger.error(`dsh-ra2yr-agent: cannot start the ${this.#config.serverName} MCP server `
+                this.hostContext.logger.error(`dsh-ra2yr-agent: cannot start the ${this.settings.serverName} MCP server `
                     + `(attempt ${String(attempt)}): ${String(error)}`);
                 const delay = Math.min(1000 * 2 ** Math.min(attempt - 1, 4), 15_000);
                 await new Promise(resolve => setTimeout(resolve, delay));
@@ -97,16 +99,16 @@ export class Ra2yrConnection extends Service {
         }
     }
     /** Run one call, reopening once when the transport under it has died. */
-    async #use(action) {
-        const connection = await this.#connect();
+    async use(action) {
+        const connection = await this.connect();
         try {
             return await action(connection);
         }
         catch (error) {
-            this.opened = undefined;
-            this.connecting = undefined;
+            this.state.opened = undefined;
+            this.state.connecting = undefined;
             void connection.dispose().catch(() => { });
-            const retried = await this.#connect();
+            const retried = await this.connect();
             return action(retried);
         }
     }
@@ -117,32 +119,32 @@ export class Ra2yrConnection extends Service {
      * process, and every later host session is refused.
      */
     releaseHost(sessionId) {
-        const connection = this.opened;
+        const connection = this.state.opened;
         if (connection === undefined || sessionId === '')
             return;
-        void this.#use(current => current.callAs(sessionId, 'release_host', {})).catch(() => {
+        void this.use(current => current.callAs(sessionId, 'release_host', {})).catch(() => {
             // A server without the tool, or a session that was not the host.
         });
     }
     /** Resolve once the child process answered `initialize`. */
     async whenReady() {
-        await this.started;
+        await this.state.started;
     }
     /** Server instructions, empty until the connection is ready. */
     instructions() {
-        return this.opened?.instructions ?? '';
+        return this.state.opened?.instructions ?? '';
     }
     /** Tools the server listed at connect time. */
     tools() {
-        return this.opened?.tools ?? [];
+        return this.state.opened?.tools ?? [];
     }
     /** Start-up failure, if any, so the tools row can report it instead of hanging. */
     get startupFailure() {
-        return this.failure;
+        return this.state.failure;
     }
     /** Call one tool on behalf of a session. */
     async call(tool, args, agent, signal) {
-        return this.#use(connection => connection.call(tool, args, agent, signal));
+        return this.use(connection => connection.call(tool, args, agent, signal));
     }
 }
 /**
