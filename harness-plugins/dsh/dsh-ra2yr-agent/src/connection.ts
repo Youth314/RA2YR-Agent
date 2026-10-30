@@ -40,7 +40,7 @@ declare module '@deepseek-ai/cordis' {
 export class Ra2yrConnection extends Service {
   static inject = ['agents', 'sessions']
 
-  private readonly started: Promise<OpenedConnection>
+  private readonly started: Promise<void>
   private opened: OpenedConnection | undefined
   private connecting: Promise<OpenedConnection> | undefined
   private failure: unknown
@@ -55,7 +55,7 @@ export class Ra2yrConnection extends Service {
     this.#config = config
     this.#ctx = ctx
     this.#bridge = bridge
-    this.started = this.#connect()
+    this.started = this.#waitReady()
     this.started.catch(() => {})
     ctx.effect(() => () => {
       const connection = this.opened
@@ -91,6 +91,31 @@ export class Ra2yrConnection extends Service {
     return this.connecting
   }
 
+  /**
+   * Connect, retrying until the child answers.
+   *
+   * A failed launch used to leave the profile without tools for the rest of
+   * its life: nothing published them, so nothing ever asked the connection
+   * again. Retrying turns a slow or transient start into a delay instead of a
+   * dead end, and the delay is what the operator sees in the log.
+   */
+  async #waitReady(): Promise<void> {
+    let attempt = 0
+    for (;;) {
+      try {
+        await this.#connect()
+        return
+      } catch (error: unknown) {
+        attempt += 1
+        this.#ctx.logger.error(
+          `dsh-ra2yr-agent: cannot start the ${this.#config.serverName} MCP server `
+          + `(attempt ${String(attempt)}): ${String(error)}`)
+        const delay = Math.min(1000 * 2 ** Math.min(attempt - 1, 4), 15_000)
+        await new Promise(resolve => setTimeout(resolve, delay))
+      }
+    }
+  }
+
   /** Run one call, reopening once when the transport under it has died. */
   async #use<T>(action: (connection: OpenedConnection) => Promise<T>): Promise<T> {
     const connection = await this.#connect()
@@ -121,7 +146,7 @@ export class Ra2yrConnection extends Service {
 
   /** Resolve once the child process answered `initialize`. */
   async whenReady(): Promise<void> {
-    await this.#connect()
+    await this.started
   }
 
   /** Server instructions, empty until the connection is ready. */
