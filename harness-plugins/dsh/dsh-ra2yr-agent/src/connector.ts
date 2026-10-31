@@ -163,7 +163,7 @@ export async function open(
     const traceId = newTraceId()
     const started = performance.now()
     const query = /^(?:get_|list_|query_|read_|inspect_|describe_)/.test(name)
-    const logSuccess = !query || logger.diagnostics
+    const logSuccess = !query || !logger.quietQueries
     const context = { component: 'mcp' as const, trace_id: traceId, instance_id: instanceId,
       process_id: pid, command: name }
     if (logSuccess) logger.emit({ ...context, phase: 'command.start', result: 'started' })

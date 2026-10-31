@@ -26,6 +26,8 @@ export interface HostLogOptions {
     maxTotalBytes?: number;
     maxRecordBytes?: number;
     diagnostics?: boolean;
+    /** Suppress successful read-only calls; failures are always recorded. */
+    quietQueries?: boolean;
     warn?: () => void;
 }
 /** A separate trace per operation; never a model-supplied argument. */
@@ -36,6 +38,7 @@ export declare class HostLogger {
     readonly context: Readonly<LogContext>;
     readonly enabled: boolean;
     readonly diagnostics: boolean;
+    readonly quietQueries: boolean;
     constructor(env?: NodeJS.ProcessEnv, options?: HostLogOptions);
     /** Correlation inherited by child processes; no HOME is synthesized. */
     childEnvironment(traceId: string, instanceId: string): Record<string, string>;

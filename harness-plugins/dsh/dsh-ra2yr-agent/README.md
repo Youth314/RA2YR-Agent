@@ -81,7 +81,7 @@ bundle 的根入口同时提供一张设置页（`settings.section`，标题「R
 
 只有显式配置 `RA2YR_AGENT_HOME` 时才启用宿主 JSONL；无 HOME 不创建日志或用户目录。日志位于 `$RA2YR_AGENT_HOME/logs/<run>/<seat>/<instance>/host.jsonl`，宿主 instance 为进程级唯一标识；`RA2YR_RUN_ID`、`RA2YR_SEAT` 使用安全单段标识，未提供时分别生成运行 UUID、使用 `host`；可选 `RA2YR_BUILD_ID` 只接受相同格式。MCP 与准备子进程继承运行、席位、独立子进程 instance 和进程上下文 trace。每次 MCP 调用在 `_meta.ra2yr_trace_id` 中携带新 trace，不改变模型参数。
 
-默认记录命令生命周期、连接异常与进程退出；`get_`、`list_`、`query_`、`read_`、`inspect_`、`describe_` 开头的正常查询默认静默，异常仍记录。内部 `HostLogOptions.diagnostics` 开启后追加这些查询的生命周期及内容项数摘要；未增加 GUI 或环境变量开关。记录采用 `schema_version=1`、UTC `wall_time`、字符串纳秒 `mono_ns`，关联 run/seat/process/instance/build/trace，命令名、组件、阶段、结果及错误分类均按白名单输出。绝不自动保存完整参数、结果、密钥、任意异常正文或 stdout/stderr。MCP stderr 只保留内存末尾，显式 `diagnose()` 才返回；准备输出仍由原有内存快照展示。
+默认记录每次工具调用的生命周期（含 `get_`、`list_`、`query_`、`read_`、`inspect_`、`describe_` 开头的只读调用）、连接异常与进程退出；设置 `RA2YR_HOST_LOG_QUERIES=errors` 后只记录失败的只读调用。内部 `HostLogOptions.diagnostics` 开启后追加只读调用的内容项数摘要；`HostLogOptions.quietQueries` 可覆盖环境变量的行为。记录采用 `schema_version=1`、UTC `wall_time`、字符串纳秒 `mono_ns`，关联 run/seat/process/instance/build/trace，命令名、组件、阶段、结果及错误分类均按白名单输出。绝不自动保存完整参数、结果、密钥、任意异常正文或 stdout/stderr。MCP stderr 只保留内存末尾，显式 `diagnose()` 才返回；准备输出仍由原有内存快照展示。
 
 每流单文件最多 8 MiB，最多保留当前文件及 `.1`、`.2`、`.3`；仅轮转当前宿主流，不清理历史运行或 `diagnostics`。单条最多 4 KiB，队列与在途批次合计最多 1024 条；满时丢弃新事件。写入、统计与轮转全部异步，跨 Python/TS 使用 `logs/.quota-lock` 目录互斥；锁已存在就丢当前批次并计数，不等待或清理别人的锁。锁内扫描不跟随符号链接，`logs` 总量达到 512 MiB 时停止新增文件及追加并固定告警；只能手工处理历史或遗留锁，不会自动清理。
 
