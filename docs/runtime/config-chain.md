@@ -41,6 +41,7 @@
 | 未更新插件测试 | 插件 `npm test` 失败 |
 | 当前 checkout 不是对应功能分支 | `link:` 加载的插件是旧代码，重启 Host 也一样 |
 | 配置文件指向旧构建 | 准备报构建产物与 vendor 源不符；用 `scripts/check_build_current.py` 检查 |
+| 准备中途失败后再次更新 | 报 `Modified since preparation`：上次部署已替换部分产物但未写清单。删除报错的文件让 `--update` 重建，或整目录重新准备 |
 | 未更新文档 | 字段表与实现不一致 |
 
 ## 其他配置
