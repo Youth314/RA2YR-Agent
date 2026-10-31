@@ -119,7 +119,7 @@ class ObservationSmokeTest(unittest.TestCase):
         self.assertEqual(responses[0]["result"]["capabilities"],
                          {"tools": {"listChanged": False}, "logging": {}})
         self.assertEqual([tool["name"] for tool in responses[1]["result"]["tools"]],
-                         ["refresh_state", "get_game_info", "get_player_state", "query_units",
+                         ["get_game_info", "get_player_state", "query_units",
                           "query_buildings", "get_map_cells", "get_production_state", "list_buildable",
                           "produce", "place_building", "control_production",
                           "order_units_to_cell", "order_units_to_target", "order_units",
@@ -211,7 +211,7 @@ class ObservationSmokeTest(unittest.TestCase):
                          {"tools": {"listChanged": False}, "logging": {}})
         tools = server.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         self.assertEqual([tool["name"] for tool in tools["result"]["tools"]],
-                         ["refresh_state", "get_game_info", "get_player_state", "query_units",
+                         ["get_game_info", "get_player_state", "query_units",
                           "query_buildings", "get_map_cells", "get_production_state", "list_buildable",
                           "produce", "place_building", "control_production",
                           "order_units_to_cell", "order_units_to_target", "order_units",
@@ -222,7 +222,7 @@ class ObservationSmokeTest(unittest.TestCase):
                           "rotate_seat", "report_to_host", "message_player",
                           "start_game", "get_game_status", "connect_seat",
                           "connect_game", "stop_game"])
-        query_tool = tools["result"]["tools"][3]
+        query_tool = tools["result"]["tools"][2]
         self.assertEqual(set(query_tool["inputSchema"]["properties"]),
                          {"id", "type_name", "owner", "visible", "fields"})
         self.assertFalse(query_tool["inputSchema"]["additionalProperties"])
@@ -240,7 +240,6 @@ class ObservationSmokeTest(unittest.TestCase):
         self.assertEqual(port.calls, [{"owner": "self", "fields": []}])
 
         for name, arguments, expected in (
-            ("refresh_state", {"force": True}, ("refresh_state", True)),
             ("get_game_info", {}, "get_game_info"),
             ("get_player_state", {}, "get_player_state"),
             ("query_buildings", {"owner": 1}, ("query_buildings", {"owner": 1})),

@@ -4,10 +4,6 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 
 ## 观测
 
-### `refresh_state(*, force=False)`
-
-探测当前帧并按需刷新共享观测。正常查询会自行调用，Action 只在需要显式重试时使用。返回 `{"stage", "frame", "refreshed"}`；`refreshed=false` 表示复用了本帧已完成的刷新，不是失败。
-
 ### `get_game_info()`
 
 返回对局阶段、帧号和公开玩家名单。玩家项含 `house_id`、`name`、`country_id`、`alive`、`defeated`、`current_player`、`superweapons`；出生位置、颜色、队伍当前恒为 `null` 并列入 `unavailable_fields`。名单包含中立与特殊 House，不能据此统计参赛人数。

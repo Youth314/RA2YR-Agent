@@ -1,10 +1,4 @@
 {
-  "refresh_state": {
-    "description": "探测游戏帧，按帧号和玩家名单变化刷新共享观测。其他观测工具会自行刷新，通常无需先调用本工具。",
-    "parameters": {
-      "force": "是否强制刷新：true 时即使同帧已有观测也重新读取，false 时可复用本帧已完成的刷新。"
-    }
-  },
   "get_game_info": {
     "description": "读取对局阶段、帧号及公开的玩家名单、国家和败北状态。未知出生位置返回 null。",
     "parameters": {}

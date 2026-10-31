@@ -10,7 +10,7 @@ from ra2yr_agent.engine.map import (DEFAULT_MAP_FIELDS, MAP_FIELDS,
 from ra2yr_agent.engine.object_pool import BUILDING_FIELDS, UNIT_FIELDS, validate_query
 from ra2yr_agent.prompts import tool_description, tool_input_schema
 
-from .base import Action, empty_object_schema, require
+from .base import Action, empty_object_schema
 
 
 def query_schema(name: str, fields: frozenset[str]) -> dict[str, Any]:
@@ -45,10 +45,6 @@ def _invoke_query(method: str):
     return run
 
 
-def _validate_refresh(arguments: Mapping[str, Any]) -> None:
-    require(isinstance(arguments.get("force", False), bool), "force must be a boolean")
-
-
 def _validate_map_query(arguments: Mapping[str, Any]) -> None:
     """Reject a bad rectangle or field list before the game is touched."""
     validate_map_area(arguments.get("x"), arguments.get("y"),
@@ -57,16 +53,6 @@ def _validate_map_query(arguments: Mapping[str, Any]) -> None:
 
 
 ACTIONS = (
-    Action(
-        name="refresh_state",
-        description=tool_description("refresh_state"),
-        input_schema=tool_input_schema("refresh_state", {
-            "type": "object", "properties": {"force": {"type": "boolean", "default": False}},
-            "additionalProperties": False,
-        }),
-        invoke=lambda port, arguments: port.refresh_state(**dict(arguments)),
-        validate=_validate_refresh,
-    ),
     Action(
         name="get_game_info",
         description=tool_description("get_game_info"),
