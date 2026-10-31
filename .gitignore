@@ -7,14 +7,13 @@
 
 # Game runtime build outputs and machine-specific configuration
 /build/
-/config/game-runtime.local.json
+/config/*.local.json
 /config/.ra2yr-prepare.json
 __pycache__/
 *.pyc
 
 # Plugin development links and local node_modules
 node_modules/
-/config/actions.local.json
 
 # Local task notes
 /.agents/plans/local/
