@@ -42,7 +42,7 @@ SPAWN_FIELDS: tuple[SpawnField, ...] = (
     SpawnField("name", "Name", KIND_TEXT, "Agent", "玩家名", WIDGET_FIELD, max_length=39),
     SpawnField("credits", "Credits", KIND_INT, 10000, "初始资金", WIDGET_SLIDER,
                low=5000, high=30000, step=1000),
-    SpawnField("unit_count", "UnitCount", KIND_INT, 10, "初始单位数", WIDGET_SLIDER, low=1, high=10),
+    SpawnField("unit_count", "UnitCount", KIND_INT, 10, "初始单位数", WIDGET_SLIDER, low=0, high=10),
     SpawnField("game_speed", "GameSpeed", KIND_INT, 1, "游戏速度（越大越慢）", WIDGET_SLIDER,
                low=0, high=6),
     SpawnField("tech_level", "TechLevel", KIND_INT, 10, "科技等级", WIDGET_FIELD,

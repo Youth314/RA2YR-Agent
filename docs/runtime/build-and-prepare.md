@@ -127,7 +127,7 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 | `ai_difficulty` | 0–2 | 1 | 电脑难度档位：0 困难，1 普通，2 简单 |
 | `credits` | 5000–30000 | 10000 | 起始资金 |
 | `game_speed` | 0–6 | 1 | 游戏速度档位，**数值越大越慢**；0 最快 |
-| `unit_count` | 1–10 | 10 | 起始单位数量 |
+| `unit_count` | 0–10 | 10 | 起始单位数量 |
 | `tech_level` | 0–10 | 10 | 科技等级上限 |
 | `seed` | 0–2147483647 | 1 | 随机种子，固定后同一局可复现 |
 | `short_game` | 布尔 | `true` | 残局速战：关键建筑被毁即判负 |

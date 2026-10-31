@@ -43,7 +43,7 @@ export interface SlotKind {
 export const SPAWN_FIELDS: readonly SpawnField[] = [
   { name: "name", key: "Name", kind: "text", default: "Agent", label: "玩家名", widget: "field", maxLength: 39, advanced: false, legacy: false },
   { name: "credits", key: "Credits", kind: "int", default: 10000, label: "初始资金", widget: "slider", low: 5000, high: 30000, step: 1000, advanced: false, legacy: false },
-  { name: "unit_count", key: "UnitCount", kind: "int", default: 10, label: "初始单位数", widget: "slider", low: 1, high: 10, advanced: false, legacy: false },
+  { name: "unit_count", key: "UnitCount", kind: "int", default: 10, label: "初始单位数", widget: "slider", low: 0, high: 10, advanced: false, legacy: false },
   { name: "game_speed", key: "GameSpeed", kind: "int", default: 1, label: "游戏速度（越大越慢）", widget: "slider", low: 0, high: 6, advanced: false, legacy: false },
   { name: "tech_level", key: "TechLevel", kind: "int", default: 10, label: "科技等级", widget: "field", low: 0, high: 10, advanced: true, legacy: false },
   { name: "seed", key: "Seed", kind: "int", default: 1, label: "随机种子", widget: "field", low: 0, high: 2147483647, advanced: true, legacy: false },
