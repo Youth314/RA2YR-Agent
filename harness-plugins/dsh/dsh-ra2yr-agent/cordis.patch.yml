@@ -84,8 +84,34 @@
             name: 'dsh-ra2yr-agent/tools'
             config:
               serverName: ra2yr
-              # Empty publishes every tool the server listed.
-              tools: []
+              # Players may claim a seat and use gameplay tools; match/process
+              # lifecycle controls are reserved for the host preset.
+              tools:
+                - connect_seat
+                - clear_group
+                - control_production
+                - get_game_info
+                - get_map_cells
+                - get_player_state
+                - get_production_state
+                - launch_chronosphere
+                - launch_superweapon
+                - list_buildable
+                - order_units
+                - order_units_to_cell
+                - order_units_to_target
+                - place_building
+                - produce
+                - query_buildings
+                - query_groups
+                - query_units
+                - redeploy_building
+                - sell_buildings
+                - set_building_repair
+                - set_group
+                - set_primary_factory
+                - set_rally_point
+                - unload_building
 
     - id: preset-ra2yr-host
       name: '@deepseek-ai/dsh-agent-preset'

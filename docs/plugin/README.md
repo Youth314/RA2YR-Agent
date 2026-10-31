@@ -63,7 +63,7 @@ dsh plugin add /home/youthz/ra2yr-agent/harness-plugins/dsh/dsh-ra2yr-agent --pr
 
 「RA2YR 主持」（`id: ra2yr-host`）发布对局生命周期工具（`release_host`、`get_current_match`、`list_matches`、`start_match`、`stop_match`、`rotate_seat`、`start_game`、`get_game_status`、`stop_game`），并保留可选的 `spawn_player`，用于派生新玩家（`tool-subagent` 的第二个实例必须使用独立工具名，base bundle 已占用 `subagent`）。
 
-用 `spawn_player` 派生玩家时，子会话默认组合对战预设（`agentPreset: ra2yr`），因此拿到完整游戏工具；也可复用已有会话并手动交接钥匙。会话间通信由 DSH 默认 `send_message` 提供，与游戏和席位无关；该工具只允许直接父 Agent 与可继续子 Agent 互发消息，兄弟会话需经共同父会话中转。游戏事件仍按当前 holder 的 session 投递；对已结束回合的子 Agent，只有原父 Agent 仍在线且子代理服务可用时才能冷唤醒，否则事件会留在待处理队列并记录告警，待该会话再次运行时处理；收到换席或新局的首条定向事件时会清除旧队列，旧局事件不会带入新局。
+用 `spawn_player` 派生玩家时，子会话默认组合对战预设（`agentPreset: ra2yr`），因此拿到 `connect_seat` 和游戏操作工具，不拿对局生命周期工具；也可复用已有会话并手动交接钥匙。会话间通信由 DSH 默认 `send_message` 提供，与游戏和席位无关；该工具只允许直接父 Agent 与可继续子 Agent 互发消息，兄弟会话需经共同父会话中转。游戏事件仍按当前 holder 的 session 投递；对已结束回合的子 Agent，只有原父 Agent 仍在线且子代理服务可用时才能冷唤醒，否则事件会留在待处理队列并记录告警，待该会话再次运行时处理；收到换席或新局的首条定向事件时会清除旧队列，旧局事件不会带入新局。
 
 对战与主持预设都挂载 DSH 默认 `tool-subagent-control`，提供 `send_message` 和 `interrupt_agent`；RA2YR 掩码显式保留 `send_message`。玩家的对局钥匙不会自动注入，主持需私下手动交接。
 
