@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ra2yr_agent.paths import config_path
+
 CONFIG_ENV = "RA2YR_ACTIONS_CONFIG"
 DEFAULT_CONFIG = Path(__file__).resolve().parents[3] / "config/actions.local.json"
 
@@ -29,7 +31,8 @@ class ToolSettings:
 def load_settings(path: Path | None = None) -> ToolSettings:
     """Read the switches; a missing file enables every known tool."""
     target = path or (Path(os.environ[CONFIG_ENV]) if CONFIG_ENV in os.environ
-                      else DEFAULT_CONFIG)
+                      else (config_path("actions.local.json")
+                            if os.environ.get("RA2YR_AGENT_HOME") else DEFAULT_CONFIG))
     known = _known_names()
     if not target.is_file():
         return ToolSettings(enabled=frozenset(known), disabled=frozenset(), source=None)

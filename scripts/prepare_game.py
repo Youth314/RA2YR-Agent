@@ -26,8 +26,9 @@ else:
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from ra2yr_agent.runtime import process as game_process
+from ra2yr_agent.paths import subprocess_environment
 from ra2yr_agent.runtime.instance import (DEFAULT_SERVICE_PORT, DEFAULT_UDP_PORT,
-                                          match_instances)
+                                          match_instances, default_config_path)
 from ra2yr_agent.spawn_schema import KIND_BOOL, KIND_INT, SPAWN_FIELDS
 
 UPSTREAM = ROOT / "vendor/ra2yrcpp"
@@ -119,7 +120,8 @@ def powershell(command, timeout=60):
     # Windows tools answer in the console encoding; decoding must not fail the run.
     return subprocess.run([POWERSHELL, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
                           capture_output=True, text=True, encoding="utf-8", errors="replace",
-                          timeout=timeout, check=True)
+                          timeout=timeout, check=True, cwd=ROOT,
+                          env=subprocess_environment(windows=True))
 
 
 def validate_target(source, target, protected=(), *, existing=False):
@@ -1204,7 +1206,7 @@ def run_instances(configs, *, update_mode, repair_generated=False, only=None, jo
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", type=Path, default=ROOT / "config/game-runtime.local.json")
+    parser.add_argument("--config", type=Path, default=None)
     parser.add_argument("--update", action="store_true",
                         help="Refresh an existing prepared directory instead of creating a new one")
     parser.add_argument("--repair-generated", action="store_true",
@@ -1228,7 +1230,7 @@ def main():
             if not only:
                 parser.error("--only needs at least one file name")
         with timed_stage("total"):
-            config = read_config(args.config)
+            config = read_config(args.config if args.config is not None else default_config_path())
             # Every seat directory is prepared from the same configuration,
             # differing only in identity; they are independent, so prepare them
             # side by side.

@@ -6,6 +6,10 @@ import errno
 import ipaddress
 import math
 import socket
+import os
+import time
+
+from ra2yr_agent.observability import record, trace_context, current_trace
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
 
@@ -38,6 +42,9 @@ def connection_failure_kind(error: BaseException) -> str:
     if isinstance(cause, ConnectionRefusedError) or error_number == errno.ECONNREFUSED \
             or "connection refused" in text or "actively refused" in text:
         return "refused"
+    if isinstance(cause, (ConnectionResetError, ConnectionAbortedError, BrokenPipeError)) \
+            or error_number in {errno.ECONNRESET, errno.ECONNABORTED, errno.EPIPE}:
+        return "interrupted"
     return "unavailable"
 
 
@@ -97,6 +104,27 @@ class RA2YRCppClient:
         return self._last_observed_frame
 
     def execute(self, command: object) -> object:
+        """Observe once, recording only bounded metadata rather than snapshots."""
+        name = getattr(getattr(command, "DESCRIPTOR", None), "full_name", None)
+        if name not in READ_ONLY_COMMAND_TYPES:
+            raise RA2YRCppError("only GetSystemState, GetGameState, and ReadValue are allowed")
+        seat = os.environ.get("RA2YR_SEAT") or f"port-{self.port}"
+        started = time.monotonic()
+        with trace_context():
+            try:
+                result = self._execute(command)
+            except Exception as exc:
+                cause = exc.__cause__ or exc
+                record("query.error", seat=seat, command=name,
+                       error_code=connection_failure_kind(cause), frame=self._last_observed_frame,
+                       duration_ms=(time.monotonic()-started)*1000)
+                raise
+            if os.environ.get("RA2YR_DIAGNOSTIC_LOG") == "1":
+                record("query.receipt", seat=seat, command=name, frame=self._last_observed_frame,
+                       result="received", duration_ms=(time.monotonic()-started)*1000)
+            return result
+
+    def _execute(self, command: object) -> object:
         """Send one blocking observation command and return its typed response."""
         descriptor = getattr(command, "DESCRIPTOR", None)
         command_name = getattr(descriptor, "full_name", None)
@@ -108,6 +136,8 @@ class RA2YRCppClient:
             blocking=True,
         )
         envelope.command.Pack(command)
+        if "trace_id" in envelope.DESCRIPTOR.fields_by_name:
+            envelope.trace_id = current_trace()
         request = Request(
             self._url,
             data=envelope.SerializeToString(),

@@ -24,6 +24,7 @@ add_library(
   instrumentation_service.cpp
   logging.cpp
   multi_client.cpp
+  native_log.cpp
   process.cpp
   utility/sync.cpp
   websocket_connection.cpp

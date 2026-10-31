@@ -13,6 +13,8 @@ from pathlib import Path
 from threading import RLock
 from types import ModuleType
 
+from ra2yr_agent.paths import AgentHome, validate_application_write, subprocess_environment
+
 
 class ProtocolBootstrapError(RuntimeError):
     """The RA2YRCpp Python protocol bindings are unavailable."""
@@ -65,7 +67,8 @@ def load_protocol() -> ProtocolModules:
 
     The CMake build generates the RA2YRCpp message modules but not Python
     modules for Google's imported Any, Struct and descriptor schemas. Generate
-    missing well-known modules into the ignored engine build output on first use.
+    missing well-known modules into HOME/cache or the checkout build cache.
+    RA2YR_PROTOCOL_PATH remains a read-only input.
     """
     global _modules
     if _modules is not None:
@@ -94,7 +97,16 @@ def load_protocol() -> ProtocolModules:
         _add_to_path(runtime_path)
         with _without_bytecode_writes():
             protobuf = importlib.import_module("google.protobuf")
-            well_known_path = protocol_path / "google/protobuf"
+            home = AgentHome.from_env(required=False)
+            generated = (home.directory("cache") / "protobuf" if home is not None
+                         else root / "build/protocol-cache")
+            well_known_path = generated / "google/protobuf"
+            # A build that already ships the bindings stays a read-only input;
+            # only a build that lacks them causes a cache generation.
+            shipped = protocol_path / "google/protobuf"
+            if all((shipped / f"{name}_pb2.py").is_file()
+                   for name in ("descriptor", "any", "struct")):
+                well_known_path = shipped
             missing = [
                 f"google/protobuf/{name}.proto"
                 for name in ("descriptor", "any", "struct")
@@ -106,18 +118,21 @@ def load_protocol() -> ProtocolModules:
                     raise ProtocolBootstrapError(
                         "protoc is required to generate protobuf well-known bindings"
                     )
+                validate_application_write(well_known_path, repo_root=root)
                 well_known_path.mkdir(parents=True, exist_ok=True)
                 result = subprocess.run(
                     [
                         protoc,
                         f"--proto_path={proto_sources}",
-                        f"--python_out={protocol_path}",
+                        f"--python_out={generated}",
                         *missing,
                     ],
                     cwd=root,
                     capture_output=True,
                     text=True,
                     check=False,
+                    timeout=30,
+                    env=subprocess_environment(),
                 )
                 if result.returncode:
                     raise ProtocolBootstrapError(

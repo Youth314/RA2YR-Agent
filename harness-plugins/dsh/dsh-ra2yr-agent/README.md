@@ -51,7 +51,7 @@ bundle 补丁同时声明 `ra2yr` 对战预设：游戏工具只在选择该预�
 
 表单里的对局字段与槽位词汇来自 `src/spawn-fields.generated.ts`，它由 `scripts/gen_spawn_fields.py` 从 `src/ra2yr_agent/spawn_schema.py` 生成；不要手改生成文件。
 
-bundle 的根入口同时提供一张设置页（`settings.section`，标题「RA2YR 配置」），只编辑本机的 `config/game-runtime.local.json`；派生文件不在页面上编辑。
+bundle 的根入口同时提供一张设置页（`settings.section`，标题「RA2YR 配置」），编辑本机运行配置；派生文件不在页面上编辑。
 
 浏览器半边通过 DSH 已鉴权的 `/api` 桥调用配置端点：`ra2yr-config/status` 返回配置文件路径、来源、内容哈希修订号、解析结果与准备记录摘要；`ra2yr-config/save` 接收草稿与它基于的修订号，重读文件后比对，不一致就以 `game-runtime/conflict` 拒绝，一致才用临时文件加重命名替换。
 
@@ -61,7 +61,9 @@ bundle 的根入口同时提供一张设置页（`settings.section`，标题「R
 
 准备任务面板按实际执行顺序展示步骤、说明和已完成步骤数，执行中有旋转与呼吸提示，完成后显示阶段耗时，失败或超时停止动效并保留失败位置及日志。阶段由脚本的[进度与计时输出](../../../docs/runtime/build-and-prepare.md#耗时输出与摘要复用)驱动，不按时间推算百分比或剩余时间；完整目录校验不会出现在仅更新对局设置的步骤中。输入校验可展示源码核验、资源发现等子步骤。未报告的步骤不标成完成，旧脚本仍可使用任务状态和日志；系统启用“减少动态效果”时关闭动画。
 
-配置文件路径由 `RA2YR_GAME_CONFIG` 决定，未设置时用 `<仓库>/config/game-runtime.local.json`。页面显示的「来源」一行就是这条判据。
+`RA2YR_AGENT_HOME` 是显式配置的宿主原生绝对路径（WSL 下为 Linux 路径），不得含 `..` 或符号链接组件；不会从系统 `$HOME`、用户目录或当前目录推导它。配置默认位于 `$RA2YR_AGENT_HOME/config/game-runtime.local.json`；显式 `RA2YR_GAME_CONFIG` 优先，仍兼容读取旧配置。未设置 `RA2YR_AGENT_HOME` 时仅兼容仓库内的 `config/game-runtime.local.json`，不创建用户目录；无效 HOME 在请求配置时返回 `game-runtime/config-location` 错误，不阻止插件加载。页面显示的「来源」一行区分显式路径和默认路径。
+
+保存允许仓库内路径；仓库外路径必须位于 `$RA2YR_AGENT_HOME/config/`，旧的外部 `RA2YR_GAME_CONFIG` 不能绕过此边界。同时检查真实祖先路径，拒绝符号链接父目录或配置文件逃出允许目录；读取不会创建目录，成功保存时才按需创建父目录，并保留修订号冲突检查。临时文件独占创建后重命名替换；这不是针对其他进程恶意并发替换父目录的文件系统沙箱。准备摘要的旁写也遵循相同边界，旧外部只读路径不写摘要。MCP 子进程在原有环境清理基础上显式继承 `RA2YR_AGENT_HOME` 与 `RA2YR_GAME_CONFIG`，插件 `env` 仍可显式覆盖；准备子进程继承宿主环境。
 
 ### 地图选择
 
@@ -74,6 +76,16 @@ bundle 的根入口同时提供一张设置页（`settings.section`，标题「R
 扫描每次最多检查 4096 个目录项、256 张地图、64 MiB 地图内容，每张地图不超过 4 MiB；PNG 不超过 8 MiB、每边 8192 像素、总计 16777216 像素。限制触发会报错或给出截断提示，坏地图逐项提示，不自动修改或删除文件。不接受符号链接地图或预览，预览路径只能指向目录内直接包含的地图。
 
 地图读取端点为 `ra2yr-config/maps`（目录列表）、`ra2yr-config/map`（草稿地图槽位）、`ra2yr-config/map-preview`（选中地图的 PNG data URL）；请求可带草稿 `directory` / `path`，不必先保存。配置保存与准备仍是独立动作：仅改 `maps_dir` 不需要重建游戏文件，修改 `map_file` 则要求完整更新。
+
+## 宿主生命周期日志
+
+只有显式配置 `RA2YR_AGENT_HOME` 时才启用宿主 JSONL；无 HOME 不创建日志或用户目录。日志位于 `$RA2YR_AGENT_HOME/logs/<run>/<seat>/<instance>/host.jsonl`，宿主 instance 为进程级唯一标识；`RA2YR_RUN_ID`、`RA2YR_SEAT` 使用安全单段标识，未提供时分别生成运行 UUID、使用 `host`；可选 `RA2YR_BUILD_ID` 只接受相同格式。MCP 与准备子进程继承运行、席位、独立子进程 instance 和进程上下文 trace。每次 MCP 调用在 `_meta.ra2yr_trace_id` 中携带新 trace，不改变模型参数。
+
+默认记录命令生命周期、连接异常与进程退出；`get_`、`list_`、`query_`、`read_`、`inspect_`、`describe_` 开头的正常查询默认静默，异常仍记录。内部 `HostLogOptions.diagnostics` 开启后追加这些查询的生命周期及内容项数摘要；未增加 GUI 或环境变量开关。记录采用 `schema_version=1`、UTC `wall_time`、字符串纳秒 `mono_ns`，关联 run/seat/process/instance/build/trace，命令名、组件、阶段、结果及错误分类均按白名单输出。绝不自动保存完整参数、结果、密钥、任意异常正文或 stdout/stderr。MCP stderr 只保留内存末尾，显式 `diagnose()` 才返回；准备输出仍由原有内存快照展示。
+
+每流单文件最多 8 MiB，最多保留当前文件及 `.1`、`.2`、`.3`；仅轮转当前宿主流，不清理历史运行或 `diagnostics`。单条最多 4 KiB，队列与在途批次合计最多 1024 条；满时丢弃新事件。写入、统计与轮转全部异步，跨 Python/TS 使用 `logs/.quota-lock` 目录互斥；锁已存在就丢当前批次并计数，不等待或清理别人的锁。锁内扫描不跟随符号链接，`logs` 总量达到 512 MiB 时停止新增文件及追加并固定告警；只能手工处理历史或遗留锁，不会自动清理。
+
+日志故障与命令执行隔离，不改变结果、不重试命令；丢弃或故障只产生有界固定 stderr 提示及计数。内部 `HostLogger.stats()`、`flush()` 提供状态和尽力刷出，显式 `export()` 在未启用或日志写入/读取失败时明确报错；不会自动生成诊断归档。准备子进程记录实际退出码与 signal；MCP SDK 不公开它们，记录 `null` 与 `reason: unavailable`，不读取 SDK 私有进程字段。阈值可通过内部构造选项调整以便测试，尚无新增设置页。
 
 ## 投递策略
 

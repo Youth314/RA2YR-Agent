@@ -1,9 +1,9 @@
 /**
  * Read-only view of the game runtime configuration, for the settings page.
  *
- * The page edits `config/game-runtime.local.json`; this module resolves which
- * file that is (an explicit environment override wins over the checkout
- * default) and reports what the machine actually has on disk. It performs no
+ * The page edits a config under RA2YR_AGENT_HOME/config unless an explicit
+ * environment override selects a legacy file for reading. This module reports
+ * what the machine actually has on disk. It performs no
  * validation of its own: the values that decide whether a game can be prepared
  * are owned by `scripts/prepare_game.py`, and duplicating them here would drift.
  *
@@ -12,6 +12,8 @@
 import { type PlayerColor } from './palette.ts';
 /** Environment variable naming the config file; mirrors the Python runtime. */
 export declare const CONFIG_ENV = "RA2YR_GAME_CONFIG";
+/** Runtime location variables that must survive the MCP parent's environment scrub. */
+export declare function runtimeLocationEnv(env?: NodeJS.ProcessEnv): Record<string, string>;
 /** Preparation record written into the target directory. */
 export declare const MANIFEST_NAME = "game-runtime-manifest.json";
 /** Launcher the preparation step produces. */
@@ -70,16 +72,19 @@ export declare function targetDirectories(content: Record<string, unknown> | nul
 export declare function agentCount(content: Record<string, unknown> | null): number;
 /** Checkout root of this bundle: `<repo>/harness-plugins/dsh/dsh-ra2yr-agent/lib` → `<repo>`. */
 export declare function defaultRepoRoot(): string;
-/**
- * Resolve the config file this checkout uses.
- * @param repoRoot - repository root containing `config/`.
- * @param env - environment to read the override from.
- * @returns absolute path and which source selected it.
- */
+/** A configuration location that cannot be used safely by the host. */
+export declare class ConfigLocationError extends Error {
+    constructor(message: string);
+}
+/** Resolve only explicitly configured native paths, never the user's home directory. */
+export declare function resolveAgentHome(env?: NodeJS.ProcessEnv): string;
+/** Resolve the settings file; an explicit legacy override remains readable. */
 export declare function resolveConfigPath(repoRoot: string, env?: NodeJS.ProcessEnv): {
     path: string;
     origin: ConfigOrigin;
 };
+/** Check both lexical and real ancestry before any host-side config/sidecar write. */
+export declare function assertConfigWritable(configPath: string, repoRoot?: string, env?: NodeJS.ProcessEnv): void;
 /**
  * Read one status snapshot.
  * @param configPath - absolute config path.
@@ -118,7 +123,7 @@ export declare function revisionOf(configPath: string): string | null;
  * @returns the revision now on disk and the one it replaced.
  * @throws ConfigConflictError when the file no longer matches `baseRevision`.
  */
-export declare function saveConfig(configPath: string, baseRevision: string | null, content: Record<string, unknown>): {
+export declare function saveConfig(configPath: string, baseRevision: string | null, content: Record<string, unknown>, repoRoot?: string, env?: NodeJS.ProcessEnv): {
     revision: string;
     previousRevision: string | null;
 };

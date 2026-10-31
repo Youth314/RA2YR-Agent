@@ -9,6 +9,7 @@ from enum import IntEnum
 from pathlib import Path
 
 from ra2yr_agent.runtime.process import EXE
+from ra2yr_agent.paths import config_path
 
 CONFIG_ENV = "RA2YR_GAME_CONFIG"
 MANIFEST_NAME = "game-runtime-manifest.json"
@@ -56,7 +57,7 @@ def default_config_path() -> Path:
     override = os.environ.get(CONFIG_ENV)
     if override:
         return Path(override).expanduser().resolve()
-    return Path(__file__).resolve().parents[3] / "config/game-runtime.local.json"
+    return config_path("game-runtime.local.json")
 
 
 def load_config(path) -> dict:

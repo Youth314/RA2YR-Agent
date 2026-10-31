@@ -12,6 +12,7 @@
 #include "utility/sync.hpp"
 
 #include <google/protobuf/repeated_ptr_field.h>
+#include <Unsorted.h>
 
 #include <cstddef>
 
@@ -150,7 +151,12 @@ void get_gameloop_command(const ra2yrcpp::command::ISCommand<T>* Q,
   try {
     ctx->put_work([cmd, cancelled](bool cancel) {
       *cancelled = cancel;
-      cmd->run_async_handler();
+      const auto frame = static_cast<std::int64_t>(Unsorted::CurrentFrame);
+      if (cancel) {
+        cmd->log(native_log::Phase::Error, native_log::Result::Cancelled,
+                 native_log::Error::Cancelled, frame);
+      }
+      cmd->run_async_handler(frame);
     });
   } catch (...) {
     // Initial dispatch will publish its error; no async callback was accepted.

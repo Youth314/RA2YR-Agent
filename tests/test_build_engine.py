@@ -1,6 +1,8 @@
 """Offline checks for the build wrapper; no compiler or game is invoked."""
+import os
 from pathlib import Path
 import struct
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -101,6 +103,78 @@ class BuildSafetyTests(unittest.TestCase):
             self.assertEqual(result["imports"], ["KERNEL32.dll"])
             with self.assertRaises(ValueError):
                 build_engine.pe_details(binary, False)
+
+
+class BuildStorageTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.repo = self.root / "repo"
+        self.repo.mkdir()
+        self.home = self.root / "home"
+        for item in (patch.object(build_engine, "ROOT", self.repo),
+                     patch.dict(os.environ, {"RA2YR_AGENT_HOME": str(self.home)})):
+            item.start()
+            self.addCleanup(item.stop)
+
+    def test_external_output_is_rejected_before_tools_or_writes(self):
+        for configured in (False, True):
+            with self.subTest(configured=configured), patch.dict(os.environ), \
+                    patch.object(build_engine.shutil, "which") as which:
+                if not configured:
+                    os.environ.pop("RA2YR_AGENT_HOME", None)
+                target = self.root / "unmanaged/output"
+                with self.assertRaises(ValueError):
+                    build_engine.build(target, 1)
+                which.assert_not_called()
+                self.assertFalse(target.parent.exists())
+
+    def test_build_accepts_home_or_repository_without_polluting_new_output(self):
+        from ra2yr_agent import paths
+
+        for target in (self.repo / "build/game-runtime", self.home / "build/game-runtime"):
+            with self.subTest(target=target), \
+                    patch.object(build_engine.shutil, "which", return_value="tool"), \
+                    patch.object(paths, "REPO_ROOT", self.repo), \
+                    patch.dict(os.environ), \
+                    patch.object(build_engine, "run_step", side_effect=RuntimeError("stop before build")), \
+                    patch.object(build_engine, "output", return_value="libprotoc 3.21.12"):
+                if target.is_relative_to(self.repo):
+                    os.environ.pop("RA2YR_AGENT_HOME", None)
+
+                def verify(source):
+                    build_engine.vendor_sources._whitespace(b"old\n", b"new\n", "fixture")
+                    self.assertFalse(target.exists())
+                    return {}
+
+                with patch.object(build_engine, "validate_source", side_effect=verify), \
+                        patch.object(build_engine.shutil, "copyfile"), \
+                        patch.object(build_engine.subprocess, "run", return_value=
+                                     subprocess.CompletedProcess([], 0, b"", b"")) as run:
+                    with self.assertRaisesRegex(RuntimeError, "stop before build"):
+                        build_engine.build(target, 1)
+                self.assertTrue((target / "logs").is_dir())
+                env = run.call_args.kwargs["env"]
+                expected = self.repo / "build/tmp" if target.is_relative_to(self.repo) else self.home / "tmp"
+                self.assertEqual(env["TMPDIR"], str(expected))
+
+    def test_output_and_run_step_pin_child_temporary_environment(self):
+        with patch.object(build_engine.subprocess, "check_output", return_value="ok\n") as output:
+            self.assertEqual(build_engine.output("tool", "arg"), "ok")
+        logs = self.home / "build/logs"
+        logs.mkdir(parents=True)
+        with patch.object(build_engine.subprocess, "run") as run:
+            build_engine.run_step(logs.parent, "fixture", ["tool", "arg"])
+        for call in (output.call_args, run.call_args):
+            for key in ("TMPDIR", "TMP", "TEMP"):
+                self.assertEqual(call.kwargs["env"][key], str(self.home / "tmp"))
+
+    def test_build_rejects_symlink_before_resolving_it(self):
+        alias = self.repo / "alias"
+        alias.symlink_to(self.home, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "symbolic link"):
+            build_engine.build(alias / "output", 1)
 
 
 if __name__ == "__main__":

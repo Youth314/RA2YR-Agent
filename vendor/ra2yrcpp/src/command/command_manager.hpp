@@ -3,6 +3,7 @@
 #include "async_queue.hpp"
 #include "constants.hpp"
 #include "logging.hpp"
+#include "native_log.hpp"
 #include "ring_buffer.hpp"
 #include "types.h"
 #include "utility/sync.hpp"
@@ -111,15 +112,38 @@ class Command {
     async_handler_ = f;
   }
 
-  void run_async_handler() {
+  void set_trace_id(const std::string& trace) {
+    if (native_log::valid_token(trace)) trace_id_ = trace;
+  }
+
+  // No result/pending mutex reads: this helper only copies immutable metadata.
+  void log(native_log::Phase phase,
+           native_log::Result result = native_log::Result::None,
+           native_log::Error error = native_log::Error::None,
+           std::int64_t frame = -1) const noexcept {
+    native_log::emit(phase, base_data_.name, trace_id_, task_id(), queue_id(),
+                     true, result, error, frame);
+  }
+
+  void run_async_handler(std::int64_t frame = -1) {
     // Initial dispatch must finish saving its arguments and result code first.
     std::lock_guard<std::mutex> guard(dispatch_mutex_);
+    log(native_log::Phase::GameBegin, native_log::Result::None,
+        native_log::Error::None, frame);
+    bool failed = false;
     try {
       async_handler_(this);
     } catch (const std::exception& e) {
       eprintf("async command: {}", e.what());
       set_error(e.what());
+      failed = true;
     }
+    log(native_log::Phase::GameEnd,
+        failed ? native_log::Result::Error : native_log::Result::Ok,
+        failed ? native_log::Error::Callback : native_log::Error::None, frame);
+    log(native_log::Phase::Completed,
+        failed ? native_log::Result::Error : native_log::Result::Ok,
+        failed ? native_log::Error::Callback : native_log::Error::None, frame);
     pending_.store(false);
   }
 
@@ -131,6 +155,7 @@ class Command {
   util::AtomicVariable<bool> pending_;
   std::atomic_bool discard_result_;
   std::string error_message_;
+  std::string trace_id_;
   handler_t done_callback_;
   handler_t async_handler_;
   std::mutex dispatch_mutex_;
@@ -234,6 +259,7 @@ class CommandManager {
     std::unique_lock<std::mutex> k(work_queue_mut_);
     // TODO(shmocz): use uptr
     work_queue_.push(c);
+    if (c->type() == CommandType::USER) c->log(native_log::Phase::Queued);
     work_queue_cv_.notify_all();
     return c;
   }
@@ -241,7 +267,10 @@ class CommandManager {
   void emplace_command(command_ptr_t&& c) {
     std::unique_lock<std::mutex> k(work_queue_mut_);
     // TODO(shmocz): use uptr
+    // Keep a metadata handle until the actual work-queue insertion succeeds.
+    auto logged = c;
     work_queue_.emplace(std::move(c));
+    if (logged->type() == CommandType::USER) logged->log(native_log::Phase::Queued);
     work_queue_cv_.notify_all();
   }
 
@@ -292,12 +321,15 @@ class CommandManager {
       // Include handler-local destructors and the initial result publication.
       std::lock_guard<std::mutex> guard(cmd->dispatch_mutex());
       cmd->result_code().store(ResultCode::NONE);
+      cmd->log(native_log::Phase::Dispatch);
       try {
         cmd->run();
         cmd->result_code().store(ResultCode::OK);
       } catch (const std::exception& e) {
         eprintf("fail {}", e.what());
         cmd->set_error(e.what());
+        cmd->log(native_log::Phase::Error, native_log::Result::Error,
+                 native_log::Error::Dispatch);
       }
     }
 
@@ -309,6 +341,12 @@ class CommandManager {
       std::unique_lock<decltype(pending_commands_mut_)> lp(
           pending_commands_mut_);
       pending_commands_.push_back(cmd->task_id());
+      cmd->log(native_log::Phase::Pending, native_log::Result::Pending);
+    } else {
+      const bool failed = cmd->result_code().get() == ResultCode::ERROR;
+      cmd->log(native_log::Phase::Completed,
+               failed ? native_log::Result::Error : native_log::Result::Ok,
+               failed ? native_log::Error::Dispatch : native_log::Error::None);
     }
 
     if (cmd->discard_result()) {

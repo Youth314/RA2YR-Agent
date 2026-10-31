@@ -3,6 +3,7 @@
 import copy
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -17,6 +18,9 @@ class VendorSourcesTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
+        home_patch = patch.dict(os.environ, {"RA2YR_AGENT_HOME": str(self.root / "home")})
+        home_patch.start()
+        self.addCleanup(home_patch.stop)
         self.source = self.root / "vendor/ra2yrcpp"
         self.source.mkdir(parents=True)
         self.git("init", "-q")
@@ -84,6 +88,35 @@ class VendorSourcesTests(unittest.TestCase):
         self.git("add", ".")
         self.git("commit", "-qm", "fixture")
         return self.git("rev-parse", "HEAD")
+
+    def test_whitespace_temporary_directory_uses_managed_scratch_and_cleans_up(self):
+        from ra2yr_agent import paths
+
+        for configured in (False, True):
+            with self.subTest(configured=configured), patch.dict(os.environ), \
+                    patch.object(paths, "REPO_ROOT", self.root):
+                if not configured:
+                    os.environ.pop("RA2YR_AGENT_HOME", None)
+                scratch = self.root / ("home/tmp" if configured else "build/tmp")
+                original = vendor._git
+
+                def inspect(*args, **kwargs):
+                    directory = Path(kwargs["cwd"])
+                    self.assertEqual(directory.parent, scratch)
+                    self.assertEqual((directory / "new").read_bytes(), b"new\\n")
+                    return original(*args, **kwargs)
+
+                with patch.object(vendor, "_git", side_effect=inspect):
+                    vendor._whitespace(b"old\\n", b"new\\n", "fixture")
+                self.assertEqual(list(scratch.iterdir()), [])
+
+    def test_git_receives_managed_temporary_environment(self):
+        with patch.object(vendor.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            vendor._git("status")
+        env = run.call_args.kwargs["env"]
+        for name in ("TMPDIR", "TMP", "TEMP"):
+            self.assertEqual(env[name], str(self.root / "home/tmp"))
 
     def test_original_upstream_whitespace_and_stable_fingerprint(self):
         result = self.verify()

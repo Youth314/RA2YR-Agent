@@ -53,9 +53,12 @@ ra2yrproto::PollResults InstrumentationService::flush_results(
     res->set_command_id(item->task_id());
     res->mutable_result()->CopyFrom(item->command_data()->M);
     if (item->result_code().get() == ra2yrcpp::command::ResultCode::ERROR) {
+      item->log(native_log::Phase::Result, native_log::Result::Error,
+                native_log::Error::Request);
       res->set_result_code(ra2yrcpp::RESPONSE_ERROR);
       res->set_error_message(item->error_message());
     } else {
+      item->log(native_log::Phase::Result, native_log::Result::Ok);
       res->set_result_code(ra2yrcpp::RESPONSE_OK);
     }
     results.pop_back();
@@ -73,9 +76,20 @@ static std::tuple<command_hdl_t, ra2yrproto::RunCommandAck> handle_cmd(
   auto name = ra2yrcpp::split_string(client_cmd.type_url(), "/").back();
   ra2yrproto::RunCommandAck ack;
 
-  auto c = I->cmd_manager().make_command(
-      name, ra2yrcpp::command::ISArg{reinterpret_cast<void*>(I), client_cmd},
-      queue_id, done_callback);
+  auto c = [&]() {
+    try {
+      return I->cmd_manager().make_command(
+          name, ra2yrcpp::command::ISArg{reinterpret_cast<void*>(I), client_cmd},
+          queue_id, done_callback);
+    } catch (...) {
+      native_log::emit(native_log::Phase::Error, name, cmd->trace_id(), 0,
+                       queue_id, true, native_log::Result::Error,
+                       native_log::Error::Request);
+      throw;
+    }
+  }();
+  c->set_trace_id(cmd->trace_id());
+  c->log(native_log::Phase::Received);
   ack.set_id(c->task_id());
   c->discard_result().store(discard_result);
   auto w = command_hdl_t(c);
@@ -93,6 +107,8 @@ ra2yrproto::Response InstrumentationService::process_request(
   ra2yrproto::Command cmd;
   if (!cmd.ParseFromArray(bytes->data(), bytes->size())) {
     if (!ra2yrcpp::protocol::from_json(*bytes, &cmd)) {
+      native_log::emit(native_log::Phase::Error, {}, {}, 0, socket_id, true,
+                       native_log::Result::Error, native_log::Error::Parse);
       throw std::runtime_error("Message parse error");
     } else {
       *is_json = true;
@@ -149,6 +165,8 @@ static vecu8 on_receive_bytes(InstrumentationService* I, int socket_id,
     R = I->process_request(socket_id, bytes, &is_json);
     R.set_code(RESPONSE_OK);
   } catch (const std::exception& e) {
+    native_log::emit(native_log::Phase::Error, {}, {}, 0, socket_id, true,
+                     native_log::Result::Error, native_log::Error::Request);
     eprintf("{}", e.what());
     R = ra2yrcpp::make_response(text_response(e.what()), RESPONSE_ERROR);
   }
@@ -177,6 +195,7 @@ InstrumentationService::InstrumentationService(
       on_shutdown_(on_shutdown),
       io_service_tid_(0U),
       ws_server_(nullptr) {
+  native_log::start();
   cmd_manager_.start();
 
   if (extra_init != nullptr) {
@@ -226,6 +245,7 @@ InstrumentationService::~InstrumentationService() {
   // server and its callbacks are still alive. IOService joins its IO thread.
   io_service_.reset();
   ws_server_.reset();
+  native_log::stop();
 }
 
 const InstrumentationService::Options& InstrumentationService::opts() const {

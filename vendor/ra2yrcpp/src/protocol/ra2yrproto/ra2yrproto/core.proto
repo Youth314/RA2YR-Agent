@@ -64,6 +64,8 @@ message Command {
   ClientCommand client_command_old = 2;
   google.protobuf.Any command = 3;
   bool blocking = 4;
+  // Optional correlation token; absent in legacy clients. Never command data.
+  string trace_id = 5;
 }
 
 message RunCommandAck {

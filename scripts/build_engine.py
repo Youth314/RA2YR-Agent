@@ -16,11 +16,14 @@ else:
     import vendor_sources
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+from ra2yr_agent.paths import subprocess_environment, validate_application_write
+
 SOURCE = ROOT / "vendor/ra2yrcpp"
 
 
 def output(*args):
-    return subprocess.check_output(args, text=True).strip()
+    return subprocess.check_output(args, text=True, env=subprocess_environment()).strip()
 
 
 def fingerprint(path):
@@ -67,12 +70,14 @@ def run_step(directory, name, command):
     (directory / "logs" / f"{name}.command.json").write_text(json.dumps(command, indent=2) + "\n")
     print(f"{name}: {log}", flush=True)
     with log.open("w") as stream:
-        subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT, check=True)
+        subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT, check=True,
+                       env=subprocess_environment())
 
 
 def build(directory, jobs, reuse=False):
     if jobs < 1:
         raise ValueError("jobs must be positive")
+    directory = validate_application_write(directory, repo_root=ROOT)
     if directory == SOURCE or SOURCE in directory.parents or directory in SOURCE.parents:
         raise ValueError("Build directory must be separate from upstream sources")
     tools = ("cmake", "git", "protoc", "i686-w64-mingw32-g++",
@@ -91,7 +96,8 @@ def build(directory, jobs, reuse=False):
     runtime = directory / "runtime/libwinpthread.a"
     shutil.copyfile(pthread, runtime)
     # Exclude the duplicate VERSIONINFO resource only from this local archive copy.
-    subprocess.run(["i686-w64-mingw32-ar", "d", str(runtime), "version.o"], check=True)
+    subprocess.run(["i686-w64-mingw32-ar", "d", str(runtime), "version.o"], check=True,
+                   env=subprocess_environment())
     toolchain = str(SOURCE / "toolchains/mingw-w64-i686.cmake")
     common = [f"--toolchain={toolchain}", "-DCMAKE_BUILD_TYPE=Release",
               f"-DZLIB_LIBRARY={zlib}", "-DZLIB_INCLUDE_DIR=/usr/i686-w64-mingw32/include"]
@@ -159,7 +165,7 @@ def main():
                         help="Rebuild and re-collect artifacts in an existing prepared directory")
     args = parser.parse_args()
     try:
-        build(args.build_dir.resolve(), args.jobs, args.reuse)
+        build(args.build_dir, args.jobs, args.reuse)
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         print(f"Build failed: {error}", file=sys.stderr)
         return 1

@@ -17,7 +17,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { prepareFingerprint, prepareScope, prepareSections } from "./prepare-scope.js";
 import z from '@deepseek-ai/schemastery';
-import { ConfigConflictError, MANIFEST_NAME, defaultRepoRoot, prepareMode, readStatus, resolveConfigPath, saveConfig, targetDirectories } from "./config-surface.js";
+import { ConfigConflictError, ConfigLocationError, MANIFEST_NAME, assertConfigWritable, defaultRepoRoot, prepareMode, readStatus, resolveConfigPath, saveConfig, targetDirectories } from "./config-surface.js";
 import { validateConfig } from "./config-validate.js";
 import { announceMode, registerModeContext } from "./mode.js";
 import { MAP_METHODS, mapReply } from "./map-rpc.js";
@@ -254,7 +254,8 @@ function reply(rpcId, result) {
  */
 async function configResponse(request, repoRoot, method) {
     return withEnvelope(request, method, (payload) => {
-        const resolved = resolveConfigPath(repoRoot === '' ? defaultRepoRoot() : repoRoot);
+        const repository = repoRoot === '' ? defaultRepoRoot() : repoRoot;
+        const resolved = resolveConfigPath(repository);
         if (method === STATUS_METHOD) {
             return { ok: true, value: readStatus(resolved.path, resolved.origin) };
         }
@@ -267,7 +268,7 @@ async function configResponse(request, repoRoot, method) {
         if (method === PREPARE_METHOD) {
             return prepareReply(resolved.path, repoRoot === '' ? defaultRepoRoot() : repoRoot);
         }
-        return saveReply(resolved.path, payload);
+        return saveReply(resolved.path, payload, repository);
     });
 }
 /**
@@ -297,6 +298,12 @@ async function withEnvelope(request, method, handle) {
         return reply(envelope.rpcId, handle(envelope.payload));
     }
     catch (error) {
+        if (error instanceof ConfigLocationError) {
+            return reply(envelope.rpcId, {
+                ok: false,
+                error: { code: 'game-runtime/config-location', message: error.message, details: {} },
+            });
+        }
         if (error instanceof ConfigConflictError) {
             return reply(envelope.rpcId, {
                 ok: false,
@@ -345,7 +352,7 @@ function invalid(issues) {
  * @param payload - `{ content, baseRevision }` from the page.
  * @returns the RPC result: saved value, invalid issues, or an internal failure.
  */
-function saveReply(configPath, payload) {
+function saveReply(configPath, payload, repoRoot) {
     const draft = payload;
     if (typeof draft !== 'object' || draft === null) {
         return { ok: false, error: { code: 'gateway/bad-request', message: '缺少请求内容', details: {} } };
@@ -360,7 +367,7 @@ function saveReply(configPath, payload) {
     const issues = validateConfig(content);
     if (issues.some(issue => issue.severity === 'error'))
         return invalid(issues);
-    const saved = saveConfig(configPath, baseRevision, content);
+    const saved = saveConfig(configPath, baseRevision, content, repoRoot);
     return {
         ok: true,
         value: {
@@ -464,6 +471,7 @@ function prepareReply(configPath, repoRoot) {
         if (snapshot.state !== 'succeeded')
             return;
         try {
+            assertConfigWritable(statePath, repoRoot);
             writeFileSync(statePath, JSON.stringify({ fingerprint, sections }, null, 2) + '\n');
         }
         catch {
