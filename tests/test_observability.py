@@ -145,6 +145,15 @@ class LoggingTests(unittest.TestCase):
             self.assertTrue(all(row["trace_id"] == "host-trace" for row in map(json.loads, text.splitlines())))
             obs.close_logs()
 
+    def test_slow_scan_skips_global_quota_instead_of_stalling(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            writer = obs.JsonlWriter(AgentHome(Path(tmp)), "run", "p1", "proc",
+                                     "python", obs.LogLimits(max_bytes=1024, total_bytes=1024))
+            with patch.object(obs.time, "monotonic", side_effect=[0.0, 5.0, 5.0, 5.0]):
+                with patch.object(obs.Path, "is_symlink", return_value=False):
+                    writer.write(b"{}\n")
+            self.assertIsNone(writer._cached_total)
+
     def test_logger_factory_failure_never_escapes_record(self):
         with patch.object(obs, "get_log", side_effect=RuntimeError("secret")):
             obs.record("command.begin")

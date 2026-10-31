@@ -84,14 +84,23 @@ class JsonlWriter:
         self.root = home.directory("logs")
         self.path = self.root.joinpath(*self.parts[:3], self.parts[3] + ".jsonl")
         self._cached_total: int | None = None
+        self._prepared = False
+        self._size = 0
+        self._stream = None
 
-    def _usage(self) -> int:
+    def _usage(self) -> int | None:
+        """Soft quota total, or None when the scan would delay the writer.
+
+        The walk is best effort on purpose: a slow shared filesystem must never
+        cost evidence, and the global cap is approximate anyway.
+        """
+        deadline = time.monotonic() + 0.2
         size, count = 0, 0
         for root, dirs, files in os.walk(self.root, followlinks=False):
             dirs[:] = [name for name in dirs if not (Path(root) / name).is_symlink()]
             count += len(dirs) + len(files)
-            if count > 10000:
-                raise OSError("log tree entry limit exceeded")
+            if count > 2000 or time.monotonic() > deadline:
+                return None
             for name in files:
                 path = Path(root) / name
                 if path.is_symlink():
@@ -102,32 +111,56 @@ class JsonlWriter:
     def write(self, line: bytes) -> None:
         if len(line) > min(4096, self.limits.max_bytes):
             raise OSError("log event exceeds size limit")
-        self.home.directory("logs", create=True)
-        if self._cached_total is None:
-            self._cached_total = self._usage()
-        if self._cached_total + len(line) > self.limits.total_bytes:
+        if not self._prepared:
+            self.home.directory("logs", create=True)
+            if self._cached_total is None:
+                self._cached_total = self._usage()
+            validate_application_write(
+                self.path, env={"RA2YR_AGENT_HOME": str(self.home.root)})
+            self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            validate_application_write(
+                self.path, env={"RA2YR_AGENT_HOME": str(self.home.root)})
+            self._size = self.path.stat().st_size if self.path.exists() else 0
+            self._prepared = True
+        if (self._cached_total is not None
+                and self._cached_total + len(line) > self.limits.total_bytes):
             raise OSError("log quota exhausted; historical runs were retained")
-        validate_application_write(self.path, env={"RA2YR_AGENT_HOME": str(self.home.root)})
-        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        validate_application_write(self.path, env={"RA2YR_AGENT_HOME": str(self.home.root)})
-        current = self.path.stat().st_size if self.path.exists() else 0
-        if current + len(line) > self.limits.max_bytes:
-            for index in range(self.limits.files - 1, 0, -1):
-                older = self.path.with_name(self.path.name + f".{index}")
-                source = self.path if index == 1 else self.path.with_name(
-                    self.path.name + f".{index-1}")
-                validate_application_write(older, env={"RA2YR_AGENT_HOME": str(self.home.root)})
-                validate_application_write(source, env={"RA2YR_AGENT_HOME": str(self.home.root)})
-                if source.exists():
-                    source.replace(older)
-            if self.limits.files == 1 and self.path.exists():
-                self.path.write_bytes(b"")
-            # Rotation replaces the oldest generation, so account again.
+        if self._size and self._size + len(line) > self.limits.max_bytes:
+            self._rotate()
+            self._size = 0
             self._cached_total = self._usage()
-            current = 0
-        with self.path.open("ab") as stream:
-            stream.write(line)
-        self._cached_total += len(line)
+        if self._stream is None:
+            # One handle per stream: reopening per event is slow on shared
+            # filesystems and costs evidence at process exit.
+            self._stream = self.path.open("ab")
+        self._stream.write(line)
+        self._stream.flush()
+        self._size += len(line)
+        if self._cached_total is not None:
+            self._cached_total += len(line)
+
+    def _rotate(self) -> None:
+        if self._stream is not None:
+            self._stream.close()
+            self._stream = None
+        for index in range(self.limits.files - 1, 0, -1):
+            older = self.path.with_name(self.path.name + f".{index}")
+            source = self.path if index == 1 else self.path.with_name(
+                self.path.name + f".{index-1}")
+            validate_application_write(older, env={"RA2YR_AGENT_HOME": str(self.home.root)})
+            validate_application_write(source, env={"RA2YR_AGENT_HOME": str(self.home.root)})
+            if source.exists():
+                source.replace(older)
+        if self.limits.files == 1 and self.path.exists():
+            self.path.write_bytes(b"")
+
+    def close(self) -> None:
+        if self._stream is not None:
+            try:
+                self._stream.flush()
+            finally:
+                self._stream.close()
+                self._stream = None
 
 
 class EventLog:
@@ -220,10 +253,14 @@ class EventLog:
         if self.errors or self.dropped:
             raise StorageError("log evidence is incomplete; inspect logging status")
 
-    def close(self, timeout: float = 2.0) -> None:
+    def close(self, timeout: float = 5.0) -> None:
         with self._guard:
             self._closed = True
         self._worker.join(timeout=timeout)
+        try:
+            self.writer.close()
+        except OSError:
+            pass
 
 
 _LOGS: dict[tuple[str, str, str], EventLog] = {}

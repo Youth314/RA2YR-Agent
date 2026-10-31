@@ -16,9 +16,40 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from ra2yr_agent.engine_port import EnginePort
+from ra2yr_agent.engine.ra2yrcpp.client import RA2YRCppClient
+from ra2yr_agent.engine.ra2yrcpp.observations import RA2YRCppObservationReader
 from ra2yr_agent.runtime.instance import match_instances
 
 FIELDS = ["id", "type_name", "health", "position", "being_repaired"]
+
+
+CELL_SIZE = 256
+
+
+def world_of(cell: tuple[int, int]) -> tuple[int, int]:
+    return (cell[0] * CELL_SIZE + CELL_SIZE // 2, cell[1] * CELL_SIZE + CELL_SIZE // 2)
+
+
+def summarize_raw(state, cell: tuple[int, int]) -> dict:
+    """Read both seats' own simulation, not the fog-filtered local view."""
+    wanted = world_of(cell)
+    found = [obj for obj in state.objects
+             if obj.object_type == 6 and obj.HasField("coordinates")
+             and (obj.coordinates.x, obj.coordinates.y) == wanted]
+    if len(found) != 1:
+        raise ValueError(f"raw state matched {len(found)} buildings at {cell}")
+    obj = found[0]
+    house = next((row for row in state.houses if row.self == obj.pointer_house), None)
+    return {"frame": state.current_frame, "health": obj.health, "maximum": None,
+            "being_repaired": obj.being_repaired,
+            "credits": house.money if house is not None else None,
+            "type_name": None}
+
+
+def raw_sample(port: int, cell: tuple[int, int], timeout: float) -> dict:
+    client = RA2YRCppClient(port=port, timeout=timeout)
+    state = RA2YRCppObservationReader(client=client).read_value("game_state").data.game_state
+    return summarize_raw(state, cell)
 
 
 def sample(port: EnginePort, *, cell: tuple[int, int] | None, type_name: str | None) -> dict:
@@ -71,6 +102,8 @@ def main(argv=None) -> int:
                         help="pause between rounds; 0 samples as fast as both seats answer")
     parser.add_argument("--cell", help="target cell as x,y")
     parser.add_argument("--type-name", help="target building type name")
+    parser.add_argument("--raw", action="store_true",
+                        help="compare each seat's own simulation instead of its visible view")
     args = parser.parse_args(argv)
     try:
         if not 0 <= args.interval <= 10 or not 0.1 <= args.duration <= 600:
@@ -99,9 +132,15 @@ def main(argv=None) -> int:
             # little as possible; frames still only match exactly, never by guess.
             with ThreadPoolExecutor(max_workers=2) as pool:
                 while time.monotonic() < deadline:
-                    futures = {label: pool.submit(sample, port, cell=cell,
-                                                  type_name=args.type_name)
-                               for label, port in ports.items()}
+                    if args.raw:
+                        if cell is None:
+                            raise ValueError("--raw needs --cell")
+                        futures = {label: pool.submit(raw_sample, port, cell, args.timeout)
+                                   for label, port in endpoints.items()}
+                    else:
+                        futures = {label: pool.submit(sample, port, cell=cell,
+                                                      type_name=args.type_name)
+                                   for label, port in ports.items()}
                     for label, future in futures.items():
                         try:
                             samples[label].append(future.result())
