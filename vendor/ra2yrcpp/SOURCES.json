@@ -37637,17 +37637,17 @@
       "reason": "parse the score screen totals when the state is requested"
     },
     "src/native_log.cpp": {
-      "sha256": "4ef67d3b65b4bb9ebb8746b18b8c7f8359de08ff062e98411112593cfabdbf0d",
+      "sha256": "de3e06f7c33d9597eb442b8faf5d0fb5c9129e718e3a2a45a2507ba8222cff5c",
       "mode": "100644",
-      "reason": "Implement the bounded, non-blocking native command stage log"
+      "reason": "Implement the bounded, non-blocking native command stage log with cached quota accounting"
     },
     "src/native_log.hpp": {
-      "sha256": "33d7c4cd7754f4607c1e23bcee49ab7f84f1239ef9340609b15ef133cb08b37d",
+      "sha256": "48c640353ef223c91752c1c0448b56a52a4c62c153d5b8f5998eeba232e5c41a",
       "mode": "100644",
-      "reason": "Declare the native command stage log interface"
+      "reason": "Declare the native command stage log interface and its cached quota state"
     },
     "NATIVE_LOG.md": {
-      "sha256": "052318ebdca912a79c519129e0209b42ad23bf3af25d2419278da432ac6ef890",
+      "sha256": "810b0a19adb3171f94e628568afb2c06afec3547653aa1a4f4c54be77e67ef2e",
       "mode": "100644",
       "reason": "Document native command log behaviour, limits and evidence boundaries"
     }

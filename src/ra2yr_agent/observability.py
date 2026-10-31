@@ -69,12 +69,12 @@ class LogLimits:
             raise ValueError("log limits exceed supported bounds")
 
 
-class QuotaBusy(OSError):
-    pass
-
-
 class JsonlWriter:
-    """A stream owns only its files; quota locking never waits on another writer."""
+    """One stream appends only to its own files; no cross-process coordination.
+
+    Multiple processes therefore never block each other. The global quota is a
+    soft check read once when the stream opens and after each rotation.
+    """
     def __init__(self, home: AgentHome, run_id: str, seat: str, instance: str,
                  component: str, limits: LogLimits):
         self.home, self.limits = home, limits
@@ -83,6 +83,7 @@ class JsonlWriter:
             raise ValueError("invalid log identity")
         self.root = home.directory("logs")
         self.path = self.root.joinpath(*self.parts[:3], self.parts[3] + ".jsonl")
+        self._cached_total: int | None = None
 
     def _usage(self) -> int:
         size, count = 0, 0
@@ -92,42 +93,41 @@ class JsonlWriter:
             if count > 10000:
                 raise OSError("log tree entry limit exceeded")
             for name in files:
-                p = Path(root) / name
-                if p.is_symlink():
+                path = Path(root) / name
+                if path.is_symlink():
                     continue
-                size += p.stat().st_size
+                size += path.stat().st_size
         return size
 
     def write(self, line: bytes) -> None:
         if len(line) > min(4096, self.limits.max_bytes):
             raise OSError("log event exceeds size limit")
         self.home.directory("logs", create=True)
-        lock = self.root / ".quota-lock"
-        try:
-            lock.mkdir(mode=0o700)
-        except FileExistsError as exc:
-            raise QuotaBusy("another log writer owns the quota lock") from exc
-        try:
-            validate_application_write(self.path, env={"RA2YR_AGENT_HOME": str(self.home.root)})
-            if self._usage() + len(line) > self.limits.total_bytes:
-                raise OSError("log quota exhausted; historical runs were retained")
-            self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            validate_application_write(self.path, env={"RA2YR_AGENT_HOME": str(self.home.root)})
-            current = self.path.stat().st_size if self.path.exists() else 0
-            if current + len(line) > self.limits.max_bytes:
-                for index in range(self.limits.files - 1, 0, -1):
-                    older = self.path.with_name(self.path.name + f".{index}")
-                    source = self.path if index == 1 else self.path.with_name(self.path.name + f".{index-1}")
-                    validate_application_write(older, env={"RA2YR_AGENT_HOME": str(self.home.root)})
-                    validate_application_write(source, env={"RA2YR_AGENT_HOME": str(self.home.root)})
-                    if source.exists():
-                        source.replace(older)
-                if self.limits.files == 1 and self.path.exists():
-                    self.path.write_bytes(b"")
-            with self.path.open("ab") as stream:
-                stream.write(line)
-        finally:
-            lock.rmdir()
+        if self._cached_total is None:
+            self._cached_total = self._usage()
+        if self._cached_total + len(line) > self.limits.total_bytes:
+            raise OSError("log quota exhausted; historical runs were retained")
+        validate_application_write(self.path, env={"RA2YR_AGENT_HOME": str(self.home.root)})
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        validate_application_write(self.path, env={"RA2YR_AGENT_HOME": str(self.home.root)})
+        current = self.path.stat().st_size if self.path.exists() else 0
+        if current + len(line) > self.limits.max_bytes:
+            for index in range(self.limits.files - 1, 0, -1):
+                older = self.path.with_name(self.path.name + f".{index}")
+                source = self.path if index == 1 else self.path.with_name(
+                    self.path.name + f".{index-1}")
+                validate_application_write(older, env={"RA2YR_AGENT_HOME": str(self.home.root)})
+                validate_application_write(source, env={"RA2YR_AGENT_HOME": str(self.home.root)})
+                if source.exists():
+                    source.replace(older)
+            if self.limits.files == 1 and self.path.exists():
+                self.path.write_bytes(b"")
+            # Rotation replaces the oldest generation, so account again.
+            self._cached_total = self._usage()
+            current = 0
+        with self.path.open("ab") as stream:
+            stream.write(line)
+        self._cached_total += len(line)
 
 
 class EventLog:
@@ -191,8 +191,6 @@ class EventLog:
                 continue
             try:
                 self.writer.write(line)
-            except QuotaBusy:
-                self.dropped += 1
             except (OSError, ValueError):
                 self.errors += 1
                 self.dropped += 1

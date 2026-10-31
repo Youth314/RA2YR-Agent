@@ -1,5 +1,6 @@
 #include "native_log.hpp"
 
+#include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -9,6 +10,10 @@
 #include <limits>
 #include <sstream>
 #include <stdexcept>
+#include <thread>
+#ifndef _WIN32
+#include <csignal>
+#endif
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -89,21 +94,6 @@ void check_components(const fs::path& path) {
     if (unsafe(current)) throw std::runtime_error("unsafe path");
   }
 }
-// Shared with the other log writers. A crashed owner's stale lock is never
-// removed automatically: diagnostics may drop, but never bypass quota locking.
-class QuotaLock {
- public:
-  explicit QuotaLock(const fs::path& logs) : path_(logs / ".quota-lock") {
-    held_ = fs::create_directory(path_);
-  }
-  ~QuotaLock() {
-    if (held_) { std::error_code ec; fs::remove(path_, ec); }
-  }
-  bool held() const { return held_; }
- private:
-  fs::path path_;
-  bool held_ = false;
-};
 }  // namespace
 
 bool Buffer::push(const Event& event) noexcept {
@@ -204,7 +194,7 @@ std::string serialize(const Context& c, const Event& e) {
   if (e.frame >= 0) out << ",\"frame\":" << e.frame;
   out << ",\"result\":\"" << result_name(e.result)
       << "\",\"error_code\":\"" << error_name(e.error) << '"';
-  if (e.dropped) out << ",\"dropped_count\":" << e.dropped;
+  if (e.dropped) out << ",\"dropped\":" << e.dropped;
   out << "}\n";
   return out.str();
 }
@@ -263,11 +253,14 @@ bool Writer::write(const Event& event) noexcept {
     }
     check_components(directory_);
     fs::create_directories(logs_);
-    QuotaLock lock(logs_);
-    if (!lock.held()) return false;
-    if (!safe_tree()) { fail("unsafe_path"); return false; }
-    const auto used = usage();
-    if (used >= quota_ || line.size() > quota_ - used) {
+    if (!tree_checked_) {
+      // Security checks and the quota scan run once per stream, not per append;
+      // only rotation can change the generation set they describe.
+      if (!safe_tree()) { fail("unsafe_path"); return false; }
+      tree_checked_ = true;
+    }
+    if (!usage_known_) { cached_usage_ = usage(); usage_known_ = true; }
+    if (cached_usage_ >= quota_ || line.size() > quota_ - cached_usage_) {
       fail("quota_exhausted"); return false;
     }
     if (!opened_) {
@@ -276,12 +269,16 @@ bool Writer::write(const Event& event) noexcept {
       fs::create_directories(directory_);
       opened_ = true;
     }
-    if (size_ && size_ + line.size() > file_limit_) rotate();
+    if (size_ && size_ + line.size() > file_limit_) {
+      rotate();
+      cached_usage_ = usage();
+    }
     if (!stream_.is_open()) stream_.open(file_, std::ios::binary | std::ios::app);
     stream_ << line;
     stream_.flush();
     if (!stream_) { fail("write_failed"); return false; }
     size_ += line.size();
+    cached_usage_ += line.size();
     return true;
   } catch (...) { fail("io_failed"); return false; }
 }

@@ -13,6 +13,30 @@ from ra2yr_agent.engine.ra2yrcpp import protocol
 
 
 class ProtocolStorageTests(unittest.TestCase):
+    def test_shipped_bindings_are_used_without_generation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            repo, source, home = base / "repo", base / "input", base / "home"
+            (source / "ra2yrproto").mkdir(parents=True)
+            (source / "ra2yrproto/core_pb2.py").touch()
+            shipped = source / "google/protobuf"
+            shipped.mkdir(parents=True)
+            for name in ("descriptor", "any", "struct"):
+                (shipped / f"{name}_pb2.py").touch()
+            (repo / "vendor/ra2yrcpp/3rdparty/protobuf/python").mkdir(parents=True)
+            (repo / "vendor/ra2yrcpp/3rdparty/protobuf/src").mkdir(parents=True)
+            fake_module = SimpleNamespace(__path__=[])
+            env = {"RA2YR_AGENT_HOME": str(home), "RA2YR_PROTOCOL_PATH": str(source)}
+            with patch.dict(os.environ, env, clear=True), \
+                 patch.object(protocol, "_modules", None), \
+                 patch.object(protocol, "_repository_root", return_value=repo), \
+                 patch.object(protocol, "_add_to_path"), \
+                 patch.object(protocol.importlib, "import_module", return_value=fake_module), \
+                 patch.object(protocol.subprocess, "run") as run:
+                protocol.load_protocol()
+            run.assert_not_called()
+            self.assertFalse((home / "cache").exists())
+
     def test_well_known_output_does_not_modify_external_protocol_input(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)

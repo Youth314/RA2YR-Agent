@@ -53,7 +53,21 @@ class LoggingTests(unittest.TestCase):
             self.assertEqual(historical.read_bytes(), b"old evidence")
             self.assertFalse((writer.root / ".quota-lock").exists())
 
-    def test_quota_and_lock_fail_closed_without_deleting_history(self):
+    def test_quota_accounting_stays_consistent_across_rotation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = AgentHome(Path(tmp))
+            limits = obs.LogLimits(max_bytes=100, files=3, total_bytes=100000)
+            writer = obs.JsonlWriter(home, "run", "p1", "proc", "python", limits)
+            for _ in range(20):
+                writer.write(b"y" * 40 + b"\n")
+            on_disk = sum(p.stat().st_size for p in writer.path.parent.glob("python.jsonl*"))
+            self.assertEqual(writer._cached_total, on_disk)
+            # A second stream starts from a scan, so it sees the first stream's bytes.
+            other = obs.JsonlWriter(home, "run", "p2", "proc", "python", limits)
+            other.write(b"z" * 40 + b"\n")
+            self.assertGreater(other._cached_total, on_disk)
+
+    def test_soft_quota_stops_new_bytes_without_deleting_history(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = AgentHome(Path(tmp))
             writer = obs.JsonlWriter(home, "run", "p1", "proc", "python",
@@ -62,11 +76,6 @@ class LoggingTests(unittest.TestCase):
             with self.assertRaisesRegex(OSError, "quota"):
                 writer.write(b"x" * 20)
             self.assertEqual(writer.path.read_bytes(), b"x" * 20)
-            lock = writer.root / ".quota-lock"
-            lock.mkdir()
-            with self.assertRaises(obs.QuotaBusy):
-                writer.write(b"x")
-            self.assertTrue(lock.is_dir())
 
     def test_symlink_and_dot_identity_cannot_redirect_logs(self):
         with tempfile.TemporaryDirectory() as tmp:

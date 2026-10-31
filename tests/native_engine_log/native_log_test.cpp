@@ -11,6 +11,12 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include <ctime>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
 
 // Track allocations on the calling thread, excluding background serialization.
 static thread_local std::uint64_t allocation_count = 0;
@@ -159,12 +165,6 @@ static void writer_tests(const fs::path& root) {
   nlog::Writer no_new(quota_logs, context("another"), 8192, quota);
   require(!no_new.write(e) && !fs::exists(quota_logs / "run/seat/another"), "quota prevents new files");
 
-  const auto locked_logs = root / "locked";
-  fs::create_directories(locked_logs / ".quota-lock");
-  nlog::Writer locked(locked_logs, context(), 8192, 1024 * 1024);
-  require(!locked.write(e) && !locked.stopped(), "busy quota lock drops without waiting");
-  require(fs::exists(locked_logs / ".quota-lock"), "never release another writer lock");
-
 #ifndef _WIN32
   const auto outside = root / "outside";
   fs::create_directory(outside);
@@ -218,6 +218,8 @@ static void runtime_tests(const fs::path& root) {
   require(lines == 1, "diagnostic mode includes fine game phases");
   set_env("RA2YR_AGENT_HOME", "");
 }
+
+
 int main(int argc, char** argv) {
   try {
     require(argc == 2, "pass an absolute, nonexistent test output directory");

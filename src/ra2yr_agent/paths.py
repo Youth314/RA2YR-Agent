@@ -93,10 +93,19 @@ def subprocess_environment(*, windows: bool = False) -> dict[str, str]:
     env.update(TMPDIR=scratch, TMP=scratch, TEMP=scratch)
     if windows and os.name != "nt":
         # WSL translates these POSIX paths before starting the Windows process.
+        # WSL only forwards variables named here; the correlation identifiers
+        # travel untranslated while the path-shaped ones need wslpath.
         names = {"TMP", "TEMP", HOME_ENV}
+        translated = {name for name in names
+                      if name in env} | {
+            name for name in env
+            if name.startswith("RA2YR_") and name.endswith(("_PATH", "_HOME", "_CONFIG"))}
+        forwarded = translated | {
+            name for name in env if name.startswith("RA2YR_")}
         entries = [item for item in env.get("WSLENV", "").split(":")
-                   if item and item.split("/", 1)[0] not in names]
-        entries.extend(f"{name}/p" for name in sorted(names) if name in env)
+                   if item and item.split("/", 1)[0] not in forwarded]
+        entries.extend(f"{name}/p" for name in sorted(translated & forwarded))
+        entries.extend(sorted(forwarded - translated))
         env["WSLENV"] = ":".join(entries)
     return env
 

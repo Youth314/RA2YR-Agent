@@ -100,6 +100,22 @@ class AgentHomeTests(unittest.TestCase):
                     self.assertNotIn("TEMP/u", env["WSLENV"].split(":"))
                 self.assertNotIn("TMPDIR", os.environ)
 
+    def test_correlation_variables_reach_a_windows_tool(self):
+        from ra2yr_agent.paths import subprocess_environment
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "home"
+            env_in = {"RA2YR_AGENT_HOME": str(home), "RA2YR_RUN_ID": "run-1",
+                      "RA2YR_SEAT": "p1", "RA2YR_BUILD_ID": "abc123",
+                      "RA2YR_DIAGNOSTIC_LOG": "1", "UNRELATED": "x"}
+            with patch.dict(os.environ, env_in, clear=True):
+                entries = subprocess_environment(windows=True)["WSLENV"].split(":")
+            self.assertIn("RA2YR_AGENT_HOME/p", entries)
+            for name in ("RA2YR_RUN_ID", "RA2YR_SEAT", "RA2YR_BUILD_ID",
+                         "RA2YR_DIAGNOSTIC_LOG"):
+                self.assertIn(name, entries)
+            self.assertNotIn("UNRELATED", entries)
+            self.assertEqual(len(entries), len(set(entries)))
+
     def test_config_home_precedence_without_creation(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "home"

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import time
 import hashlib
 import json
 from pathlib import Path
@@ -24,6 +25,65 @@ EVENT_FIELDS = frozenset({"schema_version", "wall_time", "mono_ns", "run_id", "s
                          "signal", "dropped", "count", "port", "request_id"})
 _SAFE_VALUE = re.compile(r"[A-Za-z0-9_.:+TZ-]{0,128}\Z")
 
+
+
+def prune_plan(home: AgentHome, older_than_days: float) -> dict[str, Any]:
+    """Runs whose newest log file is older than the threshold; nothing is deleted."""
+    if not older_than_days > 0:
+        raise ValueError("older_than_days must be positive")
+    root = home.directory("logs")
+    if not root.exists():
+        return {"candidates": [], "bytes": 0, "threshold_days": older_than_days}
+    cutoff = time.time() - older_than_days * 86400
+    candidates: list[dict[str, Any]] = []
+    total = 0
+    for entry in sorted(root.iterdir()):
+        if entry.is_symlink():
+            raise ValueError(f"refusing to prune through a symbolic link: {entry}")
+        if not entry.is_dir() or entry.name.startswith("."):
+            continue
+        newest, size, files = 0.0, 0, []
+        for directory, dirs, names in os.walk(entry, followlinks=False):
+            if any((Path(directory) / name).is_symlink() for name in dirs):
+                raise ValueError(f"refusing to prune through a symbolic link under {entry}")
+            for name in names:
+                path = Path(directory) / name
+                if path.is_symlink():
+                    raise ValueError(f"refusing to prune a symbolic link: {path}")
+                newest = max(newest, path.stat().st_mtime)
+                if re.fullmatch(r"(?:python|host|engine)\.jsonl(?:\.[1-9][0-9]?)?", name):
+                    size += path.stat().st_size
+                    files.append(path)
+        if newest and newest < cutoff:
+            candidates.append({"run": entry.name, "bytes": size,
+                               "newest": datetime.fromtimestamp(newest, timezone.utc).isoformat(),
+                               "files": len(files)})
+            total += size
+    return {"candidates": candidates, "bytes": total, "threshold_days": older_than_days}
+
+
+def prune(home: AgentHome, older_than_days: float) -> dict[str, Any]:
+    """Delete only planned runs; callers must obtain explicit confirmation first."""
+    plan = prune_plan(home, older_than_days)
+    root = home.directory("logs")
+    removed, errors = [], []
+    for row in plan["candidates"]:
+        entry = root / row["run"]
+        try:
+            for directory, dirs, names in os.walk(entry, topdown=False, followlinks=False):
+                for name in names:
+                    path = Path(directory) / name
+                    if re.fullmatch(r"(?:python|host|engine)\.jsonl(?:\.[1-9][0-9]?)?", name):
+                        path.unlink()
+                for name in dirs:
+                    path = Path(directory) / name
+                    if path.is_symlink():
+                        raise ValueError(f"symbolic link appeared during prune: {path}")
+                Path(directory).rmdir()
+            removed.append(row["run"])
+        except OSError as exc:
+            errors.append({"run": row["run"], "error_code": type(exc).__name__})
+    return {"removed": removed, "errors": errors, "bytes": plan["bytes"]}
 
 def read_limited(path: Path, limit: int = MAX_FILE_BYTES) -> bytes:
     """Refuse nonregular inputs and symlinks, and never read an unbounded file."""

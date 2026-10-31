@@ -101,6 +101,12 @@ def load_protocol() -> ProtocolModules:
             generated = (home.directory("cache") / "protobuf" if home is not None
                          else root / "build/protocol-cache")
             well_known_path = generated / "google/protobuf"
+            # A build that already ships the bindings stays a read-only input;
+            # only a build that lacks them causes a cache generation.
+            shipped = protocol_path / "google/protobuf"
+            if all((shipped / f"{name}_pb2.py").is_file()
+                   for name in ("descriptor", "any", "struct")):
+                well_known_path = shipped
             missing = [
                 f"google/protobuf/{name}.proto"
                 for name in ("descriptor", "any", "struct")

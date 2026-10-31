@@ -75,6 +75,10 @@ class Writer {
   Context context_;
   std::ofstream stream_;
   std::uint64_t file_limit_, quota_, size_ = 0;
+  // Quota totals cached from the last full scan; rotation invalidates them so
+  // the cross-process lock never has to walk the whole tree on every append.
+  std::uint64_t cached_usage_ = 0;
+  bool usage_known_ = false, tree_checked_ = false;
   bool opened_ = false, stopped_ = false;
 };
 
