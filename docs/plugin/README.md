@@ -46,26 +46,26 @@ dsh plugin add /home/youthz/ra2yr-agent/harness-plugins/dsh/dsh-ra2yr-agent --pr
 
 补丁分两层：`dsh-ra2yr-agent/connection` 挂在 **profile 根**，整个 profile 只有一个 MCP 子进程；预设里挂 `dsh-ra2yr-agent/tools`，只负责把该预设允许看到的工具发布出来。预设 realm 不继承根作用域的工具插件，所以连接必须留在根上、工具行留在预设里——这样两个预设共享同一个进程与连接表，而没有挂工具行的会话完全看不到游戏工具。
 
-多个会话可以分别控制同一场对局的不同席位：插件在每次工具调用时把发起会话的标识放进协议侧元数据，服务端据此把调用路由到该会话控制的席位，并在事件上标注目标会话与席位纪元；被接管的会话会收到 `seat_lost`，此后的调用被拒绝。
+多个会话可以分别控制同一场对局的不同席位：插件在每次工具调用时把发起会话的标识放进协议侧元数据，服务端据此把调用路由到该会话控制的席位，并在事件上标注目标会话、席位纪元和对局 ID；目录复用时插件会丢弃旧对局积压。被接管的会话会收到 `seat_lost`，此后的调用被拒绝。
 
 ## 开一局多人游戏
 
-1. 在「RA2YR 配置」页填一份对局配置：玩家槽位里放好每个 agent（名字、国家、颜色、出生点），在「高级配置」的「席位目录」里填目录池根路径（席位 `i` 用 `<root>/inst-<i+1>`），保存后点「准备游戏」——准备步骤按 agent 数量并行准备对应目录，其余目录不动；手工配置的写法见[同机多实例](../runtime/build-and-prepare.md#同机多实例)；
-2. 在「RA2YR 主持」会话里调用 `get_current_match`：它返回席位数量（决定要派生几个玩家）、每个席位的目录与端口、尚未被认领的钥匙，以及每席位一段可直接转发的起始提示词；目录没准备好或与配置不一致时会要求重新准备；
-3. `start_match` 启动本局涉及的实例；
-4. 用 `spawn_player` 派生玩家，把该席位的 `prompt` 原样作为提示词传入；
-5. 玩家用 `connect_seat` 接管席位后即可正常调用游戏工具；
-6. 结束后 `stop_match`；需要换人时用 `rotate_seat` 换发钥匙。
+1. 在「RA2YR 配置」页填好玩家槽位（名字、国家、颜色、出生点）和席位目录池根路径，再点「准备游戏」；准备步骤按 agent 数量并行准备对应目录，其余目录不动，手工写法见[同机多实例](../runtime/build-and-prepare.md#同机多实例)；
+2. 主持会话调用 `get_current_match`，取得本局标识、席位信息、尚未认领的钥匙和可选起始提示词；返回结果不会创建玩家或自动注入钥匙；
+3. 按需创建或复用玩家会话，在启动游戏前讨论配置；`spawn_player` 只是派生新玩家的便利工具，不要求每局新建会话；
+4. 主持手动把每个席位的有效钥匙交给对应玩家：直接父子会话可用 DSH `send_message`，其他会话由用户中转；玩家调用 `connect_seat` 接管，成功后旧钥匙作废并返回一把新钥匙，后续转交也要手动发送；
+5. 配置确认后调用 `start_match` 启动本局所有实例，玩家即可使用游戏工具；包括单席位在内，所有游戏工具都要求先 `connect_seat`；
+6. 自然结束需收到所有席位的 `match_ended` 并确认所有进程已退出；若实例仍运行，调用 `stop_match`。显式停止也只有在所有实例确认停止后才清理席位钥匙和绑定。需要换人时用 `rotate_seat` 换发钥匙。
 
-钥匙只在席位尚未被认领时返回；被认领后只能通过 `rotate_seat` 换发。被接管的会话会收到 `seat_lost`，之后的调用被拒绝；同一场对局里一个会话只控制一个席位。
+钥匙只在席位尚未被认领时返回；被认领后只能通过 `rotate_seat` 换发。被接管的会话会收到 `seat_lost`，之后的调用被拒绝；同一场对局里一个会话只控制一个席位。单席位结束不会清除其他席位的授权；本局所有席位结束且进程全停后才清理整场凭证与绑定。
 
 ## 主持预设
 
-「RA2YR 主持」（`id: ra2yr-host`）只发布对局生命周期工具（`release_host`、`get_current_match`、`list_matches`、`start_match`、`stop_match`、`rotate_seat`、`report_to_host`、`message_player`、`start_game`、`get_game_status`、`stop_game`），并额外保留 `spawn_player`，用来把玩家派生出来（`tool-subagent` 的第二个实例必须用独立工具名，base bundle 已占用 `subagent`）。
+「RA2YR 主持」（`id: ra2yr-host`）发布对局生命周期工具（`release_host`、`get_current_match`、`list_matches`、`start_match`、`stop_match`、`rotate_seat`、`start_game`、`get_game_status`、`stop_game`），并保留可选的 `spawn_player`，用于派生新玩家（`tool-subagent` 的第二个实例必须使用独立工具名，base bundle 已占用 `subagent`）。
 
-用 `spawn_player` 派生玩家时，子会话默认组合对战预设（`agentPreset: ra2yr`），因此拿到的是完整游戏工具；主持要在提示词里把席位钥匙交给它，子会话用 `connect_seat` 接管席位。子会话之间目前不能直接通信。玩家向主持汇报用 `report_to_host`，主持向某个席位发消息用 `message_player`；两者都走 MCP 的事件投递，按会话 id 送达，不依赖团队插件。玩家的 subagent 回合结束后会被回收，只有会话保留，因此投递到已回收的玩家时会经子代理服务冷恢复后再送达，而不是把消息留在队列里。
+用 `spawn_player` 派生玩家时，子会话默认组合对战预设（`agentPreset: ra2yr`），因此拿到完整游戏工具；也可复用已有会话并手动交接钥匙。会话间通信由 DSH 默认 `send_message` 提供，与游戏和席位无关；该工具只允许直接父 Agent 与可继续子 Agent 互发消息，兄弟会话需经共同父会话中转。游戏事件仍按当前 holder 的 session 投递；对已结束回合的子 Agent，只有原父 Agent 仍在线且子代理服务可用时才能冷唤醒，否则事件会留在待处理队列并记录告警，待该会话再次运行时处理；收到换席或新局的首条定向事件时会清除旧队列，旧局事件不会带入新局。
 
-团队工具由团队插件按 Agent 注册，掩码管不到，所以主持预设用分发表单拒绝 `spawn_teammate`（它会继承主持预设、拿到没有意义的工具面）；`send_message`、`list_agents`、`wait_agent` 保留，用来驱动派生出来的玩家。
+团队工具由团队插件按 Agent 注册，预设掩码无法屏蔽，因此主持预设用分发表单拒绝 `spawn_teammate`（它会继承主持预设并拿到不适用的工具面）；`send_message`、`list_agents`、`wait_agent` 仍保留。玩家的对局钥匙不会自动注入，主持需在消息中手动传递。
 
 MCP 子进程的 stdout 只承载 JSON-RPC：等待服务就绪之类的进度信息一律走 stderr，协议流不会被日志污染。插件会转发子进程的 stderr 并在断联时重放最后若干行，传输关闭后下一次调用会自动重新拉起子进程并重试一次；单次工具调用默认超时为 180 秒，足以覆盖多席位冷启动。
 

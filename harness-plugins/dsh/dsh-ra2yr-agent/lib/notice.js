@@ -22,6 +22,8 @@ export function readEnvelope(params) {
         ...(typeof candidate.target === 'string' && candidate.target !== ''
             ? { target: candidate.target } : {}),
         ...(typeof candidate.epoch === 'number' ? { epoch: candidate.epoch } : {}),
+        ...(typeof candidate.match === 'string' && candidate.match !== ''
+            ? { match: candidate.match } : {}),
     };
     return envelope;
 }

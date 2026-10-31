@@ -2,10 +2,10 @@
  * Delivery policy for server events: buffer them, merge repeats, and hand the
  * batch to the game agent at the moment it can accept model-facing context.
  *
- * Events belong to the session that connected the game, not to a configured
- * id: whoever calls `connect_game` becomes the owner. While no owner exists the
- * queue simply holds, and a new owner starts from an empty queue because facts
- * from before the connection are stale.
+ * Targeted events belong to the current seat holder and carry a match id and
+ * seat epoch, so transfers and directory reuse cannot inherit stale queues.
+ * Untargeted legacy events fall back to the configured session or `connect_game`
+ * owner; they wait in a queue when no suitable live Agent exists.
  *
  * @module
  */
@@ -14,6 +14,7 @@ import { SessionId } from '@deepseek-ai/dsh-session';
 import { deliverToSettled as handoff } from './handoff.js';
 import { PendingQueue, deliversImmediately } from './pending.js';
 import { readEnvelope } from './notice.js';
+import { advanceRoute } from './route-state.js';
 export function createBridge(ctx, config) {
     const pending = new PendingQueue(config.maxPending);
     let owner;
@@ -31,7 +32,8 @@ export function createBridge(ctx, config) {
     const channel = (id) => {
         let found = channels.get(id);
         if (found === undefined) {
-            found = { queue: new PendingQueue(config.maxPending), epoch: -1 };
+            found = { queue: new PendingQueue(config.maxPending),
+                route: { match: undefined, epoch: -1, ended: false } };
             channels.set(id, found);
         }
         return found;
@@ -43,26 +45,7 @@ export function createBridge(ctx, config) {
             return ctx.agents.get(SessionId(explicit));
         return owner;
     };
-    const render = (entries) => {
-        // A peer message is one sentence, not a payload to parse.
-        const spoken = entries.map((entry) => {
-            const sample = entry.samples[0];
-            const data = sample?.data;
-            if (typeof data !== 'object' || data === null)
-                return undefined;
-            const text = data.text;
-            if (typeof text !== 'string' || text === '')
-                return undefined;
-            const from = entry.notice === 'seat_report'
-                ? `${String(data.name ?? '玩家')} 的汇报`
-                : '主持消息';
-            return `[${config.serverName}] ${from}：${text}`;
-        });
-        if (spoken.length === entries.length && spoken.every(line => line !== undefined)) {
-            return spoken.join('\n');
-        }
-        return `[${config.serverName}] ${String(entries.length)} 类事件\n${JSON.stringify(entries)}`;
-    };
+    const render = (entries) => `[${config.serverName}] ${String(entries.length)} 类事件\n${JSON.stringify(entries)}`;
     /** Deliver through the subagent service when a settled child is targeted. */
     const deliverToSettled = async (to, entries) => {
         const parentId = parents.get(to);
@@ -148,11 +131,16 @@ export function createBridge(ctx, config) {
         const urgent = envelope.urgent === true;
         if (envelope.target !== undefined) {
             const routed = channel(envelope.target);
-            // A notice produced by an older holder must not reach the current one.
-            if (envelope.epoch !== undefined) {
-                if (envelope.epoch < routed.epoch)
-                    return;
-                routed.epoch = envelope.epoch;
+            const decision = advanceRoute(routed.route, envelope);
+            if (!decision.accepted)
+                return;
+            if (decision.reset) {
+                const dropped = routed.queue.count;
+                routed.queue.drain();
+                if (dropped !== 0) {
+                    ctx.logger.info(`dsh-ra2yr-agent(${config.serverName}): dropped ${String(dropped)} stale event(s) `
+                        + 'after a match or seat transfer');
+                }
             }
             const agent = agentFor(envelope.target);
             if (agent === undefined) {

@@ -2,10 +2,10 @@
  * Delivery policy for server events: buffer them, merge repeats, and hand the
  * batch to the game agent at the moment it can accept model-facing context.
  *
- * Events belong to the session that connected the game, not to a configured
- * id: whoever calls `connect_game` becomes the owner. While no owner exists the
- * queue simply holds, and a new owner starts from an empty queue because facts
- * from before the connection are stale.
+ * Targeted events belong to the current seat holder and carry a match id and
+ * seat epoch, so transfers and directory reuse cannot inherit stale queues.
+ * Untargeted legacy events fall back to the configured session or `connect_game`
+ * owner; they wait in a queue when no suitable live Agent exists.
  *
  * @module
  */
@@ -20,6 +20,7 @@ import { deliverToSettled as handoff } from './handoff.js'
 import { PendingQueue, deliversImmediately } from './pending.js'
 import { readEnvelope } from './notice.js'
 import type { NoticeEnvelope } from './notice.js'
+import { advanceRoute, type RouteState } from './route-state.js'
 
 export type { NoticeEnvelope } from './notice.js'
 
@@ -53,7 +54,7 @@ export interface BridgeConfig {
   readonly serverName: string
   /** Cap on queued events. */
   readonly maxPending: number
-  /** Session identity that always wins; empty discovers from mounted tools. */
+  /** Fallback session for untargeted events; seat-targeted notices use envelope.target. */
   readonly targetSession: string
 }
 
@@ -76,7 +77,7 @@ export function createBridge(ctx: Context, config: BridgeConfig): Bridge {
   let owner: Agent | undefined
   // One queue per targeted session: a seat's events belong to its holder, and a
   // seat transfer must not leak the previous holder's backlog into the new one.
-  const channels = new Map<string, { queue: PendingQueue, epoch: number }>()
+  const channels = new Map<string, { queue: PendingQueue, route: RouteState }>()
   // A settled subagent's Agent is torn down; only its session survives. Remember
   // who its parent is, so a later notice can be delivered by cold resume.
   const parents = new Map<string, string>()
@@ -85,10 +86,11 @@ export function createBridge(ctx: Context, config: BridgeConfig): Bridge {
     if (parent !== undefined) parents.set(String(agent.session.id), String(parent))
   })
 
-  const channel = (id: string): { queue: PendingQueue, epoch: number } => {
+  const channel = (id: string): { queue: PendingQueue, route: RouteState } => {
     let found = channels.get(id)
     if (found === undefined) {
-      found = { queue: new PendingQueue(config.maxPending), epoch: -1 }
+      found = { queue: new PendingQueue(config.maxPending),
+        route: { match: undefined, epoch: -1, ended: false } }
       channels.set(id, found)
     }
     return found
@@ -103,24 +105,8 @@ export function createBridge(ctx: Context, config: BridgeConfig): Bridge {
     return owner
   }
 
-  const render = (entries: readonly QueueEntry[]): string => {
-    // A peer message is one sentence, not a payload to parse.
-    const spoken = entries.map((entry) => {
-      const sample = entry.samples[0]
-      const data = sample?.data
-      if (typeof data !== 'object' || data === null) return undefined
-      const text = (data as { text?: unknown }).text
-      if (typeof text !== 'string' || text === '') return undefined
-      const from = entry.notice === 'seat_report'
-        ? `${String((data as { name?: unknown }).name ?? '玩家')} 的汇报`
-        : '主持消息'
-      return `[${config.serverName}] ${from}：${text}`
-    })
-    if (spoken.length === entries.length && spoken.every(line => line !== undefined)) {
-      return spoken.join('\n')
-    }
-    return `[${config.serverName}] ${String(entries.length)} 类事件\n${JSON.stringify(entries)}`
-  }
+  const render = (entries: readonly QueueEntry[]): string =>
+    `[${config.serverName}] ${String(entries.length)} 类事件\n${JSON.stringify(entries)}`
 
   /** Deliver through the subagent service when a settled child is targeted. */
   const deliverToSettled = async (to: string, entries: readonly QueueEntry[]): Promise<boolean> => {
@@ -210,10 +196,16 @@ export function createBridge(ctx: Context, config: BridgeConfig): Bridge {
     const urgent = envelope.urgent === true
     if (envelope.target !== undefined) {
       const routed = channel(envelope.target)
-      // A notice produced by an older holder must not reach the current one.
-      if (envelope.epoch !== undefined) {
-        if (envelope.epoch < routed.epoch) return
-        routed.epoch = envelope.epoch
+      const decision = advanceRoute(routed.route, envelope)
+      if (!decision.accepted) return
+      if (decision.reset) {
+        const dropped = routed.queue.count
+        routed.queue.drain()
+        if (dropped !== 0) {
+          ctx.logger.info(
+            `dsh-ra2yr-agent(${config.serverName}): dropped ${String(dropped)} stale event(s) `
+            + 'after a match or seat transfer')
+        }
       }
       const agent = agentFor(envelope.target)
       if (agent === undefined) {

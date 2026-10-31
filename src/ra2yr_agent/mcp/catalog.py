@@ -75,30 +75,6 @@ LIFECYCLE_TOOLS: tuple[dict[str, Any], ...] = (
         }),
     },
     {
-        "name": "report_to_host",
-        "description": tool_description("report_to_host"),
-        "inputSchema": tool_input_schema("report_to_host", {
-            "type": "object",
-            "properties": {"text": {"type": "string", "minLength": 1}},
-            "required": ["text"],
-            "additionalProperties": False,
-        }),
-    },
-    {
-        "name": "message_player",
-        "description": tool_description("message_player"),
-        "inputSchema": tool_input_schema("message_player", {
-            "type": "object",
-            "properties": {
-                "match": {"type": "string", "minLength": 1},
-                "seat": {"type": "integer", "minimum": 0},
-                "text": {"type": "string", "minLength": 1},
-            },
-            "required": ["match", "seat", "text"],
-            "additionalProperties": False,
-        }),
-    },
-    {
         "name": "start_game",
         "description": tool_description("start_game"),
         "inputSchema": tool_input_schema("start_game", {

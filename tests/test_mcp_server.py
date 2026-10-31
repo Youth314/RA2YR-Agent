@@ -116,7 +116,7 @@ class RegistryBindingTest(unittest.TestCase):
 
         from ra2yr_agent.runtime import GameProcessError
         server = server_module.MCPServer(registry=Registry())
-        with self.assertRaisesRegex(GameProcessError, "seats are registered"):
+        with self.assertRaisesRegex(GameProcessError, "caller identity"):
             server._port()
 
 
@@ -232,6 +232,9 @@ class SeatRoutingTest(unittest.TestCase):
         # starts once play does.
         for match in self.server._registry.matches():
             match.running = True
+            for seat in match.seats:
+                seat.manager.status = lambda: {
+                    "state": "running", "game": {"game_id": "live"}}
         self.assertEqual([seat["seat"] for seat in value["seats"]], [0, 1])
         self.assertEqual([seat["directory"] for seat in value["seats"]],
                          [str(self.root / "a"), str(self.root / "b")])
@@ -351,6 +354,61 @@ class SeatRoutingTest(unittest.TestCase):
         result = self._call("get_current_match", {}, "host")
         self.assertTrue(result["result"]["isError"])
         self.assertIn("席位名", result["result"]["content"][0]["text"])
+
+    def test_an_ended_match_waits_for_all_processes_before_directory_reuse(self):
+        config, _root = self._pool(["Alpha", "Beta"])
+        self.server._config_path = config
+        before = self._call("get_current_match", {}, "host")["result"]["structuredContent"]
+        match = self.server._registry.get(before["match"])
+        old_keys = list(match.keys)
+        match.running = True
+        for seat in match.seats:
+            seat.manager.status = lambda: {
+                "state": "running", "game": {"game_id": "live"}}
+
+        for seat in match.seats:
+            self.server._notify_seat(seat, {"notice": "match_ended", "data": {}})
+        self.assertIs(self.server._registry.get(match.id), match)
+        self.assertTrue(all(self.server._registry.seat_by_key(key) is not None
+                            for key in old_keys))
+        active = self._call("get_current_match", {}, "host")["result"]["structuredContent"]
+        self.assertEqual(active["match"], match.id)
+
+        for seat in match.seats:
+            seat.manager.status = lambda: {
+                "state": "stopped", "game": None}
+        after = self._call("get_current_match", {}, "host")["result"]["structuredContent"]
+
+        self.assertNotEqual(after["match"], match.id)
+        self.assertTrue(all(self.server._registry.seat_by_key(key) is None for key in old_keys))
+        self.assertTrue(all(seat["key"] for seat in after["seats"]))
+
+    def test_a_changed_seat_count_cannot_retire_a_live_match(self):
+        config, root = self._pool(["Alpha", "Beta"])
+        self.server._config_path = config
+        before = self._call("get_current_match", {}, "host")["result"]["structuredContent"]
+        old = self.server._registry.get(before["match"])
+        old.running = True
+        old_key = old.keys[0]
+        old.seats[0].manager.status = lambda: {
+            "state": "running", "game": {"game_id": "live"}}
+
+        (root / "inst-2" / "instance.json").unlink()
+        (root / "inst-1" / "instance.json").write_text(json.dumps({
+            "schema": 1, "seat": 0, "name": "Alpha", "port": 14521,
+            "udp_port": 1234, "seats": ["Alpha"], "player_count": 1,
+        }))
+        config.write_text(json.dumps({
+            "instances_root": str(root),
+            "spawn": {"players": [{"type": "agent", "name": "Alpha"}]},
+        }))
+
+        result = self._call("get_current_match", {}, "host")
+
+        self.assertTrue(result["result"]["isError"])
+        self.assertIn("仍属于运行中的对局", result["result"]["content"][0]["text"])
+        self.assertIs(self.server._registry.get(old.id), old)
+        self.assertIsNotNone(self.server._registry.seat_by_key(old_key))
 
     def test_a_changed_seat_count_replaces_the_old_match(self):
         config, root = self._pool(["Alpha", "Beta"])
@@ -473,26 +531,37 @@ class SeatRoutingTest(unittest.TestCase):
         self.assertIn('"target":"s2"', line)
         self.assertIn('"epoch":2', line)
 
-    def test_a_seat_reports_to_the_host_and_the_host_messages_a_seat(self):
-        self._call("connect_seat", {"key": self.match.keys[0]}, "host")
-        self._call("connect_seat", {"key": self.match.keys[1]}, "player")
-        self.registry.claim_host("host")
+    def test_match_end_notice_keeps_the_match_until_every_seat_ends(self):
+        self._call("connect_seat", {"key": self.match.keys[0]}, "s1")
+        self._call("connect_seat", {"key": self.match.keys[1]}, "s2")
+        active_keys = list(self.match.keys)
+        self.match.running = True
         self.server._output = __import__("io").StringIO()
 
-        reported = self._call("report_to_host", {"text": "need backup"}, "player")
-        self.assertFalse(reported["result"].get("isError", False), reported)
-        line = self.server._output.getvalue()
-        self.assertIn('"notice":"seat_report"', line)
-        self.assertIn('"target":"host"', line)
-        self.assertIn("need backup", line)
+        self.server._notify_seat(self.match.seats[0], {
+            "notice": "match_ended", "urgent": True, "data": {"result": "lost"}})
+        self.assertIs(self.registry.get(self.match.id), self.match)
+        self.assertIs(self.registry.seat_of("s1"), self.match.seats[0])
+        self.assertTrue(self.match.running)
+        first_notice = self.server._output.getvalue()
+        self.assertIn(f'"target":"s1"', first_notice)
+        self.assertIn(f'"match":"{self.match.id}"', first_notice)
+        self.assertTrue(all(self.registry.seat_by_key(key) is not None for key in active_keys))
 
-        sent = self._call("message_player",
-                          {"match": self.registry.match_of(self.match.seats[1]),
-                           "seat": 1, "text": "hold the bridge"}, "host")
-        self.assertFalse(sent["result"].get("isError", False), sent)
-        line = self.server._output.getvalue()
-        self.assertIn('"notice":"seat_message"', line)
-        self.assertIn('"target":"player"', line)
+        self.server._notify_seat(self.match.seats[1], {
+            "notice": "match_ended", "urgent": True, "data": {"result": "won"}})
+        self.assertEqual(self.registry.matches(), [])
+        self.assertEqual(self.match.keys, [])
+        self.assertTrue(all(self.registry.seat_by_key(key) is None for key in active_keys))
+        notices = self.server._output.getvalue()
+        self.assertIn(f'"target":"s2"', notices)
+        self.assertIn(f'"match":"{self.match.id}"', notices)
+
+        next_match = self.registry.create([seat.target for seat in self.match.seats])
+        self.assertNotEqual(next_match.id, self.match.id)
+        self.assertTrue(all(key and key not in active_keys for key in next_match.keys))
+        self.registry.claim(next_match.keys[0], "s1")
+        self.assertIs(self.registry.seat_of("s1"), next_match.seats[0])
 
     def test_single_instance_tools_do_not_read_a_pool_config(self):
         # A pool configuration has no target_dir, so the legacy tools must not
@@ -528,6 +597,17 @@ class SeatRoutingTest(unittest.TestCase):
         self.assertFalse(reply["result"].get("isError", False), reply)
         self.assertEqual(reply["result"]["structuredContent"]["state"], "stopped")
 
+        game_call = server.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                                   "params": {"name": "get_player_state", "arguments": {},
+                                              "_meta": {"ra2yr/client": "host"}}})
+        self.assertTrue(game_call["result"]["isError"])
+        self.assertIn("connect_seat", game_call["result"]["content"][0]["text"])
+
+        anonymous = server.handle({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                                   "params": {"name": "get_player_state", "arguments": {}}})
+        self.assertTrue(anonymous["result"]["isError"])
+        self.assertIn("caller identity", anonymous["result"]["content"][0]["text"])
+
     def test_the_host_can_step_down_for_a_new_session(self):
         config, _root = self._pool(["Alpha", "Beta"])
         self.server._config_path = config
@@ -554,18 +634,6 @@ class SeatRoutingTest(unittest.TestCase):
         result = self._call("release_host", {}, "other")
         self.assertTrue(result["result"]["isError"])
         self.assertIn("only the host", result["result"]["content"][0]["text"])
-
-    def test_only_the_host_messages_a_seat(self):
-        self._call("connect_seat", {"key": self.match.keys[0]}, "host")
-        self._call("connect_seat", {"key": self.match.keys[1]}, "player")
-        self.registry.claim_host("host")
-        for match in self.registry.matches():
-            match.running = True
-        denied = self._call("message_player",
-                            {"match": self.registry.match_of(self.match.seats[1]),
-                             "seat": 1, "text": "x"}, "player")
-        self.assertTrue(denied["result"]["isError"])
-        self.assertIn("only the host", denied["result"]["content"][0]["text"])
 
     def test_a_takeover_tells_the_previous_holder(self):
         self._call("connect_seat", {"key": self.match.keys[0]}, "s1")

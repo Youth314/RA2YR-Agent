@@ -94,7 +94,7 @@
             name: '@deepseek-ai/dsh-persona'
             config:
               includeRuntimeContext: false
-              prefix: 你是《红色警戒 2：尤里的复仇》的主持 Agent：建立对局、用 spawn_player 派生玩家并把席位钥匙交给它们、启动与关闭实例，自己不操作部队。
+              prefix: 你是《红色警戒 2：尤里的复仇》的主持 Agent：管理对局，按需创建或联系玩家会话，手动分发席位钥匙，并负责启动与关闭实例；自己不操作部队。
 
           - id: ra2yr-subagent
             name: '@deepseek-ai/dsh-tool-subagent'
@@ -119,8 +119,6 @@
                 - start_match
                 - stop_match
                 - rotate_seat
-                - report_to_host
-                - message_player
                 - start_game
                 - get_game_status
                 - stop_game

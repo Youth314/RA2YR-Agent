@@ -16,6 +16,8 @@ export interface NoticeEnvelope {
   readonly target?: string
   /** Seat epoch when the notice was produced; older epochs are stale. */
   readonly epoch?: number
+  /** Match registration that produced the notice; prevents cross-match delivery. */
+  readonly match?: string
 }
 
 /** Narrow an untrusted notification payload to an envelope. */
@@ -32,6 +34,8 @@ export function readEnvelope(params: unknown): NoticeEnvelope | undefined {
     ...(typeof candidate.target === 'string' && candidate.target !== ''
       ? { target: candidate.target } : {}),
     ...(typeof candidate.epoch === 'number' ? { epoch: candidate.epoch } : {}),
+    ...(typeof candidate.match === 'string' && candidate.match !== ''
+      ? { match: candidate.match } : {}),
   }
   return envelope
 }
