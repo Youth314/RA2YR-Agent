@@ -245,18 +245,18 @@ test('status reports every seat directory of a match', () => {
 })
 
 test('the first save creates the file and reports both revisions', () => {
-  const { configPath } = scratch()
-  const saved = saveConfig(configPath, null, base)
+  const { root, configPath } = scratch()
+  const saved = saveConfig(configPath, null, base, root, {})
   assert.equal(saved.previousRevision, null)
   assert.equal(saved.revision, revisionOf(configPath))
   assert.deepEqual(JSON.parse(readFileSync(configPath, 'utf8')), base)
 })
 
 test('a stale base revision is refused and leaves the file alone', () => {
-  const { configPath } = scratch()
-  const saved = saveConfig(configPath, null, base)
+  const { root, configPath } = scratch()
+  const saved = saveConfig(configPath, null, base, root, {})
   assert.throws(
-    () => saveConfig(configPath, null, { ...base, source_dir: '/other' }),
+    () => saveConfig(configPath, null, { ...base, source_dir: '/other' }, root, {}),
     (error) => error instanceof ConfigConflictError
       && error.expected === null
       && error.actual === saved.revision,
@@ -265,9 +265,9 @@ test('a stale base revision is refused and leaves the file alone', () => {
 })
 
 test('a matching revision replaces the file', () => {
-  const { configPath } = scratch()
-  const first = saveConfig(configPath, null, base)
-  const second = saveConfig(configPath, first.revision, { ...base, spawn: { credits: 2500 } })
+  const { root, configPath } = scratch()
+  const first = saveConfig(configPath, null, base, root, {})
+  const second = saveConfig(configPath, first.revision, { ...base, spawn: { credits: 2500 } }, root, {})
   assert.equal(second.previousRevision, first.revision)
   assert.notEqual(second.revision, first.revision)
   assert.deepEqual(JSON.parse(readFileSync(configPath, 'utf8')).spawn, { credits: 2500 })

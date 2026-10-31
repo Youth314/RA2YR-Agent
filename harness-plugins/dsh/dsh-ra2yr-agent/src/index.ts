@@ -26,8 +26,9 @@ import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
-import { ConfigConflictError, MANIFEST_NAME, defaultRepoRoot, prepareMode, readStatus,
-  resolveConfigPath, saveConfig, targetDirectories } from './config-surface.ts'
+import { ConfigConflictError, ConfigLocationError, MANIFEST_NAME, assertConfigWritable,
+  defaultRepoRoot, prepareMode, readStatus, resolveConfigPath, saveConfig,
+  targetDirectories } from './config-surface.ts'
 import { type ConfigIssue, validateConfig } from './config-validate.ts'
 import { announceMode, registerModeContext } from './mode.ts'
 import { MAP_METHODS, mapReply } from './map-rpc.ts'
@@ -52,7 +53,7 @@ export interface Config {
   toolPrefix: string
   /** Exact system-prompt section names this preset's Agents may carry. */
   keepSections: string[]
-  /** Checkout root used to locate `config/game-runtime.local.json`; empty resolves it from this module. */
+  /** Checkout root for preparation and legacy config compatibility; empty resolves from this module. */
   repoRoot: string
   /** Injected message source kinds that a RA2YR turn drops instead of reading. */
   dropSources: string[]
@@ -313,7 +314,8 @@ function reply(rpcId: string, result: unknown): Response {
  */
 async function configResponse(request: Request, repoRoot: string, method: string): Promise<Response> {
   return withEnvelope(request, method, (payload) => {
-    const resolved = resolveConfigPath(repoRoot === '' ? defaultRepoRoot() : repoRoot)
+    const repository = repoRoot === '' ? defaultRepoRoot() : repoRoot
+    const resolved = resolveConfigPath(repository)
     if (method === STATUS_METHOD) {
       return { ok: true, value: readStatus(resolved.path, resolved.origin) }
     }
@@ -326,7 +328,7 @@ async function configResponse(request: Request, repoRoot: string, method: string
     if (method === PREPARE_METHOD) {
       return prepareReply(resolved.path, repoRoot === '' ? defaultRepoRoot() : repoRoot)
     }
-    return saveReply(resolved.path, payload)
+    return saveReply(resolved.path, payload, repository)
   })
 }
 
@@ -362,6 +364,12 @@ async function withEnvelope(
   try {
     return reply(envelope.rpcId, handle(envelope.payload))
   } catch (error: unknown) {
+    if (error instanceof ConfigLocationError) {
+      return reply(envelope.rpcId, {
+        ok: false,
+        error: { code: 'game-runtime/config-location', message: error.message, details: {} },
+      })
+    }
     if (error instanceof ConfigConflictError) {
       return reply(envelope.rpcId, {
         ok: false,
@@ -416,7 +424,7 @@ function invalid(issues: ConfigIssue[]): Record<string, unknown> {
  * @param payload - `{ content, baseRevision }` from the page.
  * @returns the RPC result: saved value, invalid issues, or an internal failure.
  */
-function saveReply(configPath: string, payload: unknown): Record<string, unknown> {
+function saveReply(configPath: string, payload: unknown, repoRoot: string): Record<string, unknown> {
   const draft = payload as { content?: unknown; baseRevision?: unknown } | null
   if (typeof draft !== 'object' || draft === null) {
     return { ok: false, error: { code: 'gateway/bad-request', message: '缺少请求内容', details: {} } }
@@ -430,7 +438,7 @@ function saveReply(configPath: string, payload: unknown): Record<string, unknown
   }
   const issues = validateConfig(content)
   if (issues.some(issue => issue.severity === 'error')) return invalid(issues)
-  const saved = saveConfig(configPath, baseRevision, content as Record<string, unknown>)
+  const saved = saveConfig(configPath, baseRevision, content as Record<string, unknown>, repoRoot)
   return {
     ok: true,
     value: {
@@ -532,6 +540,7 @@ function prepareReply(configPath: string, repoRoot: string): Record<string, unkn
   const accepted = runner.start(plan, (snapshot) => {
     if (snapshot.state !== 'succeeded') return
     try {
+      assertConfigWritable(statePath, repoRoot)
       writeFileSync(statePath, JSON.stringify({ fingerprint, sections }, null, 2) + '\n')
     } catch {
       // A missing record only costs one redundant prepare next time.

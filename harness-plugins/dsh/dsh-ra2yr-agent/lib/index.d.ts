@@ -29,7 +29,7 @@ export interface Config {
     toolPrefix: string;
     /** Exact system-prompt section names this preset's Agents may carry. */
     keepSections: string[];
-    /** Checkout root used to locate `config/game-runtime.local.json`; empty resolves it from this module. */
+    /** Checkout root for preparation and legacy config compatibility; empty resolves from this module. */
     repoRoot: string;
     /** Injected message source kinds that a RA2YR turn drops instead of reading. */
     dropSources: string[];

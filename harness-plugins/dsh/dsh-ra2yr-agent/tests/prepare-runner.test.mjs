@@ -30,6 +30,24 @@ test('a successful run keeps its output and exit code', async () => {
   assert.notEqual(snapshot.durationMs, null)
 })
 
+test('preparation children inherit explicit runtime location environment', async (t) => {
+  const previous = { RA2YR_AGENT_HOME: process.env.RA2YR_AGENT_HOME,
+    RA2YR_GAME_CONFIG: process.env.RA2YR_GAME_CONFIG }
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  })
+  process.env.RA2YR_AGENT_HOME = '/explicit/runtime'
+  process.env.RA2YR_GAME_CONFIG = '/explicit/runtime/config/test.json'
+  const runner = new PrepareRunner()
+  runner.start(plan('console.log(JSON.stringify([process.env.RA2YR_AGENT_HOME, process.env.RA2YR_GAME_CONFIG]))'))
+  const snapshot = await settled(runner)
+  assert.equal(snapshot.state, 'succeeded')
+  assert.deepEqual(JSON.parse(snapshot.stdout), ['/explicit/runtime', '/explicit/runtime/config/test.json'])
+})
+
 test('a non-zero exit is reported as failed with its stderr', async () => {
   const runner = new PrepareRunner()
   runner.start(plan('console.error("boom"); process.exit(3)'))

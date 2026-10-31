@@ -9,6 +9,7 @@
  * @module dsh-ra2yr-agent/prepare-runner
  */
 import { spawn } from 'node:child_process';
+import { hostLogger, newTraceId } from "./host-log.js";
 import { PrepareProgressTracker } from "./prepare-progress.js";
 /** How much of each stream is retained. */
 const TAIL_CHARS = 8192;
@@ -34,6 +35,11 @@ export class PrepareRunner {
     #snapshot = IDLE;
     #progress = new PrepareProgressTracker();
     #onSettled;
+    #logger;
+    #operation;
+    constructor(logger) {
+        this.#logger = logger;
+    }
     /** The current job, or the last finished one. */
     snapshot() {
         return this.#snapshot;
@@ -55,6 +61,12 @@ export class PrepareRunner {
         if (program === undefined)
             throw new Error('prepare plan has no command');
         this.#onSettled = onSettled;
+        const logger = this.#logger ??= hostLogger();
+        const traceId = newTraceId();
+        const instanceId = `prepare-${newTraceId()}`;
+        this.#operation = { traceId, instanceId, pid: null, started: performance.now() };
+        logger.emit({ component: 'prepare', phase: 'command.start', command: 'prepare_game',
+            trace_id: traceId, instance_id: instanceId, result: 'started' });
         const startedAt = Date.now();
         this.#progress = new PrepareProgressTracker(plan.stages);
         this.#snapshot = {
@@ -63,13 +75,25 @@ export class PrepareRunner {
         };
         let child;
         try {
-            child = spawn(program, args, { cwd: plan.cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+            child = spawn(program, args, { cwd: plan.cwd, stdio: ['ignore', 'pipe', 'pipe'],
+                env: { ...process.env, ...logger.childEnvironment(traceId, instanceId) } });
         }
         catch (error) {
             this.#settle('failed', null, error instanceof Error ? error.message : String(error));
             return true;
         }
         this.#child = child;
+        this.#operation.pid = child.pid ?? null;
+        const pid = child.pid ?? null;
+        child.once('spawn', () => {
+            logger.emit({ component: 'prepare', phase: 'process.start', command: 'prepare_game',
+                trace_id: traceId, instance_id: instanceId, process_id: pid, result: 'started' });
+        });
+        child.once('exit', (code, signal) => {
+            logger.emit({ component: 'prepare', phase: 'process.exit', command: 'prepare_game',
+                trace_id: traceId, instance_id: instanceId, process_id: pid, exit_code: code,
+                signal, result: code === 0 ? 'ok' : 'error' });
+        });
         child.stdout?.setEncoding('utf8');
         child.stderr?.setEncoding('utf8');
         child.stdout?.on('data', (chunk) => {
@@ -118,6 +142,16 @@ export class PrepareRunner {
             clearTimeout(this.#timer);
         this.#timer = null;
         this.#child = null;
+        const operation = this.#operation;
+        this.#operation = undefined;
+        if (operation !== undefined) {
+            this.#logger?.emit({ component: 'prepare', phase: 'command.end', command: 'prepare_game',
+                trace_id: operation.traceId, instance_id: operation.instanceId, process_id: operation.pid,
+                duration_ms: performance.now() - operation.started, exit_code: exitCode,
+                result: state === 'succeeded' ? 'ok' : state === 'timeout' ? 'timeout' : 'error',
+                ...(state === 'succeeded' ? {} : { error_code: state === 'timeout' ? 'timeout'
+                        : operation.pid === null ? 'spawn_failed' : 'tool_failed' }) });
+        }
         const finishedAt = Date.now();
         const startedAt = this.#snapshot.startedAt;
         this.#snapshot = {

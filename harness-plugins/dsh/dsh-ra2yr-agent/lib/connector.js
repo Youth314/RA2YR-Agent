@@ -12,52 +12,43 @@ import { scrubbedParentEnv } from '@deepseek-ai/dsh-subprocess';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { LoggingMessageNotificationParamsSchema } from '@modelcontextprotocol/core';
+import { runtimeLocationEnv } from "./config-surface.js";
+import { hostLogger, newTraceId } from "./host-log.js";
 /** Metadata key the server reads the calling session from. */
 export const CLIENT_META = 'ra2yr/client';
 /** Build the transport selected by config. */
-function createTransport(config) {
+function createTransport(config, logger, traceId, instanceId, onStarted) {
     if (config.transport === 'streamable-http') {
         return new StreamableHTTPClientTransport(new URL(config.url), {
             requestInit: { headers: config.headers },
         });
     }
-    return new StdioClientTransport({
+    return new class extends StdioClientTransport {
+        async start() {
+            await super.start();
+            onStarted(this.pid);
+        }
+    }({
         command: config.command,
         args: config.args,
         cwd: config.cwd,
-        env: { ...scrubbedParentEnv(), ...config.env },
-        // The child's traceback is the only explanation a transport death has.
+        env: { ...scrubbedParentEnv(), ...runtimeLocationEnv(), ...config.env,
+            ...logger.childEnvironment(traceId, instanceId) },
+        // Keep untrusted diagnostic output in memory, never automatic log records.
         stderr: 'pipe',
     });
 }
-/**
- * Forward a child's stderr, keeping the last lines for the death message.
- *
- * A stdio MCP server reports a crash only on stderr; without a listener the
- * traceback disappears with the pipe and the Host just sees its tools vanish.
- * @param serverName - server whose lines these are.
- * @returns the attach and report actions.
- */
-function createStderrTail(serverName) {
-    const lines = [];
+/** Retain bounded, untrusted stderr only in memory for an explicit diagnostic read. */
+function createStderrTail() {
+    let tail = '';
     return {
         attach(stream) {
             stream?.on('data', (chunk) => {
-                for (const line of String(chunk).split(/\r?\n/)) {
-                    if (line.trim() === '')
-                        continue;
-                    process.stderr.write(`[${serverName}] ${line}\n`);
-                    lines.push(line);
-                    if (lines.length > 20)
-                        lines.shift();
-                }
+                tail = (tail + String(chunk)).slice(-8192);
             });
             stream?.on('error', () => { });
         },
-        report(headline) {
-            const detail = lines.length === 0 ? '' : `\n${lines.join('\n')}`;
-            process.stderr.write(`dsh-ra2yr-agent: ${headline}${detail}\n`);
-        },
+        snapshot: () => tail,
     };
 }
 /**
@@ -72,28 +63,56 @@ function createStderrTail(serverName) {
  * @param onConnectGame - receiver for the session that attached the game.
  * @returns the live connection handle.
  */
-export async function open(ctx, config, onEvent, onConnectGame = () => { }, onClose = () => { }) {
+export async function open(ctx, config, onEvent, onConnectGame = () => { }, onClose = () => { }, logger = hostLogger()) {
+    const connectionTrace = newTraceId();
+    const instanceId = `mcp-${newTraceId()}`;
     const client = new Client({ name: 'dsh-ra2yr-agent', version: '0.1.0' }, { capabilities: {} });
     client.setNotificationHandler('notifications/message', { params: LoggingMessageNotificationParamsSchema }, (params) => {
         try {
             onEvent(params);
         }
-        catch (error) {
-            ctx.logger.warn(`dsh-ra2yr-agent(${config.serverName}): event handler failed: ${String(error)}`);
+        catch {
+            ctx.logger.warn(`dsh-ra2yr-agent(${config.serverName}): event handler failed`);
         }
     });
-    const transport = createTransport(config);
-    const tail = createStderrTail(config.serverName);
+    logger.emit({ component: 'mcp', phase: 'connection.start', trace_id: connectionTrace,
+        instance_id: instanceId, result: 'started' });
+    let pid = null;
+    const transport = createTransport(config, logger, connectionTrace, instanceId, (startedPid) => {
+        pid = startedPid;
+        logger.emit({ component: 'mcp', phase: 'process.start', trace_id: connectionTrace,
+            instance_id: instanceId, process_id: pid, result: 'started' });
+    });
+    const tail = createStderrTail();
     if (transport instanceof StdioClientTransport)
         tail.attach(transport.stderr);
-    await client.connect(transport);
+    let exitReported = false;
     client.onclose = () => {
-        tail.report(`MCP server "${config.serverName}" disconnected`);
+        logger.emit({ component: 'mcp', phase: 'connection.closed', trace_id: connectionTrace,
+            instance_id: instanceId, process_id: pid, result: 'closed' });
+        if (transport instanceof StdioClientTransport && !exitReported) {
+            exitReported = true;
+            // The SDK exposes pid, not the child's exit code or signal. Do not inspect private fields.
+            logger.emit({ component: 'mcp', phase: 'process.exit', trace_id: connectionTrace,
+                instance_id: instanceId, process_id: pid, result: 'unknown', exit_code: null,
+                signal: null, reason: 'unavailable' });
+        }
         onClose();
     };
-    client.onerror = (error) => {
-        tail.report(`MCP server "${config.serverName}" failed: ${String(error)}`);
+    client.onerror = () => {
+        logger.emit({ component: 'mcp', phase: 'connection.error', trace_id: connectionTrace,
+            instance_id: instanceId, process_id: pid, result: 'error', error_code: 'transport_error' });
     };
+    try {
+        await client.connect(transport);
+        logger.emit({ component: 'mcp', phase: 'connection.ready', trace_id: connectionTrace,
+            instance_id: instanceId, process_id: pid, result: 'ok' });
+    }
+    catch (error) {
+        logger.emit({ component: 'mcp', phase: 'connection.error', trace_id: connectionTrace,
+            instance_id: instanceId, process_id: pid, result: 'error', error_code: 'connect_failed' });
+        throw error;
+    }
     const serverText = client.getInstructions()?.trimEnd() ?? '';
     const instructions = serverText === ''
         ? ''
@@ -101,21 +120,46 @@ export async function open(ctx, config, onEvent, onConnectGame = () => { }, onCl
     const tools = (await client.listTools(undefined, { cacheMode: 'refresh' })).tools;
     let closed = false;
     const invoke = async (caller, agent, name, args, signal) => {
-        const tool = tools.find(candidate => candidate.name === name);
-        const result = await client.callTool({ name, arguments: args, _meta: { [CLIENT_META]: caller } }, {
-            ...(signal === undefined ? {} : { signal }),
-            ...(tool === undefined ? {} : { toolDefinition: tool }),
-            timeout: config.toolCallTimeoutMs,
-        });
-        // Whoever connects owns a legacy server's events; a failed call keeps the
-        // previous owner. Seat-aware servers target events themselves.
-        if (name === 'connect_game' && !result.isError)
-            onConnectGame(agent);
-        return result;
+        const traceId = newTraceId();
+        const started = performance.now();
+        const query = /^(?:get_|list_|query_|read_|inspect_|describe_)/.test(name);
+        const logSuccess = !query || logger.diagnostics;
+        const context = { component: 'mcp', trace_id: traceId, instance_id: instanceId,
+            process_id: pid, command: name };
+        if (logSuccess)
+            logger.emit({ ...context, phase: 'command.start', result: 'started' });
+        try {
+            const tool = tools.find(candidate => candidate.name === name);
+            const result = await client.callTool({ name, arguments: args,
+                _meta: { [CLIENT_META]: caller, ra2yr_trace_id: traceId } }, {
+                ...(signal === undefined ? {} : { signal }),
+                ...(tool === undefined ? {} : { toolDefinition: tool }),
+                timeout: config.toolCallTimeoutMs,
+            });
+            if (logSuccess || result.isError) {
+                logger.emit({ ...context, phase: 'command.end', duration_ms: performance.now() - started,
+                    result: result.isError ? 'error' : 'ok', ...(result.isError ? { error_code: 'tool_error' } : {}) });
+            }
+            if (query && logger.diagnostics) {
+                logger.emit({ ...context, phase: 'query.summary', content_count: result.content?.length ?? 0,
+                    result: result.isError ? 'error' : 'ok' });
+            }
+            // A failed call keeps the previous owner; seat-aware servers route events themselves.
+            if (name === 'connect_game' && !result.isError)
+                onConnectGame(agent);
+            return result;
+        }
+        catch (error) {
+            logger.emit({ ...context, phase: 'command.end', duration_ms: performance.now() - started,
+                result: signal?.aborted ? 'cancelled' : 'error',
+                error_code: signal?.aborted ? 'cancelled' : 'tool_failed' });
+            throw error;
+        }
     };
     return {
         instructions,
         tools,
+        diagnose: () => ({ stderrTail: tail.snapshot() }),
         async call(name, args, agent, signal) {
             // The server routes by caller, so the session identity travels out of
             // band in `_meta`; it must never be a model-settable argument.

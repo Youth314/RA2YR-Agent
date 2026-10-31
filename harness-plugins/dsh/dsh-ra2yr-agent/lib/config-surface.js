@@ -1,23 +1,28 @@
 /**
  * Read-only view of the game runtime configuration, for the settings page.
  *
- * The page edits `config/game-runtime.local.json`; this module resolves which
- * file that is (an explicit environment override wins over the checkout
- * default) and reports what the machine actually has on disk. It performs no
+ * The page edits a config under RA2YR_AGENT_HOME/config unless an explicit
+ * environment override selects a legacy file for reading. This module reports
+ * what the machine actually has on disk. It performs no
  * validation of its own: the values that decide whether a game can be prepared
  * are owned by `scripts/prepare_game.py`, and duplicating them here would drift.
  *
  * @module dsh-ra2yr-agent/config-surface
  */
-import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { renderConfig } from "./config-validate.js";
 import { PLAYER_COLORS } from "./palette.js";
 import { SPAWN_SLOTS } from "./spawn-fields.generated.js";
 /** Environment variable naming the config file; mirrors the Python runtime. */
 export const CONFIG_ENV = 'RA2YR_GAME_CONFIG';
+/** Runtime location variables that must survive the MCP parent's environment scrub. */
+export function runtimeLocationEnv(env = process.env) {
+    return Object.fromEntries(['RA2YR_AGENT_HOME', CONFIG_ENV]
+        .flatMap(key => env[key] === undefined ? [] : [[key, env[key]]]));
+}
 /** Preparation record written into the target directory. */
 export const MANIFEST_NAME = 'game-runtime-manifest.json';
 /** Launcher the preparation step produces. */
@@ -60,18 +65,83 @@ export function agentCount(content) {
 export function defaultRepoRoot() {
     return fileURLToPath(new URL('../../../../', import.meta.url));
 }
-/**
- * Resolve the config file this checkout uses.
- * @param repoRoot - repository root containing `config/`.
- * @param env - environment to read the override from.
- * @returns absolute path and which source selected it.
- */
+/** A configuration location that cannot be used safely by the host. */
+export class ConfigLocationError extends Error {
+    constructor(message) {
+        super(message);
+        this.name = 'ConfigLocationError';
+    }
+}
+/** Resolve only explicitly configured native paths, never the user's home directory. */
+export function resolveAgentHome(env = process.env) {
+    const home = env.RA2YR_AGENT_HOME;
+    if (home === undefined || home === '') {
+        throw new ConfigLocationError('未配置 RA2YR_AGENT_HOME；请设置宿主原生绝对路径');
+    }
+    if (!isAbsolute(home) || home.includes('\0') || home.split(sep).includes('..')) {
+        throw new ConfigLocationError('RA2YR_AGENT_HOME 必须是无 .. 的宿主原生绝对路径');
+    }
+    let ancestor = resolve(home);
+    for (;;) {
+        try {
+            if (lstatSync(ancestor).isSymbolicLink()) {
+                throw new ConfigLocationError('RA2YR_AGENT_HOME 路径不得包含符号链接');
+            }
+        }
+        catch (error) {
+            if (error.code !== 'ENOENT')
+                throw error;
+        }
+        const parent = dirname(ancestor);
+        if (parent === ancestor)
+            break;
+        ancestor = parent;
+    }
+    return resolve(home);
+}
+/** Resolve the settings file; an explicit legacy override remains readable. */
 export function resolveConfigPath(repoRoot, env = process.env) {
     const override = env[CONFIG_ENV];
     if (override !== undefined && override !== '') {
         return { path: override, origin: 'env' };
     }
-    return { path: join(repoRoot, 'config', 'game-runtime.local.json'), origin: 'default' };
+    const home = env.RA2YR_AGENT_HOME;
+    return {
+        path: join(home === undefined || home === '' ? repoRoot : resolveAgentHome(env), 'config', 'game-runtime.local.json'),
+        origin: 'default',
+    };
+}
+/** Project a missing path through its nearest existing ancestor without creating it. */
+function realDestination(path) {
+    try {
+        lstatSync(path);
+    }
+    catch (error) {
+        if (error.code !== 'ENOENT')
+            throw error;
+        return join(realDestination(dirname(path)), basename(path));
+    }
+    return realpathSync(path);
+}
+/** Whether a destination is strictly inside a directory, not a sibling prefix. */
+function inside(root, path) {
+    const suffix = relative(root, path);
+    return suffix !== '' && suffix !== '..' && !suffix.startsWith(`..${sep}`) && !isAbsolute(suffix);
+}
+/** Check both lexical and real ancestry before any host-side config/sidecar write. */
+export function assertConfigWritable(configPath, repoRoot = defaultRepoRoot(), env = process.env) {
+    if (!isAbsolute(configPath) || configPath.includes('\0') || configPath.split(sep).includes('..')) {
+        throw new ConfigLocationError('保存配置需要无 .. 的宿主原生绝对路径');
+    }
+    const path = resolve(configPath);
+    const repository = resolve(repoRoot);
+    const destination = realDestination(path);
+    if (inside(repository, path) && inside(realDestination(repository), destination))
+        return;
+    const configRoot = join(resolveAgentHome(env), 'config');
+    if (!inside(configRoot, path) || !inside(configRoot, destination)) {
+        throw new ConfigLocationError('仓库外配置只能保存到 RA2YR_AGENT_HOME/config 内；旧显式路径仅可读取');
+    }
 }
 /** Parse the preparation record, reporting why it is unusable instead of throwing. */
 function readManifest(targetDir) {
@@ -269,14 +339,27 @@ export function revisionOf(configPath) {
  * @returns the revision now on disk and the one it replaced.
  * @throws ConfigConflictError when the file no longer matches `baseRevision`.
  */
-export function saveConfig(configPath, baseRevision, content) {
+export function saveConfig(configPath, baseRevision, content, repoRoot = defaultRepoRoot(), env = process.env) {
+    assertConfigWritable(configPath, repoRoot, env);
     const previousRevision = revisionOf(configPath);
     if (previousRevision !== baseRevision)
         throw new ConfigConflictError(baseRevision, previousRevision);
     const bytes = Buffer.from(renderConfig(content), 'utf8');
-    const temporary = `${configPath}.tmp-${String(process.pid)}`;
-    writeFileSync(temporary, bytes);
-    renameSync(temporary, configPath);
+    mkdirSync(dirname(configPath), { recursive: true });
+    assertConfigWritable(configPath, repoRoot, env);
+    const temporary = `${configPath}.tmp-${randomUUID()}`;
+    writeFileSync(temporary, bytes, { flag: 'wx' });
+    try {
+        const currentRevision = revisionOf(configPath);
+        if (currentRevision !== baseRevision)
+            throw new ConfigConflictError(baseRevision, currentRevision);
+        assertConfigWritable(configPath, repoRoot, env);
+        renameSync(temporary, configPath);
+    }
+    finally {
+        if (existsSync(temporary))
+            unlinkSync(temporary);
+    }
     return {
         revision: `sha256:${createHash('sha256').update(bytes).digest('hex')}`,
         previousRevision,

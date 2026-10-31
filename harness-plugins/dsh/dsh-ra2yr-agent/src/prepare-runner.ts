@@ -10,6 +10,7 @@
  */
 
 import { spawn, type ChildProcess } from 'node:child_process'
+import { hostLogger, newTraceId, type HostLogger } from './host-log.ts'
 import { PrepareProgressTracker, type PrepareProgress, type PrepareStepId } from './prepare-progress.ts'
 
 /** Lifecycle of the preparation job. */
@@ -64,6 +65,12 @@ export class PrepareRunner {
   #snapshot: PrepareSnapshot = IDLE
   #progress = new PrepareProgressTracker()
   #onSettled: ((snapshot: PrepareSnapshot) => void) | undefined
+  #logger: HostLogger | undefined
+  #operation: { traceId: string, instanceId: string, pid: number | null, started: number } | undefined
+
+  constructor(logger?: HostLogger) {
+    this.#logger = logger
+  }
 
   /** The current job, or the last finished one. */
   snapshot(): PrepareSnapshot {
@@ -86,6 +93,12 @@ export class PrepareRunner {
     const [program, ...args] = plan.command
     if (program === undefined) throw new Error('prepare plan has no command')
     this.#onSettled = onSettled
+    const logger = this.#logger ??= hostLogger()
+    const traceId = newTraceId()
+    const instanceId = `prepare-${newTraceId()}`
+    this.#operation = { traceId, instanceId, pid: null, started: performance.now() }
+    logger.emit({ component: 'prepare', phase: 'command.start', command: 'prepare_game',
+      trace_id: traceId, instance_id: instanceId, result: 'started' })
     const startedAt = Date.now()
     this.#progress = new PrepareProgressTracker(plan.stages)
     this.#snapshot = {
@@ -94,12 +107,24 @@ export class PrepareRunner {
     }
     let child: ChildProcess
     try {
-      child = spawn(program, args, { cwd: plan.cwd, stdio: ['ignore', 'pipe', 'pipe'] })
+      child = spawn(program, args, { cwd: plan.cwd, stdio: ['ignore', 'pipe', 'pipe'],
+        env: { ...process.env, ...logger.childEnvironment(traceId, instanceId) } })
     } catch (error: unknown) {
       this.#settle('failed', null, error instanceof Error ? error.message : String(error))
       return true
     }
     this.#child = child
+    this.#operation.pid = child.pid ?? null
+    const pid = child.pid ?? null
+    child.once('spawn', () => {
+      logger.emit({ component: 'prepare', phase: 'process.start', command: 'prepare_game',
+        trace_id: traceId, instance_id: instanceId, process_id: pid, result: 'started' })
+    })
+    child.once('exit', (code: number | null, signal: NodeJS.Signals | null) => {
+      logger.emit({ component: 'prepare', phase: 'process.exit', command: 'prepare_game',
+        trace_id: traceId, instance_id: instanceId, process_id: pid, exit_code: code,
+        signal, result: code === 0 ? 'ok' : 'error' })
+    })
     child.stdout?.setEncoding('utf8')
     child.stderr?.setEncoding('utf8')
     child.stdout?.on('data', (chunk: string) => {
@@ -143,6 +168,16 @@ export class PrepareRunner {
     if (this.#timer !== null) clearTimeout(this.#timer)
     this.#timer = null
     this.#child = null
+    const operation = this.#operation
+    this.#operation = undefined
+    if (operation !== undefined) {
+      this.#logger?.emit({ component: 'prepare', phase: 'command.end', command: 'prepare_game',
+        trace_id: operation.traceId, instance_id: operation.instanceId, process_id: operation.pid,
+        duration_ms: performance.now() - operation.started, exit_code: exitCode,
+        result: state === 'succeeded' ? 'ok' : state === 'timeout' ? 'timeout' : 'error',
+        ...(state === 'succeeded' ? {} : { error_code: state === 'timeout' ? 'timeout' as const
+          : operation.pid === null ? 'spawn_failed' as const : 'tool_failed' as const }) })
+    }
     const finishedAt = Date.now()
     const startedAt = this.#snapshot.startedAt
     this.#snapshot = {
