@@ -89,10 +89,10 @@ export class Ra2yrConnection extends Service {
                 await this.connect();
                 return;
             }
-            catch (error) {
+            catch {
                 attempt += 1;
                 this.hostContext.logger.error(`dsh-ra2yr-agent: cannot start the ${this.settings.serverName} MCP server `
-                    + `(attempt ${String(attempt)}): ${String(error)}`);
+                    + `(attempt ${String(attempt)}; inspect explicit diagnostics)`);
                 const delay = Math.min(1000 * 2 ** Math.min(attempt - 1, 4), 15_000);
                 await new Promise(resolve => setTimeout(resolve, delay));
             }

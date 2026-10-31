@@ -8,6 +8,7 @@
  *
  * @module dsh-ra2yr-agent/prepare-runner
  */
+import { type HostLogger } from './host-log.ts';
 import { type PrepareProgress, type PrepareStepId } from './prepare-progress.ts';
 /** Lifecycle of the preparation job. */
 export type PrepareState = 'idle' | 'running' | 'succeeded' | 'failed' | 'timeout';
@@ -33,6 +34,7 @@ export interface PrepareSnapshot {
 }
 export declare class PrepareRunner {
     #private;
+    constructor(logger?: HostLogger);
     /** The current job, or the last finished one. */
     snapshot(): PrepareSnapshot;
     /** Whether a job is in flight; also the answer for a refused start. */

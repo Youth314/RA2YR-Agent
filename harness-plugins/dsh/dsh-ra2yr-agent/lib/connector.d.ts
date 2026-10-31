@@ -12,6 +12,7 @@ import type { Context } from '@deepseek-ai/cordis';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { CallToolResult, Tool } from '@modelcontextprotocol/client';
 import type { Config } from './config.ts';
+import { type HostLogger } from './host-log.ts';
 /** Metadata key the server reads the calling session from. */
 export declare const CLIENT_META = "ra2yr/client";
 /** A connected server: its description, its tools and the call path. */
@@ -24,6 +25,10 @@ export interface OpenedConnection {
     call(name: string, args: unknown, agent: Agent | undefined, signal: AbortSignal | undefined): Promise<CallToolResult>;
     /** Call one tool on behalf of a session id that no longer has an Agent. */
     callAs(caller: string, name: string, args: unknown): Promise<CallToolResult>;
+    /** Explicit in-memory diagnostics; untrusted stderr is never automatically persisted. */
+    diagnose?(): {
+        stderrTail: string;
+    };
     /** Close the transport. */
     dispose(): Promise<void>;
 }
@@ -39,4 +44,4 @@ export interface OpenedConnection {
  * @param onConnectGame - receiver for the session that attached the game.
  * @returns the live connection handle.
  */
-export declare function open(ctx: Context, config: Config, onEvent: (params: unknown) => void, onConnectGame?: (agent: unknown) => void, onClose?: () => void): Promise<OpenedConnection>;
+export declare function open(ctx: Context, config: Config, onEvent: (params: unknown) => void, onConnectGame?: (agent: unknown) => void, onClose?: () => void, logger?: HostLogger): Promise<OpenedConnection>;

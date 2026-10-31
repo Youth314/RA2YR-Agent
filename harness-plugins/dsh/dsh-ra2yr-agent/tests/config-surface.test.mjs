@@ -30,6 +30,10 @@ test('an environment override wins over the checkout default', () => {
     path: '/elsewhere/config.json',
     origin: 'env',
   })
+  assert.deepEqual(resolveConfigPath('/repo', { RA2YR_AGENT_HOME: '/runtime' }), {
+    path: '/runtime/config/game-runtime.local.json',
+    origin: 'default',
+  })
   assert.deepEqual(resolveConfigPath('/repo', {}), {
     path: '/repo/config/game-runtime.local.json',
     origin: 'default',

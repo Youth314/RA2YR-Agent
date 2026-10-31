@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
+import errno
 import ipaddress
 import math
+import socket
+import os
+import time
+
+from ra2yr_agent.observability import record, trace_context, current_trace
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
 
@@ -23,6 +29,36 @@ READ_ONLY_COMMAND_TYPES = frozenset(
 
 class RA2YRCppError(RuntimeError):
     """Base error for connection, protocol, and remote command failures."""
+
+
+def connection_failure_kind(error: BaseException) -> str:
+    """Classify common socket failures without confusing refusal and timeout."""
+    cause = error.reason if isinstance(error, URLError) else error
+    error_number = getattr(cause, "errno", None)
+    text = str(cause).casefold()
+    if isinstance(cause, (TimeoutError, socket.timeout)) or error_number == errno.ETIMEDOUT \
+            or "timed out" in text or "timeout" in text:
+        return "timeout"
+    if isinstance(cause, ConnectionRefusedError) or error_number == errno.ECONNREFUSED \
+            or "connection refused" in text or "actively refused" in text:
+        return "refused"
+    if isinstance(cause, (ConnectionResetError, ConnectionAbortedError, BrokenPipeError)) \
+            or error_number in {errno.ECONNRESET, errno.ECONNABORTED, errno.EPIPE}:
+        return "interrupted"
+    return "unavailable"
+
+
+def _frame_in_response(response: object) -> int | None:
+    direct = getattr(response, "current_frame", None)
+    if direct is not None:
+        return int(direct)
+    for parent in (response, getattr(response, "data", None)):
+        for field in ("game_state", "state"):
+            game_state = getattr(parent, field, None)
+            frame = getattr(game_state, "current_frame", None)
+            if frame is not None:
+                return int(frame)
+    return None
 
 
 class RA2YRCppClient:
@@ -56,13 +92,39 @@ class RA2YRCppClient:
         url_host = f"[{host}]" if ":" in host else host
         self._url = f"http://{url_host}:{port}/"
         self._timeout = float(timeout)
+        self._last_observed_frame: int | None = None
         self._opener = build_opener(ProxyHandler({}))
         try:
             self._proto = load_protocol()
         except ProtocolBootstrapError as exc:
             raise RA2YRCppError(str(exc)) from exc
 
+    @property
+    def last_observed_frame(self) -> int | None:
+        return self._last_observed_frame
+
     def execute(self, command: object) -> object:
+        """Observe once, recording only bounded metadata rather than snapshots."""
+        name = getattr(getattr(command, "DESCRIPTOR", None), "full_name", None)
+        if name not in READ_ONLY_COMMAND_TYPES:
+            raise RA2YRCppError("only GetSystemState, GetGameState, and ReadValue are allowed")
+        seat = os.environ.get("RA2YR_SEAT") or f"port-{self.port}"
+        started = time.monotonic()
+        with trace_context():
+            try:
+                result = self._execute(command)
+            except Exception as exc:
+                cause = exc.__cause__ or exc
+                record("query.error", seat=seat, command=name,
+                       error_code=connection_failure_kind(cause), frame=self._last_observed_frame,
+                       duration_ms=(time.monotonic()-started)*1000)
+                raise
+            if os.environ.get("RA2YR_DIAGNOSTIC_LOG") == "1":
+                record("query.receipt", seat=seat, command=name, frame=self._last_observed_frame,
+                       result="received", duration_ms=(time.monotonic()-started)*1000)
+            return result
+
+    def _execute(self, command: object) -> object:
         """Send one blocking observation command and return its typed response."""
         descriptor = getattr(command, "DESCRIPTOR", None)
         command_name = getattr(descriptor, "full_name", None)
@@ -74,6 +136,8 @@ class RA2YRCppClient:
             blocking=True,
         )
         envelope.command.Pack(command)
+        if "trace_id" in envelope.DESCRIPTOR.fields_by_name:
+            envelope.trace_id = current_trace()
         request = Request(
             self._url,
             data=envelope.SerializeToString(),
@@ -97,11 +161,21 @@ class RA2YRCppClient:
         except HTTPError as exc:
             raise RA2YRCppError(f"RA2YRCpp returned HTTP status {exc.code}") from exc
         except (URLError, TimeoutError, OSError) as exc:
-            # The usual cause is a game that is not running; say what to do
-            # instead of surfacing a bare socket error to the model.
+            kind = connection_failure_kind(exc)
+            if kind == "refused":
+                advice = "Check whether the game is running and connect_game is attached."
+                label = "refused"
+            elif kind == "timeout":
+                advice = "The game may be busy or unresponsive; check the match before retrying."
+                label = "timed out"
+            else:
+                advice = "Check the game process and local service."
+                label = "unavailable"
+            last_frame = self._last_observed_frame
+            frame_note = (f" Last successful frame: {last_frame}."
+                          if last_frame is not None else "")
             raise RA2YRCppError(
-                "游戏没有在运行。先调用 start_game 启动游戏，再用 connect_game 建立连接。"
-                f"（{exc}）") from exc
+                f"RA2YRCpp connection {label}. {advice} ({exc}).{frame_note}") from exc
         except ValueError as exc:
             raise RA2YRCppError(f"RA2YRCpp request failed: {exc}") from exc
 
@@ -136,4 +210,7 @@ class RA2YRCppClient:
         typed_response = type(command)()
         if not result.result.Unpack(typed_response):
             raise RA2YRCppError("RA2YRCpp returned a mismatched command result")
+        frame = _frame_in_response(typed_response)
+        if frame is not None:
+            self._last_observed_frame = frame
         return typed_response

@@ -9,9 +9,13 @@ from pathlib import Path, PurePosixPath
 import re
 import stat
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+from ra2yr_agent.paths import scratch_directory, subprocess_environment
+
 BASELINE_REVISION = "ee215f5a01f709c52b1fe4dd333d16cbe5d5f146"
 
 
@@ -37,7 +41,8 @@ def _digest(value, length=64):
 
 
 def _git(*args, cwd=ROOT, check=True):
-    result = subprocess.run(["git", *args], cwd=cwd, capture_output=True)
+    result = subprocess.run(["git", *args], cwd=cwd, capture_output=True,
+                            env=subprocess_environment())
     if check and result.returncode:
         raise ValueError(f"git {' '.join(args)} failed: {result.stderr.decode(errors='replace').strip()}")
     return result
@@ -110,7 +115,7 @@ def _manifest(data):
 
 def _whitespace(old, new, label):
     # Temporary paths bypass the vendor -whitespace attribute without relaxing Git's rules.
-    with tempfile.TemporaryDirectory(prefix="vendor-whitespace-") as directory:
+    with tempfile.TemporaryDirectory(prefix="vendor-whitespace-", dir=scratch_directory()) as directory:
         a, b = Path(directory) / "old", Path(directory) / "new"
         a.write_bytes(old)
         b.write_bytes(new)
