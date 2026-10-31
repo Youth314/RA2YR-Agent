@@ -37538,8 +37538,17 @@
       "reason": "Declare the production control commands"
     },
     "src/commands_game.cpp": {
-      "sha256": "7cdd2174172d582977a40eaeb5560678e12e8033df71c7df8c06899de388f698",
-      "reason": "Pass target objects through for attack/capture/repair, dispatch guard as Area_Guard, stop as the idle event, attack_ground on a cell, protect a friendly target, repack a building through its cell-click slot, and the validated local two-stage Chronosphere dispatch"
+      "sha256": "f3778e509239f0c32c921f788d608a5d0811bbcd9e5aa90b411c3b5f13419554",
+      "reason": "Pass target objects through for attack/capture/repair, dispatch guard as Area_Guard, stop as the idle event, attack_ground on a cell, protect a friendly target, repack a building through its cell-click slot, validate local Chronosphere dispatch, enqueue multiplayer repair as a standard REPAIR OutList event using verified UniqueID/Abstract RTTI, preserve explicit single-player repair, and reject direct superweapon dispatch in multiplayer"
+    },
+    "src/ra2/state_context.cpp": {
+      "sha256": "9523ebb36e4cafbe2a4ff6f19aa79bcb06a624a298ab3c079b3e3b80adb80418",
+      "reason": "Serialize generic target data into standard multiplayer OutList events"
+    },
+    "src/ra2/repair_toggle.hpp": {
+      "sha256": "e8d1fe8cd9b8f83a6a078a21f4adfaef92515d92abde9ea17233d94c4c880e0d",
+      "mode": "100644",
+      "reason": "Define repair toggle parity and object target identity for offline regression"
     },
     "src/protocol/ra2yrproto/ra2yrproto/commands_game.proto": {
       "sha256": "6e809d3ceaad7c3e6739c2dbc6d0fa62a5810ac5c370c07e6edabc20c0615edb",

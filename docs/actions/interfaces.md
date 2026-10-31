@@ -117,7 +117,7 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 
 ### `set_building_repair(*, building_ids, on)`
 
-设置本机建筑的维修状态，`on` 必须是布尔值，返回 `on`、`building_ids`、`submitted`。这是原生维修开关：开启后建筑持续消耗资金并逐步恢复生命值，关闭后停止，两者都不立即改变血量，因此结果要靠后续观测确认。状态是显式的，重复发送同一状态不会把维修反转；`building_ids` 的校验同 `sell_buildings`。建筑修满后维修会自行结束，此时再发 `on=true` 不会让它继续扣款。
+设置本机建筑的维修目标状态，`on` 必须是布尔值，返回 `on`、`building_ids`、`submitted`。离线/单人对局使用原生显式维修开关；多人对局通过同步 `REPAIR` toggle 事件实现，不会直接写本地维修位。多人模式下，引擎按当前维修位和队列中同目标 toggle 的奇偶性决定是否入队，因此重复提交相同目标状态不会反转；建筑必须唯一、在地图上且归本机所有，`building_ids` 的其余校验同 `sell_buildings`。`submitted=true` 表示游戏循环已接受命令/事件，不代表维修或扣款已完成；需后续观测 `being_repaired`、生命值和资金。建筑满血后维修会自行结束。若发送后连接中断或回执未知，不要盲目重发 toggle；先重新读取状态再判断。
 
 ### `set_primary_factory(*, building_id)`
 
@@ -141,7 +141,7 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 
 对一格地图目标派发当前玩家的超级武器或支援技能，返回 `superweapon`、`cell`、`submitted`、`dispatched`。类型 3、4 的超时空两阶段不能通过此方法单独派发，必须用下面的 `launch_chronosphere`。
 
-`superweapon` 是类型序号 0–11，取自 `get_game_info` 的 `superweapons`。Python 层核对玩家持有该类型；引擎层还会检查已授予、未挂起和原生 `CanFire` 判定，再调用发射入口。拒绝时命令报错；`submitted` 表示游戏循环已完成命令处理，`dispatched` 表示已调用原生派发入口。原生 `Fire_SW` 的布尔返回值固定为真，不能据此确认就绪、命中或效果成功，因此回执不提供 `launched` 成功标志。
+`superweapon` 是类型序号 0–11，取自 `get_game_info` 的 `superweapons`。Python 层核对玩家持有该类型；引擎层还会验证本地单人模式、已授予、未挂起及原生 `CanFire` 判定，再调用发射入口；多人对局会在派发前拒绝。拒绝时命令报错；`submitted` 表示游戏循环已完成命令处理，`dispatched` 表示已调用原生派发入口。原生 `Fire_SW` 的布尔返回值固定为真，不能据此确认就绪、命中或效果成功，因此回执不提供 `launched` 成功标志。
 
 **只能指定格子，不能指定目标物体**：引擎的发射入口只接收格子和技能序号。目标格是否有效、效果是否生效，都要靠后续观察确认。
 

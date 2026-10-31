@@ -29,6 +29,14 @@ python3 scripts/run_game.py stop       # 强制结束本目录启动的进程
 
 对活动对局的实际结果：`GetSystemState` 返回 `state.directory`（即实验目录）和两条连接；`GetGameState` 在 `stage` 为 `STAGE_INGAME` 时返回 `currentFrame`、`objects`、`houses` 等，其中恰有一个 house 的 `currentPlayer` 为真。地图加载期间 `state` 为空，应以 `stage` 判断是否进入对局。
 
+## 多人同步证据
+
+用 `python3 scripts/analyze_multiplayer_desync.py --help` 查看只读分析器的实际参数格式。`sync` 接受两个带席位标签的 SYNC 转储；`timeline` 可重复接收玩家或宿主会话记录路径，并按 `Asia/Shanghai` 展示时间。
+
+SYNC 比较包括帧、头部 CRC、offending event、对象表与地图层，并保留重复 CRC 行和编码诊断；时间线只抽取 `mcp__ra2yr__` 调用及白名单参数/回执，不读取聊天正文。连接拒绝与超时分开标记，若该席位之前有成功帧回执，则附上最后成功帧。输出用于呈现差异，不推断唯一根因。
+
+输入有大小上限：每份 SYNC 32 MiB，会话压缩数据 64 MiB、解压后 128 MiB、单条记录 4 MiB。分析过程不改写原始证据。
+
 ## 实验能力
 
 实验性逐 House 接管命令默认不注册，且不属于常规 Python API 与 MCP 工具。它会改变对局状态，限制和恢复边界见[实验性逐 House 接管命令](../engine/experimental-house-control.md)。
@@ -37,6 +45,7 @@ python3 scripts/run_game.py stop       # 强制结束本目录启动的进程
 
 - `GetGameState` 返回空 `state`：地图还没加载完，等待 `stage` 变为 `STAGE_INGAME` 后重试。
 - 帧号不推进：先查是否进入对局、是否人为暂停；source 显示方案失焦可能暂停，可用 `run_game.py focus` 排查。窗口化仍失焦暂停时，核对加载的 DLL、有效 exe 配置段及 `CNC_DDRAW_CONFIG_FILE`，不要只看窗口外观。
+- 多人 `set_building_repair` 发送后连接中断或缺少回执：结果未知；该入口使用 `REPAIR` toggle，禁止盲目重发。重新读取双方的 `being_repaired`、生命值和资金后再判断。
 - `ra2yrcpp.log` 出现大量 `unknown TypeClass: 18`：解析器未处理 `AbstractType::IsotileType`，属常态噪声，不影响其他类型。
 - 实验目录出现清单外文件：游戏自身写出的 `ra2yrcpp.log`、`DDrawCompat-*.log` 和崩溃报告；`--update` 会列出但不处理它们。
 - 目录池配置下 `run_game.py` 报“describes a directory pool”：这个命令行只操作单一目录，改用 `run_game.py --target <已准备目录> …`，或用 MCP 的 `start_match`/`list_matches`。

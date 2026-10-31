@@ -86,6 +86,10 @@ const EventEntry StateContext::add_event(const ra2yrproto::ra2yr::Event& ev,
                     .Location = ra2::coord_to_cell(e.location())};
   } else if (ev.has_sell_cell()) {
     E.Data.SellCell = {.Cell = ra2::coord_to_cell(ev.sell_cell().cell())};
+  } else if (ev.has_target()) {
+    const auto& tc = ev.target().whom();
+    E.Data.Target.Whom.m_ID = tc.m_id();
+    E.Data.Target.Whom.m_RTTI = tc.m_rtti();
   } else if (ev.has_sell()) {
     const auto& tc = ev.sell().whom();
     E.Data.Sell.Whom.m_ID = tc.m_id();
