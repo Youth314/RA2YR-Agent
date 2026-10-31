@@ -594,7 +594,7 @@ window.__ModuleLoader__.load({
 				default: 10,
 				label: "初始单位数",
 				widget: "slider",
-				low: 1,
+				low: 0,
 				high: 10,
 				advanced: false,
 				legacy: false
