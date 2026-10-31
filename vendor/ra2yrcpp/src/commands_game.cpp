@@ -11,11 +11,15 @@
 #include "ra2/common.hpp"
 #include "ra2/state_context.hpp"
 #include "ra2/state_parser.hpp"
+#include "ra2/repair_toggle.hpp"
 #include "ra2/yrpp_export.hpp"
 #include "types.h"
 
+#include <SessionClass.h>
+
 #include <fmt/core.h>
 
+#include <cstddef>
 #include <cstdint>
 
 #include <map>
@@ -368,6 +372,49 @@ auto place_building() {
   });
 }
 
+static_assert(static_cast<std::int32_t>(AbstractType::Abstract) ==
+              ra2::kRepairObjectTargetRtti);
+
+TargetClass repair_target_for(const BuildingClass& building) {
+  const auto identity = ra2::repair_target_identity(
+      static_cast<std::int32_t>(building.UniqueID));
+  TargetClass target;
+  target.m_ID = identity.id;
+  target.m_RTTI = static_cast<unsigned char>(identity.rtti);
+  return target;
+}
+
+void validate_repair_event_list(const ra2::EventListCtx& list) {
+  if (list.length <= 0 || (list.length & (list.length - 1)) != 0 ||
+      list.count < 0 || list.count > list.length || list.list == nullptr) {
+    throw std::runtime_error("cannot safely inspect the multiplayer event queue");
+  }
+}
+
+std::size_t pending_repair_toggles(const TargetClass& target,
+                                   char house_index) {
+  constexpr ra2::EventListType kLists[] = {
+      ra2::OUT_LIST, ra2::DO_LIST, ra2::MEGAMISSION_LIST};
+  std::size_t count = 0;
+  for (const auto list_type : kLists) {
+    auto list = ra2::EventListUtil::from_eventlist(list_type);
+    validate_repair_event_list(list);
+    for (int i = 0; i < list.count; ++i) {
+      const auto index =
+          (static_cast<std::uint32_t>(list.head) + static_cast<std::uint32_t>(i)) &
+          static_cast<std::uint32_t>(list.length - 1);
+      const auto* event = &list.list[index];
+      if (event->Type == EventType::REPAIR && !event->IsExecuted &&
+          event->HouseIndex == house_index &&
+          event->Data.Target.Whom.m_ID == target.m_ID &&
+          event->Data.Target.Whom.m_RTTI == target.m_RTTI) {
+        ++count;
+      }
+    }
+  }
+  return count;
+}
+
 auto building_repair() {
   return get_async_cmd<ra2yrproto::commands::BuildingRepair>([](auto* Q) {
     auto args = Q->command_data();
@@ -383,8 +430,8 @@ auto building_repair() {
       if (args.object_addresses().empty()) {
         throw std::runtime_error("source objects must not be empty");
       }
-      // Resolve the whole batch first. SetRepairState is slot 103 of ObjectClass,
-      // so a non-building would reach an unrelated vtable entry.
+      // Resolve the whole batch first: single-player uses SetRepairState at
+      // ObjectClass slot 103, so a non-building would reach an unrelated entry.
       std::vector<u32> sources;
       std::set<u32> seen;
       for (const auto address : args.object_addresses()) {
@@ -401,16 +448,57 @@ auto building_repair() {
         }
         sources.push_back(address);
       }
-      std::size_t issued = 0;
-      try {
+      const bool multiplayer = SessionClass::IsMultiplayer();
+      if (!multiplayer && !ra2::is_local(ctx->current_state()->houses())) {
+        throw std::runtime_error(
+            "repair is disabled for a non-local session with an unknown mode");
+      }
+      if (multiplayer) {
+        const auto house_index = static_cast<char>(house->array_index());
+        std::vector<u32> events_to_dispatch;
+        for (const auto address : sources) {
+          auto* building = reinterpret_cast<BuildingClass*>(
+              static_cast<std::uintptr_t>(address));
+          const auto target = repair_target_for(*building);
+          const auto pending = pending_repair_toggles(target, house_index);
+          if (ra2::repair_toggle_decision(building->IsBeingRepaired, pending,
+                                          args.on()) ==
+              ra2::RepairToggleDecision::enqueue) {
+            events_to_dispatch.push_back(address);
+          }
+        }
+
+        auto out_list = ra2::EventListCtx::out_list();
+        validate_repair_event_list(out_list);
+        if (events_to_dispatch.size() > static_cast<std::size_t>(
+                                           out_list.length - out_list.count)) {
+          throw std::runtime_error("repair events exceed OutList capacity");
+        }
+
+        std::size_t issued = 0;
+        try {
+          for (const auto address : events_to_dispatch) {
+            auto* building = reinterpret_cast<BuildingClass*>(
+                static_cast<std::uintptr_t>(address));
+            const auto target = repair_target_for(*building);
+            ra2yrproto::ra2yr::Event event;
+            event.set_event_type(ra2yrproto::ra2yr::NETWORK_EVENT_Repair);
+            auto* whom = event.mutable_target()->mutable_whom();
+            whom->set_m_id(target.m_ID);
+            whom->set_m_rtti(target.m_RTTI);
+            (void)ctx->add_event(event, 0U, false, false);
+            ++issued;
+          }
+        } catch (const std::exception& error) {
+          throw std::runtime_error(fmt::format(
+              "repair event batch may be partial after {} dispatches; do not "
+              "automatically retry: {}",
+              issued, error.what()));
+        }
+      } else {
         for (const auto address : sources) {
           abi->SetBuildingRepairState(address, args.on());
-          ++issued;
         }
-      } catch (const std::exception& error) {
-        throw std::runtime_error(fmt::format(
-            "repair state interrupted after {} dispatches; submission may be "
-            "partial; do not automatically retry: {}", issued, error.what()));
       }
       auto result = args;
       result.set_submitted(true);
@@ -517,7 +605,8 @@ auto launch_chronosphere() {
       auto* ctx = cb->get_state_context();
       auto* abi = cb->abi();
       const auto* player = ctx->current_player();
-      if (player == nullptr || !ra2::is_local(cb->game_state()->houses())) {
+      if (player == nullptr || SessionClass::IsMultiplayer() ||
+          !ra2::is_local(cb->game_state()->houses())) {
         throw std::runtime_error(
             "Chronosphere direct dispatch requires a local single-human game");
       }
@@ -596,9 +685,29 @@ auto launch_superweapon() {
       }
       auto* ctx = cb->get_state_context();
       auto* abi = cb->abi();
-      auto* house = reinterpret_cast<HouseClass*>(ctx->current_player()->self());
-      if (house == nullptr) {
-        throw std::runtime_error("no local player house");
+      const auto* player = ctx->current_player();
+      if (player == nullptr || SessionClass::IsMultiplayer() ||
+          !ra2::is_local(cb->game_state()->houses())) {
+        throw std::runtime_error(
+            "direct superweapon dispatch requires a local single-human game");
+      }
+      auto* houses = HouseClass::Array.get();
+      ra2yrcpp::chronosphere::validate_vector(*houses);
+      auto* house = HouseClass::CurrentPlayer.get();
+      int human_count = 0;
+      bool local_present = false;
+      for (int i = 0; i < houses->Count; ++i) {
+        auto* candidate = houses->Items[i];
+        if (candidate != nullptr) {
+          human_count += candidate->IsHumanPlayer ? 1 : 0;
+          local_present = local_present || candidate == house;
+        }
+      }
+      if (house == nullptr || !local_present || human_count != 1 ||
+          reinterpret_cast<std::uintptr_t>(house) != player->self() ||
+          !house->IsHumanPlayer || house->Defeated || house->IsObserver()) {
+        throw std::runtime_error(
+            "superweapon requires the live, undefeated local human player");
       }
       // Fire_SW indexes the house's own vector, which is not the type enum.
       int index = 0;
