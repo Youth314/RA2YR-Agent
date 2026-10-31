@@ -37475,9 +37475,9 @@
       "reason": "Start client connections before sending commands and exit non-zero on failure"
     },
     "src/CMakeLists.txt": {
-      "sha256": "aba0098afddd786dfe0194a5509c6f2ed0d45d7c16af0dbec31b8d9f3530f216",
+      "sha256": "2a812e8ecf0da2e11d14161730e6780311e1c7aa1cd52e5d871acb49a446df1a",
       "mode": "100644",
-      "reason": "Build the production control source"
+      "reason": "Build the production control source and the bounded native command log"
     },
     "src/is_context.cpp": {
       "sha256": "a6fa5fdc1d81bba0f08f0ba37c2e291c72557a1f08ec13e2514001db605a8caf",
@@ -37546,9 +37546,9 @@
       "reason": "Add two-cell Chronosphere command with explicit stage receipts"
     },
     "src/command/command_manager.hpp": {
-      "sha256": "a8f6f862529adae24f669317eb0e6541295a95d40fae77be3158947430fc5a28",
+      "sha256": "7e05975372becd88ebabc59df33db996e92c18441397bf2521550c2ed03fa2b7",
       "mode": "100644",
-      "reason": "Serialize initial and asynchronous handlers before publishing results"
+      "reason": "Serialize initial and asynchronous handlers before publishing results, and record dispatch, queue and completion boundaries"
     },
     "tests/test_instrumentation_service.cpp": {
       "sha256": "ec6e6753e6faa5ae1b30ea2da08352e26dce1294153d2486db5dcab56a2d20b9",
@@ -37571,14 +37571,14 @@
       "reason": "Add bounded receive-only WebSocket event streaming without changing command responses"
     },
     "src/instrumentation_service.cpp": {
-      "sha256": "2cc9cd16ff29ead13dfba80a93f6c151ff3b535388a5733d4c1793c3a2f5fb36",
+      "sha256": "d4e16f30ffe6233249d4be0020f8e7c9a0dac8a2c5ecb05d99f30c8432b05a81",
       "mode": "100644",
-      "reason": "Add bounded receive-only WebSocket event streaming without changing command responses"
+      "reason": "Add bounded receive-only WebSocket event streaming without changing command responses, and initialize the native command log on the request path"
     },
     "src/protocol/ra2yrproto/ra2yrproto/core.proto": {
-      "sha256": "e3262af1da47dba6666621420a606198dea6620ce481864b12482c00eeee5007",
+      "sha256": "0d7fc2213ab7d8f84658f85cb5a3a869451b8ee577d8500e5d7e0a421995e2c3",
       "mode": "100644",
-      "reason": "Report a stable service instance id so clients can rebind after a game restart"
+      "reason": "Report a stable service instance id so clients can rebind after a game restart, and carry an optional command trace id"
     },
     "src/hooks_yr.cpp": {
       "sha256": "d14322eb6231f8554586ef0c1f5d32f5ccaccb7955f126d2f4600d8d65e8dbd6",
@@ -37586,9 +37586,9 @@
       "reason": "Latch the match outcome every frame so match_ended can report won/lost, and expose the score screen totals with the state snapshot"
     },
     "src/hooks_yr.hpp": {
-      "sha256": "c83c0ef843d2db131f680b237201393665fc4bc17847f4ed3be00f2c7c84f7f6",
+      "sha256": "d7505cfc87e7806e335f48946811d9eead1f38ca02a58e79fbeb52733f24f490",
       "mode": "100644",
-      "reason": "Declare event hooks and per-match transition state"
+      "reason": "Declare event hooks and per-match transition state, and pass the game frame into gameloop callbacks for stage logging"
     },
     "src/ra2yrcpp.cpp": {
       "sha256": "02a47db088504a555a02a2c5d12912dab7babd6f97bc9f8b7a96cd2a9ee5418c",
@@ -37635,6 +37635,21 @@
     "src/commands_yr.cpp": {
       "sha256": "ec70c561ecdd71502c1a20d4c1ad7f25f3bab6aba85cd12c2eda7f04b2a980b3",
       "reason": "parse the score screen totals when the state is requested"
+    },
+    "src/native_log.cpp": {
+      "sha256": "4ef67d3b65b4bb9ebb8746b18b8c7f8359de08ff062e98411112593cfabdbf0d",
+      "mode": "100644",
+      "reason": "Implement the bounded, non-blocking native command stage log"
+    },
+    "src/native_log.hpp": {
+      "sha256": "33d7c4cd7754f4607c1e23bcee49ab7f84f1239ef9340609b15ef133cb08b37d",
+      "mode": "100644",
+      "reason": "Declare the native command stage log interface"
+    },
+    "NATIVE_LOG.md": {
+      "sha256": "052318ebdca912a79c519129e0209b42ad23bf3af25d2419278da432ac6ef890",
+      "mode": "100644",
+      "reason": "Document native command log behaviour, limits and evidence boundaries"
     }
   }
 }
