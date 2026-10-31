@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import logging
 import sys
-import os
 import time
 
 from ra2yr_agent.observability import record, trace_context
@@ -257,11 +256,9 @@ class MCPServer:
         requested_trace = meta.get("ra2yr_trace_id") if isinstance(meta, Mapping) else None
         name = params.get("name")
         read_only = isinstance(name, str) and name.startswith(("get_", "query_", "list_"))
-        verbose = os.environ.get("RA2YR_DIAGNOSTIC_LOG") == "1"
         started = time.monotonic()
         with trace_context(requested_trace):
-            if not read_only or verbose:
-                record("rpc.begin", command=name)
+            record("rpc.begin", command=name, read_only=read_only)
             try:
                 result = self._dispatch_tool(params)
             except Exception as exc:
@@ -269,9 +266,8 @@ class MCPServer:
                        duration_ms=(time.monotonic()-started)*1000)
                 raise
             failed = bool(result.get("isError"))
-            if failed or not read_only or verbose:
-                record("rpc.end", command=name, result="error" if failed else "received",
-                       duration_ms=(time.monotonic()-started)*1000)
+            record("rpc.end", command=name, result="error" if failed else "received",
+                   duration_ms=(time.monotonic()-started)*1000)
             return result
 
     def _dispatch_tool(self, params: Mapping[str, Any]) -> dict[str, Any]:

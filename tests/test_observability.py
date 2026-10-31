@@ -145,6 +145,31 @@ class LoggingTests(unittest.TestCase):
             self.assertTrue(all(row["trace_id"] == "host-trace" for row in map(json.loads, text.splitlines())))
             obs.close_logs()
 
+    def test_read_only_tool_calls_are_recorded_by_default(self):
+        from ra2yr_agent.mcp.server import MCPServer
+        class Port:
+            def get_game_info(self):
+                return {"frame": 29}
+            def set_notice_sink(self, sink):
+                pass
+            def subscribe_events(self, handler):
+                return lambda: None
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {
+                "RA2YR_AGENT_HOME": tmp, "RA2YR_DIAGNOSTIC_LOG": "0"}):
+            server = MCPServer(engine_port=Port())
+            reply = server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                   "params": {"name": "get_game_info", "arguments": {}}})
+            self.assertFalse(reply["result"]["isError"])
+            log = next(iter(obs._LOGS.values()))
+            log.flush()
+            rows = [json.loads(line) for line in log.writer.path.read_text().splitlines()]
+            obs.close_logs()
+        phases = [(row["phase"], row["command"]) for row in rows]
+        self.assertIn(("rpc.begin", "get_game_info"), phases)
+        self.assertIn(("rpc.end", "get_game_info"), phases)
+        self.assertTrue(any(row.get("read_only") is True for row in rows
+                            if row["phase"] == "rpc.begin"))
+
     def test_slow_scan_skips_global_quota_instead_of_stalling(self):
         with tempfile.TemporaryDirectory() as tmp:
             writer = obs.JsonlWriter(AgentHome(Path(tmp)), "run", "p1", "proc",
