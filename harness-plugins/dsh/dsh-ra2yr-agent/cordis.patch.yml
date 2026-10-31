@@ -29,7 +29,7 @@
       config:
         id: ra2yr
         name: RA2YR 对战
-        description: 只带红警 2 对局工具的对战会话。
+        description: 红警 2 对局工具与 DSH 子会话沟通工具。
         order: 5
         plugins:
           - id: persona
@@ -52,6 +52,11 @@
                 name: '@deepseek-ai/dsh-compaction-basic'
               - id: command-compact
                 name: '@deepseek-ai/dsh-command-compact'
+
+          # Presets do not inherit profile-root tools; mount DSH's default
+          # parent-child control tools in the player composition itself.
+          - id: ra2yr-subagent-control
+            name: '@deepseek-ai/dsh-tool-subagent-control'
 
           # Editing tools for review mode. A preset realm does not inherit the
           # host's tool plugins, so they are mounted here and hidden from battle
@@ -87,7 +92,7 @@
       config:
         id: ra2yr-host
         name: RA2YR 主持
-        description: 只带对局生命周期工具的主持会话。
+        description: 对局生命周期与 DSH 子会话沟通工具。
         order: 6
         plugins:
           - id: persona
@@ -106,6 +111,11 @@
               # A spawned player composes the battle preset even when the host
               # leaves the preset parameter out.
               agentPreset: ra2yr
+
+          # Presets do not inherit profile-root tools; mount DSH's default
+          # parent-child control tools in the host composition itself.
+          - id: ra2yr-host-subagent-control
+            name: '@deepseek-ai/dsh-tool-subagent-control'
 
           - id: ra2yr-tools
             name: 'dsh-ra2yr-agent/tools'

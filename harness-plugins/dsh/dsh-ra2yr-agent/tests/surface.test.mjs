@@ -40,7 +40,7 @@ test('a preset Agent keeps only the server tools it inherits', () => {
   assert.deepEqual(liveMasks(record), [[`${PREFIX}get_game_info`, `${PREFIX}query_units`]])
 })
 
-test('player and host presets preserve only the default DSH message tool', () => {
+test('player and host masks retain send_message among inherited tools', () => {
   for (const preset of CONFIG.presetIds) {
     const record = []
     const policy = new SurfacePolicy(fakeEnvironment({
