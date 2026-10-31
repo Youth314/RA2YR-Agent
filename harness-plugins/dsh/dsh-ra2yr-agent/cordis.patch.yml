@@ -7,9 +7,9 @@
 # publishes the subset it may see. Two presets share one process and one
 # binding table, and a session without a `tools` row sees no game tools at all.
 #
-# The package's root row (`dsh-ra2yr-agent`) then narrows each RA2YR preset's
-# Agents to this server's tools: `ctx.tools.restrict()` drops every other
-# mounted tool from the prompt, the lookup and the dispatch table.
+# The package's root row (`dsh-ra2yr-agent`) narrows each RA2YR preset's
+# inherited tools to this server's tools plus DSH's default `send_message`;
+# other inherited tools are removed from the prompt, lookup and dispatch table.
 - insert:
     - id: ra2yr-connection
       name: 'dsh-ra2yr-agent/connection'

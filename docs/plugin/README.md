@@ -65,7 +65,7 @@ dsh plugin add /home/youthz/ra2yr-agent/harness-plugins/dsh/dsh-ra2yr-agent --pr
 
 用 `spawn_player` 派生玩家时，子会话默认组合对战预设（`agentPreset: ra2yr`），因此拿到完整游戏工具；也可复用已有会话并手动交接钥匙。会话间通信由 DSH 默认 `send_message` 提供，与游戏和席位无关；该工具只允许直接父 Agent 与可继续子 Agent 互发消息，兄弟会话需经共同父会话中转。游戏事件仍按当前 holder 的 session 投递；对已结束回合的子 Agent，只有原父 Agent 仍在线且子代理服务可用时才能冷唤醒，否则事件会留在待处理队列并记录告警，待该会话再次运行时处理；收到换席或新局的首条定向事件时会清除旧队列，旧局事件不会带入新局。
 
-团队工具由团队插件按 Agent 注册，预设掩码无法屏蔽，因此主持预设用分发表单拒绝 `spawn_teammate`（它会继承主持预设并拿到不适用的工具面）；`send_message`、`list_agents`、`wait_agent` 仍保留。玩家的对局钥匙不会自动注入，主持需在消息中手动传递。
+RA2YR 的工具掩码会过滤继承工具，但对战与主持预设都显式保留 DSH 默认 `send_message`；玩家的对局钥匙不会自动注入，主持需私下手动交接。
 
 MCP 子进程的 stdout 只承载 JSON-RPC：等待服务就绪之类的进度信息一律走 stderr，协议流不会被日志污染。插件会转发子进程的 stderr 并在断联时重放最后若干行，传输关闭后下一次调用会自动重新拉起子进程并重试一次；单次工具调用默认超时为 180 秒，足以覆盖多席位冷启动。
 

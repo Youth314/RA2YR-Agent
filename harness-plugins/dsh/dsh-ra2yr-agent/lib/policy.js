@@ -5,14 +5,16 @@
  * running agent: the caller supplies the preset lookup, the visible tool names
  * and the live Agent list.
  *
- * The mask is an allow list of this server's own tools, applied through each
- * Agent's scope. `restrict()` only filters what a scope INHERITS, so the
- * preset's tools survive while every other inherited tool disappears from the
- * prompt, the lookup and the dispatch table. An allow list also excludes tools
- * that appear later, which a deny list would silently admit.
+ * The mask is an allow list of this server's tools plus DSH's default
+ * `send_message`, applied through each Agent's scope. `restrict()` only filters
+ * what a scope INHERITS, so preset-local tools survive while every other
+ * inherited tool disappears from the prompt, lookup and dispatch table. An
+ * allow list also excludes tools that appear later, which a deny list would
+ * silently admit.
  *
  * @module dsh-ra2yr-agent/policy
  */
+const PRESERVED_INHERITED_TOOLS = new Set(['send_message']);
 export class SurfacePolicy {
     #environment;
     #config;
@@ -138,12 +140,13 @@ export class SurfacePolicy {
         // empty battle list and leave the Agent unmasked.
         const preset = this.#environment.composedPreset(agent);
         const composed = preset !== undefined && this.#config.presetIds.includes(preset);
-        // Only this server's own tools are named: `restrict()` resolves names
-        // against the GLOBAL registry, so a tool registered inside the preset scope
-        // would be rejected as unknown. Those scope-local tools stay visible anyway.
+        // `restrict()` resolves names against the GLOBAL registry. Preserve this
+        // server's tools and DSH's globally registered default message tool; tools
+        // registered inside the preset scope stay visible without being listed.
         const allow = composed
             ? this.#environment.visibleToolNames(agent)
-                .filter(name => name.startsWith(this.#config.toolPrefix))
+                .filter(name => name.startsWith(this.#config.toolPrefix)
+                || PRESERVED_INHERITED_TOOLS.has(name))
                 .sort()
             : [];
         const signature = allow.join(',');
