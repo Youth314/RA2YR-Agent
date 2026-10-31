@@ -116,6 +116,51 @@ check_diff_whitespace() {
   fi
 }
 
+# --- Repository state gate ---
+check_repo_state() {
+  local failed=0 tracked unexpected changed bad machine
+  tracked=$(git ls-files -- config)
+  if [[ -n "$tracked" ]]; then
+    unexpected=$(printf '%s\n' "$tracked" | grep -vE '\.example\.json$' || true)
+    if [[ -n "$unexpected" ]]; then
+      printf 'ERROR: only *.example.json may be tracked under config/:\n%s\n' "$unexpected" >&2
+      failed=1
+    fi
+  fi
+  local base="${CI_DIFF_BASE:-}" head="${CI_DIFF_HEAD:-HEAD}"
+  if [[ -n "$base" ]] && git rev-parse --verify --quiet "${base}^{commit}" >/dev/null; then
+    changed=$(git diff --name-only "${base}...${head}" 2>/dev/null || true)
+    bad=$(printf '%s\n' "$changed" | grep -vE '^\.env\.example$' \
+      | grep -E '^(config/.*\.local\.json|config/\.ra2yr-prepare\.json|\.env(\..*)?|build/|tmp/|local/|\.agents/plans/local/)' || true)
+    if [[ -n "$bad" ]]; then
+      printf 'ERROR: PR changes must not include local configuration, build output or scratch state:\n%s\n' "$bad" >&2
+      failed=1
+    fi
+  fi
+  machine=$(grep -nE '/mnt/|/home/|[A-Za-z]:\\\\' config/*.example.json 2>/dev/null || true)
+  if [[ -n "$machine" ]]; then
+    printf 'ERROR: example configuration must not contain machine-specific paths:\n%s\n' "$machine" >&2
+    failed=1
+  fi
+  if (( failed )); then
+    failures=$((failures + 1))
+  else
+    printf 'PASS: tracked configuration and PR paths are default-state\n'
+  fi
+}
+
+check_local_build() {
+  if [[ -f build/game-runtime/artifacts/manifest.json ]]; then
+    if python3 scripts/check_build_current.py; then
+      printf 'PASS: canonical build matches current vendor sources\n'
+    else
+      failures=$((failures + 1))
+    fi
+  else
+    printf 'SKIP: no canonical build in this environment\n'
+  fi
+}
+
 # --- Vendor integrity and standard-library tests ---
 check_vendor_sources() {
   local args=()
@@ -151,6 +196,8 @@ check_python_tests() {
 # --- Run all gates and report the result ---
 check_active_plans
 check_diff_whitespace
+check_repo_state
+check_local_build
 check_vendor_sources
 check_action_docs
 check_python_tests

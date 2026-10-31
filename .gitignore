@@ -9,6 +9,7 @@
 /build/
 /config/*.local.json
 /config/.ra2yr-prepare.json
+/local/
 __pycache__/
 *.pyc
 

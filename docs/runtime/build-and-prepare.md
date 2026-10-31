@@ -38,6 +38,8 @@ python3 scripts/build_engine.py --build-dir build/game-runtime-new --jobs 4
 python3 scripts/build_engine.py --build-dir build/game-runtime --reuse --jobs 4
 ```
 
+构建目录保持唯一：`build/game-runtime` 是规范构建，`--build-dir` 指定的其他目录只用于临时验收，结束后删除。`python3 scripts/check_build_current.py` 校验产物与当前 vendor 源码是否一致；不一致时按上面的命令重建。
+
 ## 准备游戏目录
 
 参照[配置示例](../../config/game-runtime.example.json)填写 `config/game-runtime.local.json`；该个人配置被 Git 忽略。

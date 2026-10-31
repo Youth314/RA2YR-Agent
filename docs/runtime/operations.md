@@ -58,6 +58,8 @@ SYNC 比较包括帧、头部 CRC、offending event、对象表与地图层，�
 
 - 删除 `/mnt/d` 下的实验目录后仍报存在或无法删除：WSL 对 drvfs 的目录缓存不一致，从 WSL 侧删除，必要时 `wsl --shutdown` 后重试，不要用 Windows 资源管理器删。
 
+验收或实验结束后，按[开发说明](../development.md#验收环境清理与归档)归档证据并清理临时构建、测试实例、测试 HOME 与测试配置；默认构建保持唯一。
+
 ## 文件职责
 
 - [来源清单](../../vendor/ra2yrcpp/SOURCES.json)与[来源校验入口](../../scripts/vendor_sources.py)：第三方来源、许可、原始文件记录和本地差异校验。
