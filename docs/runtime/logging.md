@@ -21,9 +21,31 @@ python3 scripts/diagnose_game.py
 
 ## 容量与故障
 
-默认每流 8 MiB、最多 4 个轮转文件，缓冲最多 1024 条，单条最多 4 KiB；日志总配额 512 MiB。只轮转该流自身文件，不自动删除历史运行或诊断包。各进程以 `logs/.quota-lock` 目录协调配额，争用时丢记录并计数，不阻塞游戏命令；锁内扫描不跟随符号链接，目录遍历有上限。进程崩溃可能留下锁，须先确认无写入进程再人工处理，不自动抢占历史锁。
+默认每流 8 MiB、最多 4 个轮转文件，缓冲最多 1024 条，单条最多 4 KiB；日志总配额 512 MiB。只轮转该流自身文件，不自动删除历史运行或诊断包。
 
-Python 可通过 `RA2YR_LOG_MAX_BYTES`、`RA2YR_LOG_FILES`、`RA2YR_LOG_QUEUE_SIZE`、`RA2YR_LOG_TOTAL_BYTES` 调整限制；其他组件支持范围以各自说明为准，不假设所有组件已动态读取相同阈值。运行日志写入失败、队列满或配额耗尽只增加丢失/错误计数并以固定 stderr 摘要告警，不改变、重试游戏命令。显式 flush/导出会报告不完整或失败。MCP stdout 始终保留为协议通道。异常终止可能丢失最后一批缓冲事件，日志不能替代崩溃转储。
+各进程只追加自己的文件，互不加锁：某一端崩溃、卡住或退出都不会阻塞其他写入者，也不会留下需要人工清理的锁。全局配额是**软限制**：每个流在首次写入和每次轮转后无锁扫描一次目录树，超过 512 MiB 就停止写入并记一次告警；并发下可能小幅超出，历史文件不会被自动删除。
+
+Python 可通过 `RA2YR_LOG_MAX_BYTES`、`RA2YR_LOG_FILES`、`RA2YR_LOG_QUEUE_SIZE`、`RA2YR_LOG_TOTAL_BYTES` 调整限制；其他组件支持范围以各自说明为准，不假设所有组件动态读取相同阈值。运行日志写入失败、队列满或配额耗尽只增加丢失/错误计数并以固定 stderr 摘要告警，不改变、重试游戏命令。显式 flush/导出会报告不完整或失败。MCP stdout 始终保留为协议通道。异常终止可能丢失最后一批缓冲事件，日志不能替代崩溃转储。
+
+清理必须显式执行，默认只打印计划：
+
+```bash
+python3 scripts/prune_logs.py --older-than-days 14
+python3 scripts/prune_logs.py --older-than-days 14 --confirm
+```
+
+只删除超过阈值、且只含结构化日志文件的运行目录；符号链接、诊断包、游戏目录和其他文件都不动。判定依据是该运行内最新日志文件的修改时间。
+
+## 合并与时间线
+
+各进程的分文件在分析时合并，不要求写入顺序：
+
+```bash
+python3 scripts/merge_logs.py --summary
+python3 scripts/merge_logs.py --trace <trace_id>
+```
+
+合并按 `wall_time` 排序、按 `trace_id` 归组，输出 JSONL 或计数摘要；只读取 HOME 下的结构化日志，忽略链接和未知文件，不修改原始证据。
 
 ## 只读诊断和归档
 
