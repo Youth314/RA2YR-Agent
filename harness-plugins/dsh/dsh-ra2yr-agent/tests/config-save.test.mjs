@@ -92,7 +92,7 @@ test('spawn rules mirror the preparation step', () => {
 test('credits and starting units stay inside the offered ranges', () => {
   assert.deepEqual([field('credits')?.low, field('credits')?.high, field('credits')?.step],
     [5000, 30000, 1000])
-  assert.deepEqual([field('unit_count')?.low, field('unit_count')?.high], [1, 10])
+  assert.deepEqual([field('unit_count')?.low, field('unit_count')?.high], [0, 10])
   assert.equal(field('credits')?.default, 10000)
   assert.equal(field('unit_count')?.default, 10)
   const spawn = value => validateConfig({ ...base, spawn: value })
@@ -102,10 +102,10 @@ test('credits and starting units stay inside the offered ranges', () => {
   for (const credits of [0, 4999, 30001, 100000]) {
     assert.equal(errors(spawn({ credits }))[0]?.code, 'range', `credits ${credits}`)
   }
-  for (const unit_count of [1, 5, 10, undefined]) {
+  for (const unit_count of [0, 5, 10, undefined]) {
     assert.deepEqual(errors(spawn({ unit_count })), [], `unit_count ${String(unit_count)}`)
   }
-  for (const unit_count of [0, 11, 100]) {
+  for (const unit_count of [-1, 11, 100]) {
     assert.equal(errors(spawn({ unit_count }))[0]?.code, 'range', `unit_count ${unit_count}`)
   }
 })

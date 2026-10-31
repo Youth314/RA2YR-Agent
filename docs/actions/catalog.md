@@ -1,7 +1,7 @@
 # Action 目录
 
 > 本文件由 `scripts/gen_action_docs.py` 从 `src/ra2yr_agent/actions/` 生成，请勿手工编辑。
-> 当前共 37 个 Action：25 个工具、12 个事件处理器。
+> 当前共 36 个 Action：24 个工具、12 个事件处理器。
 
 ## 工具
 
@@ -9,7 +9,6 @@
 
 | 名称 | 说明 | 参数 |
 | --- | --- | --- |
-| `refresh_state` | 探测游戏帧，按帧号和玩家名单变化刷新共享观测。其他观测工具会自行刷新，通常无需先调用本工具。 | `force`（boolean, 默认 False）：是否强制刷新：true 时即使同帧已有观测也重新读取，false 时可复用本帧已完成的刷新。 |
 | `get_game_info` | 读取对局阶段、帧号及公开的玩家名单、国家和败北状态。未知出生位置返回 null。 | 无 |
 | `get_player_state` | 只读取当前玩家的身份、资金和电力；未进入对局时 player=null。 | 无 |
 | `query_units` | 检查当前帧并查询已观测单位，各筛选条件取交集。不可见记录只保留最后可见状态，对象可能已被摧毁，不能当作隐藏对象的实时数据。 | `id`（integer \| null）：按 query_units 返回的观测 ID 筛选；省略或为 null 时不限制 ID。不要自行构造或跨会话沿用 ID。<br>`type_name`（string \| null）：按精确英文类型名筛选；省略或为 null 时不限制类型。<br>`owner`（oneOf）：按归属筛选：self 表示本机玩家，玩家编号来自 get_game_info 的 house_id；省略或为 null 时不限制归属。<br>`visible`（boolean \| null, 默认 True）：按当前可见性筛选：true 只返回当前可见记录，false 只返回最后可见的历史记录，null 不限制可见性。<br>`fields`（array \| null）：选择返回字段；省略或为 null 时返回精简字段，使用 fields=["*"] 时返回全部字段，不能与其他字段混用。显式指定字段时自动补上 id、visible、observed_frame。 |

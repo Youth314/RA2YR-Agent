@@ -53,6 +53,23 @@ class FakePort:
     def sell_buildings(self, **args):
         return self.write("sell_buildings", args)
 
+    def query_groups(self):
+        self.calls.append(("query_groups", {}))
+        return {"groups": [{"group": "alpha", "count": 1, "active_count": 1,
+                            "members": [{"id": 71, "state": "active"}]}]}
+
+    def set_group(self, **args):
+        return self.write("set_group", args)
+
+    def clear_group(self, **args):
+        return self.write("clear_group", args)
+
+    def launch_superweapon(self, **args):
+        return self.write("launch_superweapon", args)
+
+    def launch_chronosphere(self, **args):
+        return self.write("launch_chronosphere", args)
+
     def write(self, method, args):
         self.calls.append((method, args))
         if self.failure:
@@ -138,6 +155,30 @@ class DebugCliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(self.port.calls[-1][1]["target_id"], 82)
         self.assertEqual(self.port.calls[1][1]["owner"], 3)
+
+    def test_group_and_superweapon_commands_use_the_same_guards(self):
+        spec = {"unit_ids": {"kind": "units", "query": {"type_name": "E1"}}}
+        code, _ = self.run_cli("call", "set_group", "--confirm", "--args", '{"name":"alpha"}',
+                               "--select", json.dumps(spec))
+        self.assertEqual(code, 0)
+        self.assertEqual(self.port.calls[-1], ("set_group", {"name": "alpha", "unit_ids": [71]}))
+
+        for method, args, expected in (
+            ("clear_group", {"name": "alpha"}, {"name": "alpha"}),
+            ("launch_superweapon", {"superweapon": 0, "x": 10, "y": 12},
+             {"superweapon": 0, "x": 10, "y": 12}),
+            ("launch_chronosphere", {"source_x": 1, "source_y": 2, "target_x": 3, "target_y": 4},
+             {"source_x": 1, "source_y": 2, "target_x": 3, "target_y": 4}),
+        ):
+            with self.subTest(method=method):
+                code, _ = self.run_cli("call", method, "--confirm", "--args", json.dumps(args))
+                self.assertEqual(code, 0)
+                self.assertEqual(self.port.calls[-1], (method, expected))
+
+        self.output = io.StringIO()
+        code, rows = self.run_cli("query", "query_groups")
+        self.assertEqual(code, 0)
+        self.assertEqual(rows[0]["result"]["groups"][0]["group"], "alpha")
 
     def test_empty_or_ambiguous_selection_never_submits(self):
         for rows in ([], self.port.units * 2):

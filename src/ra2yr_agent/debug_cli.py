@@ -25,6 +25,7 @@ READS = {
     "query_buildings": (lambda p, a: p.query_buildings(**a), {"type_name", "owner", "visible", "fields"}),
     "list_buildable": (lambda p, a: p.list_buildable(**a), {"include_unavailable", "kind", "line"}),
     "get_map_cells": (lambda p, a: p.get_map_cells(**a), {"x", "y", "width", "height", "fields"}),
+    "query_groups": (lambda p, a: p.query_groups(), set()),
 }
 WRITES = {
     "order_units": (lambda p, a: p.order_units(**a), {"action"}, {"unit_ids": "units"}),
@@ -39,6 +40,12 @@ WRITES = {
     "produce": (lambda p, a: p.produce(**a), {"type", "count"}, {}),
     "control_production": (lambda p, a: p.control_production(**a), {"action", "line", "type"}, {}),
     "place_building": (lambda p, a: p.place_building(**a), {"type", "x", "y"}, {}),
+    "set_group": (lambda p, a: p.set_group(**a), {"name"}, {"unit_ids": "units"}),
+    "clear_group": (lambda p, a: p.clear_group(**a), {"name"}, set()),
+    "launch_superweapon": (lambda p, a: p.launch_superweapon(**a),
+                           {"superweapon", "x", "y"}, set()),
+    "launch_chronosphere": (lambda p, a: p.launch_chronosphere(**a),
+                            {"source_x", "source_y", "target_x", "target_y"}, set()),
 }
 
 

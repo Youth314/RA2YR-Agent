@@ -123,7 +123,7 @@ export async function open(ctx, config, onEvent, onConnectGame = () => { }, onCl
         const traceId = newTraceId();
         const started = performance.now();
         const query = /^(?:get_|list_|query_|read_|inspect_|describe_)/.test(name);
-        const logSuccess = !query || logger.diagnostics;
+        const logSuccess = !query || !logger.quietQueries;
         const context = { component: 'mcp', trace_id: traceId, instance_id: instanceId,
             process_id: pid, command: name };
         if (logSuccess)

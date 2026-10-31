@@ -67,6 +67,15 @@ test('normal query summaries are opt-in but failures can still be recorded', asy
   assert.equal((await records(verbose))[0].content_count, 2)
 })
 
+test('RA2YR_HOST_LOG_QUERIES=errors enables quiet queries unless overridden', () => {
+  const quiet = new HostLogger({ RA2YR_HOST_LOG_QUERIES: 'errors' }, { warn: () => {} })
+  assert.equal(quiet.quietQueries, true)
+  const loud = new HostLogger({ RA2YR_HOST_LOG_QUERIES: 'errors' },
+    { quietQueries: false, warn: () => {} })
+  assert.equal(loud.quietQueries, false)
+  assert.equal(fixture().logger.quietQueries, false)
+})
+
 test('queue and record limits drop events without blocking or throwing; warnings are bounded', async () => {
   const { logger, warnings } = fixture({ maxQueue: 2 })
   for (let index = 0; index < 20; index += 1) logger.emit(event())

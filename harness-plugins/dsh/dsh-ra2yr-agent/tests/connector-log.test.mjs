@@ -46,10 +46,10 @@ const hooks = registerHooks({
 const { open } = await import('../lib/connector.js')
 hooks.deregister()
 
-const setup = (diagnostics = false) => {
+const setup = (diagnostics = false, quietQueries = false) => {
   const home = mkdtempSync(join(tmpdir(), 'ra2yr-connector-log-'))
   const logger = new HostLogger({ RA2YR_AGENT_HOME: home, RA2YR_RUN_ID: 'run-stub', RA2YR_SEAT: 'host' },
-    { diagnostics, warn: () => {} })
+    { diagnostics, quietQueries, warn: () => {} })
   globalThis.ra2yrConnectorTest = { calls: [] }
   const context = { logger: { warn: () => {} } }
   const config = { transport: 'stdio', command: '/stub/SECRET_COMMAND', args: ['SECRET_ARGUMENT'],
@@ -77,7 +77,7 @@ test('MCP calls correlate through metadata, inherit process context and never pe
   assert.match(params._meta.ra2yr_trace_id, /^[\w-]+$/)
   assert.equal(params.arguments.ra2yr_trace_id, undefined)
   assert.equal(params.arguments.password, 'SECRET_ARGUMENT_PAYLOAD')
-  // Successful queries are omitted by default, failed queries are not.
+  // Read-only calls are logged by default; failures are always logged.
   await connection.callAs('session-1', 'query_state', {})
   state.result = { isError: true, content: [{ type: 'text', text: 'SECRET_ERROR_PAYLOAD' }] }
   await connection.callAs('session-1', 'query_state', {})
@@ -92,12 +92,27 @@ test('MCP calls correlate through metadata, inherit process context and never pe
   assert.deepEqual(connect.map(record => record.phase), ['command.start', 'command.end'])
   assert.equal(connect[0].trace_id, params._meta.ra2yr_trace_id)
   assert.equal(connect[1].trace_id, connect[0].trace_id)
-  assert.equal(records.filter(record => record.command === 'query_state').length, 1)
+  const queryRecords = records.filter(record => record.command === 'query_state')
+  assert.deepEqual(queryRecords.map(record => record.phase),
+    ['command.start', 'command.end', 'command.start', 'command.end'])
+  assert.equal(queryRecords[3].result, 'error')
   const exit = records.find(record => record.phase === 'process.exit')
   assert.equal(exit.exit_code, null)
   assert.equal(exit.signal, null)
   assert.equal(exit.reason, 'unavailable')
   assert.equal(exit.process_id, 4321)
+})
+
+test('quietQueries suppresses only successful read-only calls', async () => {
+  const { logger, context, config, state } = setup(false, true)
+  const connection = await open(context, config, () => {}, () => {}, () => {}, logger)
+  await connection.callAs('session', 'query_state', {})
+  state.result = { isError: true, content: [] }
+  await connection.callAs('session', 'query_state', {})
+  const { records } = await readRecords(logger)
+  const query = records.filter(record => record.command === 'query_state')
+  assert.deepEqual(query.map(record => record.phase), ['command.end'])
+  assert.equal(query[0].result, 'error')
 })
 
 test('query diagnostics contain only counts and failures preserve the original thrown error', async () => {

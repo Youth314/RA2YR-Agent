@@ -36,6 +36,8 @@ export interface HostLogOptions {
   maxTotalBytes?: number
   maxRecordBytes?: number
   diagnostics?: boolean
+  /** Suppress successful read-only calls; failures are always recorded. */
+  quietQueries?: boolean
   warn?: () => void
 }
 
@@ -84,8 +86,9 @@ export class HostLogger {
   readonly context: Readonly<LogContext>
   readonly enabled: boolean
   readonly diagnostics: boolean
+  readonly quietQueries: boolean
   readonly #home: string | undefined
-  readonly #limits: Required<Omit<HostLogOptions, 'warn'>>
+  readonly #limits: Required<Omit<HostLogOptions, 'warn' | 'quietQueries'>>
   readonly #warn: () => void
   #warned = false
   #queue: string[] = []
@@ -114,6 +117,7 @@ export class HostLogger {
       }
     }
     this.diagnostics = this.#limits.diagnostics
+    this.quietQueries = options.quietQueries ?? env.RA2YR_HOST_LOG_QUERIES === 'errors'
     this.#warn = options.warn ?? (() => { process.stderr.write('ra2yr host logging unavailable; inspect explicit diagnostics\n') })
   }
 

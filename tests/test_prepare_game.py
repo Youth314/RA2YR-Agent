@@ -1206,11 +1206,11 @@ class SpawnSettingsTests(unittest.TestCase):
 
     def test_credits_and_unit_count_stay_inside_the_offered_ranges(self):
         for name, value in (("credits", 5000), ("credits", 30000),
-                            ("unit_count", 1), ("unit_count", 10)):
+                            ("unit_count", 0), ("unit_count", 10)):
             with self.subTest(name=name, value=value):
                 self.assertEqual(prepare_game.spawn_settings({"spawn": {name: value}})[name], value)
         for name, value in (("credits", 0), ("credits", 4999), ("credits", 30001),
-                            ("credits", 100000), ("unit_count", 0), ("unit_count", 11)):
+                            ("credits", 100000), ("unit_count", -1), ("unit_count", 11)):
             with self.subTest(name=name, value=value), self.assertRaises(ValueError):
                 prepare_game.spawn_settings({"spawn": {name: value}})
 

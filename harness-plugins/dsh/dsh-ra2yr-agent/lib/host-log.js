@@ -52,6 +52,7 @@ export class HostLogger {
     context;
     enabled;
     diagnostics;
+    quietQueries;
     #home;
     #limits;
     #warn;
@@ -81,6 +82,7 @@ export class HostLogger {
             }
         }
         this.diagnostics = this.#limits.diagnostics;
+        this.quietQueries = options.quietQueries ?? env.RA2YR_HOST_LOG_QUERIES === 'errors';
         this.#warn = options.warn ?? (() => { process.stderr.write('ra2yr host logging unavailable; inspect explicit diagnostics\n'); });
     }
     /** Correlation inherited by child processes; no HOME is synthesized. */
