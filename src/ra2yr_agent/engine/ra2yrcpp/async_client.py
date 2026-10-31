@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import time
 
-from .client import RA2YRCppClient, RA2YRCppError
+from .client import RA2YRCppClient, RA2YRCppError, connection_failure_kind
 from .protocol import ProtocolBootstrapError, load_protocol
 from .websocket import WebSocketConnection, WebSocketError
 
@@ -114,7 +114,10 @@ class RA2YRCppAsyncClient:
         except (OSError, WebSocketError, ProtocolBootstrapError) as exc:
             # Nothing was submitted, and WebSocketConnection leaves no socket
             # behind, so this client may still connect once the game is up.
-            raise RA2YRCppError(f"RA2YRCpp connection failed before submission: {exc}") from exc
+            kind = connection_failure_kind(exc)
+            label = {"refused": "refused", "timeout": "timed out"}.get(kind, "unavailable")
+            raise RA2YRCppError(
+                f"RA2YRCpp connection {label} before command submission: {exc}") from exc
         # A send attempt may partially succeed, and losing the queue ACK does
         # not prove the game never received or executed this command.
         submitted = True
