@@ -10,7 +10,7 @@
 
 ## 配置内容
 
-插件包的 [cordis.patch.yml](../../harness-plugins/dsh/dsh-ra2yr-agent/cordis.patch.yml) 是 Cordis **补丁列表**，`insert` 添加两项：`ra2yr` 对战预设（其 `plugins` 内含本包的 MCP 行），以及本包在 profile 根的行——它负责把该预设的工具与提示词收敛到本服务。`package.json` 的 `dsh.bundle.patch` 指向该文件，安装 bundle 后由 Host 在启动或重载时自动套用。启用的 MCP 配置只出现在预设置的 `plugins` 中；对同一服务同时保留两条启用配置会让 MCP 服务建立第二条连接，事件也会被投递两次。
+插件包的 [cordis.patch.yml](../../harness-plugins/dsh/dsh-ra2yr-agent/cordis.patch.yml) 是 Cordis **补丁列表**，`insert` 添加 profile 根 MCP 连接、`ra2yr` 对战预设、`ra2yr-host` 主持预设和本包根行；根行把两个预设的工具与提示词收敛到本服务。`package.json` 的 `dsh.bundle.patch` 指向该文件，安装 bundle 后由 Host 在启动或重载时自动套用。启用的 MCP 配置只出现在预设置的 `plugins` 中；对同一服务同时保留两条启用配置会让 MCP 服务建立第二条连接，事件也会被投递两次。
 
 | 设置 | 作用 |
 | --- | --- |
@@ -44,7 +44,7 @@ dsh plugin add /home/youthz/ra2yr-agent/harness-plugins/dsh/dsh-ra2yr-agent --pr
 
 启用配置 HMR 时，profile 补丁可原地加载；HMR 未启用时需要有意重启 Host。不要把“保存成功”或浏览器刷新当作激活证据；必须检查配置项实际激活，并确认模型能看到 `mcp__ra2yr__...` 工具。修改插件源码后要重新构建 `lib/` 并在 Host 中重载该配置项，Host 不监视仓库源码。
 
-补丁分两层：`dsh-ra2yr-agent/connection` 挂在 **profile 根**，整个 profile 只有一个 MCP 子进程；预设里挂 `dsh-ra2yr-agent/tools`，只负责把该预设允许看到的工具发布出来。预设 realm 不继承根作用域的工具插件，所以连接必须留在根上、工具行留在预设里——这样两个预设共享同一个进程与连接表，而没有挂工具行的会话完全看不到游戏工具。
+补丁分层：`dsh-ra2yr-agent/connection` 只在 **profile 根**挂一次；每个预设分别挂本包 `tools` 行，只发布该预设可见的游戏工具。预设 realm 不继承根作用域的工具插件，所以 DSH 默认 `tool-subagent-control` 也分别挂在对战和主持预设中；两个预设仍共享同一 MCP 进程与连接表，而没有挂工具行的会话完全看不到游戏工具。
 
 多个会话可以分别控制同一场对局的不同席位：插件在每次工具调用时把发起会话的标识放进协议侧元数据，服务端据此把调用路由到该会话控制的席位，并在事件上标注目标会话、席位纪元和对局 ID；目录复用时插件会丢弃旧对局积压。被接管的会话会收到 `seat_lost`，此后的调用被拒绝。
 
