@@ -17,5 +17,15 @@
 
 - CI 检查：从仓库根目录执行 `CI_DIFF_BASE=main ./scripts/check-ci.sh`，要求目标分支已存在于本地。
 - 本地未提交和已暂存差异：分别执行 `git diff --check` 与 `git diff --cached --check`。
+- 默认构建新鲜度：执行 `python3 scripts/check_build_current.py`；没有 `build/game-runtime` 时跳过，产物与当前 vendor 源码不一致时提示重建。
 
 离线脚本测试从仓库根目录执行 `python3 -m unittest discover -s tests -v`，使用 Python 3.11 及以上版本，不启动游戏。生命周期与命令队列回归测试在检测到 `c++` 编译器时编译并运行标准 C++17 测试（含退出/入队并发）；缺少编译器时明确跳过该项，其余测试仍运行。
+
+## 验收环境清理与归档
+
+验收或实验结束后先归档证据，再清理临时产物。提交和 PR 不包含本地配置、构建产物或临时状态。
+
+- 保留：`build/game-runtime/`（唯一的规范构建）、`build/downloads/`、`build/protocol-cache/`。
+- 删除：`--build-dir` 创建的临时构建、测试实例目录、测试 HOME、测试配置、一次性日志。
+- 归档：本机 `local/` 不入库；`local/resources/` 存仍被配置引用的输入，`local/evidence/` 按日期保存压缩证据、README 与 `SHA256SUMS`，`local/README.md` 维护索引。
+- 清理前确认没有游戏进程或端口占用；证据校验通过后再删原件。

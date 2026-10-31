@@ -38,6 +38,8 @@ python3 scripts/build_engine.py --build-dir build/game-runtime-new --jobs 4
 python3 scripts/build_engine.py --build-dir build/game-runtime --reuse --jobs 4
 ```
 
+构建目录保持唯一：`build/game-runtime` 是规范构建，`--build-dir` 指定的其他目录只用于临时验收，结束后删除。`python3 scripts/check_build_current.py` 校验产物与当前 vendor 源码是否一致；不一致时按上面的命令重建。
+
 ## 准备游戏目录
 
 参照[配置示例](../../config/game-runtime.example.json)填写 `config/game-runtime.local.json`；该个人配置被 Git 忽略。
@@ -167,7 +169,7 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 | `start` | 地图出生点 | 地图实际定义的 waypoint 序号；非空槽位之间不能重复 |
 | `difficulty` | 0–2 | 只对 computer 有意义：0 困难，1 普通，2 简单 |
 
-字段、默认值、范围与槽位词汇只在一处声明：[`src/ra2yr_agent/spawn_schema.py`](../../src/ra2yr_agent/spawn_schema.py)。设置页与宿主校验读的是由 `scripts/gen_spawn_fields.py` 生成的 `spawn-fields.generated.ts`，改完 schema 后运行该脚本并提交结果（`tests/test_spawn_fields.py` 会在生成物过期时失败）。
+字段、默认值、范围与槽位词汇只在一处声明：[`src/ra2yr_agent/spawn_schema.py`](../../src/ra2yr_agent/spawn_schema.py)。设置页与宿主校验读的是由 `scripts/gen_spawn_fields.py` 生成的 `spawn-fields.generated.ts`，改完 schema 后运行该脚本并提交结果（`tests/test_spawn_fields.py` 会在生成物过期时失败）。完整同步步骤见[配置链路](config-chain.md)。
 
 槽位号按顺序分配：第一个 agent 是 `Multi1`，其余 agent 顺延，电脑再接在后面，空槽位不占号。多个 agent 时，每个目录还按自己 `seat` 之外的其他 agent 顺序写出 `[Other1]`、`[Other2]`……，内容是本机回环地址与对方的 `udp_port`；两端互指即可组成一局。给出 `players` 时，`color`、`ai_players`、`ai_difficulty` 三个扁平字段不再参与渲染，设置页保存槽位表时会把它们移除；没有 `players` 的老配置仍按这三个字段合成同样的槽位。
 
