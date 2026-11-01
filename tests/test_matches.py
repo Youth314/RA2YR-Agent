@@ -158,6 +158,25 @@ class BindingTest(unittest.TestCase):
         self.assertIs(self.registry.seat_of("session-2"), seat)
         self.assertIsNotNone(self.registry.seat_by_key(second))
 
+    def test_reclaiming_own_seat_rotates_the_key_without_displacement(self):
+        seat, first, _ = self.registry.claim(self.match.keys[0], "session-1")
+        for rotate in (False, True):
+            with self.subTest(host_rotated=rotate):
+                used = self.registry.issue_key(seat) if rotate else first
+                epoch = seat.binding.epoch
+                reclaimed, fresh, displaced = self.registry.claim(used, "session-1")
+
+                self.assertIs(reclaimed, seat)
+                self.assertIsNone(displaced)
+                self.assertEqual(seat.binding.holder, "session-1")
+                self.assertEqual(seat.binding.epoch, epoch + 1)
+                self.assertNotEqual(fresh, used)
+                self.assertIsNone(self.registry.seat_by_key(used))
+                self.assertIs(self.registry.seat_by_key(fresh), seat)
+                self.assertEqual(self.match.keys[0], fresh)
+                with self.assertRaisesRegex(MatchError, "unknown seat key"):
+                    self.registry.claim(used, "session-2")
+
     def test_unknown_keys_are_rejected(self):
         with self.assertRaisesRegex(MatchError, "unknown seat key"):
             self.registry.claim("not-a-key", "session-1")

@@ -197,6 +197,33 @@ class SeatRoutingTest(unittest.TestCase):
         self.assertTrue(again["result"]["isError"])
         self.assertIn("unknown seat key", again["result"]["content"][0]["text"])
 
+    def test_reconnecting_own_seat_returns_a_key_without_notifying_self(self):
+        import io
+        self.server._output = io.StringIO()
+        initial = self._call("connect_seat", {"key": self.match.keys[0]}, "s1")
+        value = initial["result"]["structuredContent"]
+        self.assertIsNone(value["displaced"])
+        self.assertEqual(self.server._output.getvalue(), "")
+
+        for rotate in (False, True):
+            with self.subTest(host_rotated=rotate):
+                seat = self.registry.seat_of("s1")
+                used = self.registry.issue_key(seat) if rotate else value["key"]
+                epoch = seat.binding.epoch
+                result = self._call("connect_seat", {"key": used}, "s1")
+                self.assertFalse(result["result"].get("isError", False), result)
+                value = result["result"]["structuredContent"]
+                self.assertIsNone(value["displaced"])
+                self.assertEqual(value["epoch"], epoch + 1)
+                self.assertNotEqual(value["key"], used)
+                self.assertEqual(self.server._output.getvalue(), "")
+                self.assertEqual(self.match.keys[0], value["key"])
+                state = self._call("get_player_state", {}, "s1")
+                self.assertEqual(state["result"]["structuredContent"], {"seat": 0})
+                stale = self._call("connect_seat", {"key": used}, "s2")
+                self.assertTrue(stale["result"]["isError"])
+                self.assertIs(self.registry.seat_of("s1"), seat)
+
     def test_connect_seat_needs_the_caller_identity(self):
         result = self._call("connect_seat", {"key": self.match.keys[0]})
         self.assertTrue(result["result"]["isError"])
@@ -640,12 +667,23 @@ class SeatRoutingTest(unittest.TestCase):
         self.server._output = __import__("io").StringIO()
         seat = self.registry.seat_of("s1")
         fresh = self.registry.issue_key(seat)
-        self._call("connect_seat", {"key": fresh}, "s2")
-        line = self.server._output.getvalue()
-        self.assertIn('"notice":"seat_lost"', line)
-        self.assertIn('"target":"s1"', line)
+        result = self._call("connect_seat", {"key": fresh}, "s2")
+        value = result["result"]["structuredContent"]
+        self.assertEqual(value["displaced"], "s1")
+        self.assertEqual(value["epoch"], 2)
+        self.assertNotEqual(value["key"], fresh)
+        lines = self.server._output.getvalue().splitlines()
+        self.assertEqual(len(lines), 1)
+        notice = __import__("json").loads(lines[0])["params"]["data"]
+        self.assertEqual(notice["notice"], "seat_lost")
+        self.assertEqual(notice["target"], "s1")
+        self.assertTrue(notice["urgent"])
+        self.assertEqual(notice["epoch"], value["epoch"])
+        self.assertEqual(notice["match"], self.match.id)
         lost = self._call("get_player_state", {}, "s1")
         self.assertTrue(lost["result"]["isError"])
+        state = self._call("get_player_state", {}, "s2")
+        self.assertEqual(state["result"]["structuredContent"], {"seat": 0})
 
 
 class HostLeaseTest(unittest.TestCase):

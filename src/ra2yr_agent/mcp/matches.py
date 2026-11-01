@@ -379,6 +379,7 @@ class MatchRegistry:
 
         The key that bought the claim is retired and a new one is returned, so a
         displaced session cannot take the seat back with the string it still has.
+        The third result names a displaced session only when the holder changes.
         """
         if not isinstance(client, str) or not client:
             raise MatchError("claiming a seat needs a caller identity")
@@ -398,7 +399,7 @@ class MatchRegistry:
         seat.binding.acquired_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         self._match_of(seat).set_key(seat, fresh)
         self._record(seat, "claim", client)
-        return seat, fresh, previous
+        return seat, fresh, previous if previous != client else None
 
     def _match_of(self, seat: Seat) -> Match:
         for match in self._matches.values():
