@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { SurfacePolicy } from '../lib/policy.js'
 
 const PREFIX = 'mcp__ra2yr__'
-const CONFIG = { presetIds: ['ra2yr'], toolPrefix: PREFIX }
+const CONFIG = { presetIds: ['ra2yr', 'ra2yr-host'], toolPrefix: PREFIX }
 
 /** Agent stand-in recording every restriction with its own disposal state. */
 const fakeAgent = (record, onRestrict) => {
@@ -38,6 +38,18 @@ test('a preset Agent keeps only the server tools it inherits', () => {
   }), CONFIG)
   policy.reconcile(fakeAgent(record))
   assert.deepEqual(liveMasks(record), [[`${PREFIX}get_game_info`, `${PREFIX}query_units`]])
+})
+
+test('player and host masks retain send_message among inherited tools', () => {
+  for (const preset of CONFIG.presetIds) {
+    const record = []
+    const policy = new SurfacePolicy(fakeEnvironment({
+      presetOf: () => preset,
+      schemasOf: () => [`${PREFIX}get_game_info`, 'send_message', 'interrupt_agent', 'read'],
+    }), CONFIG)
+    policy.reconcile(fakeAgent(record))
+    assert.deepEqual(liveMasks(record), [[`${PREFIX}get_game_info`, 'send_message']])
+  }
 })
 
 test('an Agent of another preset is left alone', () => {

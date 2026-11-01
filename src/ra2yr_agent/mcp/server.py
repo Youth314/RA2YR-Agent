@@ -90,37 +90,30 @@ class MCPServer:
         return value if isinstance(value, str) and value else None
 
     def _notify_seat(self, seat: Any, envelope: dict[str, Any]) -> None:
-        """Deliver one seat's notice only while that seat is still controlled."""
-        if envelope.get("notice") == "match_ended" and self._registry is not None:
-            # The game is gone, so the host lease must not outlive it.
-            self._registry.mark_ended(seat)
+        """Deliver one seat's notice to its current holder before lifecycle cleanup."""
+        match_id = self._registry.match_of(seat) if self._registry is not None else ""
         holder = seat.binding.holder
-        if holder is None:
-            return
-        self._notify({**envelope, "target": holder, "epoch": seat.binding.epoch})
+        if holder is not None:
+            self._notify({**envelope, "target": holder, "epoch": seat.binding.epoch,
+                          "match": match_id})
+        if envelope.get("notice") == "match_ended" and self._registry is not None:
+            self._registry.mark_ended(seat)
 
     def _seat_port(self, client: str | None) -> Any:
         seats = self._registry.seats()
         if not seats:
             raise GameProcessError("尚未注册任何席位；先调用 get_current_match 注册当前配置")
-        if client is not None:
-            seat = self._registry.seat_of(client)
-            if seat is None:
-                # A lone unbound seat belongs to whoever reaches it first; the
-                # key model only matters once a match has several seats.
-                if len(seats) == 1 and seats[0].binding.holder is None:
-                    seats[0].binding.holder = client
-                    seats[0].binding.epoch += 1
-                    seat = seats[0]
-                else:
-                    raise GameProcessError(
-                        "this session does not control a seat; "
-                        "call connect_seat with a seat key first")
-        elif len(seats) == 1 and seats[0].binding.holder is None:
-            seat = seats[0]
-        else:
+        if client is None:
+            raise GameProcessError("the caller identity is missing; connect_seat needs it")
+        seat = self._registry.seat_of(client)
+        if seat is None:
             raise GameProcessError(
-                f"{len(seats)} seats are registered; attach to one seat before calling game tools")
+                "this session does not control a seat; "
+                "call connect_seat with a seat key first")
+        match_id = self._registry.match_of(seat)
+        match = self._registry.get(match_id)
+        if seat.index in match.ended_seats:
+            raise GameProcessError("this seat's game instance has ended")
         port = self._registry.engine(seat)
         port.set_notice_sink(lambda envelope, seat=seat: self._notify_seat(seat, envelope))
         self._catalog.install(port)
@@ -336,8 +329,6 @@ class MCPServer:
         if name in ("get_current_match", "start_match", "stop_match", "rotate_seat",
                     "list_matches"):
             return self._match_lifecycle(name, arguments, client)
-        if name in ("report_to_host", "message_player"):
-            return self._relay(name, arguments, client)
         if name in self.HOST_ONLY:
             self._require_host(client)
         manager = self._legacy_manager()
@@ -421,11 +412,20 @@ class MCPServer:
                                  udp_port=udp_ports[seat] if seat < len(udp_ports) else None)
         directories = [item["target_dir"] for item in instances]
         match = self._registry.current(directories)
+        if match is not None:
+            was_running = match.running
+            running = self._registry.has_running_instances(match)
+            if was_running and not running:
+                self._registry.retire(match)
+                match = None
         if match is None:
-            # One directory belongs to one match: an older registration that
-            # shares a seat here (a different seat count, say) stops holding it.
+            # Directories are reusable only after every process in the previous
+            # match has stopped; a changed slot list must not detach live seats.
             for other in list(self._registry.matches()):
                 if any(str(seat.target) in directories for seat in other.seats):
+                    if self._registry.has_running_instances(other):
+                        raise GameProcessError(
+                            f"目录仍属于运行中的对局 {other.id}；先结束整场对局再复用")
                     self._registry.retire(other)
             try:
                 match = self._registry.create(directories,
@@ -462,8 +462,7 @@ class MCPServer:
     def _seat_prompt(name: str, index: int, key: str) -> str:
         return (f"你是本轮对局的 {name}（{index} 号席位）。先用 connect_seat 接管这把钥匙：{key}。"
                 "接管成功后调用 get_game_info 与 get_player_state，确认自己的身份与当前帧号；"
-                "如果 stage 不是 in_game，等待并重复观测，不要据此判断玩家或单位状态。"
-                "需要向主持汇报时用 report_to_host。")
+                "如果 stage 不是 in_game，等待并重复观测，不要据此判断玩家或单位状态。")
 
     @staticmethod
     def _check_instance(item: Mapping[str, Any], total: int, names: list[str], *,
@@ -515,38 +514,6 @@ class MCPServer:
         if names and recorded[:len(names)] != names:
             raise GameProcessError(f"{directory} 记录的席位名单与当前配置不一致；请重新准备")
 
-    def _relay(self, name: str, arguments: Mapping[str, Any],
-               client: str | None) -> dict[str, Any]:
-        """Deliver one message between a seat and the host over the event stream."""
-        if self._registry is None:
-            raise GameProcessError("no match registry is available in this process")
-        text = arguments["text"]
-        if name == "report_to_host":
-            seat = self._registry.seat_of(client)
-            if seat is None:
-                raise GameProcessError("this session does not control a seat")
-            host = self._registry.host
-            if host is None:
-                raise GameProcessError("no host is registered; a match must be created first")
-            if host == client:
-                raise GameProcessError("the host reports to the players, not to itself")
-            self._notify({"notice": "seat_report",
-                          "data": {"seat": seat.index, "name": seat.name, "text": text},
-                          "target": host, "epoch": seat.binding.epoch})
-            return {"delivered": True, "to": "host", "seat": seat.index}
-        self._require_host(client)
-        seat = next((item for item in self._registry.get(arguments["match"]).seats
-                     if item.index == arguments["seat"]), None)
-        if seat is None:
-            raise ValueError(f"match {arguments['match']} has no seat {arguments['seat']}")
-        holder = seat.binding.holder
-        if holder is None:
-            raise GameProcessError(f"seat {seat.index} has no holder yet")
-        self._notify({"notice": "seat_message",
-                      "data": {"from": "host", "text": text},
-                      "target": holder, "epoch": seat.binding.epoch})
-        return {"delivered": True, "to": seat.index}
-
     def _match_lifecycle(self, name: str, arguments: Mapping[str, Any],
                          client: str | None) -> dict[str, Any]:
         if self._registry is None:
@@ -587,7 +554,8 @@ class MCPServer:
             self._notify({"notice": "seat_lost", "urgent": True,
                           "data": {"seat": seat.index, "name": seat.name,
                                    "reason": "taken over"},
-                          "target": displaced, "epoch": seat.binding.epoch})
+                          "target": displaced, "epoch": seat.binding.epoch,
+                          "match": self._registry.match_of(seat)})
         return {"seat": seat.index, "name": seat.name, "match": self._registry.match_of(seat),
                 "key": key, "epoch": seat.binding.epoch, "displaced": displaced,
                 "directory": str(seat.target), "port": seat.port}

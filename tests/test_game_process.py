@@ -236,6 +236,49 @@ class ManagerTest(unittest.TestCase):
         self.assertTrue(report["stopped"])
         self.assertEqual(self.closed, [])
 
+    def test_stop_racing_with_status_cleanup_is_idempotent(self):
+        from threading import Event, Thread, current_thread
+
+        self.running.append((4321, "2026-10-23T01:00:00"))
+        game_id = self.manager.status()["game"]["game_id"]
+        self.running.clear()
+        stop_scanning = Event()
+        finish_stop_scan = Event()
+        outcomes = []
+        errors = []
+
+        def enumerate_processes(_executable):
+            if current_thread().name == "process-stop":
+                stop_scanning.set()
+                if not finish_stop_scan.wait(timeout=2):
+                    raise AssertionError("status cleanup did not run during stop")
+            elif not stop_scanning.wait(timeout=2):
+                raise AssertionError("stop did not reach process discovery")
+            return []
+
+        def stop():
+            try:
+                outcomes.append(self.manager.stop(game_id))
+            except Exception as error:  # noqa: BLE001 - surface worker failures
+                errors.append(error)
+
+        with patch.object(manager_module.process, "instance_processes",
+                          side_effect=enumerate_processes):
+            worker = Thread(target=stop, name="process-stop")
+            worker.start()
+            self.assertTrue(stop_scanning.wait(timeout=2))
+            try:
+                status = self.manager.status()
+            finally:
+                finish_stop_scan.set()
+                worker.join(timeout=2)
+
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(errors, [])
+        self.assertEqual(status["state"], "stopped")
+        self.assertEqual(outcomes[0]["state"], "stopped")
+        self.assertTrue(outcomes[0]["stopped"])
+
     def test_unknown_game_id_is_rejected(self):
         self.running.append((4321, "2026-10-23T01:00:00"))
         self.manager.status()

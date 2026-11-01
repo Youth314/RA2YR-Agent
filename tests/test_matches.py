@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 from ra2yr_agent.mcp.matches import MatchError, MatchRegistry, read_instance
+from ra2yr_agent.runtime.instance import GameProcessError
 
 
 def _instance(root: Path, name: str, seat: int, port: int) -> Path:
@@ -158,6 +159,25 @@ class BindingTest(unittest.TestCase):
         self.assertIs(self.registry.seat_of("session-2"), seat)
         self.assertIsNotNone(self.registry.seat_by_key(second))
 
+    def test_reclaiming_own_seat_rotates_the_key_without_displacement(self):
+        seat, first, _ = self.registry.claim(self.match.keys[0], "session-1")
+        for rotate in (False, True):
+            with self.subTest(host_rotated=rotate):
+                used = self.registry.issue_key(seat) if rotate else first
+                epoch = seat.binding.epoch
+                reclaimed, fresh, displaced = self.registry.claim(used, "session-1")
+
+                self.assertIs(reclaimed, seat)
+                self.assertIsNone(displaced)
+                self.assertEqual(seat.binding.holder, "session-1")
+                self.assertEqual(seat.binding.epoch, epoch + 1)
+                self.assertNotEqual(fresh, used)
+                self.assertIsNone(self.registry.seat_by_key(used))
+                self.assertIs(self.registry.seat_by_key(fresh), seat)
+                self.assertEqual(self.match.keys[0], fresh)
+                with self.assertRaisesRegex(MatchError, "unknown seat key"):
+                    self.registry.claim(used, "session-2")
+
     def test_unknown_keys_are_rejected(self):
         with self.assertRaisesRegex(MatchError, "unknown seat key"):
             self.registry.claim("not-a-key", "session-1")
@@ -227,9 +247,91 @@ class MatchLifecycleTest(unittest.TestCase):
 
         registry = MatchRegistry(manager_factory=Manager)
         match = registry.create([self.root / "a", self.root / "b"])
+        key = match.keys[0]
         result = registry.stop(match.id, force=True)
         self.assertEqual([seat["state"] for seat in result["seats"]], ["error", "stopped"])
         self.assertTrue(result["seats"][1]["forced"])
+        self.assertIs(registry.get(match.id), match)
+        self.assertIsNotNone(registry.seat_by_key(key))
+
+    def test_stop_accepts_a_confirmed_exit_during_stop_race(self):
+        class Manager:
+            def __init__(self, _target):
+                self.status_calls = 0
+
+            def status(self):
+                self.status_calls += 1
+                if self.status_calls == 1:
+                    return {"state": "running", "game": {"game_id": "g"}}
+                return {"state": "stopped", "game": None}
+
+            def stop(self, game_id, *, force=False):
+                raise GameProcessError(f"unknown game_id {game_id}")
+
+        registry = MatchRegistry(manager_factory=Manager)
+        match = registry.create([self.root / "a", self.root / "b"])
+
+        result = registry.stop(match.id)
+
+        self.assertEqual([seat["state"] for seat in result["seats"]],
+                         ["stopped", "stopped"])
+        self.assertEqual(registry.matches(), [])
+
+    def test_a_successful_stop_retires_the_match(self):
+        registry = MatchRegistry(manager_factory=FakeManager)
+        match = registry.create([self.root / "a", self.root / "b"])
+        keys = list(match.keys)
+
+        result = registry.stop(match.id)
+
+        self.assertEqual([seat["state"] for seat in result["seats"]], ["stopped", "stopped"])
+        self.assertEqual(registry.matches(), [])
+        self.assertEqual(match.keys, [])
+        self.assertTrue(all(registry.seat_by_key(key) is None for key in keys))
+
+    def test_stop_keeps_credentials_when_process_status_is_unknown(self):
+        registry = MatchRegistry(manager_factory=FakeManager)
+        match = registry.create([self.root / "a", self.root / "b"])
+        keys = list(match.keys)
+        match.running = True
+        for seat in match.seats:
+            seat.manager.status = lambda: {"state": "unknown", "game": None}
+
+        result = registry.stop(match.id)
+
+        self.assertEqual([seat["state"] for seat in result["seats"]], ["error", "error"])
+        self.assertIs(registry.get(match.id), match)
+        self.assertTrue(match.running)
+        self.assertTrue(all(registry.seat_by_key(key) is not None for key in keys))
+
+    def test_end_notifications_retire_only_after_every_seat(self):
+        registry = MatchRegistry(manager_factory=FakeManager)
+        match = registry.create([self.root / "a", self.root / "b"])
+        first_key = match.keys[0]
+        second_key = match.keys[1]
+        registry.claim(first_key, "session-a")
+        registry.claim(second_key, "session-b")
+        current_keys = list(match.keys)
+        match.running = True
+
+        self.assertFalse(registry.mark_ended(match.seats[0]))
+        self.assertIs(registry.get(match.id), match)
+        self.assertTrue(match.running)
+        self.assertIs(registry.seat_of("session-a"), match.seats[0])
+        self.assertIsNotNone(registry.seat_by_key(match.keys[0]))
+
+        self.assertTrue(registry.mark_ended(match.seats[1]))
+        self.assertEqual(registry.matches(), [])
+        self.assertEqual(match.keys, [])
+        self.assertEqual(match.ended_seats, set())
+        self.assertIsNone(registry.seat_of("session-a"))
+        self.assertIsNone(registry.seat_of("session-b"))
+        self.assertTrue(all(registry.seat_by_key(key) is None for key in current_keys))
+        self.assertTrue(all(registry.seat_by_key(key) is None
+                            for key in (first_key, second_key)))
+        self.assertTrue(all(seat.binding.holder is None and not seat.binding.key_hash
+                            and not seat.binding.revoked and seat.binding.epoch == 0
+                            and not seat.binding.acquired_at for seat in match.seats))
 
 
 class KeyLifecycleTest(unittest.TestCase):

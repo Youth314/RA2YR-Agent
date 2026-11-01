@@ -5,11 +5,12 @@
  * running agent: the caller supplies the preset lookup, the visible tool names
  * and the live Agent list.
  *
- * The mask is an allow list of this server's own tools, applied through each
- * Agent's scope. `restrict()` only filters what a scope INHERITS, so the
- * preset's tools survive while every other inherited tool disappears from the
- * prompt, the lookup and the dispatch table. An allow list also excludes tools
- * that appear later, which a deny list would silently admit.
+ * The mask is an allow list of this server's tools plus DSH's default
+ * `send_message`, applied through each Agent's scope. `restrict()` only filters
+ * what a scope INHERITS, so preset-local tools survive while every other
+ * inherited tool disappears from the prompt, lookup and dispatch table. An
+ * allow list also excludes tools that appear later, which a deny list would
+ * silently admit.
  *
  * @module dsh-ra2yr-agent/policy
  */
@@ -37,7 +38,7 @@ export interface PolicyEnvironment<A extends MaskAgent> {
 }
 /** Policy configuration resolved from the plugin row. */
 export interface PolicyConfig {
-    /** Presets whose Agents keep only this server's tools. */
+    /** Presets whose Agents keep this server's tools and the default message tool. */
     readonly presetIds: readonly string[];
     /** Model-facing name prefix that identifies this server's tools. */
     readonly toolPrefix: string;

@@ -87,6 +87,8 @@ class Match:
     keys: list[str] = field(default_factory=list)
     #: Whether any seat of this match was started and not stopped since.
     running: bool = False
+    #: Seats whose game instance reported that its scenario ended.
+    ended_seats: set[int] = field(default_factory=set, repr=False)
 
     def to_dict(self) -> dict:
         return {"match": self.id, "name": self.name,
@@ -231,10 +233,11 @@ class MatchRegistry:
         with ThreadPoolExecutor(max_workers=len(match.seats)) as pool:
             outcomes = list(pool.map(
                 lambda seat: self._stop_seat(seat, force=force), match.seats))
-        # A seat that survived, or whose stop failed, may still be playing: the
-        # lease follows reality, not the intent.
-        match.running = any(outcome.get("state") in ("running", "error")
-                            for outcome in outcomes)
+        # Any status other than confirmed stopped is uncertain: the lease
+        # follows reality, not the intent to stop.
+        match.running = any(outcome.get("state") != "stopped" for outcome in outcomes)
+        if not match.running:
+            self.retire(match)
         return {"match": match.id,
                 "seats": [{"seat": seat.index, **outcome}
                           for seat, outcome in zip(match.seats, outcomes)]}
@@ -245,17 +248,51 @@ class MatchRegistry:
             status = seat.manager.status()
             game = status.get("game")
             if game is None:
-                return {"state": "stopped"}
-            return seat.manager.stop(game["game_id"], force=force)
+                state = status.get("state")
+                if state == "stopped":
+                    return {"state": "stopped"}
+                return {"state": "running" if state == "running" else "error",
+                        "message": "process status did not confirm that the instance stopped"}
+            try:
+                return seat.manager.stop(game["game_id"], force=force)
+            except GameProcessError:
+                # A concurrent end-event status check may retire the game ID
+                # after the snapshot above; accept only a fresh stopped status.
+                status = seat.manager.status()
+                if status.get("state") == "stopped" and status.get("game") is None:
+                    return {"state": "stopped"}
+                raise
         except Exception as error:  # noqa: BLE001 - report per seat, never abort
             return {"state": "error", "message": f"{type(error).__name__}: {error}"}
 
-    def mark_ended(self, seat: Seat) -> None:
-        """Release the match after its game reported that it exited."""
-        for match in self._matches.values():
-            if seat in match.seats:
-                match.running = False
-                return
+    def mark_ended(self, seat: Seat) -> bool:
+        """Retire after every seat reports end and all instance processes stop."""
+        for match in list(self._matches.values()):
+            if seat not in match.seats:
+                continue
+            match.ended_seats.add(seat.index)
+            if len(match.ended_seats) < len(match.seats):
+                return False
+            if self.has_running_instances(match):
+                return False
+            self.retire(match)
+            return True
+        return False
+
+    def has_running_instances(self, match: Match) -> bool:
+        """Check every process before releasing directories for another match."""
+        active = False
+        uncertain = False
+        for seat in match.seats:
+            try:
+                status = seat.manager.status()
+            except Exception:  # noqa: BLE001 - unknown state must not release a live match
+                uncertain = True
+                continue
+            if status.get("game") is not None or status.get("state") != "stopped":
+                active = True
+        match.running = active or uncertain
+        return match.running
 
     def current(self, directories) -> Match | None:
         """The match already registered for exactly these directories, in order."""
@@ -350,6 +387,7 @@ class MatchRegistry:
 
         The key that bought the claim is retired and a new one is returned, so a
         displaced session cannot take the seat back with the string it still has.
+        The third result names a displaced session only when the holder changes.
         """
         if not isinstance(client, str) or not client:
             raise MatchError("claiming a seat needs a caller identity")
@@ -369,7 +407,7 @@ class MatchRegistry:
         seat.binding.acquired_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         self._match_of(seat).set_key(seat, fresh)
         self._record(seat, "claim", client)
-        return seat, fresh, previous
+        return seat, fresh, previous if previous != client else None
 
     def _match_of(self, seat: Seat) -> Match:
         for match in self._matches.values():
@@ -394,6 +432,12 @@ class MatchRegistry:
             seat.binding.revoked.clear()
             seat.binding.holder = None
             seat.binding.epoch = 0
+            seat.binding.acquired_at = ""
+        removed.keys.clear()
+        removed.ended_seats.clear()
+        removed.running = False
+        if not self._matches:
+            self.release_host()
 
     def refresh(self, match: Match) -> bool:
         """Re-read each seat's description; report whether anything changed."""
@@ -462,9 +506,6 @@ class MatchRegistry:
         return {"matches": report}
 
     def close(self) -> None:
-        for seat in self.seats():
-            engine, seat.engine = seat.engine, None
-            close = getattr(engine, "close", None)
-            if callable(close):
-                close()
-        self._matches.clear()
+        for match in list(self._matches.values()):
+            self.retire(match)
+        self.release_host()

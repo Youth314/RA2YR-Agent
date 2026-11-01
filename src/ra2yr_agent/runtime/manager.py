@@ -11,6 +11,7 @@ import logging
 import uuid
 from dataclasses import replace
 from pathlib import Path
+from threading import RLock
 
 from ra2yr_agent.runtime import process
 
@@ -53,6 +54,8 @@ class GameProcessManager:
                                  else default_config_path())
             self._target = None
         self._instances: dict[str, GameInstance] = {}
+        # Event-driven status checks may race explicit stop calls.
+        self._instances_lock = RLock()
 
     # -- discovery ---------------------------------------------------------
 
@@ -74,24 +77,27 @@ class GameProcessManager:
 
     def _adopt(self, found, target, executable, port, *, engine_ready=None):
         pid, created_at = found
-        known = next(
-            (item for item in self._instances.values()
-             if item.pid == pid and item.created_at == created_at), None)
         ready = process.probe_port(port) if engine_ready is None else engine_ready
-        if known is not None:
-            updated = replace(known, engine_ready=ready, state=GameProcessState.RUNNING)
-        else:
-            updated = GameInstance(
-                game_id=new_game_id(), pid=pid, created_at=created_at,
-                executable=str(executable), directory=str(target), port=port,
-                engine_ready=ready, state=GameProcessState.RUNNING)
-        self._instances[updated.game_id] = updated
+        with self._instances_lock:
+            known = next(
+                (item for item in self._instances.values()
+                 if item.pid == pid and item.created_at == created_at), None)
+            if known is not None:
+                updated = replace(known, engine_ready=ready, state=GameProcessState.RUNNING)
+            else:
+                updated = GameInstance(
+                    game_id=new_game_id(), pid=pid, created_at=created_at,
+                    executable=str(executable), directory=str(target), port=port,
+                    engine_ready=ready, state=GameProcessState.RUNNING)
+            self._instances[updated.game_id] = updated
         return updated
 
     def _forget_executable(self, executable):
-        for game_id in [key for key, item in self._instances.items()
-                        if item.executable == str(executable)]:
-            del self._instances[game_id]
+        with self._instances_lock:
+            game_ids = [key for key, item in self._instances.items()
+                        if item.executable == str(executable)]
+            for game_id in game_ids:
+                self._instances.pop(game_id, None)
 
     def _await_process(self, executable):
         deadline = process.time.monotonic() + process.STARTUP_GRACE
@@ -117,7 +123,8 @@ class GameProcessManager:
         if not instance.engine_ready:
             ready = process.wait_for_service(port)
             instance = replace(instance, engine_ready=ready)
-            self._instances[instance.game_id] = instance
+            with self._instances_lock:
+                self._instances[instance.game_id] = instance
         return {"state": str(instance.state), "game": instance.to_dict()}
 
     def status(self, game_id=None) -> dict:
@@ -146,13 +153,15 @@ class GameProcessManager:
         if not isinstance(game_id, str) or not game_id:
             raise GameProcessError("game_id is required")
         _, executable, _ = self._settings()
-        instance = self._instances.get(game_id)
+        with self._instances_lock:
+            instance = self._instances.get(game_id)
         if instance is None:
             raise GameProcessError(f"unknown game_id {game_id}")
         running = [(pid, created) for pid, created in process.instance_processes(executable)
                    if pid == instance.pid]
         if not running:
-            del self._instances[game_id]
+            with self._instances_lock:
+                self._instances.pop(game_id, None)
             return {"game_id": game_id, "state": str(GameProcessState.STOPPED),
                     "stopped": True, "forced": False}
         _, created_at = running[0]
@@ -180,7 +189,8 @@ class GameProcessManager:
                 process.terminate(instance.pid)
                 forced = True
         if process.wait_for_exit(instance.pid, timeout=TERMINATE_GRACE):
-            del self._instances[game_id]
+            with self._instances_lock:
+                self._instances.pop(game_id, None)
             return {"game_id": game_id, "state": str(GameProcessState.STOPPED),
                     "stopped": True, "forced": forced}
         return {"game_id": game_id, "state": str(GameProcessState.RUNNING),
@@ -188,7 +198,8 @@ class GameProcessManager:
                 "message": "the process survived termination; inspect it before starting again"}
 
     def focus(self, game_id) -> dict:
-        instance = self._instances.get(game_id)
+        with self._instances_lock:
+            instance = self._instances.get(game_id)
         if instance is None:
             raise GameProcessError(f"unknown game_id {game_id}")
         process.focus_window(instance.pid)

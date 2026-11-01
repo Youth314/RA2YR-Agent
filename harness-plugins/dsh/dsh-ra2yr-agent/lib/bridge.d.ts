@@ -2,10 +2,10 @@
  * Delivery policy for server events: buffer them, merge repeats, and hand the
  * batch to the game agent at the moment it can accept model-facing context.
  *
- * Events belong to the session that connected the game, not to a configured
- * id: whoever calls `connect_game` becomes the owner. While no owner exists the
- * queue simply holds, and a new owner starts from an empty queue because facts
- * from before the connection are stale.
+ * Targeted events belong to the current seat holder and carry a match id and
+ * seat epoch, so transfers and directory reuse cannot inherit stale queues.
+ * Untargeted legacy events fall back to the configured session or `connect_game`
+ * owner; they wait in a queue when no suitable live Agent exists.
  *
  * @module
  */
@@ -41,7 +41,7 @@ export interface BridgeConfig {
     readonly serverName: string;
     /** Cap on queued events. */
     readonly maxPending: number;
-    /** Session identity that always wins; empty discovers from mounted tools. */
+    /** Fallback session for untargeted events; seat-targeted notices use envelope.target. */
     readonly targetSession: string;
 }
 /**

@@ -7,9 +7,9 @@
 # publishes the subset it may see. Two presets share one process and one
 # binding table, and a session without a `tools` row sees no game tools at all.
 #
-# The package's root row (`dsh-ra2yr-agent`) then narrows each RA2YR preset's
-# Agents to this server's tools: `ctx.tools.restrict()` drops every other
-# mounted tool from the prompt, the lookup and the dispatch table.
+# The package's root row (`dsh-ra2yr-agent`) narrows each RA2YR preset's
+# inherited tools to this server's tools plus DSH's default `send_message`;
+# other inherited tools are removed from the prompt, lookup and dispatch table.
 - insert:
     - id: ra2yr-connection
       name: 'dsh-ra2yr-agent/connection'
@@ -29,7 +29,7 @@
       config:
         id: ra2yr
         name: RA2YR 对战
-        description: 只带红警 2 对局工具的对战会话。
+        description: 红警 2 对局工具与 DSH 子会话沟通工具。
         order: 5
         plugins:
           - id: persona
@@ -52,6 +52,11 @@
                 name: '@deepseek-ai/dsh-compaction-basic'
               - id: command-compact
                 name: '@deepseek-ai/dsh-command-compact'
+
+          # Presets do not inherit profile-root tools; mount DSH's default
+          # parent-child control tools in the player composition itself.
+          - id: ra2yr-subagent-control
+            name: '@deepseek-ai/dsh-tool-subagent-control'
 
           # Editing tools for review mode. A preset realm does not inherit the
           # host's tool plugins, so they are mounted here and hidden from battle
@@ -79,22 +84,48 @@
             name: 'dsh-ra2yr-agent/tools'
             config:
               serverName: ra2yr
-              # Empty publishes every tool the server listed.
-              tools: []
+              # Players may claim a seat and use gameplay tools; match/process
+              # lifecycle controls are reserved for the host preset.
+              tools:
+                - connect_seat
+                - clear_group
+                - control_production
+                - get_game_info
+                - get_map_cells
+                - get_player_state
+                - get_production_state
+                - launch_chronosphere
+                - launch_superweapon
+                - list_buildable
+                - order_units
+                - order_units_to_cell
+                - order_units_to_target
+                - place_building
+                - produce
+                - query_buildings
+                - query_groups
+                - query_units
+                - redeploy_building
+                - sell_buildings
+                - set_building_repair
+                - set_group
+                - set_primary_factory
+                - set_rally_point
+                - unload_building
 
     - id: preset-ra2yr-host
       name: '@deepseek-ai/dsh-agent-preset'
       config:
         id: ra2yr-host
         name: RA2YR 主持
-        description: 只带对局生命周期工具的主持会话。
+        description: 对局生命周期与 DSH 子会话沟通工具。
         order: 6
         plugins:
           - id: persona
             name: '@deepseek-ai/dsh-persona'
             config:
               includeRuntimeContext: false
-              prefix: 你是《红色警戒 2：尤里的复仇》的主持 Agent：建立对局、用 spawn_player 派生玩家并把席位钥匙交给它们、启动与关闭实例，自己不操作部队。
+              prefix: 你是《红色警戒 2：尤里的复仇》的主持 Agent：管理对局，按需创建或联系玩家会话，手动分发席位钥匙，并负责启动与关闭实例；自己不操作部队。
 
           - id: ra2yr-subagent
             name: '@deepseek-ai/dsh-tool-subagent'
@@ -106,6 +137,11 @@
               # A spawned player composes the battle preset even when the host
               # leaves the preset parameter out.
               agentPreset: ra2yr
+
+          # Presets do not inherit profile-root tools; mount DSH's default
+          # parent-child control tools in the host composition itself.
+          - id: ra2yr-host-subagent-control
+            name: '@deepseek-ai/dsh-tool-subagent-control'
 
           - id: ra2yr-tools
             name: 'dsh-ra2yr-agent/tools'
@@ -119,8 +155,6 @@
                 - start_match
                 - stop_match
                 - rotate_seat
-                - report_to_host
-                - message_player
                 - start_game
                 - get_game_status
                 - stop_game
