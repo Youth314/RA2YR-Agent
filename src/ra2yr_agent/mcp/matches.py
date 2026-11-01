@@ -253,7 +253,15 @@ class MatchRegistry:
                     return {"state": "stopped"}
                 return {"state": "running" if state == "running" else "error",
                         "message": "process status did not confirm that the instance stopped"}
-            return seat.manager.stop(game["game_id"], force=force)
+            try:
+                return seat.manager.stop(game["game_id"], force=force)
+            except GameProcessError:
+                # A concurrent end-event status check may retire the game ID
+                # after the snapshot above; accept only a fresh stopped status.
+                status = seat.manager.status()
+                if status.get("state") == "stopped" and status.get("game") is None:
+                    return {"state": "stopped"}
+                raise
         except Exception as error:  # noqa: BLE001 - report per seat, never abort
             return {"state": "error", "message": f"{type(error).__name__}: {error}"}
 

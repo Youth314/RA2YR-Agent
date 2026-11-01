@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 from ra2yr_agent.mcp.matches import MatchError, MatchRegistry, read_instance
+from ra2yr_agent.runtime.instance import GameProcessError
 
 
 def _instance(root: Path, name: str, seat: int, port: int) -> Path:
@@ -252,6 +253,29 @@ class MatchLifecycleTest(unittest.TestCase):
         self.assertTrue(result["seats"][1]["forced"])
         self.assertIs(registry.get(match.id), match)
         self.assertIsNotNone(registry.seat_by_key(key))
+
+    def test_stop_accepts_a_confirmed_exit_during_stop_race(self):
+        class Manager:
+            def __init__(self, _target):
+                self.status_calls = 0
+
+            def status(self):
+                self.status_calls += 1
+                if self.status_calls == 1:
+                    return {"state": "running", "game": {"game_id": "g"}}
+                return {"state": "stopped", "game": None}
+
+            def stop(self, game_id, *, force=False):
+                raise GameProcessError(f"unknown game_id {game_id}")
+
+        registry = MatchRegistry(manager_factory=Manager)
+        match = registry.create([self.root / "a", self.root / "b"])
+
+        result = registry.stop(match.id)
+
+        self.assertEqual([seat["state"] for seat in result["seats"]],
+                         ["stopped", "stopped"])
+        self.assertEqual(registry.matches(), [])
 
     def test_a_successful_stop_retires_the_match(self):
         registry = MatchRegistry(manager_factory=FakeManager)
