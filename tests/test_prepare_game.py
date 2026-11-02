@@ -1139,6 +1139,23 @@ class PrepareSafetyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "too large"):
             prepare_game.read_prepare_state(json.dumps({"k": "x" * 8192}))
 
+    def test_a_game_rewritten_ini_does_not_block_or_reset_source_updates(self):
+        with tempfile.TemporaryDirectory() as root:
+            with self._offline_display_inputs(Path(root)) as (config, _source, _dll, _guard):
+                prepare_game.prepare(config)
+                target = Path(config["target_dir"])
+                entry = next(entry for entry in prepare_game.read_record(target)["files"]
+                             if entry["file"] == "RA2MD.INI")
+                self.assertEqual(entry["method"], "game-config")
+                # The game writes its own settings back when it exits.
+                ini = target / "RA2MD.INI"
+                rewritten = ini.read_bytes().replace(b"ScreenWidth=800", b"ScreenWidth=1024")
+                ini.write_bytes(rewritten)
+                self.assertEqual(prepare_game.verify_existing(
+                    target, prepare_game.read_record(target)), ([], []))
+                prepare_game.update(config)
+                self.assertEqual(ini.read_bytes(), rewritten)
+
     def test_source_cnc_source_updates_preserve_user_ini_and_restore_video(self):
         with tempfile.TemporaryDirectory() as root:
             base = Path(root)

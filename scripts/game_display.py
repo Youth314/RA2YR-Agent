@@ -235,8 +235,11 @@ def plan(ctx, previous=None):
         entries.append(("RA2MD.INI", data, {"role": "display-game-config", "method": "managed-ini",
                                            "managed_values": changes if display["backend"] == "cnc-ddraw" else {}}))
     else:
-        entries.append(("RA2MD.INI", (source / "RA2MD.INI").read_bytes(),
-                        {"role": "game-runtime-input", "method": "copy", "source": str(source / "RA2MD.INI")}))
+        # The game owns this file and rewrites it on exit: a new directory is
+        # seeded from the installation, and later updates keep what is there.
+        entries.append(("RA2MD.INI", data, {"role": "game-runtime-input",
+                                            "method": "game-config",
+                                            "source": str(source / "RA2MD.INI")}))
     if display["backend"] == "cnc-ddraw":
         state.update(version=CNC_VERSION)
         entries.extend([

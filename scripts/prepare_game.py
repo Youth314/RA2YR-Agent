@@ -1105,6 +1105,10 @@ def verify_existing(target, record, *, repair_generated=False, digests=None):
             if entry["file"] != "RA2MD.INI":
                 raise ValueError("Only RA2MD.INI may contain managed display fields")
             game_display.verify_managed_ini(path.read_bytes(), entry)
+        elif entry.get("method") == "game-config":
+            # The game rewrites its own settings here, so its content is not an
+            # indication that the preparation was tampered with.
+            continue
         elif digests.digest(path) != entry.get("sha256"):
             raise ValueError(f"Modified since preparation: {entry['file']}")
     for directory, _, names in os.walk(target, followlinks=False):
