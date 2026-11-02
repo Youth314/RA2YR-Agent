@@ -82,7 +82,9 @@ else if (GetProcessAffinityMask(proc, &proc_affinity, &system_affinity))
 - [x] 两席位读数与复核稳定
 - [x] cnc-ddraw 补丁构建通过（`src/dd.c` 去掉写入，PE 与来源记录完整）
 - [x] 部署链改用构建产物并更新四个已准备目录
-- [x] 运行时去掉固定等待窗口：单席位启动后掩码从首次读回起保持 25 秒不变
+- [x] 补丁构建与部署完成，单席位掩码稳定
+- [x] 4 席实测发现游戏内 LoadSettings 的 CPU 0 写入可能晚于服务就绪，运行时改为窗口后确认
+- [ ] 重启 MCP 后重新对局验证窗口后确认
 - [ ] 多 agent 对局验收与清理
 - [x] 文档同步
 - [ ] 计划收尾
