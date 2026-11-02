@@ -34,7 +34,7 @@ python3 scripts/prune_logs.py --older-than-days 14
 python3 scripts/prune_logs.py --older-than-days 14 --confirm
 ```
 
-只删除超过阈值、且只含结构化日志文件的运行目录；符号链接、诊断包、游戏目录和其他文件都不动。判定依据是该运行内最新日志文件的修改时间。
+清理按运行目录内最新文件的修改时间判断是否超过阈值；只删除匹配的结构化日志文件（`python/host/engine.jsonl*`），非日志文件不动，目录仅在为空时删除。符号链接、诊断包、游戏目录和其他文件不会被删除。
 
 ## 合并与时间线
 

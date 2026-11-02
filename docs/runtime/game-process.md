@@ -1,6 +1,6 @@
 # 游戏进程生命周期接口
 
-三个 MCP 工具管理**游戏进程**，不控制对局内容：它们不经过 RA2YRCpp 协议、不发送游戏指令，也不改变任何单位、建筑或经济状态。对局信息由 [EnginePort 游戏接口](../engine/README.md)提供。
+本页详述 `start_game`、`get_game_status`、`stop_game` 三个单实例进程工具：它们不经过 RA2YRCpp 协议、不发送游戏指令，也不改变任何单位、建筑或经济状态。对局信息由 [EnginePort 游戏接口](../engine/README.md)提供；其余生命周期工具见文末[生命周期工具全貌](#生命周期工具全貌)。
 
 ## `start_game`
 
@@ -52,11 +52,11 @@
 
 同一场对局可以有多个席位，每个席位由一份准备目录与一个服务端口组成。`connect_seat` 接受一把席位钥匙：认领成功后旧钥匙立即作废并返回新钥匙，同一场对局中一个调用方只控制一个席位。事件带有目标会话与席位纪元，只有当前持有者会收到；被接管的会话收到 `seat_lost`，之后的调用被拒绝。
 
-单席位且尚未绑定时，第一个调用方直接接管该席位，不需要钥匙；注册表里还没有席位时，先调用 `get_current_match`。
+单席位同样需要先调用 `connect_seat` 接管席位；注册表里还没有席位时，先调用 `get_current_match` 取得钥匙。`get_current_match` 只为未认领的席位返回钥匙，已被认领的席位需用 `rotate_seat` 换发。
 
 ## 配置与前提
 
-配置来自 `RA2YR_GAME_CONFIG` 指向的 JSON 文件，未设置时使用仓库内 `config/game-runtime.local.json`；字段定义见[准备游戏目录](build-and-prepare.md#准备游戏目录)。一份配置可以描述一个目录，也可以描述一场对局（目录池 `instances_root`）：后者由 `get_current_match` 注册席位，每个席位的工具句柄、目录与服务端口互不共享。目标目录必须存在、含 `game-runtime-manifest.json` 与启动器，否则拒绝操作。
+配置按显式 `--config`、`RA2YR_GAME_CONFIG`、`RA2YR_AGENT_HOME/config/game-runtime.local.json`、仓库内 `config/game-runtime.local.json` 的顺序选择；字段定义见[准备游戏目录](build-and-prepare.md#准备游戏目录)。一份配置可以描述一个目录，也可以描述一场对局（目录池 `instances_root`）：后者由 `get_current_match` 注册席位，每个席位的工具句柄、目录与服务端口互不共享。目标目录必须存在、含 `game-runtime-manifest.json` 与启动器，否则拒绝操作。
 
 这里只做结构检查，不重新校验文件哈希；完整性校验由 `prepare_game.py --update` 负责。
 
@@ -65,6 +65,17 @@
 - 每个席位只管理自己的目录与进程：同一启动器路径下出现多个进程会报错，而不是任选其一；席位之间不共享连接，可同时启动、查询与停止。
 - 进程操作依赖 Windows 侧的 PowerShell 与 `taskkill`，只能在能够访问该 Windows 环境时使用。
 - 正常关闭请求会让游戏进入自身退出流程；本机实测中进程确实退出，但 Windows 同时记录了 `DDRAW.dll`（DDrawCompat）的应用程序错误。工具据进程是否消失报告 `stopped`，不判断退出过程是否干净。需要排查退出问题时先看该记录。
+
+## 生命周期工具全貌
+
+MCP 注册 11 个生命周期工具：
+
+- `start_game`、`get_game_status`、`stop_game`：本页详述的单实例进程工具。
+- `connect_game`：单实例命令通道连接；多席位对局改用 `connect_seat`。
+- `connect_seat`：凭席位钥匙接管一个玩家席位。
+- `list_matches`、`get_current_match`、`start_match`、`stop_match`、`rotate_seat`、`release_host`：对局与席位管理，使用流程见[插件说明](../plugin/README.md#开一局多人游戏)。
+
+`start_game`、`get_game_status`、`stop_game`、`connect_game` 在多席位对局中会被拒绝，改用 `list_matches`、`start_match`、`stop_match`；`connect_game` 只在独立 MCP/单实例模式发布，两个自带 DSH 预设都不发布。其余工具按单实例或对局模式可用。
 
 ## 实现位置
 

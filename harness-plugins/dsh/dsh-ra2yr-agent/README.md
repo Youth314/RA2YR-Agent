@@ -14,13 +14,13 @@ DSH bundle that connects the RA2YR MCP server and delivers its events to the gam
 | `transport` | `stdio` | `stdio` 或 `streamable-http` |
 | `command` / `args` / `env` / `cwd` | — | stdio 传输的子进程参数 |
 | `url` / `headers` | — | Streamable HTTP 传输 |
-| `toolCallTimeoutMs` | 60000 | 单次工具调用超时 |
+| `toolCallTimeoutMs` | 180000 | 单次工具调用超时 |
 | `maxPending` | 32 | 队列上限，达到即立即投递 |
-| `targetSession` | `''` | 投递目标；空则按挂载工具发现，多会话时建议显式指定 |
+| `targetSession` | `''` | 投递目标；空则回退到成功调用 `connect_game` 的会话，多会话时建议显式指定 |
 
 ## 对战预设与工具收敛
 
-bundle 补丁同时声明 `ra2yr` 对战预设：游戏工具只在选择该预设的会话里注册，其他预设的会话不加载这条 MCP 连接。同包的根入口 `dsh-ra2yr-agent`（`lib/index.js`）负责把该预设的 Agent 收敛到本服务的工具与提示词段落；MCP 半边是子路径 `dsh-ra2yr-agent/mcp`（`lib/mcp.js`），只挂在预设里。
+bundle 补丁同时声明 `ra2yr` 对战预设：MCP 连接在 profile 根挂一次，两个预设各挂一条 `ra2yr-tools` 行，只发布该预设可见的工具；没有挂工具行的会话看不到游戏工具。同包的根入口 `dsh-ra2yr-agent`（`lib/index.js`）负责把该预设的 Agent 收敛到本服务的工具与提示词段落；`dsh-ra2yr-agent/mcp`（`lib/mcp.js`）仍作为兼容入口导出，当前补丁不挂它。
 
 | 键 | 默认 | 说明 |
 | --- | --- | --- |
@@ -57,7 +57,7 @@ bundle 的根入口同时提供一张设置页（`settings.section`，标题「R
 
 保存只落盘，不触发准备：准备会重写数 GiB 的目录、要求游戏已关闭且失败无回滚，因此页面上的「准备游戏」是独立动作，需要先确认。
 
-准备以后台任务运行，页面每 0.5 秒轮询一次状态（不重叠请求），而不是让一个请求挂几分钟：目标目录不存在时执行新建（不带 `--update`），已存在准备记录时执行 `--update`，二者都不成立时拒绝并说明原因。命令固定为 `<python> scripts/prepare_game.py --config <绝对路径> [--update] --prepare-state <JSON>`，工作目录是仓库根，不经 shell；单次最多 600 秒，超时终止并保留状态；stdout 与 stderr 各保留末尾 8 KiB 供页面显示。同一时刻只允许一个准备任务。准备状态写进各目录清单：只有每个已准备目录记录的输入指纹与当前配置一致、且 `spawn.ini`、`spawnmap.ini`、`instance.json`、`ra2yrcpp.json` 仍与清单哈希相符时才跳过；任一目录由别的配置准备过或生成文件被改过都会重新准备。页面上的校验只覆盖结构（类型、枚举、范围、未知键）；路径存在性、固定指纹与路径重叠由 `prepare_game.py` 负责，TS 侧不复制这些规则；TS 只核对生成文件是否仍与清单哈希相符，用于决定能否跳过准备。
+准备以后台任务运行，页面每 0.5 秒轮询一次状态（不重叠请求），而不是让一个请求挂几分钟：目标目录不存在时执行新建（不带 `--update`），已存在准备记录时执行 `--update`，二者都不成立时拒绝并说明原因。命令固定为 `<python> scripts/prepare_game.py --config <绝对路径> [--update] --prepare-state <JSON>`，工作目录是仓库根，不经 shell；单次最多 600 秒，超时终止并保留状态；stdout 与 stderr 各保留末尾 8 KiB 供页面显示。同一时刻只允许一个准备任务。准备状态写进各目录清单：只有每个已准备目录记录的输入指纹与当前配置一致、且 `spawn.ini`、`spawnmap.ini`、`instance.json`、`ra2yrcpp.json` 仍与清单哈希相符时才跳过；任一目录由别的配置准备过或生成文件被改过都会重新准备。页面上的配置校验只覆盖结构（类型、枚举、范围、未知键）；输入路径存在性、固定指纹与路径重叠由 `prepare_game.py` 负责。TS 侧还会检查目标目录形态、清单可读性、启动器与四个生成文件哈希，用来决定能否跳过准备。
 
 准备任务面板按实际执行顺序展示步骤、说明和已完成步骤数，执行中有旋转与呼吸提示，完成后显示阶段耗时，失败或超时停止动效并保留失败位置及日志。阶段由脚本的[进度与计时输出](../../../docs/runtime/build-and-prepare.md#耗时输出与摘要复用)驱动，不按时间推算百分比或剩余时间；完整目录校验不会出现在仅更新对局设置的步骤中。输入校验可展示源码核验、资源发现等子步骤。未报告的步骤不标成完成，旧脚本仍可使用任务状态和日志；系统启用“减少动态效果”时关闭动画。
 
@@ -110,7 +110,7 @@ bundle 的根入口同时提供一张设置页（`settings.section`，标题「R
 
 ## 限制
 
-- 不实现断线重连：连接断开后需重载插件。
+- 不实现后台自动重连：连接断开后，下一次工具调用会按需重新拉起一次；仍失败时需重载插件。
 - 不代理 MCP resources：本服务当前不提供资源。
 - 事件不持久化：插件未加载时发出的通知会丢失。
 - 颜色只有名称没有色块：实际 RGB 定义在游戏的 `rulesmd.ini` 里，尚未测绘。

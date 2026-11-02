@@ -10,12 +10,13 @@
 
 ## 配置内容
 
-插件包的 [cordis.patch.yml](../../harness-plugins/dsh/dsh-ra2yr-agent/cordis.patch.yml) 是 Cordis **补丁列表**，`insert` 添加 profile 根 MCP 连接、`ra2yr` 对战预设、`ra2yr-host` 主持预设和本包根行；根行把两个预设的工具与提示词收敛到本服务。`package.json` 的 `dsh.bundle.patch` 指向该文件，安装 bundle 后由 Host 在启动或重载时自动套用。启用的 MCP 配置只出现在预设置的 `plugins` 中；对同一服务同时保留两条启用配置会让 MCP 服务建立第二条连接，事件也会被投递两次。
+插件包的 [cordis.patch.yml](../../harness-plugins/dsh/dsh-ra2yr-agent/cordis.patch.yml) 是 Cordis **补丁列表**，`insert` 添加 profile 根 MCP 连接、`ra2yr` 对战预设、`ra2yr-host` 主持预设和本包根行；根行把两个预设的工具与提示词收敛到本服务。`package.json` 的 `dsh.bundle.patch` 指向该文件，安装 bundle 后由 Host 在启动或重载时自动套用。连接只在 profile 根挂一次（`ra2yr-connection`），两个预设各挂一条工具发布行（`ra2yr-tools`）；同一服务只需这一条连接，避免重复连接和重复事件。
 
 | 设置 | 作用 |
 | --- | --- |
-| `id: ra2yr-mcp` | 配置项标识；只在预设内出现一次，profile 根不再有同名行 |
-| `name` | 本包的 MCP 子路径 `dsh-ra2yr-agent/mcp`；只有它挂在预设里 |
+| `id: ra2yr-connection` | profile 根连接配置标识，整个 profile 只挂一次 |
+| `name` | 连接入口 `dsh-ra2yr-agent/connection` |
+| `id: ra2yr-tools` | 每个预设的工具发布行，只发布该预设的 `tools` 子集 |
 | `serverName: ra2yr` | 模型可见工具的命名空间，区别于配置项 ID |
 | `transport: stdio` | Host 管理 Python 子进程，通过 stdin/stdout 交换 MCP 消息 |
 | `command` / `args` / `cwd` | 解释器、[启动脚本](../../scripts/run_mcp.py)与工作目录，均为本机绝对路径 |
@@ -67,7 +68,7 @@ dsh plugin add /home/youthz/ra2yr-agent/harness-plugins/dsh/dsh-ra2yr-agent --pr
 
 对战与主持预设都挂载 DSH 默认 `tool-subagent-control`，提供 `send_message` 和 `interrupt_agent`；RA2YR 掩码显式保留 `send_message`。玩家的对局钥匙不会自动注入，主持需私下手动交接。
 
-MCP 子进程的 stdout 只承载 JSON-RPC：等待服务就绪之类的进度信息一律走 stderr，协议流不会被日志污染。插件会转发子进程的 stderr 并在断联时重放最后若干行，传输关闭后下一次调用会自动重新拉起子进程并重试一次；单次工具调用默认超时为 180 秒，足以覆盖多席位冷启动。
+MCP 子进程的 stdout 只承载 JSON-RPC：等待服务就绪之类的进度信息一律走 stderr，协议流不会被日志污染。插件把子进程 stderr 的末尾 8 KiB 保留在内存中，供显式 `diagnose()` 读取，不自动转发；传输关闭后下一次调用会重新拉起子进程并重试一次。单次工具调用默认超时为 180 秒，足以覆盖多席位冷启动。
 
 主持身份按会话记录：**有对局在跑时**只有该会话可以调用生命周期工具；没有在跑的对局时，第一个调用者直接接任。主持会话被关闭或删除时插件会自动释放身份（调用 `release_host`），主持也可以主动调用它让位；团队成员（team）工具由团队插件注册在 Agent 自己的作用域里，预设掩码无法隐藏，需要彻底去掉时停用该插件。
 
@@ -81,7 +82,7 @@ MCP 子进程的 stdout 只承载 JSON-RPC：等待服务就绪之类的进度�
 
 预设的插件列表是声明时的快照：DSH 给内置预设新增子插件时不会自动跟随，升级后需要对照 DSH 的 `standard` 预设复查。
 
-插件包的根入口还提供一张「RA2YR 配置」设置页，用于读写本机的 `config/game-runtime.local.json`：保存带修订号校验，不触发准备；派生文件仍由 [准备步骤](../runtime/build-and-prepare.md)重写，页面上的「准备游戏」按钮以后台任务执行该脚本并轮询结果。页面只额外核对各目录记录的准备状态与生成文件哈希，用来决定是否跳过准备；路径存在性、固定指纹与路径重叠仍由准备步骤负责。
+插件包的根入口还提供一张「RA2YR 配置」设置页，用于读写本机的 `config/game-runtime.local.json`：保存带修订号校验，不触发准备；派生文件仍由 [准备步骤](../runtime/build-and-prepare.md)重写，页面上的「准备游戏」按钮以后台任务执行该脚本并轮询结果。页面还核对各目录形态与准备状态（是否存在准备清单、启动器是否存在、生成文件哈希是否相符），用来决定是否跳过准备；输入路径存在性、固定指纹与路径重叠仍由准备步骤负责。
 
 设置页只编辑**目录池**一种形态：顶层写 `instances_root`，席位 `i` 使用 `<root>/inst-<i+1>`，目录数量由 agent 数量决定，不用手填路径，缺失的目录准备时自动创建。
 
@@ -130,6 +131,6 @@ python3 -m unittest discover -s tests -p 'test_ra2yr_observation_smoke.py' -v
 - stdout 必须只包含 MCP JSON-RPC；调试信息使用 stderr。不要在启动命令前后加入会向 stdout 打印提示的 shell 包装。
 - DSH 默认可重连失去连接的 MCP 服务。Python 进程重启会重建对象池，之前记录的对象 ID 不可跨进程沿用，应重新查询。
 
-对战预设通过 `ctx.tools.restrict()` 让该会话的工具集只保留 `mcp__ra2yr__` 前缀的工具，但暴露的仍是 MCP 服务的全部工具：生产、放置、产线控制和三组单位命令会改变当前对局，是否允许模型调用由使用方决定。它不执行模型提交的 Python Action。
+对战预设通过 `ctx.tools.restrict()` 让该会话的工具集只保留 `mcp__ra2yr__` 前缀的工具；该预设实际发布 25 个工具（生产、放置、产线控制和三组单位命令等），不是 MCP 服务的全部 35 个工具。生产、放置、产线控制和单位命令会改变当前对局，是否允许模型调用由使用方决定。它不执行模型提交的 Python Action。
 
 服务端事件由 [dsh-ra2yr-agent](../../harness-plugins/dsh/dsh-ra2yr-agent/README.md) 接收：它取代官方 mcp-client 连到同一个服务，把 `notifications/message` 按队列策略投递给游戏会话。投递策略与配置项见该包的 README 与 `cordis.patch.yml`。
