@@ -1081,6 +1081,35 @@ def verify_existing(target, record, *, repair_generated=False, digests=None):
     return missing, extras
 
 
+def scoped_update_blockers(ctx, record, only):
+    """Files a scoped update would leave describing a different configuration.
+
+    ``--only`` rewrites the files it names and carries every other record entry
+    over untouched, so the map, the display deployment and the generated files
+    it did not select stay as they were. That is only safe while the
+    configuration still renders exactly what the record says; otherwise the
+    directory would mix two configurations and the caller needs a full update.
+    """
+    blockers = []
+    map_entry = previous_entry(record, "spawnmap.ini")
+    if map_entry is None or map_entry.get("sha256") != hashlib.sha256(ctx["map_data"]).hexdigest():
+        blockers.append("map_file")
+    rendered = {
+        "spawn.ini": spawn_config(ctx["config"], ctx["map_data"]).replace("\n", "\r\n").encode(),
+        "instance.json": (json.dumps(instance_config(ctx["config"]), indent=2) + "\n").encode(),
+        "ra2yrcpp.json": probe_config(ctx["config"].get("port", DEFAULT_SERVICE_PORT)).encode(),
+    }
+    for name, data in rendered.items():
+        if name in only:
+            continue
+        entry = previous_entry(record, name)
+        if entry is None or entry.get("sha256") != hashlib.sha256(data).hexdigest():
+            blockers.append(name)
+    if ctx["display_state"] != record.get("display"):
+        blockers.append("display")
+    return sorted(set(blockers))
+
+
 def prepare(config):
     with timed_stage("inputs"):
         ctx = load_context(config)
@@ -1126,6 +1155,11 @@ def update(config, *, repair_generated=False, only=None):
             target, record, repair_generated=repair_generated, digests=ctx["digests"]))
     with timed_stage("display"):
         ctx["display_plan"], ctx["display_state"] = game_display.plan(ctx, record)
+    if only is not None:
+        blockers = scoped_update_blockers(ctx, record, only)
+        if blockers:
+            raise ValueError("--only would leave files the configuration changed: "
+                             + ", ".join(blockers) + "; run a full --update")
     with timed_stage("process_check"):
         ensure_not_running(target)
     writer = TargetWriter(target, replace=True, digests=ctx["digests"])

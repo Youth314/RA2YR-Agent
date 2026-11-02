@@ -1025,17 +1025,62 @@ class PrepareSafetyTests(unittest.TestCase):
                 prepare_game.prepare(config)
                 target = Path(config["target_dir"])
                 before = prepare_game.read_record(target)
-                # A scoped update does not deploy display files, so the record must keep
-                # describing the display that is actually on disk.
-                config["display"] = {"backend": "cnc-ddraw"}
+                # A scoped update only rewrites the runtime files, so the record
+                # must keep describing the sources and display actually on disk.
                 config["spawn"] = {"credits": 20000}
                 prepare_game.update(config, only={"spawn.ini"})
                 after = prepare_game.read_record(target)
-                self.assertEqual(after["display"], before["display"])
-                for key in ("source_dir", "source_revision", "source_fingerprint",
+                for key in ("display", "source_dir", "source_revision", "source_fingerprint",
                             "spawner_archive_sha256"):
                     self.assertEqual(after[key], before[key], key)
                 self.assertIn(b"Credits=20000\r\n", (target / "spawn.ini").read_bytes())
+
+    def test_only_rejects_a_display_change(self):
+        with tempfile.TemporaryDirectory() as root:
+            with self._offline_display_inputs(Path(root)) as (config, _source, _dll, guard):
+                prepare_game.prepare(config)
+                target = Path(config["target_dir"])
+                before = self._snapshot(target)
+                config["display"] = {"backend": "cnc-ddraw"}
+                guard.reset_mock()
+                with self.assertRaisesRegex(ValueError, "display"):
+                    prepare_game.update(config, only={"spawn.ini"})
+                self.assertEqual(self._snapshot(target), before)
+                guard.assert_not_called()
+
+    def test_only_rejects_a_changed_map(self):
+        with tempfile.TemporaryDirectory() as root:
+            with self._offline_display_inputs(Path(root)) as (config, _source, _dll, guard):
+                prepare_game.prepare(config)
+                target = Path(config["target_dir"])
+                before = self._snapshot(target)
+                # The map renders [SpawnLocations] into spawn.ini, so a scoped
+                # rewrite must not run while spawnmap.ini still holds another map.
+                Path(config["map_file"]).write_bytes(
+                    b"[Map]\n[Basic]\n[Header]\nNumberStartingPoints=2\n\n"
+                    b"[Waypoints]\n0=64110\n1=80034\n")
+                guard.reset_mock()
+                with self.assertRaisesRegex(ValueError, "map_file"):
+                    prepare_game.update(config, only={"spawn.ini"})
+                self.assertEqual(self._snapshot(target), before)
+                guard.assert_not_called()
+
+    def test_only_rejects_a_changed_player_set(self):
+        with tempfile.TemporaryDirectory() as root:
+            with self._offline_display_inputs(Path(root)) as (config, _source, _dll, _guard):
+                config["spawn"] = {"players": [
+                    {"type": "agent", "color": 0, "start": 0},
+                    {"type": "agent", "color": 1, "start": 1},
+                ]}
+                prepare_game.prepare(config)
+                target = Path(config["target_dir"])
+                before = self._snapshot(target)
+                # instance.json describes the seat list, so rewriting spawn.ini
+                # alone would leave the two disagreeing.
+                config["spawn"]["players"].append({"type": "agent", "color": 2, "start": 2})
+                with self.assertRaisesRegex(ValueError, "instance.json"):
+                    prepare_game.update(config, only={"spawn.ini"})
+                self.assertEqual(self._snapshot(target), before)
 
 
     def test_source_cnc_source_updates_preserve_user_ini_and_restore_video(self):
