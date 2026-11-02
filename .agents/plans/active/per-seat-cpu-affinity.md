@@ -52,13 +52,14 @@ spawner 的证据：上游 [yrpp-spawner](https://github.com/CnCNet/yrpp-spawner
 - 分配：查询 Windows 拓扑，每个物理核取第一颗逻辑核；排序时 P 核（EfficiencyClass 高）在前、E 核在后，席位 *i* 取第 *i* 项；席位多于物理核时取 `i % 物理核数`，结果与日志注明回绕。
 - 回退：拓扑查询失败或数据不可用时，按 `[Environment]::ProcessorCount` 得逻辑核数 *L*，取 `2i`；`2i >= L` 时回绕到 `2 * (i % max(1, L // 2))`。
 - 目标掩码为 `1 << cpu`，恰好一颗核；`cpu_affinity.cores` 给出时按 `cores[i % len]` 取，不再推导。
-- 发现进程后立即设置一次；服务就绪后读回，与目标不同则重设并再读回，最终 `verified` 记录在结果中。
+- 发现进程后立即设置一次；服务就绪后的约 10 秒内持续读回，被改写就重设，目标值连续 3 次一致才记 `verified`；启动前已在运行的进程只做一次确认。
 - 关闭开关时不调用任何亲和性原语，也不触发拓扑查询；失败不中断启动，只上报并记一次日志。
-- 不修改 `RA2MD.INI`：游戏退出会重写该文件，spawner 造成的启动期短暂 CPU0 只记录在文档中，复核点在其之后。
+- 不修改 `RA2MD.INI`：游戏退出会重写该文件；spawner 与显示包装器在启动期会写掩码，由稳定窗口覆盖。
 
 ## 检查点
 
 - [x] 单元测试覆盖分配、回退、覆盖列表、设置失败与关闭路径
+- [x] 启动期掩码被改写时由稳定窗口收敛
 - [x] `ddraw.ini` 生成结果与已有目录更新
 - [x] 两席位读数与复核稳定
 - [ ] 多 agent 对局验收与清理
@@ -68,7 +69,7 @@ spawner 的证据：上游 [yrpp-spawner](https://github.com/CnCNet/yrpp-spawner
 ## 验证方式
 
 1. 单元测试覆盖分配、回退、失败路径与关闭开关。
-2. 手工：两席位启动后读取 `ProcessorAffinity`，确认分别为 `0x1` 与 `0x4`（或按拓扑推导值），30 秒后复读不变。
+2. 手工：两席位启动后读取 `ProcessorAffinity`，确认分别为 `0x1` 与 `0x4`（或按拓扑推导值），启动后 10 秒内不被改写，30 秒后复读不变。
 3. 多 agent 对局：用现有 2 agent 配置（可临时加到 3–4）经 `start_match` 起一局；对局运行中逐进程读取 `(Get-Process -Id <pid>).ProcessorAffinity`，并用 `Win32_PerfFormattedData_PerfOS_Processor` 采样各逻辑核利用率，确认每进程只有一个核、掩码互不相同且分属不同物理核、负载出现在预期核上；同时确认双方正常进入对局、联机不中断、无新崩溃或声音问题，SYNC 对比一致。
 4. 反例：把开关关闭后启动，确认运行时不再改动掩码，实际保持当前行为（spawner 的 `0x1`）。
 

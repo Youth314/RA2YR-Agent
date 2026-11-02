@@ -37,6 +37,13 @@ def new_game_id() -> str:
 
 #: How long a terminated process may take to disappear.
 TERMINATE_GRACE = 10.0
+#: The game and its display wrapper also write their own affinity while they
+#: start, so one readback cannot prove the assignment. The assigned core is only
+#: trusted after it keeps reading back unchanged inside this window.
+AFFINITY_SETTLE_WINDOW = 10.0
+AFFINITY_SETTLE_INTERVAL = 1.0
+#: Consecutive matching reads required before the assignment counts as settled.
+AFFINITY_SETTLE_STABLE = 3
 
 
 class GameProcessManager:
@@ -184,26 +191,51 @@ class GameProcessManager:
         self._record_affinity(target)
         return target
 
-    def _confirm(self, pid, target):
-        """Read the mask back after startup and re-apply it if it changed.
+    def _confirm(self, pid, target, *, window):
+        """Watch the mask through startup and put it back if anything overwrites it.
 
-        The game and its display wrapper also set their own affinity while they
-        start, so the mask that matters is the one Windows reports afterwards.
+        The game and its display wrapper set affinity of their own while they
+        start, and a single readback right after the service comes up can be
+        overwritten seconds later. The assignment counts as verified only after
+        the target mask survived the whole window and several reads in a row;
+        a change inside the window is re-applied and the counter restarts.
         """
         if not target.get("applied") or target.get("cpu") is None:
             return target
+        stable = 0
+        reapplied = False
+        readback = None
         try:
+            if window > 0:
+                deadline = process.time.monotonic() + window
+                while process.time.monotonic() < deadline:
+                    readback = process.read_affinity(pid)
+                    if readback != target["mask"]:
+                        stable = 0
+                        reapplied = True
+                        readback = process.apply_affinity(pid, target["mask"])
+                    if readback == target["mask"]:
+                        stable += 1
+                    process.time.sleep(AFFINITY_SETTLE_INTERVAL)
             readback = process.read_affinity(pid)
             if readback != target["mask"]:
-                target["reapplied"] = True
+                reapplied = True
                 readback = process.apply_affinity(pid, target["mask"])
-            target["verified"] = readback == target["mask"]
-            if target["verified"]:
-                target.pop("readback", None)
+                stable = 0
             else:
-                target["readback"] = readback
+                stable += 1
         except Exception as error:  # noqa: BLE001 - the game keeps running
             target.update(verified=False, error=f"{type(error).__name__}: {error}")
+            self._record_affinity(target)
+            return target
+        needed = AFFINITY_SETTLE_STABLE if window > 0 else 1
+        target["verified"] = readback == target["mask"] and stable >= needed
+        if reapplied:
+            target["reapplied"] = True
+        if target["verified"]:
+            target.pop("readback", None)
+        else:
+            target["readback"] = readback
         self._record_affinity(target)
         return target
 
@@ -213,7 +245,8 @@ class GameProcessManager:
         """Start the prepared instance, or report the one already running."""
         target, executable, port = self._settings()
         found = self._discover(executable)
-        if found is None:
+        launched = found is None
+        if launched:
             process.launch(executable, target)
             found = self._await_process(executable)
         instance = self._adopt(found, target, executable, port, engine_ready=False)
@@ -223,7 +256,10 @@ class GameProcessManager:
             instance = replace(instance, engine_ready=ready)
             with self._instances_lock:
                 self._instances[instance.game_id] = instance
-            assigned = self._confirm(instance.pid, assigned)
+        # Only a process launched here still has startup writes ahead of it; an
+        # adopted one is long past them and needs a single confirmation.
+        assigned = self._confirm(instance.pid, assigned,
+                                 window=AFFINITY_SETTLE_WINDOW if launched else 0.0)
         return {"state": str(instance.state), "game": instance.to_dict(),
                 "affinity": assigned}
 

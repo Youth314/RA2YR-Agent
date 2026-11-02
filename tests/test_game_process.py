@@ -119,6 +119,7 @@ class ManagerTest(unittest.TestCase):
         self.affinity_reads = []
         self.affinity_apply_readback = None
         self.affinity_read_readback = None
+        self.affinity_read_sequence = []
         self.patches = [
             patch.object(manager_module.process, "instance_processes",
                          side_effect=lambda exe: list(self.running)),
@@ -143,6 +144,9 @@ class ManagerTest(unittest.TestCase):
                          side_effect=self._apply_affinity),
             patch.object(manager_module.process, "read_affinity",
                          side_effect=self._read_affinity),
+            # Keep the startup settle window short in tests.
+            patch.object(manager_module, "AFFINITY_SETTLE_WINDOW", 0.05),
+            patch.object(manager_module, "AFFINITY_SETTLE_INTERVAL", 0.01),
         ]
         for item in self.patches:
             item.start()
@@ -155,6 +159,8 @@ class ManagerTest(unittest.TestCase):
 
     def _read_affinity(self, pid):
         self.affinity_reads.append(pid)
+        if self.affinity_read_sequence:
+            return self.affinity_read_sequence.pop(0)
         if self.affinity_read_readback is not None:
             return self.affinity_read_readback
         if self.affinity_applied:
@@ -339,9 +345,19 @@ class ManagerTest(unittest.TestCase):
         (self.target / instance.INSTANCE_NAME).write_text(json.dumps(
             {"schema": instance.INSTANCE_SCHEMA, "seat": 1, "name": "Player2", "port": 14521}))
         # The first read after the service starts sees the game's own CPU 0 mask.
-        self.affinity_read_readback = 1
+        self.affinity_read_sequence = [1]
         report = GameProcessManager(target=self.target).start()
         self.assertEqual(self.affinity_applied, [(4321, 4), (4321, 4)])
+        self.assertTrue(report["affinity"]["verified"])
+        self.assertTrue(report["affinity"]["reapplied"])
+
+    def test_a_late_reset_inside_the_settle_window_is_applied_again(self):
+        (self.target / instance.INSTANCE_NAME).write_text(json.dumps(
+            {"schema": instance.INSTANCE_SCHEMA, "seat": 1, "name": "Player2", "port": 14521}))
+        # Two good reads, then the display wrapper writes the full system mask.
+        self.affinity_read_sequence = [4, 4, 0xFFFFFF]
+        report = GameProcessManager(target=self.target).start()
+        self.assertEqual(len(self.affinity_applied), 2)  # first pin, then the reset
         self.assertTrue(report["affinity"]["verified"])
         self.assertTrue(report["affinity"]["reapplied"])
 
