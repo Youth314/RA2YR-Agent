@@ -136,6 +136,30 @@ class PrepareSafetyTests(unittest.TestCase):
                 with self.subTest(maps_dir=maps_dir), self.assertRaisesRegex(ValueError, "maps_dir"):
                     prepare_game.read_config(config)
 
+    def test_cpu_affinity_is_optional_validated_and_kept(self):
+        with tempfile.TemporaryDirectory() as root:
+            base = Path(root)
+            config = base / "config.json"
+            required = {
+                "source_dir": str(base / "source"),
+                "target_dir": str(base / "target"),
+                "spawner_archive": str(base / "spawner.zip"),
+                "map_file": str(base / "duel.map"),
+                "artifacts_dir": str(base / "artifacts"),
+                "windows_python": r"C:\Python311\python.exe",
+            }
+            for optional in ({}, {"cpu_affinity": {"enabled": False}},
+                             {"cpu_affinity": {"cores": [0, 2]}}):
+                data = {**required, **optional}
+                config.write_text(json.dumps(data))
+                with self.subTest(optional=optional):
+                    self.assertEqual(prepare_game.read_config(config), data)
+            for value in (False, [], {"enabled": "no"}, {"cores": []}, {"cores": [1, 1]},
+                          {"cores": [70]}, {"enabled": True, "extra": 1}):
+                config.write_text(json.dumps({**required, "cpu_affinity": value}))
+                with self.subTest(value=value), self.assertRaisesRegex(ValueError, "cpu_affinity"):
+                    prepare_game.read_config(config)
+
     def test_rejects_artifacts_without_current_vendor_fingerprint(self):
         for fingerprint in (None, "different-source"):
             with self.subTest(fingerprint=fingerprint), tempfile.TemporaryDirectory() as root:

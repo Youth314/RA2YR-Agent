@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from ra2yr_agent.runtime import process as game_process
 from ra2yr_agent.paths import subprocess_environment
+from ra2yr_agent.runtime import affinity
 from ra2yr_agent.runtime.instance import (DEFAULT_SERVICE_PORT, DEFAULT_UDP_PORT,
                                           match_instances, default_config_path)
 from ra2yr_agent.spawn_schema import KIND_BOOL, KIND_INT, SPAWN_FIELDS
@@ -143,7 +144,7 @@ def read_config(path):
     data = json.loads(path.read_text())
     required = {"source_dir", "spawner_archive", "map_file", "artifacts_dir", "windows_python"}
     optional = {"display", "spawn", "maps_dir", "port", "seat", "target_dir", "instances",
-                "instances_root"}
+                "instances_root", "cpu_affinity"}
     if not isinstance(data, dict):
         raise ValueError("Config must be a JSON object")
     shapes = [key for key in ("target_dir", "instances", "instances_root") if key in data]
@@ -154,7 +155,8 @@ def read_config(path):
     if not required <= set(data) or set(data) - required - optional:
         raise ValueError(
             f"Config requires {', '.join(sorted(required))}; "
-            "only display, spawn, maps_dir, port, seat, target_dir and instances are optional")
+            "only display, spawn, maps_dir, port, seat, target_dir, instances, instances_root "
+            "and cpu_affinity are optional")
     if "instances_root" in data:
         root = data["instances_root"]
         if not isinstance(root, str) or not root:
@@ -205,6 +207,7 @@ def read_config(path):
         if maps_dir and not maps_dir.startswith("/"):
             raise ValueError("Use an absolute WSL path for maps_dir")
     game_display.settings(data)
+    affinity.settings(data)
     return data
 
 

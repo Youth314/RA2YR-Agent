@@ -36,5 +36,8 @@
     "harvester_truce": false,
     "bridge_destroy": true,
     "allies_allowed": false
+  },
+  "cpu_affinity": {
+    "enabled": true
   }
 }

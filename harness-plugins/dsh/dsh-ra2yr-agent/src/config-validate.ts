@@ -32,7 +32,7 @@ export const REQUIRED_KEYS = [
 
 /** Optional top-level keys. */
 export const OPTIONAL_KEYS = ['display', 'spawn', 'maps_dir', 'port', 'seat', 'instances',
-  'instances_root'] as const
+  'instances_root', 'cpu_affinity'] as const
 
 /** Required keys of a whole-match document; `target_dir` lives in `instances`. */
 export const MATCH_REQUIRED_KEYS = REQUIRED_KEYS.filter(key => key !== 'target_dir')
@@ -379,6 +379,55 @@ function checkSpawn(value: unknown, issues: ConfigIssue[]): void {
   }
 }
 
+/** Validate the optional `cpu_affinity` block; mirrors `runtime.affinity.settings`. */
+function checkCpuAffinity(value: unknown, issues: ConfigIssue[]): void {
+  if (!isPlainObject(value)) {
+    issues.push({ path: 'cpu_affinity', code: 'type', severity: 'error', message: 'cpu_affinity 必须是对象' })
+    return
+  }
+  for (const key of Object.keys(value)) {
+    if (key !== 'enabled' && key !== 'cores') {
+      issues.push({
+        path: `cpu_affinity.${key}`, code: 'unknown-key', severity: 'error',
+        message: `cpu_affinity 不支持字段 ${key}`,
+      })
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(value, 'enabled')
+      && typeof value.enabled !== 'boolean') {
+    issues.push({
+      path: 'cpu_affinity.enabled', code: 'type', severity: 'error',
+      message: 'cpu_affinity.enabled 必须是布尔值',
+    })
+  }
+  if (Object.prototype.hasOwnProperty.call(value, 'cores')) {
+    const cores = value.cores
+    if (!Array.isArray(cores) || cores.length === 0) {
+      issues.push({
+        path: 'cpu_affinity.cores', code: 'type', severity: 'error',
+        message: 'cpu_affinity.cores 必须是非空的逻辑 CPU 编号列表',
+      })
+      return
+    }
+    const seen = new Set<number>()
+    cores.forEach((core, index) => {
+      if (typeof core !== 'number' || !Number.isInteger(core) || core < 0 || core > 62) {
+        issues.push({
+          path: `cpu_affinity.cores[${index}]`, code: 'range', severity: 'error',
+          message: 'cpu_affinity.cores 的编号必须是 0 到 62 的整数',
+        })
+      } else if (seen.has(core)) {
+        issues.push({
+          path: `cpu_affinity.cores[${index}]`, code: 'conflict', severity: 'error',
+          message: 'cpu_affinity.cores 不能重复',
+        })
+      } else {
+        seen.add(core)
+      }
+    })
+  }
+}
+
 /**
  * Validate one candidate document.
  * @param value - parsed JSON the page wants to save.
@@ -407,7 +456,7 @@ export function validateConfig(value: unknown): ConfigIssue[] {
     if (!allowed.has(key)) {
       issues.push({
         path: key, code: 'unknown-key', severity: 'error',
-        message: `不支持顶层字段 ${key}（只允许路径字段与 display、spawn、maps_dir、port、seat、instances、instances_root）`,
+        message: `不支持顶层字段 ${key}（只允许路径字段与 display、spawn、maps_dir、port、seat、instances、instances_root、cpu_affinity）`,
       })
     }
   }
@@ -462,6 +511,7 @@ export function validateConfig(value: unknown): ConfigIssue[] {
   }
   if (value.display !== undefined) checkDisplay(value.display, issues)
   if (value.spawn !== undefined) checkSpawn(value.spawn, issues)
+  if (value.cpu_affinity !== undefined) checkCpuAffinity(value.cpu_affinity, issues)
   if (hasInstances) checkInstances(value.instances, issues, agentCount(value.spawn))
   if (hasRoot) {
     const root = value.instances_root

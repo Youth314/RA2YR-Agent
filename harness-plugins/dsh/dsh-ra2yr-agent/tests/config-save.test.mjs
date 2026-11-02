@@ -50,6 +50,19 @@ test('maps_dir rejects wrong types and relative or Windows paths', () => {
   }
 })
 
+test('cpu_affinity is optional and validated', () => {
+  assert.deepEqual(validateConfig(base), [])
+  for (const cpu_affinity of [{}, { enabled: false }, { cores: [0, 2] },
+    { enabled: true, cores: [0] }]) {
+    assert.deepEqual(validateConfig({ ...base, cpu_affinity }), [])
+  }
+  for (const cpu_affinity of [false, [], 'on', { enabled: 'no' }, { cores: [] }, { cores: [1, 1] },
+    { cores: [63] }, { cores: [1.5] }, { extra: 1 }]) {
+    assert.notDeepEqual(errors(validateConfig({ ...base, cpu_affinity })), [],
+      `cpu_affinity ${JSON.stringify(cpu_affinity)} must be refused`)
+  }
+})
+
 test('unknown fields and wrong types are refused', () => {
   const issues = errors(validateConfig({ ...base, extra: 1 }))
   assert.equal(issues[0]?.code, 'unknown-key')
