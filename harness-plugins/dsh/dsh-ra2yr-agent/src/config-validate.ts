@@ -10,7 +10,8 @@
  * @module dsh-ra2yr-agent/config-validate
  */
 
-import { SLOT_INTS, SLOT_KINDS, SPAWN_FIELDS, SPAWN_SLOTS } from './spawn-fields.generated.ts'
+import { SERVICE_PORT_BASE, SLOT_INTS, SLOT_KINDS, SPAWN_FIELDS, SPAWN_SLOTS,
+  UDP_PORT_BASE } from './spawn-fields.generated.ts'
 
 /** One reason a draft cannot be saved; codes stay stable for the page. */
 export interface ConfigIssue {
@@ -240,6 +241,25 @@ function checkPlayers(value: unknown, issues: ConfigIssue[]): void {
       }
     }
   })
+  // `prepare_game.seat_port` falls back to the base port plus the seat index,
+  // so an explicit value can collide with another seat's default.
+  let seat = 0
+  const ports = new Map<number, number>()
+  value.forEach((entry, index) => {
+    if (!isPlainObject(entry) || (entry.type ?? 'computer') !== 'agent') return
+    const explicit = entry.udp_port
+    const port = isInteger(explicit) ? explicit : UDP_PORT_BASE + seat
+    seat += 1
+    const holder = ports.get(port)
+    if (holder !== undefined) {
+      issues.push({
+        path: `spawn.players[${index}].udp_port`, code: 'duplicate', severity: 'error',
+        message: `UDP 端口 ${port} 与 spawn.players[${holder}] 重复`,
+      })
+    } else {
+      ports.set(port, index)
+    }
+  })
   if (agents === 0) {
     issues.push({
       path: 'spawn.players', code: 'count', severity: 'error',
@@ -256,7 +276,8 @@ function agentCount(spawn: unknown): number {
 }
 
 /** Validate the whole-match `instances` list; `prepare_game.instance_configs`. */
-function checkInstances(value: unknown, issues: ConfigIssue[], agents: number): void {
+function checkInstances(value: unknown, issues: ConfigIssue[], agents: number,
+                        basePort: unknown): void {
   if (!Array.isArray(value)) {
     issues.push({
       path: 'instances', code: 'type', severity: 'error', message: 'instances 必须是数组',
@@ -309,6 +330,32 @@ function checkInstances(value: unknown, issues: ConfigIssue[], agents: number): 
         path: `${at}.port`, code: 'type', severity: 'error',
         message: `${at}.port 必须是 1 到 65535 的整数`,
       })
+    }
+  })
+  // `match_instances` derives a missing port from the base and refuses a
+  // duplicate or an out-of-range result.
+  const base = isInteger(basePort) ? basePort : SERVICE_PORT_BASE
+  const ports = new Map<number, number>()
+  value.forEach((entry, index) => {
+    if (!isPlainObject(entry)) return
+    const explicit = entry.port
+    if (explicit !== undefined && !(isInteger(explicit) && explicit >= 1 && explicit <= 65535)) return
+    const port = explicit === undefined ? base + index : explicit
+    if (port < 1 || port > 65535) {
+      issues.push({
+        path: `instances[${index}].port`, code: 'range', severity: 'error',
+        message: `按基址推导的服务端口 ${port} 超出 1–65535`,
+      })
+      return
+    }
+    const holder = ports.get(port)
+    if (holder !== undefined) {
+      issues.push({
+        path: `instances[${index}].port`, code: 'duplicate', severity: 'error',
+        message: `服务端口 ${port} 与 instances[${holder}] 重复`,
+      })
+    } else {
+      ports.set(port, index)
     }
   })
   if (value.length !== agents) {
@@ -510,12 +557,21 @@ export function validateConfig(value: unknown): ConfigIssue[] {
     const field = value.seat
     if (typeof field !== 'number' || !Number.isInteger(field) || field < 0 || field > 7) {
       issues.push({ path: 'seat', code: 'type', severity: 'error', message: 'seat 必须是 0 到 7 的整数' })
+    } else if (!hasInstances && !hasRoot) {
+      // A pool or explicit list derives the seat from the position.
+      const agents = agentCount(value.spawn)
+      if (field >= agents) {
+        issues.push({
+          path: 'seat', code: 'range', severity: 'error',
+          message: `seat 必须小于 agent 槽位数 ${agents}`,
+        })
+      }
     }
   }
   if (value.display !== undefined) checkDisplay(value.display, issues)
   if (value.spawn !== undefined) checkSpawn(value.spawn, issues)
   if (value.cpu_affinity !== undefined) checkCpuAffinity(value.cpu_affinity, issues)
-  if (hasInstances) checkInstances(value.instances, issues, agentCount(value.spawn))
+  if (hasInstances) checkInstances(value.instances, issues, agentCount(value.spawn), value.port)
   if (hasRoot) {
     const root = value.instances_root
     if (typeof root !== 'string' || root === '') {
@@ -528,6 +584,14 @@ export function validateConfig(value: unknown): ConfigIssue[] {
         path: 'instances_root', code: 'not-absolute', severity: 'error',
         message: 'instances_root 必须是绝对路径',
       })
+    } else if (isInteger(value.port)) {
+      const last = value.port + agentCount(value.spawn) - 1
+      if (last > 65535) {
+        issues.push({
+          path: 'port', code: 'range', severity: 'error',
+          message: `目录池最后一个席位会用到服务端口 ${last}，超出 1–65535`,
+        })
+      }
     }
   }
   return issues

@@ -9,6 +9,7 @@
  *
  * @module dsh-ra2yr-agent/config-surface
  */
+import type { PreparedState } from './prepare-scope.ts';
 import { type PlayerColor } from './palette.ts';
 /** Environment variable naming the config file; mirrors the Python runtime. */
 export declare const CONFIG_ENV = "RA2YR_GAME_CONFIG";
@@ -29,6 +30,10 @@ export interface ManifestSummary {
     targetDir: string | null;
     launcherExists: boolean;
     fileCount: number | null;
+    /** Preparation state the last run recorded, or null when it holds none. */
+    prepare: PreparedState | null;
+    /** Whether the generated files still match the record; null when invalid. */
+    generatedIntact: boolean | null;
     error: string | null;
 }
 /** One seat directory of a whole-match configuration. */

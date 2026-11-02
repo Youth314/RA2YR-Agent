@@ -18,6 +18,7 @@ from pathlib import Path
 
 from ra2yr_agent.runtime import GameProcessManager, GameProcessError
 from ra2yr_agent.runtime.instance import INSTANCE_NAME, read_instance as _read_instance
+from ra2yr_agent.runtime.match_check import check_match
 
 
 class MatchError(ValueError):
@@ -178,6 +179,12 @@ class MatchRegistry:
         match = self.get(match_id)
         if not match.seats:
             return {"match": match.id, "seats": []}
+        # The seats were registered earlier; prove the directories still agree
+        # before the game would load two different configurations or maps.
+        problems = check_match([seat.target for seat in match.seats])
+        if problems:
+            raise MatchError("prepared seat directories do not describe the same match: "
+                             + "; ".join(problems))
         with ThreadPoolExecutor(max_workers=len(match.seats)) as pool:
             outcomes = list(pool.map(self._start_seat, match.seats))
         match.running = any(outcome.get("state") == "running" for outcome in outcomes)

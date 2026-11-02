@@ -655,7 +655,17 @@ def spawn_config(config, map_bytes=b""):
             "Ip=127.0.0.1",
             f"Port={seat_port(slot, index)}",
         ))
-    return "\n".join(lines) + "\n" + spawn_footer(players, starting_waypoints(map_bytes))
+    waypoints = starting_waypoints(map_bytes)
+    if waypoints:
+        # A slot the map cannot seat used to lose its [SpawnLocations] entry,
+        # which silently let the game pick another position. The settings page
+        # already flags that state, so preparation refuses it as well.
+        for index, slot in enumerate(players):
+            if slot["type"] != SLOT_EMPTY and slot["start"] not in waypoints:
+                raise ValueError(
+                    f"slot {index} starts at waypoint {slot['start']}, which this map "
+                    f"does not define (available: {', '.join(map(str, waypoints))})")
+    return "\n".join(lines) + "\n" + spawn_footer(players, waypoints)
 
 
 #: Colour indexes the lobby offers; the client writes one per player.
@@ -705,6 +715,9 @@ def starting_waypoints(map_bytes):
                 continue
     if declared <= 0:
         declared = max(defined) + 1 if defined else 0
+    # A map cannot seat more slots than the match supports; capping the count
+    # also keeps a map that declares an absurd number from looping over it.
+    declared = min(declared, SPAWN_SLOTS)
     return [index for index in range(declared) if index in defined]
 
 
@@ -1005,10 +1018,32 @@ PROVENANCE_KEYS = ("source_dir", "source_revision", "source_fingerprint",
                    "display", "components")
 
 
-def write_record(target, ctx, entries, *, replace, previous=None):
+def read_prepare_state(text):
+    """Parse the opaque preparation state the settings page stores in the record.
+
+    The page decides whether a run is still current and which part of the
+    configuration moved; the script only carries its decision so the next run
+    can read it from the directory it describes instead of a side file.
+    """
+    if text is None:
+        return None
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as error:
+        raise ValueError(f"--prepare-state is not valid JSON: {error}") from error
+    if not isinstance(data, dict):
+        raise ValueError("--prepare-state must be a JSON object")
+    if len(json.dumps(data, ensure_ascii=False).encode()) > 4096:
+        raise ValueError("--prepare-state is too large")
+    return data
+
+
+def write_record(target, ctx, entries, *, replace, previous=None, prepare_state=None):
     record = {"source_dir": str(ctx["source"]), "target_dir": str(target), **ctx["source_info"],
               "spawner_archive_sha256": SPAWNER_ARCHIVE_SHA256, "display": ctx["display_state"], "files": entries,
               "linked_bytes": sum(entry["size_bytes"] for entry in entries if entry["method"] == "hardlink")}
+    if prepare_state is not None:
+        record["prepare_state"] = prepare_state
     if previous is not None:
         for key in PROVENANCE_KEYS:
             if key in previous:
@@ -1070,6 +1105,10 @@ def verify_existing(target, record, *, repair_generated=False, digests=None):
             if entry["file"] != "RA2MD.INI":
                 raise ValueError("Only RA2MD.INI may contain managed display fields")
             game_display.verify_managed_ini(path.read_bytes(), entry)
+        elif entry.get("method") == "game-config":
+            # The game rewrites its own settings here, so its content is not an
+            # indication that the preparation was tampered with.
+            continue
         elif digests.digest(path) != entry.get("sha256"):
             raise ValueError(f"Modified since preparation: {entry['file']}")
     for directory, _, names in os.walk(target, followlinks=False):
@@ -1081,7 +1120,36 @@ def verify_existing(target, record, *, repair_generated=False, digests=None):
     return missing, extras
 
 
-def prepare(config):
+def scoped_update_blockers(ctx, record, only):
+    """Files a scoped update would leave describing a different configuration.
+
+    ``--only`` rewrites the files it names and carries every other record entry
+    over untouched, so the map, the display deployment and the generated files
+    it did not select stay as they were. That is only safe while the
+    configuration still renders exactly what the record says; otherwise the
+    directory would mix two configurations and the caller needs a full update.
+    """
+    blockers = []
+    map_entry = previous_entry(record, "spawnmap.ini")
+    if map_entry is None or map_entry.get("sha256") != hashlib.sha256(ctx["map_data"]).hexdigest():
+        blockers.append("map_file")
+    rendered = {
+        "spawn.ini": spawn_config(ctx["config"], ctx["map_data"]).replace("\n", "\r\n").encode(),
+        "instance.json": (json.dumps(instance_config(ctx["config"]), indent=2) + "\n").encode(),
+        "ra2yrcpp.json": probe_config(ctx["config"].get("port", DEFAULT_SERVICE_PORT)).encode(),
+    }
+    for name, data in rendered.items():
+        if name in only:
+            continue
+        entry = previous_entry(record, name)
+        if entry is None or entry.get("sha256") != hashlib.sha256(data).hexdigest():
+            blockers.append(name)
+    if ctx["display_state"] != record.get("display"):
+        blockers.append("display")
+    return sorted(set(blockers))
+
+
+def prepare(config, *, prepare_state=None):
     with timed_stage("inputs"):
         ctx = load_context(config)
     target = ctx["target"]
@@ -1094,7 +1162,8 @@ def prepare(config):
         with timed_stage("deploy"):
             entries = build_target(ctx, TargetWriter(target, replace=False, digests=ctx["digests"]))
         with timed_stage("record"):
-            record = write_record(target, ctx, entries, replace=False)
+            record = write_record(target, ctx, entries, replace=False,
+                                  prepare_state=prepare_state)
     except BaseException:
         print(f"Preparation failed; partial directory preserved for inspection: {target}", file=sys.stderr)
         raise
@@ -1102,7 +1171,7 @@ def prepare(config):
     print(f"Hardlinked resources: {record['linked_bytes'] / 1024**3:.2f} GiB")
 
 
-def update(config, *, repair_generated=False, only=None):
+def update(config, *, repair_generated=False, only=None, prepare_state=None):
     with timed_stage("inputs"):
         ctx = load_context(config, existing=True)
     target = ctx["target"]
@@ -1126,6 +1195,11 @@ def update(config, *, repair_generated=False, only=None):
             target, record, repair_generated=repair_generated, digests=ctx["digests"]))
     with timed_stage("display"):
         ctx["display_plan"], ctx["display_state"] = game_display.plan(ctx, record)
+    if only is not None:
+        blockers = scoped_update_blockers(ctx, record, only)
+        if blockers:
+            raise ValueError("--only would leave files the configuration changed: "
+                             + ", ".join(blockers) + "; run a full --update")
     with timed_stage("process_check"):
         ensure_not_running(target)
     writer = TargetWriter(target, replace=True, digests=ctx["digests"])
@@ -1134,7 +1208,8 @@ def update(config, *, repair_generated=False, only=None):
             entries = build_target(ctx, writer, record, only=only)
         with timed_stage("record"):
             write_record(target, ctx, entries, replace=True,
-                         previous=record if only is not None else None)
+                         previous=record if only is not None else None,
+                         prepare_state=prepare_state)
     except BaseException:
         print(f"Update failed; partial changes are preserved for inspection: {target}", file=sys.stderr)
         raise
@@ -1159,7 +1234,8 @@ def unused_pool_directories(root, configs):
                   if re.fullmatch(r"inst-\d+", name) and name not in used)
 
 
-def run_instances(configs, *, update_mode, repair_generated=False, only=None, jobs=None):
+def run_instances(configs, *, update_mode, repair_generated=False, only=None,
+                  prepare_state=None, jobs=None):
     """Prepare or update every seat directory, one task per directory.
 
     The directories share only read-only inputs: temporary files, records and
@@ -1179,14 +1255,15 @@ def run_instances(configs, *, update_mode, repair_generated=False, only=None, jo
             if update_mode:
                 target = Path(config["target_dir"])
                 if (target / RECORD_NAME).is_file():
-                    update(config, repair_generated=repair_generated, only=only)
+                    update(config, repair_generated=repair_generated, only=only,
+                           prepare_state=prepare_state)
                 elif target.exists():
                     raise ValueError(f"{target} 已存在但不是已准备的游戏目录；"
                                      "先改名或清空，或把它从目录池中排除")
                 else:
-                    prepare(config)
+                    prepare(config, prepare_state=prepare_state)
             else:
-                prepare(config)
+                prepare(config, prepare_state=prepare_state)
             return None
         except BaseException as error:  # noqa: BLE001 - reported after the others finish
             return error
@@ -1219,6 +1296,9 @@ def main():
                         help="With --update, rewrite only spawn.ini, ra2yrcpp.json and/or instance.json and "
                              "carry the rest of the record over untouched; the full "
                              "verification is skipped")
+    parser.add_argument("--prepare-state", metavar="JSON", default=None,
+                        help="Opaque state from the settings page, stored in each record so "
+                             "a later run can tell what the directory was prepared from")
     parser.add_argument("--jobs", type=int, default=None, metavar="N",
                         help="Directories to prepare at once (default: one per directory)")
     args = parser.parse_args()
@@ -1232,6 +1312,7 @@ def main():
             only = {name.strip() for name in args.only.split(",") if name.strip()}
             if not only:
                 parser.error("--only needs at least one file name")
+        prepare_state = read_prepare_state(args.prepare_state)
         with timed_stage("total"):
             config = read_config(args.config if args.config is not None else default_config_path())
             # Every seat directory is prepared from the same configuration,
@@ -1239,7 +1320,8 @@ def main():
             # side by side.
             configs = instance_configs(config)
             run_instances(configs, update_mode=args.update,
-                          repair_generated=args.repair_generated, only=only, jobs=args.jobs)
+                          repair_generated=args.repair_generated, only=only,
+                          prepare_state=prepare_state, jobs=args.jobs)
             root = config.get("instances_root")
             if isinstance(root, str) and root:
                 # Report, never touch: a directory outside this match is not ours to manage.

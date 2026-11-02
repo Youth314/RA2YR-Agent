@@ -143,6 +143,53 @@ export function assertConfigWritable(configPath, repoRoot = defaultRepoRoot(), e
         throw new ConfigLocationError('仓库外配置只能保存到 RA2YR_AGENT_HOME/config 内；旧显式路径仅可读取');
     }
 }
+/** Files the preparation generates; small enough to re-hash before trusting a record. */
+const GENERATED_FILES = ['spawn.ini', 'spawnmap.ini', 'instance.json', 'ra2yrcpp.json'];
+/** The settings page's state, when the record carries a complete one. */
+function recordedPreparation(record) {
+    const state = record?.prepare_state;
+    if (typeof state !== 'object' || state === null)
+        return null;
+    const candidate = state;
+    const sections = candidate.sections;
+    if (typeof candidate.fingerprint !== 'string'
+        || typeof sections !== 'object' || sections === null)
+        return null;
+    for (const key of ['map', 'spawn', 'display', 'runtime']) {
+        if (typeof sections[key] !== 'string')
+            return null;
+    }
+    return { fingerprint: candidate.fingerprint,
+        sections: { map: sections.map, spawn: sections.spawn,
+            display: sections.display, runtime: sections.runtime } };
+}
+/** Compare the generated files on disk with the hashes the record holds. */
+function generatedFilesIntact(targetDir, files) {
+    if (!Array.isArray(files))
+        return false;
+    const recorded = new Map();
+    for (const entry of files) {
+        if (typeof entry !== 'object' || entry === null)
+            return false;
+        const name = entry.file;
+        if (typeof name === 'string')
+            recorded.set(name, entry);
+    }
+    for (const name of GENERATED_FILES) {
+        const entry = recorded.get(name);
+        if (entry === undefined || typeof entry.sha256 !== 'string')
+            return false;
+        try {
+            const digest = createHash('sha256').update(readFileSync(join(targetDir, name))).digest('hex');
+            if (digest !== entry.sha256)
+                return false;
+        }
+        catch {
+            return false;
+        }
+    }
+    return true;
+}
 /** Parse the preparation record, reporting why it is unusable instead of throwing. */
 function readManifest(targetDir) {
     const path = join(targetDir, MANIFEST_NAME);
@@ -153,7 +200,8 @@ function readManifest(targetDir) {
     catch (error) {
         return {
             path, exists: false, valid: false, targetDir, launcherExists: false,
-            fileCount: null, error: error instanceof Error ? error.message : String(error),
+            fileCount: null, prepare: null, generatedIntact: null,
+            error: error instanceof Error ? error.message : String(error),
         };
     }
     let record;
@@ -163,7 +211,8 @@ function readManifest(targetDir) {
     catch (error) {
         return {
             path, exists: true, valid: false, targetDir, launcherExists: false,
-            fileCount: null, error: error instanceof Error ? error.message : String(error),
+            fileCount: null, prepare: null, generatedIntact: null,
+            error: error instanceof Error ? error.message : String(error),
         };
     }
     const files = record?.files;
@@ -182,6 +231,8 @@ function readManifest(targetDir) {
         targetDir,
         launcherExists,
         fileCount: Array.isArray(files) ? files.length : null,
+        prepare: valid ? recordedPreparation(record) : null,
+        generatedIntact: valid ? generatedFilesIntact(targetDir, files) : null,
         error: valid ? null : 'preparation record has no files array',
     };
 }
@@ -307,7 +358,8 @@ export function readStatus(configPath, origin) {
             configLoadable,
             startReady: configLoadable && instances.length > 0
                 && instances.every(instance => instance.manifest !== null
-                    && instance.manifest.valid && instance.manifest.launcherExists),
+                    && instance.manifest.valid && instance.manifest.launcherExists
+                    && instance.manifest.generatedIntact === true),
         },
     };
 }

@@ -97,6 +97,12 @@ def render() -> str:
     lines.append("/** Slots one match can describe, the agent included. */")
     lines.append(f"export const SPAWN_SLOTS = {schema.SPAWN_SLOTS}")
     lines.append("")
+    lines.append("/** First UDP port a human seat listens on when the slot names none. */")
+    lines.append(f"export const UDP_PORT_BASE = {schema.UDP_PORT_BASE}")
+    lines.append("")
+    lines.append("/** RA2YRCPP service port of the first seat when the config names none. */")
+    lines.append(f"export const SERVICE_PORT_BASE = {schema.SERVICE_PORT_BASE}")
+    lines.append("")
     lines.append("/** Integer fields inside one slot. */")
     lines.append("export const SLOT_INTS: readonly SlotField[] = [")
     for name, label, low, high in schema.SLOT_INTS:

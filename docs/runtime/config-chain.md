@@ -19,8 +19,7 @@
 | 文件 | 写入方 | 说明 |
 | --- | --- | --- |
 | `config/game-runtime.local.json` 或 HOME 下的同名文件 | 设置页、用户手工 | 本机配置，被 Git 忽略；选择顺序为显式 `--config`、`RA2YR_GAME_CONFIG`、HOME、仓库默认 |
-| 各实例目录的 `game-runtime-manifest.json` | `prepare_game.py` | 记录产物、来源指纹与工具链；`--update` 依赖它 |
-| 配置目录的 `.ra2yr-prepare.json` | DSH 插件 | 插件记住上次准备的输入指纹，不是准备清单 |
+| 各实例目录的 `game-runtime-manifest.json` | `prepare_game.py`（状态值来自设置页的 `--prepare-state`） | 记录产物、来源指纹与工具链；也记录该目录最近一次准备消费的输入指纹与分段摘要，设置页据它判断跳过准备与更新范围；`--update` 依赖它 |
 
 ## 修改 spawn 字段的检查清单
 
@@ -46,7 +45,7 @@
 
 ## 其他配置
 
-- 显示：`config.display` → `game_display.py` → `ddraw.ini` 与 `RA2MD.INI` 的显示字段。
+- 显示：`config.display` → `game_display.py` → `ddraw.ini`（窗口化时还接管 `RA2MD.INI` 的 Video 字段；未窗口化时该文件由游戏自己维护）。
 - Action 开关：`config/actions.local.json` → `src/ra2yr_agent/mcp/config.py`。
 - 路径与日志：`RA2YR_AGENT_HOME` 与各子目录见[应用目录](storage.md)。
 

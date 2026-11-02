@@ -11,6 +11,29 @@ from unittest.mock import patch
 from ra2yr_agent.mcp import server as server_module
 
 
+def _write_seat(target: Path, *, index: int, name: str, names, port: int,
+                udp: int) -> None:
+    """A prepared seat whose spawn.ini points at the other seats of `names`."""
+    target.mkdir(exist_ok=True)
+    (target / "game-runtime-manifest.json").write_text(json.dumps({"files": []}))
+    (target / "instance.json").write_text(json.dumps({
+        "schema": 1, "seat": index, "name": name, "port": port,
+        "udp_port": udp, "seats": list(names), "player_count": len(names)}))
+    (target / "ra2yrcpp.json").write_text(json.dumps({"port": port}))
+    (target / "spawnmap.ini").write_bytes(b"map")
+    (target / "libra2yrcpp.dll").write_bytes(b"dll")
+    lines = ["[Settings]", f"Name={name}", f"Port={udp}", "Scenario=spawnmap.ini",
+             f"PlayerCount={len(names)}", "Seed=1", "Protocol=0"]
+    node = 0
+    for position, other in enumerate(names):
+        if other == name:
+            continue
+        node += 1
+        lines.extend([f"[Other{node}]", f"Name={other}",
+                      f"Port={1234 + position}", "Ip=127.0.0.1"])
+    (target / "spawn.ini").write_text("\r\n".join(lines) + "\r\n", encoding="latin-1")
+
+
 class MainTest(unittest.TestCase):
     def _run_with(self, error: BaseException) -> None:
         class Failing:
@@ -165,13 +188,8 @@ class SeatRoutingTest(unittest.TestCase):
             return made
 
         for name, index, port in (("a", 0, 14521), ("b", 1, 14522)):
-            target = self.root / name
-            target.mkdir()
-            (target / "game-runtime-manifest.json").write_text(json.dumps({"files": []}))
-            (target / "instance.json").write_text(json.dumps(
-                {"schema": 1, "seat": index, "name": name, "port": port,
-                 "udp_port": 1234 + index, "seats": ["a", "b"], "player_count": 2}))
-            (target / "ra2yrcpp.json").write_text(json.dumps({"port": port}))
+            _write_seat(self.root / name, index=index, name=name, names=("a", "b"),
+                        port=port, udp=1234 + index)
         self.registry = MatchRegistry(manager_factory=Manager, engine_factory=engine_factory)
         self.match = self.registry.create([self.root / "a", self.root / "b"])
         self.server = server_module.MCPServer(registry=self.registry)
@@ -280,14 +298,8 @@ class SeatRoutingTest(unittest.TestCase):
         root = self.root / "pool"
         root.mkdir(exist_ok=True)
         for index, name in enumerate(names):
-            target = root / f"inst-{index + 1}"
-            target.mkdir(exist_ok=True)
-            (target / "game-runtime-manifest.json").write_text(json.dumps({"files": []}))
-            (target / "instance.json").write_text(json.dumps({
-                "schema": 1, "seat": index, "name": name, "port": 14521 + index,
-                "udp_port": 1234 + index, "seats": names, "player_count": len(names),
-            }))
-            (target / "ra2yrcpp.json").write_text(json.dumps({"port": 14521 + index}))
+            _write_seat(root / f"inst-{index + 1}", index=index, name=name, names=names,
+                        port=14521 + index, udp=1234 + index)
         config = self.root / "pool.json"
         config.write_text(json.dumps({
             "instances_root": str(root),
@@ -721,11 +733,7 @@ class HostLeaseTest(unittest.TestCase):
 
         registry = MatchRegistry(manager_factory=Manager)
         target = Path(tempfile.mkdtemp()) / "a"
-        target.mkdir()
-        (target / "game-runtime-manifest.json").write_text(json.dumps({"files": []}))
-        (target / "instance.json").write_text(json.dumps(
-            {"schema": 1, "seat": 0, "name": "a", "port": 14521,
-             "seats": ["a"], "player_count": 1}))
+        _write_seat(target, index=0, name="a", names=("a",), port=14521, udp=1234)
         match = registry.create([target])
         registry.claim_host("host")
         registry.start(match.id)

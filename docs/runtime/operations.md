@@ -53,7 +53,7 @@ SYNC 比较包括帧、头部 CRC、offending event、对象表与地图层，�
 - `ra2yrcpp.log` 出现大量 `unknown TypeClass: 18`：解析器未处理 `AbstractType::IsotileType`，属常态噪声，不影响其他类型。
 - 实验目录出现清单外文件：游戏自身写出的 `ra2yrcpp.log`、`DDrawCompat-*.log` 和崩溃报告；`--update` 会列出但不处理它们。
 - 目录池配置下 `run_game.py` 报“describes a directory pool”：这个命令行只操作单一目录，改用 `run_game.py --target <已准备目录> …`，或用 MCP 的 `start_match`/`list_matches`。
-- 同机多实例中一方停在加载：核对两份 `spawn.ini` 是否互指（各自的 `[Settings] Port`、对方的 `[OtherN] Ip/Port`），并确认 `Protocol`、`Seed` 与地图一致；空的 `[OtherN]` 段会被当成一名人类玩家，未使用的段必须整段删除。
+- 同机多实例中一方停在加载：核对两份 `spawn.ini` 是否互指（各自的 `[Settings] Port`、对方的 `[OtherN] Ip/Port`），并确认 `Protocol`、`Seed` 与地图一致；空的 `[OtherN]` 段会被当成一名人类玩家，未使用的段必须整段删除。开赛前可运行 `python3 scripts/verify_match.py --config <配置>` 一次核对，`start_match` 也会拒绝不一致的席位。
 - 第二个实例刚启动就退出、已有窗口被拉到前台：说明该目录的启动器仍带应用单实例互斥，确认它是由准备脚本生成的。
 - 多实例连不上自己的服务端口：每个目录的 `port` 与各席位 `udp_port` 必须唯一；端口被占用时 socket 绑定失败不会报错，表现为连接被拒绝，先用 `run_game.py status` 核对实际端口。
 - 关闭需要强制终止：礼貌关闭是游戏内事件，约 3–4 秒后生效；若席位已进入结算画面则不再响应，工具会终止并标记 `forced`。多席位请用 `stop_match` 一次关闭全部席位，不要逐个关——先关的席位会让对局结束，其余席位随即进入结算画面。
@@ -69,6 +69,7 @@ SYNC 比较包括帧、头部 CRC、offending event、对象表与地图层，�
 - [构建入口](../../scripts/build_engine.py)：固定源码检查、构建和产物检查。
 - [显示构建入口](../../scripts/build_ddraw.py)：从 vendor 源码构建补丁版 cnc-ddraw，并写出构建清单。
 - [准备入口](../../scripts/prepare_game.py)：外部输入检查、游戏目录制备与就地更新。
+- [同局一致性校验](../../scripts/verify_match.py)：核对各席位目录的地图、引擎、共享对局参数与端口互指。
 - [进程运行时](../../src/ra2yr_agent/runtime/manager.py)：实验目录的启动、状态查询、窗口置前与进程清理，并提供 MCP 生命周期工具。
 - [亲和性规则](../../src/ra2yr_agent/runtime/affinity.py)：席位到逻辑核的分配、配置校验与回退。
 - [运行入口](../../scripts/run_game.py)：上述能力的命令行封装。

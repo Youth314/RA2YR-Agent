@@ -65,6 +65,12 @@ export const SPAWN_FIELDS: readonly SpawnField[] = [
 /** Slots one match can describe, the agent included. */
 export const SPAWN_SLOTS = 8
 
+/** First UDP port a human seat listens on when the slot names none. */
+export const UDP_PORT_BASE = 1234
+
+/** RA2YRCPP service port of the first seat when the config names none. */
+export const SERVICE_PORT_BASE = 14521
+
 /** Integer fields inside one slot. */
 export const SLOT_INTS: readonly SlotField[] = [
   { name: "country", label: "国家", low: 0, high: 9 },

@@ -39,6 +39,10 @@ export interface SlotKind {
 export declare const SPAWN_FIELDS: readonly SpawnField[];
 /** Slots one match can describe, the agent included. */
 export declare const SPAWN_SLOTS = 8;
+/** First UDP port a human seat listens on when the slot names none. */
+export declare const UDP_PORT_BASE = 1234;
+/** RA2YRCPP service port of the first seat when the config names none. */
+export declare const SERVICE_PORT_BASE = 14521;
 /** Integer fields inside one slot. */
 export declare const SLOT_INTS: readonly SlotField[];
 /** Type picker entries, difficulty folded into the choice. */

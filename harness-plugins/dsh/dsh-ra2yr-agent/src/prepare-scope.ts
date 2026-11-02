@@ -10,6 +10,7 @@
 
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 /** The parts a preparation depends on, digested so an update can be scoped. */
 export interface PrepareSections {
@@ -21,6 +22,14 @@ export interface PrepareSections {
   display: string
   /** Paths, the preparation script and the inputs that force a full rebuild. */
   runtime: string
+}
+
+/** The preparation state one prepared directory records. */
+export interface PreparedState {
+  /** Digest of everything the run consumed. */
+  fingerprint: string
+  /** The four sections the fingerprint is made of. */
+  sections: PrepareSections
 }
 
 /** Hash bytes, or a stable marker for unavailable files. */
@@ -39,6 +48,7 @@ function sectionDigest(value: unknown): string {
 /** Only game preparation inputs contribute; maps_dir is a browsing preference. */
 export function prepareSections(script: string, content: Record<string, unknown>): PrepareSections {
   const mapFile = typeof content.map_file === 'string' ? content.map_file : ''
+  const artifacts = typeof content.artifacts_dir === 'string' ? content.artifacts_dir : ''
   // The directory shape decides which directories a run touches, so a pool root
   // or an explicit list counts as a runtime input just like a target_dir. Both
   // are normalized the way the resolver reads them, so a trailing slash or a
@@ -63,7 +73,10 @@ export function prepareSections(script: string, content: Record<string, unknown>
     // The seat decides which agent slot this instance plays, so it changes spawn.ini only.
     spawn: sectionDigest({ spawn: content.spawn, seat: content.seat }),
     display: sectionDigest(content.display),
-    runtime: `${fileDigest(script)}|${paths}`,
+    // The engine artifacts are an input like the script: a rebuilt DLL must
+    // reach the prepared directories instead of looking already prepared.
+    runtime: `${fileDigest(script)}|${paths}|artifacts=${
+      artifacts === '' ? 'missing' : fileDigest(join(artifacts, 'manifest.json'))}`,
   }
 }
 
@@ -71,11 +84,23 @@ export function prepareSections(script: string, content: Record<string, unknown>
  * Bumped when the scope of a section changes, so a record written by an older
  * rule cannot claim the current configuration is already prepared.
  */
-const SCOPE_VERSION = 2
+const SCOPE_VERSION = 3
 
 /** The skip decision and scope decision share exactly the same inputs. */
 export function prepareFingerprint(sections: PrepareSections): string {
   return sectionDigest({ version: SCOPE_VERSION, ...sections })
+}
+
+/** Sections every prepared directory agrees on, or null when they differ. */
+export function commonSections(states: readonly (PreparedState | null)[]): PrepareSections | null {
+  const first = states[0]
+  if (states.length === 0 || first === null || first === undefined) return null
+  const same = states.every(state => state !== null
+    && state.sections.map === first.sections.map
+    && state.sections.spawn === first.sections.spawn
+    && state.sections.display === first.sections.display
+    && state.sections.runtime === first.sections.runtime)
+  return same ? first.sections : null
 }
 
 /**

@@ -307,13 +307,27 @@ class PrepareSafetyTests(unittest.TestCase):
         # One human plus one AI, in slot order.
         self.assertIn("[SpawnLocations]\nMulti1=0\nMulti2=1\n", text)
 
-        single = prepare_game.spawn_config({}, b"[Header]\nNumberStartingPoints=1\n"
-                                               b"\n[Waypoints]\n0=64110\n")
+        single = prepare_game.spawn_config({"spawn": {"ai_players": 0}},
+                                           b"[Header]\nNumberStartingPoints=1\n"
+                                           b"\n[Waypoints]\n0=64110\n")
         self.assertIn("[SpawnLocations]\nMulti1=0\n", single)
         self.assertNotIn("Multi2=", single.split("[SpawnLocations]")[1])
 
+        # A slot the map cannot seat is refused instead of silently moved to
+        # a position the game picks on its own.
+        with self.assertRaisesRegex(ValueError, "does not define"):
+            prepare_game.spawn_config({}, b"[Header]\nNumberStartingPoints=1\n"
+                                           b"\n[Waypoints]\n0=64110\n")
+
         # No map data at all means the game picks the positions itself.
         self.assertNotIn("[SpawnLocations]", prepare_game.spawn_config({}))
+
+    def test_starting_points_are_capped_at_the_supported_slot_count(self):
+        huge = (b"[Header]\nNumberStartingPoints=999999999\n\n"
+                b"[Waypoints]\n0=1\n1=2\n200000000=3\n")
+        self.assertEqual(prepare_game.starting_waypoints(huge), [0, 1])
+        fallback = b"[Waypoints]\n0=1\n999999999=2\n"
+        self.assertEqual(prepare_game.starting_waypoints(fallback), [0])
 
     def test_explicit_slots_render_houses_spawns_and_teams(self):
         config = {"spawn": {"players": [
@@ -706,10 +720,28 @@ class PrepareSafetyTests(unittest.TestCase):
                     if args:
                         create.assert_not_called()
                         update.assert_called_once_with(config, repair_generated=False,
-                                                       only={"spawn.ini"} if "--only" in args else None)
+                                                       only={"spawn.ini"} if "--only" in args else None,
+                                                       prepare_state=None)
                     else:
-                        create.assert_called_once_with(config)
+                        create.assert_called_once_with(config, prepare_state=None)
                         update.assert_not_called()
+
+    def test_cli_passes_the_settings_page_state_to_the_directories(self):
+        with tempfile.TemporaryDirectory() as root:
+            prepared = Path(root) / "prepared"
+            prepared.mkdir()
+            (prepared / prepare_game.RECORD_NAME).write_text("{}")
+            config = {"target_dir": str(prepared)}
+            state = {"fingerprint": "a" * 64, "sections": {"map": "m"}}
+            with patch.object(prepare_game.sys, "argv",
+                              ["prepare_game.py", "--update",
+                               "--prepare-state", json.dumps(state)]), \
+                    patch.object(prepare_game, "read_config", return_value=config), \
+                    patch.object(prepare_game, "update") as update, \
+                    patch.object(prepare_game, "print"):
+                self.assertEqual(prepare_game.main(), 0)
+            update.assert_called_once_with(config, repair_generated=False, only=None,
+                                           prepare_state=state)
 
     def test_a_mixed_pool_creates_missing_directories_and_updates_prepared_ones(self):
         with tempfile.TemporaryDirectory() as root:
@@ -723,8 +755,9 @@ class PrepareSafetyTests(unittest.TestCase):
             with patch.object(prepare_game, "prepare") as create, \
                     patch.object(prepare_game, "update") as update, patch.object(prepare_game, "print"):
                 prepare_game.run_instances(configs, update_mode=True)
-            create.assert_called_once_with(configs[1])
-            update.assert_called_once_with(configs[0], repair_generated=False, only=None)
+            create.assert_called_once_with(configs[1], prepare_state=None)
+            update.assert_called_once_with(configs[0], repair_generated=False, only=None,
+                                           prepare_state=None)
 
             with patch.object(prepare_game, "prepare"), patch.object(prepare_game, "update"), \
                     redirect_stderr(io.StringIO()), patch.object(prepare_game, "print"):
@@ -1025,18 +1058,103 @@ class PrepareSafetyTests(unittest.TestCase):
                 prepare_game.prepare(config)
                 target = Path(config["target_dir"])
                 before = prepare_game.read_record(target)
-                # A scoped update does not deploy display files, so the record must keep
-                # describing the display that is actually on disk.
-                config["display"] = {"backend": "cnc-ddraw"}
+                # A scoped update only rewrites the runtime files, so the record
+                # must keep describing the sources and display actually on disk.
                 config["spawn"] = {"credits": 20000}
                 prepare_game.update(config, only={"spawn.ini"})
                 after = prepare_game.read_record(target)
-                self.assertEqual(after["display"], before["display"])
-                for key in ("source_dir", "source_revision", "source_fingerprint",
+                for key in ("display", "source_dir", "source_revision", "source_fingerprint",
                             "spawner_archive_sha256"):
                     self.assertEqual(after[key], before[key], key)
                 self.assertIn(b"Credits=20000\r\n", (target / "spawn.ini").read_bytes())
 
+    def test_only_rejects_a_display_change(self):
+        with tempfile.TemporaryDirectory() as root:
+            with self._offline_display_inputs(Path(root)) as (config, _source, _dll, guard):
+                prepare_game.prepare(config)
+                target = Path(config["target_dir"])
+                before = self._snapshot(target)
+                config["display"] = {"backend": "cnc-ddraw"}
+                guard.reset_mock()
+                with self.assertRaisesRegex(ValueError, "display"):
+                    prepare_game.update(config, only={"spawn.ini"})
+                self.assertEqual(self._snapshot(target), before)
+                guard.assert_not_called()
+
+    def test_only_rejects_a_changed_map(self):
+        with tempfile.TemporaryDirectory() as root:
+            with self._offline_display_inputs(Path(root)) as (config, _source, _dll, guard):
+                prepare_game.prepare(config)
+                target = Path(config["target_dir"])
+                before = self._snapshot(target)
+                # The map renders [SpawnLocations] into spawn.ini, so a scoped
+                # rewrite must not run while spawnmap.ini still holds another map.
+                Path(config["map_file"]).write_bytes(
+                    b"[Map]\n[Basic]\n[Header]\nNumberStartingPoints=2\n\n"
+                    b"[Waypoints]\n0=64110\n1=80034\n")
+                guard.reset_mock()
+                with self.assertRaisesRegex(ValueError, "map_file"):
+                    prepare_game.update(config, only={"spawn.ini"})
+                self.assertEqual(self._snapshot(target), before)
+                guard.assert_not_called()
+
+    def test_only_rejects_a_changed_player_set(self):
+        with tempfile.TemporaryDirectory() as root:
+            with self._offline_display_inputs(Path(root)) as (config, _source, _dll, _guard):
+                config["spawn"] = {"players": [
+                    {"type": "agent", "color": 0, "start": 0},
+                    {"type": "agent", "color": 1, "start": 1},
+                ]}
+                prepare_game.prepare(config)
+                target = Path(config["target_dir"])
+                before = self._snapshot(target)
+                # instance.json describes the seat list, so rewriting spawn.ini
+                # alone would leave the two disagreeing.
+                config["spawn"]["players"].append({"type": "agent", "color": 2, "start": 2})
+                with self.assertRaisesRegex(ValueError, "instance.json"):
+                    prepare_game.update(config, only={"spawn.ini"})
+                self.assertEqual(self._snapshot(target), before)
+
+
+    def test_prepare_state_round_trips_and_is_dropped_without_a_new_one(self):
+        with tempfile.TemporaryDirectory() as root:
+            with self._offline_display_inputs(Path(root)) as (config, _source, _dll, _guard):
+                state = {"fingerprint": "a" * 64, "sections": {"map": "m", "spawn": "s"}}
+                prepare_game.prepare(config, prepare_state=state)
+                target = Path(config["target_dir"])
+                self.assertEqual(prepare_game.read_record(target)["prepare_state"], state)
+                prepare_game.update(config, only={"spawn.ini"}, prepare_state=state)
+                self.assertEqual(prepare_game.read_record(target)["prepare_state"], state)
+                # A run that was not told the page's state cannot claim the
+                # directory still matches the configuration it was prepared from.
+                prepare_game.update(config, only={"spawn.ini"})
+                self.assertNotIn("prepare_state", prepare_game.read_record(target))
+
+    def test_prepare_state_is_bounded_json(self):
+        self.assertIsNone(prepare_game.read_prepare_state(None))
+        self.assertEqual(prepare_game.read_prepare_state('{"a": "b"}'), {"a": "b"})
+        for text in ("{", "[]", '"x"', "null"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                prepare_game.read_prepare_state(text)
+        with self.assertRaisesRegex(ValueError, "too large"):
+            prepare_game.read_prepare_state(json.dumps({"k": "x" * 8192}))
+
+    def test_a_game_rewritten_ini_does_not_block_or_reset_source_updates(self):
+        with tempfile.TemporaryDirectory() as root:
+            with self._offline_display_inputs(Path(root)) as (config, _source, _dll, _guard):
+                prepare_game.prepare(config)
+                target = Path(config["target_dir"])
+                entry = next(entry for entry in prepare_game.read_record(target)["files"]
+                             if entry["file"] == "RA2MD.INI")
+                self.assertEqual(entry["method"], "game-config")
+                # The game writes its own settings back when it exits.
+                ini = target / "RA2MD.INI"
+                rewritten = ini.read_bytes().replace(b"ScreenWidth=800", b"ScreenWidth=1024")
+                ini.write_bytes(rewritten)
+                self.assertEqual(prepare_game.verify_existing(
+                    target, prepare_game.read_record(target)), ([], []))
+                prepare_game.update(config)
+                self.assertEqual(ini.read_bytes(), rewritten)
 
     def test_source_cnc_source_updates_preserve_user_ini_and_restore_video(self):
         with tempfile.TemporaryDirectory() as root:
@@ -1341,7 +1459,7 @@ class InstanceListTest(unittest.TestCase):
     def test_parallel_preparation_runs_every_directory(self):
         seen = []
 
-        def fake_prepare(config):
+        def fake_prepare(config, **_kwargs):
             seen.append(config["target_dir"])
 
         def fake_update(config, **_kwargs):
@@ -1359,7 +1477,7 @@ class InstanceListTest(unittest.TestCase):
         configs = [{"target_dir": "/mnt/d/ok"}, {"target_dir": "/mnt/d/bad"}]
         started = []
 
-        def fake_prepare(config):
+        def fake_prepare(config, **_kwargs):
             started.append(config["target_dir"])
             if config["target_dir"].endswith("bad"):
                 raise ValueError("boom")

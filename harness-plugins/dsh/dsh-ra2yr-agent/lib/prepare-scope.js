@@ -9,6 +9,7 @@
  */
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 /** Hash bytes, or a stable marker for unavailable files. */
 function fileDigest(path) {
     try {
@@ -24,6 +25,7 @@ function sectionDigest(value) {
 /** Only game preparation inputs contribute; maps_dir is a browsing preference. */
 export function prepareSections(script, content) {
     const mapFile = typeof content.map_file === 'string' ? content.map_file : '';
+    const artifacts = typeof content.artifacts_dir === 'string' ? content.artifacts_dir : '';
     // The directory shape decides which directories a run touches, so a pool root
     // or an explicit list counts as a runtime input just like a target_dir. Both
     // are normalized the way the resolver reads them, so a trailing slash or a
@@ -49,17 +51,31 @@ export function prepareSections(script, content) {
         // The seat decides which agent slot this instance plays, so it changes spawn.ini only.
         spawn: sectionDigest({ spawn: content.spawn, seat: content.seat }),
         display: sectionDigest(content.display),
-        runtime: `${fileDigest(script)}|${paths}`,
+        // The engine artifacts are an input like the script: a rebuilt DLL must
+        // reach the prepared directories instead of looking already prepared.
+        runtime: `${fileDigest(script)}|${paths}|artifacts=${artifacts === '' ? 'missing' : fileDigest(join(artifacts, 'manifest.json'))}`,
     };
 }
 /**
  * Bumped when the scope of a section changes, so a record written by an older
  * rule cannot claim the current configuration is already prepared.
  */
-const SCOPE_VERSION = 2;
+const SCOPE_VERSION = 3;
 /** The skip decision and scope decision share exactly the same inputs. */
 export function prepareFingerprint(sections) {
     return sectionDigest({ version: SCOPE_VERSION, ...sections });
+}
+/** Sections every prepared directory agrees on, or null when they differ. */
+export function commonSections(states) {
+    const first = states[0];
+    if (states.length === 0 || first === null || first === undefined)
+        return null;
+    const same = states.every(state => state !== null
+        && state.sections.map === first.sections.map
+        && state.sections.spawn === first.sections.spawn
+        && state.sections.display === first.sections.display
+        && state.sections.runtime === first.sections.runtime);
+    return same ? first.sections : null;
 }
 /**
  * Decide how much work the changed sections require.

@@ -70,6 +70,12 @@ SPAWN_FIELDS: tuple[SpawnField, ...] = (
 #: Slots one match can describe, the agent included.
 SPAWN_SLOTS = 8
 
+#: First UDP port a human seat listens on when the slot does not name one.
+UDP_PORT_BASE = 1234
+
+#: RA2YRCPP service port of the first seat when the config does not name one.
+SERVICE_PORT_BASE = 14521
+
 #: Integer slot fields, with their inclusive ranges.
 SLOT_INTS: tuple[tuple[str, str, int, int], ...] = (
     ("country", "国家", 0, 9),

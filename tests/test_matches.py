@@ -11,14 +11,30 @@ from ra2yr_agent.mcp.matches import MatchError, MatchRegistry, read_instance
 from ra2yr_agent.runtime.instance import GameProcessError
 
 
-def _instance(root: Path, name: str, seat: int, port: int) -> Path:
+def _instance(root: Path, name: str, seat: int, port: int,
+              match: tuple[str, ...] | None = None) -> Path:
+    """One prepared seat; `match` is the seat name order of the whole match."""
+    names = match or (name,)
     target = root / name
     target.mkdir()
     (target / "game-runtime-manifest.json").write_text(json.dumps({"files": []}))
     (target / "instance.json").write_text(json.dumps({
         "schema": 1, "seat": seat, "name": name, "port": port,
-        "udp_port": 1234 + seat, "seats": ["a", "b"], "player_count": 2,
+        "udp_port": 1234 + seat, "seats": list(names), "player_count": len(names),
     }))
+    (target / "ra2yrcpp.json").write_text(json.dumps({"port": port}))
+    (target / "spawnmap.ini").write_bytes(b"map")
+    (target / "libra2yrcpp.dll").write_bytes(b"dll")
+    lines = ["[Settings]", f"Name={name}", f"Port={1234 + seat}", "Scenario=spawnmap.ini",
+             f"PlayerCount={len(names)}", "Seed=1", "Protocol=0"]
+    node = 0
+    for position, other in enumerate(names):
+        if other == name:
+            continue
+        node += 1
+        lines.extend([f"[Other{node}]", f"Name={other}",
+                      f"Port={1234 + position}", "Ip=127.0.0.1"])
+    (target / "spawn.ini").write_text("\r\n".join(lines) + "\r\n", encoding="latin-1")
     return target
 
 
@@ -208,8 +224,8 @@ class MatchLifecycleTest(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
         self.addCleanup(lambda: __import__("shutil").rmtree(self.root, ignore_errors=True))
-        _instance(self.root, "a", 0, 14521)
-        _instance(self.root, "b", 1, 14522)
+        _instance(self.root, "a", 0, 14521, match=("a", "b"))
+        _instance(self.root, "b", 1, 14522, match=("a", "b"))
 
     def test_start_reports_each_seat_and_survives_one_failure(self):
         class Manager:
@@ -381,7 +397,7 @@ class ConcurrentStartTest(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp())
         self.addCleanup(lambda: __import__("shutil").rmtree(self.root, ignore_errors=True))
         for index, name in enumerate(("a", "b", "c")):
-            _instance(self.root, name, index, 14521 + index)
+            _instance(self.root, name, index, 14521 + index, match=("a", "b", "c"))
 
     def test_all_seats_start_before_any_waits(self):
         barrier = __import__("threading").Barrier(3, timeout=2)
