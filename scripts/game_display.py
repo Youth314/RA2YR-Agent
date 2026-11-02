@@ -145,6 +145,8 @@ def wrapper_ini(display):
     border = display.get("border", True)
     # Explicit executable profile: the custom loader name is not an upstream
     # game preset. Carry the RA2 compatibility settings into that exact profile.
+    # `singlecpu=false` drops the wrapper's forced CPU 0: every seat is pinned to
+    # its own core by the runtime instead, and a second late setter would fight it.
     return (f"""; Managed by ra2yr-agent. Edit display in the preparation config instead.
 [ddraw]
 windowed={str(windowed).lower()}
@@ -166,6 +168,7 @@ maxfps=60
 minfps=-1
 maintas=false
 boxing=false
+singlecpu=false
 savesettings=0
 """).replace("\n", "\r\n").encode("ascii")
 

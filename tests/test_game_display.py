@@ -162,7 +162,10 @@ class DisplayIniTests(unittest.TestCase):
         self.assertEqual(sections["gamemd-spawn-ra2yrcpp"], {
             "checkfile": ".\\blowfish.dll", "nonexclusive": "false", "tshack": "true", "noactivateapp": "true",
             "adjmouse": "true", "maxfps": "60", "minfps": "-1", "maintas": "false", "boxing": "false",
-            "savesettings": "0"})
+            "singlecpu": "false", "savesettings": "0"})
+        # The runtime pins each seat to its own core; the wrapper must not force CPU 0.
+        self.assertEqual(sections["gamemd-spawn-ra2yrcpp"]["singlecpu"], "false")
+        self.assertNotIn("singlecpu", sections["ddraw"])
 
 
 if __name__ == "__main__":

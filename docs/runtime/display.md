@@ -25,6 +25,8 @@ PY
 
 尺寸指客户区，不含标题栏和边框；同时调整游戏的 `Video.ScreenWidth`、`Video.ScreenHeight`、`Video.AllowHiResModes`，不只是缩小渲染输出。游戏/用户改写其他 INI 项、注释、编码或格式不会被这些受管字段的校验当作整体哈希篡改，更新也保留其他设置。受管 Video 键被改写时则明确报错；应通过本地 `display` 配置调整尺寸，不能默默覆盖冲突。首次切入窗口化前的 Video 值记入清单，以便回退。
 
+生成的 `[gamemd-spawn-ra2yrcpp]` 段写 `singlecpu=false`，放弃 cnc-ddraw 强制 CPU 0：每次启动使用哪颗核由运行时按席位分配并在启动后读回校验，见[游戏进程生命周期接口](game-process.md#cpu-亲和性)。spawner 仍会按 `RA2MD.INI` 的 `[Options] SingleProcAffinity`（默认开启）在启动早期把进程压到 CPU 0，运行时的复核点在其之后，最终掩码以读回值为准；不要手工改 `RA2MD.INI`，游戏退出会重写它。
+
 cnc-ddraw 配置使用 `savesettings=0`，不在退出时回写窗口位置/尺寸；`ddraw.ini` 仍严格校验哈希，外部配置器或手工改动会阻止更新。窗口可移动，`Ctrl+Tab` 释放鼠标，`Alt+Enter` 可临时切换全屏，下次启动仍恢复声明的配置。不通过只读权限或启动时反复覆盖文件来掩盖配置冲突。不要设置 `CNC_DDRAW_CONFIG_FILE` 指向另一份配置，否则会绕开本项目的显示配置。
 
 回退时把本地配置改为 `"display":{"backend":"source"}`（或移除 `display`），停机后再次更新：从安装目录复制原显示 DLL/配置，只恢复窗口化接管前的 Video 键，其余游戏/用户设置保留。之后 source 模式下用户改动 Video 键不会被重复回退重置；再次启用窗口化则以当时的 Video 设置建立新回退基线。旧的 cnc-ddraw INI/许可文件保留为清单内的不活动文件，不擅自删除；source DDrawCompat 不读取它们。旧配置从未启用窗口化时继续使用原有整文件校验逻辑。
