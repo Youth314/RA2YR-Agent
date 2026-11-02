@@ -6,7 +6,7 @@
 
 ## 步骤
 
-1. 记录两席构建身份：两侧 `libra2yrcpp.dll` 的 `sha256` 必须一致，否则对照没有意义。结构化日志的 `build_id` 也应与之一致。
+1. 记录两席构建身份：两侧 `libra2yrcpp.dll` 的 `sha256` 必须一致，否则对照没有意义。结构化日志的 `build_id` 也应与之一致；准备完成后可先用 `python3 scripts/verify_match.py --config <配置>` 核对两席的地图、引擎与共享对局参数。
 2. 确认基线一致：`python3 scripts/compare_seats.py --config <配置> --raw --cell <x,y> --duration 15`。输出 `mismatches=0` 且 `shared_frames>0` 才继续；`shared_frames=0` 只说明采样没碰上同一帧，不能当作一致。
 3. 只由一个席位提交一次命令，例如维修：`python3 scripts/debug_game.py --config <配置> --seat <N> call set_building_repair --confirm --args '{"on":true}' --select '{"building_ids":{"kind":"buildings","query":{"type_name":"<类型>"}}}'`。写命令必须带 `--confirm`；目标由本进程重新查询后注入，不能使用旧池 ID。
 4. 观察 30 秒以上，再次运行第 2 步的对照；期间不要重复提交同一命令。
