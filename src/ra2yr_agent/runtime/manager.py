@@ -214,7 +214,8 @@ class GameProcessManager:
         """Start the prepared instance, or report the one already running."""
         target, executable, port = self._settings()
         found = self._discover(executable)
-        if found is None:
+        launched = found is None
+        if launched:
             process.launch(executable, target)
             found = self._await_process(executable)
         instance = self._adopt(found, target, executable, port, engine_ready=False)
@@ -224,6 +225,12 @@ class GameProcessManager:
             instance = replace(instance, engine_ready=ready)
             with self._instances_lock:
                 self._instances[instance.game_id] = instance
+            if launched:
+                # The spawner hooks the game's own LoadSettings, which writes
+                # CPU 0 during startup, possibly after the service is already
+                # listening. The main window exists only after that hook, so
+                # confirm the mask once the window is up.
+                process.wait_for_window(instance.pid)
             assigned = self._confirm(instance.pid, assigned)
         return {"state": str(instance.state), "game": instance.to_dict(),
                 "affinity": assigned}

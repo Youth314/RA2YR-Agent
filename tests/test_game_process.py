@@ -120,11 +120,14 @@ class ManagerTest(unittest.TestCase):
         self.affinity_apply_readback = None
         self.affinity_read_readback = None
         self.affinity_read_sequence = []
+        self.window_waits = []
         self.patches = [
             patch.object(manager_module.process, "instance_processes",
                          side_effect=lambda exe: list(self.running)),
             patch.object(manager_module.process, "probe_port", return_value=True),
             patch.object(manager_module.process, "wait_for_service", return_value=True),
+            patch.object(manager_module.process, "wait_for_window",
+                         side_effect=self._wait_for_window),
             patch.object(manager_module.process, "launch", side_effect=self._launch),
             patch.object(manager_module.process, "request_quit",
                          side_effect=lambda pid: self.quit.append(pid)),
@@ -149,6 +152,10 @@ class ManagerTest(unittest.TestCase):
             item.start()
             self.addCleanup(item.stop)
         self.manager = GameProcessManager(self.config)
+
+    def _wait_for_window(self, pid):
+        self.window_waits.append(pid)
+        return True
 
     def _apply_affinity(self, pid, mask):
         self.affinity_applied.append((pid, mask))
@@ -323,6 +330,15 @@ class ManagerTest(unittest.TestCase):
         report = self.manager.start()
         self.assertEqual(report["game"]["pid"], 4321)
         self.assertEqual(len(self.launched), 1)
+
+    def test_start_waits_for_the_game_window_before_confirming(self):
+        self.manager.start()
+        self.assertEqual(self.window_waits, [4321])
+
+    def test_an_already_running_game_is_confirmed_without_a_window_wait(self):
+        self.running.append((4321, "2026-10-23T01:00:00"))
+        self.manager.start()
+        self.assertEqual(self.window_waits, [])
 
     def test_start_pins_the_seat_to_its_own_core(self):
         report = self.manager.start()

@@ -127,6 +127,34 @@ def wait_for_service(port, *, grace=STARTUP_GRACE, interval=POLL_INTERVAL,
         sleep(interval)
 
 
+#: The game creates its main window during DirectDraw startup, after the
+#: spawner's in-game LoadSettings hook has already written its CPU 0 mask.
+WINDOW_SCRIPT = "(Get-Process -Id {pid} -ErrorAction SilentlyContinue).MainWindowHandle"
+WINDOW_GRACE = 30.0
+
+
+def window_ready(pid):
+    """True once the game has a main window."""
+    result = powershell(WINDOW_SCRIPT.format(pid=int(pid)))
+    return result.stdout.strip() not in ("", "0")
+
+
+def wait_for_window(pid, *, grace=WINDOW_GRACE, interval=POLL_INTERVAL,
+                    probe=window_ready, sleep=time.sleep, now=time.monotonic):
+    """Wait until the game's main window exists, or the grace period ends.
+
+    This is the deterministic point after which the startup affinity writes are
+    done; a missing window is not an error and the caller confirms anyway.
+    """
+    deadline = now() + grace
+    while True:
+        if probe(pid):
+            return True
+        if now() >= deadline:
+            return False
+        sleep(interval)
+
+
 def wait_for_exit(pid, *, timeout):
     """Block until the process exits, in one PowerShell call rather than a poll.
 

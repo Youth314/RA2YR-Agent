@@ -23,7 +23,7 @@ PY
 
 尺寸指客户区，不含标题栏和边框；同时调整游戏的 `Video.ScreenWidth`、`Video.ScreenHeight`、`Video.AllowHiResModes`，不只是缩小渲染输出。游戏/用户改写其他 INI 项、注释、编码或格式不会被这些受管字段的校验当作整体哈希篡改，更新也保留其他设置。受管 Video 键被改写时则明确报错；应通过本地 `display` 配置调整尺寸，不能默默覆盖冲突。首次切入窗口化前的 Video 值记入清单，以便回退。
 
-生成的 `[gamemd-spawn-ra2yrcpp]` 段写 `singlecpu=false`；补丁后的 ddraw 在该配置下不再调用 `SetProcessAffinityMask`，显示层不会改写启动后设置的掩码。每次启动使用哪颗核由运行时按席位分配，并在服务就绪后读回一次，见[游戏进程生命周期接口](game-process.md#cpu-亲和性)。spawner 仍会按 `RA2MD.INI` 的 `[Options] SingleProcAffinity`（默认开启）在启动早期把进程压到 CPU 0，这次确认覆盖它；不要手工改 `RA2MD.INI`，游戏退出会重写它。
+生成的 `[gamemd-spawn-ra2yrcpp]` 段写 `singlecpu=false`；补丁后的 ddraw 在该配置下不再调用 `SetProcessAffinityMask`，显示层不会改写启动后设置的掩码。每次启动使用哪颗核由运行时按席位分配，并在主窗口出现后读回一次，见[游戏进程生命周期接口](game-process.md#cpu-亲和性)。spawner 仍会按 `RA2MD.INI` 的 `[Options] SingleProcAffinity`（默认开启）hook 游戏启动过程把进程压到 CPU 0，这一步可能晚于服务就绪，运行时等主窗口出现再确认并覆盖；不要手工改 `RA2MD.INI`，游戏退出会重写它。
 
 cnc-ddraw 配置使用 `savesettings=0`，不在退出时回写窗口位置/尺寸；`ddraw.ini` 仍严格校验哈希，外部配置器或手工改动会阻止更新。窗口可移动，`Ctrl+Tab` 释放鼠标，`Alt+Enter` 可临时切换全屏，下次启动仍恢复声明的配置。不通过只读权限或启动时反复覆盖文件来掩盖配置冲突。不要设置 `CNC_DDRAW_CONFIG_FILE` 指向另一份配置，否则会绕开本项目的显示配置。
 
