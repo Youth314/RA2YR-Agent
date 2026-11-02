@@ -1,4 +1,5 @@
 """The canonical build freshness check must fail closed on stale manifests."""
+import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -56,6 +57,38 @@ class BuildCurrentTests(unittest.TestCase):
             ok, message = self.check(Path(root))
         self.assertFalse(ok)
         self.assertIn("cannot read", message)
+
+    def ddraw_manifest(self, root, dll=b"built ddraw", fingerprint=CURRENT["source_fingerprint"]):
+        directory = Path(root) / "artifacts"
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "ddraw.dll").write_bytes(dll)
+        (directory / "ddraw-manifest.json").write_text(json.dumps({
+            "source_revision": CURRENT["source_revision"],
+            "source_fingerprint": fingerprint,
+            "files": {"ddraw.dll": {"sha256": hashlib.sha256(dll).hexdigest()}},
+        }), encoding="utf-8")
+        return Path(root)
+
+    def test_ddraw_build_must_match_vendor_and_its_manifest(self):
+        with tempfile.TemporaryDirectory() as root:
+            build = self.manifest(root, **CURRENT)
+            self.ddraw_manifest(build)
+            ok, message = self.check(build)
+            self.assertTrue(ok)
+            self.assertIn("ddraw build matches vendor", message)
+        with tempfile.TemporaryDirectory() as root:
+            build = self.manifest(root, **CURRENT)
+            self.ddraw_manifest(build, fingerprint="old")
+            ok, message = self.check(build)
+            self.assertFalse(ok)
+            self.assertIn("ddraw build", message)
+        with tempfile.TemporaryDirectory() as root:
+            build = self.manifest(root, **CURRENT)
+            self.ddraw_manifest(build)
+            (Path(root) / "artifacts" / "ddraw.dll").write_bytes(b"tampered")
+            ok, message = self.check(build)
+            self.assertFalse(ok)
+            self.assertIn("does not match its manifest", message)
 
     def test_main_returns_nonzero_for_a_stale_build(self):
         with tempfile.TemporaryDirectory() as root, \

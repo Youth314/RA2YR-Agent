@@ -1826,10 +1826,8 @@ HRESULT dd_CreateEx(GUID* lpGuid, LPVOID* lplpDD, REFIID iid, IUnknown* pUnkOute
         {
             SetProcessAffinityMask(proc, 1);
         }
-        else if (GetProcessAffinityMask(proc, &proc_affinity, &system_affinity))
-        {
-            SetProcessAffinityMask(proc, system_affinity);
-        }
+        // ra2yr-agent: seat affinity is assigned by the runtime after launch.
+        // Resetting the process mask here would undo it once DirectDraw starts.
 
         if (GetProcessAffinityMask(proc, &proc_affinity, &system_affinity))
         {

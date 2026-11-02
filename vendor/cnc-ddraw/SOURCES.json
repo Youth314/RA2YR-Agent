@@ -889,5 +889,11 @@
     }
   },
   "format": 1,
-  "local_changes": {}
+  "local_changes": {
+    "src/dd.c": {
+      "mode": "100644",
+      "reason": "Seat CPU affinity is assigned by the runtime; never reset the process mask when DirectDraw initializes",
+      "sha256": "7c7428f0c75398ae723c78b27562e91cef2ccdb5d0c711345843ae951b0d4f3d"
+    }
+  }
 }
