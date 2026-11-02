@@ -1,21 +1,29 @@
-"""Pinned, opt-in display deployment for the isolated game copy.
+"""Display deployment for the isolated game copy.
 
 The game keeps using its fullscreen DirectDraw path; cnc-ddraw owns the window.
-Only the selected Video keys are managed in RA2MD.INI. Other game/user settings
-are preserved byte-for-byte, including legacy non-UTF-8 text.
+The DLL is built from the vendored source in ``vendor/cnc-ddraw`` (with the seat
+affinity patch), never taken from an upstream release archive. Only the selected
+Video keys are managed in RA2MD.INI. Other game/user settings are preserved
+byte-for-byte, including legacy non-UTF-8 text.
 """
 
 import configparser
 import hashlib
+import json
 from pathlib import Path
 import re
-import zipfile
+
+if __package__:
+    from . import vendor_sources
+else:
+    import vendor_sources
 
 CNC_VERSION = "v7.1.0.0"
-CNC_URL = f"https://github.com/FunkyFr3sh/cnc-ddraw/releases/download/{CNC_VERSION}/cnc-ddraw.zip"
-CNC_ARCHIVE_SHA256 = "0b13ab89a64c9918189b1dadd449ef6ed3cb3b7b19cabd96d8adbd95505bb908"
-CNC_DLL_SHA256 = "85e0f7d530dfda134793a57cb3e76b0287dcc96892ee57162dd68f47283b03a9"
-LICENSE_PATH = Path(__file__).resolve().parents[1] / "vendor/cnc-ddraw/LICENSE"
+#: Vendored cnc-ddraw source the deployed DLL is built from.
+CNC_SOURCE = Path(__file__).resolve().parents[1] / "vendor/cnc-ddraw"
+#: Build record written by ``scripts/build_ddraw.py`` next to the artifact.
+DDRAW_MANIFEST_NAME = "ddraw-manifest.json"
+LICENSE_PATH = CNC_SOURCE / "LICENSE"
 VIDEO_KEYS = ("screenwidth", "screenheight", "allowhiresmodes")
 
 
@@ -32,9 +40,13 @@ def settings(config):
     if backend == "source":
         return {"backend": backend}
     archive = value.get("archive")
-    if not isinstance(archive, str) or not Path(archive).is_absolute():
-        raise ValueError("display.archive must be an absolute WSL path")
-    result = {"backend": backend, "archive": archive}
+    result = {"backend": backend}
+    # The upstream release archive is optional and no longer deployed: the DLL
+    # comes from the patched vendor build. A configured path is still validated.
+    if archive not in (None, ""):
+        if not isinstance(archive, str) or not Path(archive).is_absolute():
+            raise ValueError("display.archive must be an absolute WSL path")
+        result["archive"] = archive
     for key, default, minimum in (("width", 1280, 640), ("height", 720, 480)):
         number = value.get(key, default)
         if type(number) is not int or not minimum <= number <= 8192:
@@ -56,17 +68,32 @@ def settings(config):
     return result
 
 
-def archive_dll(path):
-    raw = Path(path).read_bytes()
-    if hashlib.sha256(raw).hexdigest() != CNC_ARCHIVE_SHA256:
-        raise ValueError("cnc-ddraw archive does not match the pinned fingerprint")
-    with zipfile.ZipFile(path) as archive:
-        if archive.namelist().count("ddraw.dll") != 1:
-            raise ValueError("cnc-ddraw archive must contain exactly one ddraw.dll")
-        dll = archive.read("ddraw.dll")
-    if hashlib.sha256(dll).hexdigest() != CNC_DLL_SHA256:
-        raise ValueError("cnc-ddraw DLL does not match the pinned fingerprint")
-    return dll
+def built_dll(artifacts):
+    """The patched cnc-ddraw DLL produced by ``scripts/build_ddraw.py``.
+
+    The build record pins the vendored source fingerprint and the DLL hash, so a
+    stale build or a foreign DLL cannot be deployed silently.
+    """
+    artifacts = Path(artifacts)
+    manifest_path = artifacts / DDRAW_MANIFEST_NAME
+    try:
+        manifest = json.loads(manifest_path.read_text())
+    except (OSError, UnicodeError, json.JSONDecodeError) as error:
+        raise ValueError(
+            f"cnc-ddraw build is missing: {manifest_path}; run scripts/build_ddraw.py") from error
+    files = manifest.get("files") if isinstance(manifest, dict) else None
+    entry = files.get("ddraw.dll") if isinstance(files, dict) else None
+    if not isinstance(entry, dict) or not isinstance(entry.get("sha256"), str):
+        raise ValueError(f"Invalid cnc-ddraw build manifest: {manifest_path}")
+    path = artifacts / "ddraw.dll"
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != entry["sha256"]:
+        raise ValueError(f"cnc-ddraw DLL does not match its build manifest: {path}")
+    current = vendor_sources.verify_vendor(CNC_SOURCE)
+    if manifest.get("source_fingerprint") != current["source_fingerprint"]:
+        raise ValueError(
+            f"cnc-ddraw build does not match {CNC_SOURCE}; run scripts/build_ddraw.py")
+    return data
 
 
 def ini_values(data):
@@ -211,10 +238,11 @@ def plan(ctx, previous=None):
         entries.append(("RA2MD.INI", (source / "RA2MD.INI").read_bytes(),
                         {"role": "game-runtime-input", "method": "copy", "source": str(source / "RA2MD.INI")}))
     if display["backend"] == "cnc-ddraw":
-        state.update(version=CNC_VERSION, archive_sha256=CNC_ARCHIVE_SHA256)
+        state.update(version=CNC_VERSION)
         entries.extend([
-            ("ddraw.dll", ctx["display_dll"], {"role": "display-runtime", "method": "archive-extract",
-                                            "source": CNC_URL, "member": "ddraw.dll"}),
+            ("ddraw.dll", ctx["display_dll"], {"role": "display-runtime", "method": "build-output",
+                                            "source": "vendor/cnc-ddraw",
+                                            "build_manifest": DDRAW_MANIFEST_NAME}),
             ("ddraw.ini", wrapper_ini(display), {"role": "display-config", "method": "generated"}),
             ("cnc-ddraw.LICENSE", LICENSE_PATH.read_bytes(), {"role": "display-license", "method": "copy",
                                                             "source": str(LICENSE_PATH)}),

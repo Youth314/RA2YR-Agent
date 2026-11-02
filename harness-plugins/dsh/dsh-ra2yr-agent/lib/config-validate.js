@@ -75,11 +75,14 @@ function checkDisplay(value, issues) {
     }
     if (backend === 'source')
         return;
+    // The release archive is optional and no longer deployed: the DLL comes from
+    // the patched vendor build. A configured path is still validated.
     const archive = value.archive;
-    if (typeof archive !== 'string' || !isAbsolute(archive)) {
+    if (archive !== undefined && archive !== null && archive !== ''
+        && (typeof archive !== 'string' || !isAbsolute(archive))) {
         issues.push({
             path: 'display.archive', code: 'not-absolute', severity: 'error',
-            message: 'display.archive 必须是非空的绝对路径',
+            message: 'display.archive 必须是绝对路径',
         });
     }
     for (const [key, [low, high]] of Object.entries(DISPLAY_INT)) {

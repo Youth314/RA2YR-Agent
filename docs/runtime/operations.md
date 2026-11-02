@@ -67,6 +67,7 @@ SYNC 比较包括帧、头部 CRC、offending event、对象表与地图层，�
 
 - [来源清单](../../vendor/ra2yrcpp/SOURCES.json)与[来源校验入口](../../scripts/vendor_sources.py)：第三方来源、许可、原始文件记录和本地差异校验。
 - [构建入口](../../scripts/build_engine.py)：固定源码检查、构建和产物检查。
+- [显示构建入口](../../scripts/build_ddraw.py)：从 vendor 源码构建补丁版 cnc-ddraw，并写出构建清单。
 - [准备入口](../../scripts/prepare_game.py)：外部输入检查、游戏目录制备与就地更新。
 - [进程运行时](../../src/ra2yr_agent/runtime/manager.py)：实验目录的启动、状态查询、窗口置前与进程清理，并提供 MCP 生命周期工具。
 - [亲和性规则](../../src/ra2yr_agent/runtime/affinity.py)：席位到逻辑核的分配、配置校验与回退。

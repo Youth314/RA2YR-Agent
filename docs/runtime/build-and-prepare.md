@@ -2,7 +2,7 @@
 
 ## 组成与来源
 
-使用 Steam 游戏资源、独立 CnCNet spawner 和启动时加载的 ra2yrcpp DLL。实验程序与可变文件位于独立目录，Steam 安装作为资源输入。
+使用 Steam 游戏资源、独立 CnCNet spawner、启动时加载的 ra2yrcpp DLL，以及由 vendored 源码构建的 cnc-ddraw 显示 DLL。实验程序与可变文件位于独立目录，Steam 安装作为资源输入。
 
 [ra2yrcpp 源码快照](../../vendor/ra2yrcpp/) 包含官方基线 `ee215f5a01f709c52b1fe4dd333d16cbe5d5f146` 及 10 个递归依赖，共 5337 个上游文件，约 62.6 MiB。普通 clone 即包含这些源码，无需递归初始化 submodule。快照保留原文件字节和执行位；上游 `.gitignore`、`.gitmodules`、`.gitattributes` 均添加 `.upstream` 后缀，仅供参考。
 
@@ -10,17 +10,27 @@
 
 ra2yrcpp 主库按 GPL 管理，依赖分别遵循其自身许可；根 MIT 仅适用于本项目自有部分。固定提交的 YRpp 未找到明确授权，来源清单标记为 `not-found` / `unverified`；本地导入经用户知情允许，对外分发前须确认授权，不视为受 MIT 或 GPL 覆盖。
 
-DLL、官方 CLI 和 addscn 从同一源码构建。spawner 使用经 SHA-256 校验的外部归档，文件取自 `release/cncnet/`；归档版本识别依赖哈希，而非可漂移的 latest 标签。
+[cnc-ddraw](../../vendor/cnc-ddraw/) 保存 v7.1.0.0 源码快照（上游提交 `541b5de218ec3fbd6ea91e606ebfadc07c1786b0`），逐文件哈希与许可证记录在[来源清单](../../vendor/cnc-ddraw/SOURCES.json)。本项目只保留一处维护补丁：`src/dd.c` 在 `singlecpu=false` 时不再重置进程掩码，原因记录在同一清单的 `local_changes` 里。显示 DLL 由本地构建，不部署上游 release 二进制；升级 cnc-ddraw 时需同步该补丁。
+
+ra2yrcpp 的 DLL、官方 CLI 和 addscn 从同一源码构建。spawner 使用经 SHA-256 校验的外部归档，文件取自 `release/cncnet/`；归档版本识别依赖哈希，而非可漂移的 latest 标签。
 
 ## 构建
 
 在 WSL 中运行，使用 CMake、make、MinGW i686、protoc 3.21.12 及对应 Windows 32 位 protobuf/zlib 库。Windows 运行程序通过现有 PowerShell 和 Python 调用。
 
-从仓库根目录构建：
+从仓库根目录构建引擎：
 
 ```bash
 python3 scripts/build_engine.py --jobs 4
 ```
+
+显示 DLL 单独构建，产物写入同一 artifacts 目录：
+
+```bash
+python3 scripts/build_ddraw.py --jobs 4
+```
+
+[cnc-ddraw 构建入口](../../scripts/build_ddraw.py)把 vendor 源码复制到 `build/ddraw/` 后构建，避免 Makefile 的中间文件改动快照；它校验源码指纹在构建前后一致，并写入 `artifacts/ddraw-manifest.json`（编译器、上游版本、本地补丁、源码指纹与 DLL 哈希）。准备脚本只部署清单校验通过的 DLL，缺失或与当前 vendor 源码不符时拒绝准备。
 
 [构建入口](../../scripts/build_engine.py)从 vendor 快照构建目标静态 protobuf，再构建 DLL、CLI、addscn。原生 protoc 与目标库分别处理。为避免重复 VERSIONINFO，脚本只从输出目录中的 libwinpthread.a 副本移除 version.o；系统库保持原样。上游 CMake 即使关闭 tests 仍会获取独立固定的 GoogleTest，因此 vendor 快照不等于完全离线构建，首次配置可能联网。
 
@@ -89,7 +99,8 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 | 实验目录内容 | 用途与管理方式 |
 |---|---|
 | `*.mix` | 图像、音效、规则等静态资源，硬链接到 Steam 安装 |
-| `BINKW32.DLL`、`Blowfish.dll`、`ddraw.dll` | 游戏运行依赖，独立复制 |
+| `BINKW32.DLL`、`Blowfish.dll` | 游戏运行依赖，独立复制 |
+| `ddraw.dll` | source 方案从安装复制；cnc-ddraw 方案使用 `vendor/cnc-ddraw` 的补丁构建，构建清单记录来源与哈希 |
 | `RA2MD.INI` | 实验目录独立保存的游戏设置；窗口化时只管理指定 Video 键 |
 | `DDrawCompat.ini` | source 显示方案从安装复制的配置；切换到 cnc-ddraw 后保留但不生效 |
 | `ddraw.ini`、`cnc-ddraw.LICENSE` | 窗口化配置及上游 MIT 许可；只在选择 cnc-ddraw 时部署 |

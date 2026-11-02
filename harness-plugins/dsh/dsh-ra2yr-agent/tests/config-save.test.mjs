@@ -84,6 +84,9 @@ test('display rules follow the backend', () => {
     errors(validateConfig({ ...base, display: { backend: 'source', width: 1280 } }))[0]?.code,
     'unknown-key',
   )
+  // The release archive is optional: the DLL is built from the vendored source.
+  assert.deepEqual(errors(validateConfig({ ...base, display: { backend: 'cnc-ddraw' } })), [])
+  assert.deepEqual(errors(validateConfig({ ...base, display: { backend: 'cnc-ddraw', archive: '' } })), [])
   assert.equal(
     errors(validateConfig({ ...base, display: { backend: 'cnc-ddraw', archive: 'relative' } }))[0]?.code,
     'not-absolute',

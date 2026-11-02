@@ -371,10 +371,10 @@ def load_context(config, *, existing=False):
     map_file = Path(config["map_file"])
     artifacts = Path(config["artifacts_dir"])
     protected = (archive, map_file, artifacts, ROOT)
-    if display["backend"] == "cnc-ddraw":
+    if display.get("archive"):
         protected += (Path(display["archive"]),)
     source, target = validate_target(source, Path(config["target_dir"]), protected, existing=existing)
-    display_dll = game_display.archive_dll(display["archive"]) if display["backend"] == "cnc-ddraw" else None
+    display_dll = game_display.built_dll(artifacts) if display["backend"] == "cnc-ddraw" else None
     if digests.digest(archive) != SPAWNER_ARCHIVE_SHA256:
         raise ValueError("Spawner archive does not match the approved fingerprint")
     manifest = json.loads((artifacts / "manifest.json").read_text())
