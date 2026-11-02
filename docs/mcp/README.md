@@ -1,18 +1,18 @@
 # MCP 服务
 
-stdio MCP 服务把 Action 发布成工具，并额外提供四个进程与连接工具。工具的名字、描述、参数 schema、校验和实现都由 Action 自带，`EnginePort` 只被调用，本身不产生工具。
+stdio MCP 服务把 Action 发布成游戏工具，并额外提供 11 个生命周期工具。Action 工具的名字、描述、参数 schema、校验和实现由 Action 自带；生命周期工具由 [catalog.py](../../src/ra2yr_agent/mcp/catalog.py) 的 `LIFECYCLE_TOOLS` 维护，`EnginePort` 只被调用，本身不产生工具。
 
 能力语义、返回结构和错误约定集中在 [Action 可调用的接口](../actions/interfaces.md)与[约定](../actions/conventions.md)，本页只写传输层行为。
 
 ## 工具来源
 
-工具清单以 [catalog.md](../actions/catalog.md) 为准，由代码生成，不在本文重复。
+Action 工具清单以 [catalog.md](../actions/catalog.md) 为准；完整工具清单还要加上 [catalog.py](../../src/ra2yr_agent/mcp/catalog.py) 的 `LIFECYCLE_TOOLS`（11 个，参数与限制见[游戏进程生命周期接口](../runtime/game-process.md#生命周期工具全貌)）。
 
 | 来源 | 说明 |
 | --- | --- |
 | Action（工具） | 出现在 `tools/list`，可被配置关闭 |
 | Action（事件处理器） | 不进 `tools/list`，调用返回 unknown tool |
-| 进程与连接工具 | `start_game`、`get_game_status`、`connect_game`、`stop_game`，始终可用 |
+| 生命周期工具 | 11 个：单实例进程、连接、对局与席位工具；始终注册，其中单实例工具在多席位对局中不适用 |
 
 启用配置只作用于 Action，见 [actions/README](../actions/README.md#配置开关)。
 
@@ -33,9 +33,9 @@ stdio MCP 服务把 Action 发布成工具，并额外提供四个进程与连�
 | 未知工具、未知参数、缺少必填参数 | `isError: true`，可读原因 |
 | 参数类型或范围不合法 | `isError: true`，可读原因 |
 | 未进入对局 | `isError: true`，例如需要先开始一局 |
-| 游戏没有在运行 | `isError: true`，提示先 `start_game`、再 `connect_game` |
+| 游戏没有在运行 | `isError: true`；单实例模式提示先 `start_game`、再 `connect_game`，多席位模式先 `connect_seat` |
 | 下令回执缺失或超时 | `isError: true`，说明提交结果未知，不应自动重试 |
-| 连接已退役 | `isError: true`，提示调用 `connect_game` |
+| 连接已退役 | `isError: true`；单实例模式提示 `connect_game`，多席位模式重新 `connect_seat` 或检查席位绑定 |
 | Action 被配置关闭 | `isError: true`，提示已被配置禁用 |
 
 工具错误不会伪装成空对局或任务执行结果。

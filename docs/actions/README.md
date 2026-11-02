@@ -1,6 +1,6 @@
 # Actions
 
-Action 是本项目面向模型的唯一入口：它自带名称、描述、参数 schema、校验和实现，MCP 服务据此发布工具；只处理事件的 Action 不注册为工具，而是把游戏事实变成通知。
+Action 是游戏操作工具的唯一入口：它自带名称、描述、参数 schema、校验和实现，MCP 服务据此发布游戏工具；只处理事件的 Action 不注册为工具，而是把游戏事实变成通知。`start_game` 等生命周期工具不由 Action 定义，见 [MCP catalog](../../src/ra2yr_agent/mcp/catalog.py) 与 [lifecycle.json](../../src/ra2yr_agent/prompts/tools/lifecycle.json)。
 
 ## 这组文档
 
@@ -26,7 +26,7 @@ Action 是本项目面向模型的唯一入口：它自带名称、描述、参�
 - 键名写错会让服务启动失败并报 `unknown tool name(s)`，不会静默忽略。
 - 被关闭的工具不出现在 `tools/list`，直接调用返回「已被配置禁用」。
 - 被关闭的事件处理器不再产生对应通知。
-- 配置只作用于 Action。四个进程与连接工具（`start_game`、`get_game_status`、`connect_game`、`stop_game`）不是 Action，始终可用；把它们的名字写进配置会按未知名报错。
+- 配置只作用于 Action。11 个生命周期工具不是 Action，始终注册；其中 `start_game`、`get_game_status`、`stop_game`、`connect_game` 是单实例工具，多席位对局中会被拒绝。把生命周期工具的名字写进配置会按未知名报错。
 
 配置只能收窄：文件不能新增 Action，也不能改变被启用 Action 的语义。
 
@@ -38,7 +38,7 @@ Action 是本项目面向模型的唯一入口：它自带名称、描述、参�
 | --- | --- |
 | MCP `initialize` 返回的全局 instructions | [mcp-instructions.md](../../src/ra2yr_agent/prompts/mcp-instructions.md) |
 | 观测、生产、指令工具的总体与参数说明 | [observe.json](../../src/ra2yr_agent/prompts/tools/observe.json)、[build.json](../../src/ra2yr_agent/prompts/tools/build.json)、[orders.json](../../src/ra2yr_agent/prompts/tools/orders.json) |
-| 四个进程与连接工具的总体与参数说明 | [lifecycle.json](../../src/ra2yr_agent/prompts/tools/lifecycle.json) |
+| 11 个生命周期工具的总体与参数说明 | [lifecycle.json](../../src/ra2yr_agent/prompts/tools/lifecycle.json) |
 | 参数结构、类型、范围、默认值、枚举、必填项、校验和实现 | [actions](../../src/ra2yr_agent/actions/) 与 [MCP catalog](../../src/ra2yr_agent/mcp/catalog.py) 中的 Python 定义 |
 | 仅处理事件的 Action description | [events.py](../../src/ra2yr_agent/actions/events.py) 中的字面量，不进入工具描述资源 |
 

@@ -4,7 +4,7 @@
 
 ### 游戏工具突然从会话里消失
 
-MCP 子进程的传输关闭后，DSH 会移除该服务器发布的工具。Host 控制台会打印 `dsh-ra2yr-agent: MCP server "ra2yr" disconnected` 并重放子进程最后 20 行 stderr；插件的下一次调用会自动重新连接并重试一次，不需要重载插件。若重连持续失败，先看那段 stderr 里的 Python traceback。
+MCP 子进程的传输关闭后，DSH 会移除该服务器发布的工具。插件把子进程 stderr 的末尾 8 KiB 保留在内存中，供显式 `diagnose()` 读取，不会自动转发或重放；下一次工具调用会按需重新拉起子进程并重试一次，不需要重载插件。若重连持续失败，检查 `diagnose()` 或 DSH 配置项日志中的 Python traceback。
 
 ## 启动与清理
 

@@ -26,7 +26,7 @@ units = engine.query_units(owner="self", fields=["type_name_zh", "mission"])
 MCP 服务的生命周期与游戏进程相互独立：游戏可以被关闭、重启或替换。异步命令需要保持打开的连接，因此 `EnginePort` 把它们交给一层独立的连接管理，而不是把「上一次命令结果未知」永久记录在实例上。
 
 - 命令通道在首次需要时自动建立；`attach_game()` 可以显式重建，返回 `instance_id`、`previous_instance_id` 与 `restarted`。
-- 观测不经过命令通道：每次查询都是独立的 HTTP 请求，游戏在运行即可读取，不需要先附着。游戏未运行时返回可操作的提示（先 `start_game`，再 `connect_game`），而不是裸套接字错误。
+- 观测不经过命令通道：每次查询都是独立的 HTTP 请求，游戏在运行即可读取，不需要先附着。游戏未运行时返回可操作的提示（单实例模式先 `start_game`、再 `connect_game`；多席位会话由 MCP 层要求先 `connect_seat`），而不是裸套接字错误。
 - 事件流不跟随 `connect_game`，而是跟随游戏本身：端口未监听时等待，游戏出现后连接，退出后断开，见[事件推送](../engine/events.md#断连缺口与退出)。这样开局阶段的事件不会因为等待显式附着而错过。
 - 服务实例标识由游戏侧 `GetSystemState` 的 `instance_id` 提供，每次游戏进程启动都会变化。`restarted=true` 时本实例的观测缓存、对象池与玩家信息会被清空，需要重新查询。
 - 一次提交如果没拿到匹配回执，错误会说明「结果未知、不要自动重放」，并且这条 socket 会被退役；下一次命令使用新建的连接，不会因为上一条未知的命令永久失效。

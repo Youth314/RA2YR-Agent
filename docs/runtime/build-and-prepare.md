@@ -4,7 +4,7 @@
 
 使用 Steam 游戏资源、独立 CnCNet spawner、启动时加载的 ra2yrcpp DLL，以及由 vendored 源码构建的 cnc-ddraw 显示 DLL。实验程序与可变文件位于独立目录，Steam 安装作为资源输入。
 
-[ra2yrcpp 源码快照](../../vendor/ra2yrcpp/) 包含官方基线 `ee215f5a01f709c52b1fe4dd333d16cbe5d5f146` 及 10 个递归依赖，共 5337 个上游文件，约 62.6 MiB。普通 clone 即包含这些源码，无需递归初始化 submodule。快照保留原文件字节和执行位；上游 `.gitignore`、`.gitmodules`、`.gitattributes` 均添加 `.upstream` 后缀，仅供参考。
+[ra2yrcpp 源码快照](../../vendor/ra2yrcpp/) 包含官方基线 `ee215f5a01f709c52b1fe4dd333d16cbe5d5f146` 及 10 个递归依赖，共 5337 个上游文件，约 62.6 MiB。普通 clone 即包含这些源码，无需递归初始化 submodule。快照保留原文件字节和执行位；上游 `.gitignore`、`.gitmodules` 添加 `.upstream` 后缀，仅供参考。
 
 组件 URL、固定提交、许可证、逐文件原始哈希与模式及 `local_changes` 声明统一维护在[来源清单](../../vendor/ra2yrcpp/SOURCES.json)。[来源校验入口](../../scripts/vendor_sources.py)校验来源声明、实际文件及本项目维护的差异。独立 fork 目录仅供参考，不作为构建输入。
 
@@ -178,7 +178,7 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 | `country` | 0–9 | 地图 `[Houses]` 顺序：美国、韩国、法国、德国、英国、利比亚、伊拉克、古巴、俄罗斯、尤里 |
 | `color` | 0–7 | 大厅颜色；非空槽位之间不能重复 |
 | `team` | 0–4 | 0 表示不组队；同队成员互相写入 `[MultiN_Alliances]` |
-| `start` | 地图出生点 | 地图实际定义的 waypoint 序号；非空槽位之间不能重复，且必须存在于所选地图，否则准备失败 |
+| `start` | 地图出生点 | 地图实际定义的 waypoint 序号；非空槽位之间不能重复。地图声明了 waypoint 时，`start` 必须存在于其中，否则准备失败 |
 | `difficulty` | 0–2 | 只对 computer 有意义：0 困难，1 普通，2 简单 |
 
 字段、默认值、范围与槽位词汇只在一处声明：[`src/ra2yr_agent/spawn_schema.py`](../../src/ra2yr_agent/spawn_schema.py)。设置页与宿主校验读的是由 `scripts/gen_spawn_fields.py` 生成的 `spawn-fields.generated.ts`，改完 schema 后运行该脚本并提交结果（`tests/test_spawn_fields.py` 会在生成物过期时失败）。完整同步步骤见[配置链路](config-chain.md)。
@@ -257,6 +257,8 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json
 | 6 | 紫色 | 17 |
 | 7 | 品红 | 15 |
 | 8 | 随机/特殊 | — |
+
+`ColorScheme.h` 能对上 0–4、6、7 的索引；5 号（深天蓝，25）仅来自 ModEnc 资料，仓库内枚举未列出，待实机或外部资料复核。
 
 每个颜色的实际 RGB 定义在 `rulesmd.ini` 的 `[Colors]` 段里，该文件位于游戏的 MIX 归档内，当前没有读取手段，因此界面只显示名称、不显示色块；等到能从归档里读出数值或在对局中实测后再补预览。
 
