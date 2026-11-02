@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -19,8 +20,17 @@ const writeConfig = (configPath, target, extra = {}) => {
   writeFileSync(configPath, JSON.stringify({ target_dir: target, ...extra }))
 }
 
-const writeManifest = (target, files = [{ file: 'gamemd.exe' }]) => {
-  writeFileSync(join(target, MANIFEST_NAME), JSON.stringify({ files }))
+const GENERATED_FILES = ['spawn.ini', 'spawnmap.ini', 'instance.json', 'ra2yrcpp.json']
+const digest = data => createHash('sha256').update(data).digest('hex')
+
+/** A record that matches the generated files it lists, plus optional extra keys. */
+const writeManifest = (target, extra = {}) => {
+  const files = GENERATED_FILES.map((name) => {
+    const data = `fixture ${name}`
+    writeFileSync(join(target, name), data)
+    return { file: name, sha256: digest(data) }
+  })
+  writeFileSync(join(target, MANIFEST_NAME), JSON.stringify({ files, ...extra }))
 }
 
 const touchLauncher = target => writeFileSync(join(target, LAUNCHER_NAME), '')
@@ -65,9 +75,42 @@ test('a prepared instance reports its revision, manifest and launcher', () => {
   assert.equal(status.parseError, null)
   assert.equal(status.content?.spawn?.credits, 10000)
   assert.equal(status.manifest?.valid, true)
-  assert.equal(status.manifest?.fileCount, 1)
+  assert.equal(status.manifest?.fileCount, GENERATED_FILES.length)
   assert.equal(status.manifest?.launcherExists, true)
+  assert.equal(status.manifest?.generatedIntact, true)
+  assert.equal(status.manifest?.prepare, null)
   assert.deepEqual(status.ready, { configLoadable: true, startReady: true })
+})
+
+test('a generated file that no longer matches the record is not startable', () => {
+  for (const name of GENERATED_FILES) {
+    const { target, configPath } = scratch()
+    writeConfig(configPath, target)
+    writeManifest(target)
+    touchLauncher(target)
+    if (name === 'spawn.ini') writeFileSync(join(target, name), 'tampered')
+    else rmSync(join(target, name))
+    const status = readStatus(configPath, 'default')
+    assert.equal(status.manifest?.generatedIntact, false, name)
+    assert.equal(status.ready.startReady, false, name)
+  }
+})
+
+test('the recorded preparation state is read back only when complete', () => {
+  const { target, configPath } = scratch()
+  writeConfig(configPath, target)
+  const sections = { map: 'map', spawn: 'spawn', display: 'display', runtime: 'runtime' }
+  const state = { fingerprint: 'f'.repeat(64), sections }
+  writeManifest(target, { prepare_state: state })
+  touchLauncher(target)
+  const status = readStatus(configPath, 'default')
+  assert.deepEqual(status.manifest?.prepare, state)
+  assert.deepEqual(status.instances[0]?.manifest?.prepare, state)
+  assert.equal(status.ready.startReady, true)
+
+  writeManifest(target, { prepare_state: { fingerprint: 'f'.repeat(64) } })
+  touchLauncher(target)
+  assert.equal(readStatus(configPath, 'default').manifest?.prepare, null)
 })
 
 test('a config without a preparation record is loadable but not startable', () => {

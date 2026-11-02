@@ -720,10 +720,28 @@ class PrepareSafetyTests(unittest.TestCase):
                     if args:
                         create.assert_not_called()
                         update.assert_called_once_with(config, repair_generated=False,
-                                                       only={"spawn.ini"} if "--only" in args else None)
+                                                       only={"spawn.ini"} if "--only" in args else None,
+                                                       prepare_state=None)
                     else:
-                        create.assert_called_once_with(config)
+                        create.assert_called_once_with(config, prepare_state=None)
                         update.assert_not_called()
+
+    def test_cli_passes_the_settings_page_state_to_the_directories(self):
+        with tempfile.TemporaryDirectory() as root:
+            prepared = Path(root) / "prepared"
+            prepared.mkdir()
+            (prepared / prepare_game.RECORD_NAME).write_text("{}")
+            config = {"target_dir": str(prepared)}
+            state = {"fingerprint": "a" * 64, "sections": {"map": "m"}}
+            with patch.object(prepare_game.sys, "argv",
+                              ["prepare_game.py", "--update",
+                               "--prepare-state", json.dumps(state)]), \
+                    patch.object(prepare_game, "read_config", return_value=config), \
+                    patch.object(prepare_game, "update") as update, \
+                    patch.object(prepare_game, "print"):
+                self.assertEqual(prepare_game.main(), 0)
+            update.assert_called_once_with(config, repair_generated=False, only=None,
+                                           prepare_state=state)
 
     def test_a_mixed_pool_creates_missing_directories_and_updates_prepared_ones(self):
         with tempfile.TemporaryDirectory() as root:
@@ -737,8 +755,9 @@ class PrepareSafetyTests(unittest.TestCase):
             with patch.object(prepare_game, "prepare") as create, \
                     patch.object(prepare_game, "update") as update, patch.object(prepare_game, "print"):
                 prepare_game.run_instances(configs, update_mode=True)
-            create.assert_called_once_with(configs[1])
-            update.assert_called_once_with(configs[0], repair_generated=False, only=None)
+            create.assert_called_once_with(configs[1], prepare_state=None)
+            update.assert_called_once_with(configs[0], repair_generated=False, only=None,
+                                           prepare_state=None)
 
             with patch.object(prepare_game, "prepare"), patch.object(prepare_game, "update"), \
                     redirect_stderr(io.StringIO()), patch.object(prepare_game, "print"):
@@ -1097,6 +1116,29 @@ class PrepareSafetyTests(unittest.TestCase):
                 self.assertEqual(self._snapshot(target), before)
 
 
+    def test_prepare_state_round_trips_and_is_dropped_without_a_new_one(self):
+        with tempfile.TemporaryDirectory() as root:
+            with self._offline_display_inputs(Path(root)) as (config, _source, _dll, _guard):
+                state = {"fingerprint": "a" * 64, "sections": {"map": "m", "spawn": "s"}}
+                prepare_game.prepare(config, prepare_state=state)
+                target = Path(config["target_dir"])
+                self.assertEqual(prepare_game.read_record(target)["prepare_state"], state)
+                prepare_game.update(config, only={"spawn.ini"}, prepare_state=state)
+                self.assertEqual(prepare_game.read_record(target)["prepare_state"], state)
+                # A run that was not told the page's state cannot claim the
+                # directory still matches the configuration it was prepared from.
+                prepare_game.update(config, only={"spawn.ini"})
+                self.assertNotIn("prepare_state", prepare_game.read_record(target))
+
+    def test_prepare_state_is_bounded_json(self):
+        self.assertIsNone(prepare_game.read_prepare_state(None))
+        self.assertEqual(prepare_game.read_prepare_state('{"a": "b"}'), {"a": "b"})
+        for text in ("{", "[]", '"x"', "null"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                prepare_game.read_prepare_state(text)
+        with self.assertRaisesRegex(ValueError, "too large"):
+            prepare_game.read_prepare_state(json.dumps({"k": "x" * 8192}))
+
     def test_source_cnc_source_updates_preserve_user_ini_and_restore_video(self):
         with tempfile.TemporaryDirectory() as root:
             base = Path(root)
@@ -1400,7 +1442,7 @@ class InstanceListTest(unittest.TestCase):
     def test_parallel_preparation_runs_every_directory(self):
         seen = []
 
-        def fake_prepare(config):
+        def fake_prepare(config, **_kwargs):
             seen.append(config["target_dir"])
 
         def fake_update(config, **_kwargs):
@@ -1418,7 +1460,7 @@ class InstanceListTest(unittest.TestCase):
         configs = [{"target_dir": "/mnt/d/ok"}, {"target_dir": "/mnt/d/bad"}]
         started = []
 
-        def fake_prepare(config):
+        def fake_prepare(config, **_kwargs):
             started.append(config["target_dir"])
             if config["target_dir"].endswith("bad"):
                 raise ValueError("boom")

@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { prepareFingerprint, prepareScope, prepareSections } from '../lib/prepare-scope.js'
+import { commonSections, prepareFingerprint, prepareScope,
+  prepareSections } from '../lib/prepare-scope.js'
 
 const base = { spawn: 'spawn-a', map: 'map-a', display: 'display-a', runtime: 'runtime-a' }
 
@@ -46,6 +47,32 @@ test('only prepared inputs affect skip and scope; browsing directories do not', 
   assert.notEqual(prepareSections(script, config).map, initial.map)
   writeFileSync(script, 'new script')
   assert.notEqual(prepareSections(script, config).runtime, initial.runtime)
+})
+
+test('rebuilt engine artifacts force a full update', t => {
+  const root = mkdtempSync(join(tmpdir(), 'ra2yr-scope-artifacts-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const script = join(root, 'prepare.py')
+  writeFileSync(script, 'script')
+  const artifacts = join(root, 'artifacts')
+  mkdirSync(artifacts)
+  writeFileSync(join(artifacts, 'manifest.json'), '{"files": {}}')
+  const config = { source_dir: '/source', target_dir: '/target', map_file: '/one.map',
+    artifacts_dir: artifacts }
+  const initial = prepareSections(script, config)
+  writeFileSync(join(artifacts, 'manifest.json'), '{"files": {"libra2yrcpp.dll": {}}}')
+  const rebuilt = prepareSections(script, config)
+  assert.notEqual(rebuilt.runtime, initial.runtime)
+  assert.equal(prepareScope(initial, rebuilt), 'full')
+})
+
+test('only a state every prepared seat agrees on can scope an update', () => {
+  const state = { fingerprint: 'f'.repeat(64), sections: { ...base } }
+  assert.deepEqual(commonSections([state, state]), base)
+  assert.equal(commonSections([]), null)
+  assert.equal(commonSections([state, null]), null)
+  assert.equal(commonSections([state, { fingerprint: 'g'.repeat(64),
+    sections: { ...base, spawn: 'spawn-b' } }]), null)
 })
 
 test('an unchanged preparation still needs the full path', () => {

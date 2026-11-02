@@ -13,11 +13,11 @@
  *
  * @module dsh-ra2yr-agent
  */
-import { readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { prepareFingerprint, prepareScope, prepareSections } from "./prepare-scope.js";
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { commonSections, prepareFingerprint, prepareScope, prepareSections } from "./prepare-scope.js";
 import z from '@deepseek-ai/schemastery';
-import { ConfigConflictError, ConfigLocationError, MANIFEST_NAME, assertConfigWritable, defaultRepoRoot, prepareMode, readStatus, resolveConfigPath, saveConfig, targetDirectories } from "./config-surface.js";
+import { ConfigConflictError, ConfigLocationError, MANIFEST_NAME, defaultRepoRoot, prepareMode, readStatus, resolveConfigPath, saveConfig, targetDirectories } from "./config-surface.js";
 import { validateConfig } from "./config-validate.js";
 import { announceMode, registerModeContext } from "./mode.js";
 import { MAP_METHODS, mapReply } from "./map-rpc.js";
@@ -320,21 +320,6 @@ async function withEnvelope(request, method, handle) {
         });
     }
 }
-/** Where the last successful prepare records the inputs it consumed. */
-const PREPARE_STATE_FILE = '.ra2yr-prepare.json';
-/** Recall what the last successful run consumed. */
-function readPreparedState(statePath) {
-    try {
-        const record = JSON.parse(readFileSync(statePath, 'utf8'));
-        const fingerprint = typeof record?.fingerprint === 'string' ? record.fingerprint : null;
-        const sections = record?.sections !== undefined && record.sections !== null
-            && typeof record.sections === 'object' ? record.sections : null;
-        return { fingerprint, sections };
-    }
-    catch {
-        return { fingerprint: null, sections: null };
-    }
-}
 /** Reject one save attempt with the issues that blocked it. */
 function invalid(issues) {
     return {
@@ -439,20 +424,21 @@ function prepareReply(configPath, repoRoot) {
         };
     }
     const script = join(repoRoot, 'scripts', 'prepare_game.py');
-    // The record describes the configuration, which may name a whole pool, so it
-    // lives beside the file instead of inside any one prepared directory.
     const sections = prepareSections(script, status.content);
     const fingerprint = prepareFingerprint(sections);
-    const statePath = join(dirname(configPath), PREPARE_STATE_FILE);
-    const previous = readPreparedState(statePath);
+    // Each prepared directory records what its run consumed, so a seat prepared
+    // from another configuration is never mistaken for a current one.
+    const states = status.instances.map(instance => instance.manifest?.prepare ?? null);
+    const prepared = states.length > 0
+        && states.every(state => state !== null && state.fingerprint === fingerprint);
     // Re-running prepare rewrites a multi-gigabyte directory for nothing when the
-    // inputs are byte-identical to the last successful run.
-    if (mode === 'update' && previous.fingerprint === fingerprint && status.ready.startReady) {
+    // deployed files still match the record and every seat consumed these inputs.
+    if (mode === 'update' && prepared && status.ready.startReady) {
         return { ok: true, value: { accepted: false, skipped: true, mode, fingerprint } };
     }
     // Only the spawn block moved: rewriting spawn.ini alone skips the verification
     // and the copy pass over the whole prepared directory.
-    const scope = mode === 'update' ? prepareScope(previous.sections, sections) : 'full';
+    const scope = mode === 'update' ? prepareScope(commonSections(states), sections) : 'full';
     // A spawn-only change must rewrite every generated runtime file, or the
     // record, the spawn configuration and the service port drift apart. It can
     // only be scoped when each record already lists those files.
@@ -462,22 +448,13 @@ function prepareReply(configPath, repoRoot) {
     const python = process.env.RA2YR_PYTHON ?? 'python3';
     const plan = {
         command: [python, script, '--config', configPath,
-            ...(mode === 'update' ? ['--update', ...only] : [])],
+            ...(mode === 'update' ? ['--update', ...only] : []),
+            '--prepare-state', JSON.stringify({ fingerprint, sections })],
         cwd: repoRoot,
         timeoutMs: PREPARE_TIMEOUT_MS,
         stages: prepareStageOrder(mode, scope),
     };
-    const accepted = runner.start(plan, (snapshot) => {
-        if (snapshot.state !== 'succeeded')
-            return;
-        try {
-            assertConfigWritable(statePath, repoRoot);
-            writeFileSync(statePath, JSON.stringify({ fingerprint, sections }, null, 2) + '\n');
-        }
-        catch {
-            // A missing record only costs one redundant prepare next time.
-        }
-    });
+    const accepted = runner.start(plan);
     return { ok: true, value: { accepted, skipped: false, mode, scope, only, fingerprint,
             job: runner.snapshot() } };
 }

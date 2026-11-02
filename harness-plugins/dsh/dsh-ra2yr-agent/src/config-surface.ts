@@ -17,6 +17,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { fileURLToPath } from 'node:url'
 
 import { renderConfig } from './config-validate.ts'
+import type { PreparedState, PrepareSections } from './prepare-scope.ts'
 import { type PlayerColor, PLAYER_COLORS } from './palette.ts'
 import { SPAWN_SLOTS } from './spawn-fields.generated.ts'
 
@@ -47,6 +48,10 @@ export interface ManifestSummary {
   targetDir: string | null
   launcherExists: boolean
   fileCount: number | null
+  /** Preparation state the last run recorded, or null when it holds none. */
+  prepare: PreparedState | null
+  /** Whether the generated files still match the record; null when invalid. */
+  generatedIntact: boolean | null
   error: string | null
 }
 
@@ -207,6 +212,47 @@ export function assertConfigWritable(
   }
 }
 
+/** Files the preparation generates; small enough to re-hash before trusting a record. */
+const GENERATED_FILES = ['spawn.ini', 'spawnmap.ini', 'instance.json', 'ra2yrcpp.json'] as const
+
+/** The settings page's state, when the record carries a complete one. */
+function recordedPreparation(record: unknown): PreparedState | null {
+  const state = (record as { prepare_state?: unknown } | null)?.prepare_state
+  if (typeof state !== 'object' || state === null) return null
+  const candidate = state as { fingerprint?: unknown, sections?: unknown }
+  const sections = candidate.sections as Partial<PrepareSections> | null | undefined
+  if (typeof candidate.fingerprint !== 'string'
+      || typeof sections !== 'object' || sections === null) return null
+  for (const key of ['map', 'spawn', 'display', 'runtime'] as const) {
+    if (typeof sections[key] !== 'string') return null
+  }
+  return { fingerprint: candidate.fingerprint,
+    sections: { map: sections.map!, spawn: sections.spawn!,
+      display: sections.display!, runtime: sections.runtime! } }
+}
+
+/** Compare the generated files on disk with the hashes the record holds. */
+function generatedFilesIntact(targetDir: string, files: unknown): boolean {
+  if (!Array.isArray(files)) return false
+  const recorded = new Map<string, unknown>()
+  for (const entry of files) {
+    if (typeof entry !== 'object' || entry === null) return false
+    const name = (entry as { file?: unknown }).file
+    if (typeof name === 'string') recorded.set(name, entry)
+  }
+  for (const name of GENERATED_FILES) {
+    const entry = recorded.get(name) as { sha256?: unknown } | undefined
+    if (entry === undefined || typeof entry.sha256 !== 'string') return false
+    try {
+      const digest = createHash('sha256').update(readFileSync(join(targetDir, name))).digest('hex')
+      if (digest !== entry.sha256) return false
+    } catch {
+      return false
+    }
+  }
+  return true
+}
+
 /** Parse the preparation record, reporting why it is unusable instead of throwing. */
 function readManifest(targetDir: string): ManifestSummary {
   const path = join(targetDir, MANIFEST_NAME)
@@ -216,7 +262,8 @@ function readManifest(targetDir: string): ManifestSummary {
   } catch (error: unknown) {
     return {
       path, exists: false, valid: false, targetDir, launcherExists: false,
-      fileCount: null, error: error instanceof Error ? error.message : String(error),
+      fileCount: null, prepare: null, generatedIntact: null,
+      error: error instanceof Error ? error.message : String(error),
     }
   }
   let record: unknown
@@ -225,7 +272,8 @@ function readManifest(targetDir: string): ManifestSummary {
   } catch (error: unknown) {
     return {
       path, exists: true, valid: false, targetDir, launcherExists: false,
-      fileCount: null, error: error instanceof Error ? error.message : String(error),
+      fileCount: null, prepare: null, generatedIntact: null,
+      error: error instanceof Error ? error.message : String(error),
     }
   }
   const files = (record as { files?: unknown } | null)?.files
@@ -243,6 +291,8 @@ function readManifest(targetDir: string): ManifestSummary {
     targetDir,
     launcherExists,
     fileCount: Array.isArray(files) ? files.length : null,
+    prepare: valid ? recordedPreparation(record) : null,
+    generatedIntact: valid ? generatedFilesIntact(targetDir, files) : null,
     error: valid ? null : 'preparation record has no files array',
   }
 }
@@ -373,7 +423,8 @@ export function readStatus(configPath: string, origin: ConfigOrigin): ConfigStat
       configLoadable,
       startReady: configLoadable && instances.length > 0
         && instances.every(instance => instance.manifest !== null
-          && instance.manifest.valid && instance.manifest.launcherExists),
+          && instance.manifest.valid && instance.manifest.launcherExists
+          && instance.manifest.generatedIntact === true),
     },
   }
 }
