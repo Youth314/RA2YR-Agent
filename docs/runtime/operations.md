@@ -19,6 +19,8 @@ python3 scripts/run_game.py stop       # 强制结束本目录启动的进程
 
 服务在启动后约三秒开始监听，`start` 默认最多等待 60 秒。命令行 `stop` 直接强制终止归属进程；MCP 的 `stop_game` 默认先请窗口管理器退出游戏，进程不退时自动终止并返回 `forced=true`，两者差异见[游戏进程生命周期接口](game-process.md)。`taskkill` 的中文输出按容错解码读取。
 
+`start` 同时输出按席位分配到的核，例如 `Affinity: cpu 2 (mask 4)`；`Affinity: not verified ...` 表示读回掩码与目标不一致，`Affinity: not applied ...` 表示没有可用的席位或设置被拒。现场核对用 `(Get-Process -Id <pid>).ProcessorAffinity`，规则与开关见[CPU 亲和性](game-process.md#cpu-亲和性)。
+
 源安装的全屏 DDrawCompat 方案可能在失焦时暂停主循环，帧号不推进而状态仍可读取，此时可用 `focus` 置前。选择本项目[窗口化配置](display.md#窗口化与回退)后，目标是允许失焦继续推进；应以连续帧号和异步命令实测为准，不能把服务端口仍监听当作游戏正常运行。
 
 ## CLI 行为与限制
@@ -55,6 +57,7 @@ SYNC 比较包括帧、头部 CRC、offending event、对象表与地图层，�
 - 第二个实例刚启动就退出、已有窗口被拉到前台：说明该目录的启动器仍带应用单实例互斥，确认它是由准备脚本生成的。
 - 多实例连不上自己的服务端口：每个目录的 `port` 与各席位 `udp_port` 必须唯一；端口被占用时 socket 绑定失败不会报错，表现为连接被拒绝，先用 `run_game.py status` 核对实际端口。
 - 关闭需要强制终止：礼貌关闭是游戏内事件，约 3–4 秒后生效；若席位已进入结算画面则不再响应，工具会终止并标记 `forced`。多席位请用 `stop_match` 一次关闭全部席位，不要逐个关——先关的席位会让对局结束，其余席位随即进入结算画面。
+- 席位绑核失败或掩码被改回：结果的 `affinity` 会带 `error` 或 `readback`，先用 `(Get-Process -Id <pid>).ProcessorAffinity` 核对现场，再按[CPU 亲和性](game-process.md#cpu-亲和性)检查开关、核列表，以及是否有其他程序再次设置掩码。
 
 - 删除 `/mnt/d` 下的实验目录后仍报存在或无法删除：WSL 对 drvfs 的目录缓存不一致，从 WSL 侧删除，必要时 `wsl --shutdown` 后重试，不要用 Windows 资源管理器删。
 
@@ -66,8 +69,9 @@ SYNC 比较包括帧、头部 CRC、offending event、对象表与地图层，�
 - [构建入口](../../scripts/build_engine.py)：固定源码检查、构建和产物检查。
 - [准备入口](../../scripts/prepare_game.py)：外部输入检查、游戏目录制备与就地更新。
 - [进程运行时](../../src/ra2yr_agent/runtime/manager.py)：实验目录的启动、状态查询、窗口置前与进程清理，并提供 MCP 生命周期工具。
+- [亲和性规则](../../src/ra2yr_agent/runtime/affinity.py)：席位到逻辑核的分配、配置校验与回退。
 - [运行入口](../../scripts/run_game.py)：上述能力的命令行封装。
 - [配置示例](../../config/game-runtime.example.json)：运行环境的字段定义。
-- [构建测试](../../tests/test_build_engine.py)、[准备测试](../../tests/test_prepare_game.py)和[进程测试](../../tests/test_game_process.py)：离线路径保护、文件处理、基础产物校验、进程归属解析与生命周期语义。
+- [构建测试](../../tests/test_build_engine.py)、[准备测试](../../tests/test_prepare_game.py)、[进程测试](../../tests/test_game_process.py)和[亲和性测试](../../tests/test_affinity.py)：离线路径保护、文件处理、基础产物校验、进程归属解析、生命周期语义与绑核规则。
 
 离线检查入口见[开发说明](../development.md#检查)。它们不启动游戏；程序能编译或 CLI 能显示帮助，不能代替对局状态验收。

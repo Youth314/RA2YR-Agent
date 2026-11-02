@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import socket
 import subprocess
 import time
@@ -145,6 +146,109 @@ def launch(executable, target):
         f"Start-Process -FilePath '{windows_path(executable)}' "
         f"-ArgumentList '{ARGUMENT}' "
         f"-WorkingDirectory '{windows_path(target)}'")
+
+#: One line per physical core: index, efficiency class and its logical CPUs.
+#: Windows reports class 1 for P cores and 0 for E cores on hybrid CPUs.
+TOPOLOGY_SCRIPT = r"""
+$ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class Ra2yrTopology {
+  [DllImport("kernel32.dll", SetLastError = true)]
+  public static extern bool GetLogicalProcessorInformationEx(
+      uint relationship, byte[] buffer, ref uint length);
+}
+"@
+$buffer = New-Object byte[] 262144
+$length = [uint32]$buffer.Length
+if (-not [Ra2yrTopology]::GetLogicalProcessorInformationEx(0, $buffer, [ref]$length)) { exit 1 }
+$offset = 0
+$core = 0
+while ($offset -lt $length) {
+  $relationship = [BitConverter]::ToUInt32($buffer, $offset)
+  $size = [BitConverter]::ToUInt32($buffer, $offset + 4)
+  if ($size -eq 0) { break }
+  if ($relationship -eq 0) {
+    $efficiency = $buffer[$offset + 9]
+    $mask = [BitConverter]::ToUInt64($buffer, $offset + 32)
+    $cpus = @()
+    for ($bit = 0; $bit -lt 64; $bit++) {
+      if (($mask -shr $bit) -band 1) { $cpus += $bit }
+    }
+    'core={0} eff={1} cpus={2}' -f $core, $efficiency, ($cpus -join ',')
+    $core++
+  }
+  $offset += $size
+}
+"""
+
+_TOPOLOGY_LINE = re.compile(r"core=(\d+) eff=(\d+) cpus=([\d,]+)\Z")
+_TOPOLOGY: list | None = None
+
+
+def parse_topology(text):
+    """``[(efficiency class, [logical CPUs]), ...]`` from ``TOPOLOGY_SCRIPT``."""
+    cores = []
+    for line in (text or "").splitlines():
+        match = _TOPOLOGY_LINE.match(line.strip())
+        if match is None:
+            continue
+        cpus = [int(item) for item in match[3].split(",") if item]
+        if cpus:
+            cores.append((int(match[2]), cpus))
+    return cores
+
+
+def cpu_topology():
+    """Physical cores Windows reports, or ``None`` when the query is unavailable."""
+    global _TOPOLOGY
+    if _TOPOLOGY is not None:
+        return _TOPOLOGY
+    try:
+        cores = parse_topology(powershell(TOPOLOGY_SCRIPT, timeout=120).stdout)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if not cores:
+        return None
+    _TOPOLOGY = cores
+    return cores
+
+
+def logical_cpu_count():
+    """Logical CPUs Windows exposes, or ``None`` when the query is unavailable."""
+    try:
+        return int((powershell("[Environment]::ProcessorCount").stdout or "").strip())
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def _affinity_value(text):
+    match = re.search(r"affinity=(\d+)", text or "")
+    if match is None:
+        raise ValueError("cannot read the process affinity mask from Windows")
+    return int(match[1])
+
+
+def apply_affinity(pid, mask):
+    """Pin one process to ``mask`` and return the mask Windows reports back.
+
+    The readback is the point: the game also sets its own affinity while it
+    starts, so only the value reported afterwards proves which core is in use.
+    """
+    if isinstance(mask, bool) or not isinstance(mask, int) or not 0 < mask < 1 << 63:
+        raise ValueError("affinity mask must be a positive mask below bit 63")
+    script = (f"$p = Get-Process -Id {int(pid)} -ErrorAction Stop; "
+              f"$p.ProcessorAffinity = [IntPtr]{mask}; "
+              "$p.Refresh(); 'affinity=' + ([int64]$p.ProcessorAffinity)")
+    return _affinity_value(powershell(script).stdout)
+
+
+def read_affinity(pid):
+    """The affinity mask currently in force for one process."""
+    script = (f"$p = Get-Process -Id {int(pid)} -ErrorAction Stop; "
+              "'affinity=' + ([int64]$p.ProcessorAffinity)")
+    return _affinity_value(powershell(script).stdout)
 
 
 def focus_window(pid):

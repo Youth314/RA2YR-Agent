@@ -25,7 +25,7 @@ _RUN = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ-") + uuid.uuid4().hex
 _INSTANCE = uuid.uuid4().hex
 _FIELDS = frozenset({"command", "command_id", "queue_id", "frame", "result", "error_code",
                      "duration_ms", "completion_unknown", "exit_code", "signal", "count",
-                     "dropped", "port", "request_id", "read_only"})
+                     "dropped", "port", "request_id", "read_only", "cpu", "mask"})
 
 
 def token(value: Any, fallback: str = "unknown") -> str:

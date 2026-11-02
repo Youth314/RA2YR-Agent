@@ -54,6 +54,16 @@ def _print_start(report):
     game = report["game"]
     print(f"Started: {game['directory']}")
     print(f"Service {'listening' if game['engine_ready'] else 'not ready'}")
+    affinity = report.get("affinity") or {}
+    if not affinity.get("enabled", False):
+        print("Affinity: disabled")
+    elif affinity.get("cpu") is None:
+        print(f"Affinity: not applied ({affinity.get('error', 'no seat')})")
+    elif affinity.get("verified"):
+        print(f"Affinity: cpu {affinity['cpu']} (mask {affinity['mask']})")
+    else:
+        reason = affinity.get("error") or f"mask reads back as {affinity.get('readback')}"
+        print(f"Affinity: not verified ({reason})")
 
 
 def _print_status(report):
