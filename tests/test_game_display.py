@@ -1,11 +1,10 @@
-"""Offline display validation; ZIP fingerprints refer only to local fixtures."""
+"""Offline display validation; build fixtures refer only to local files."""
 import hashlib
+import json
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
-import warnings
-import zipfile
 
 from scripts import game_display
 
@@ -33,9 +32,8 @@ class DisplaySettingsTests(unittest.TestCase):
         invalid = [None, [], "source", False, {"backend": "unknown"},
                    {"backend": None}, {"backend": []}, {"backend": "source", "width": 1280},
                    {"backend": "source", "archive": "/tmp/a.zip"},
-                   {"backend": "source", "windowed": True}, {**cnc, "fullscreen": False},
-                   {"backend": "cnc-ddraw"}]
-        invalid.extend({**cnc, "archive": value} for value in (None, 5, "", "relative.zip", "C:\\cnc.zip"))
+                   {"backend": "source", "windowed": True}, {**cnc, "fullscreen": False}]
+        invalid.extend({**cnc, "archive": value} for value in (5, "relative.zip", "C:\\cnc.zip"))
         for key, minimum in (("width", 640), ("height", 480), ("window_width", 320),
                              ("window_height", 320)):
             invalid.extend({**cnc, key: value} for value in (True, False, None, "1280", 1280.0, minimum - 1, 8193))
@@ -45,39 +43,50 @@ class DisplaySettingsTests(unittest.TestCase):
             with self.subTest(display=value), self.assertRaises(ValueError):
                 game_display.settings({"display": value})
 
+    def test_the_release_archive_is_optional_and_not_deployed(self):
+        for display in ({"backend": "cnc-ddraw"},
+                        {"backend": "cnc-ddraw", "archive": None},
+                        {"backend": "cnc-ddraw", "archive": ""}):
+            with self.subTest(display=display):
+                resolved = game_display.settings({"display": display})
+                self.assertNotIn("archive", resolved)
+                self.assertEqual(resolved["width"], 1280)
+                self.assertEqual(resolved["height"], 720)
 
-class DisplayArchiveTests(unittest.TestCase):
-    def test_both_pinned_fingerprints_are_verified(self):
+
+class BuiltDllTests(unittest.TestCase):
+    @staticmethod
+    def _artifacts(root, dll=b"patched cnc DLL", fingerprint="current"):
+        artifacts = Path(root) / "artifacts"
+        artifacts.mkdir()
+        (artifacts / "ddraw.dll").write_bytes(dll)
+        (artifacts / "ddraw-manifest.json").write_text(json.dumps({
+            "source_fingerprint": fingerprint,
+            "files": {"ddraw.dll": {"sha256": hashlib.sha256(dll).hexdigest()}},
+        }))
+        return artifacts
+
+    def test_the_built_dll_is_verified_against_its_record(self):
         with tempfile.TemporaryDirectory() as root:
-            archive = Path(root) / "cnc.zip"
-            dll = b"offline test DLL"
-            with zipfile.ZipFile(archive, "w") as stream:
-                stream.writestr("ddraw.dll", dll)
-                stream.writestr("ddraw.ini", b"unused upstream defaults")
-            archive_hash = hashlib.sha256(archive.read_bytes()).hexdigest()
-            dll_hash = hashlib.sha256(dll).hexdigest()
-            with patch.object(game_display, "CNC_ARCHIVE_SHA256", archive_hash), \
-                    patch.object(game_display, "CNC_DLL_SHA256", dll_hash):
-                self.assertEqual(game_display.archive_dll(archive), dll)
-                with patch.object(game_display, "CNC_ARCHIVE_SHA256", "0" * 64), \
-                        self.assertRaisesRegex(ValueError, "archive.*fingerprint"):
-                    game_display.archive_dll(archive)
-                with patch.object(game_display, "CNC_DLL_SHA256", "0" * 64), \
-                        self.assertRaisesRegex(ValueError, "DLL.*fingerprint"):
-                    game_display.archive_dll(archive)
+            artifacts = self._artifacts(root)
+            with patch.object(game_display.vendor_sources, "verify_vendor",
+                              return_value={"source_fingerprint": "current"}):
+                self.assertEqual(game_display.built_dll(artifacts), b"patched cnc DLL")
 
-    def test_archive_requires_one_exact_root_dll_member(self):
-        for names in ([], ["other/ddraw.dll"], ["DDRAW.DLL"], ["ddraw.dll", "ddraw.dll"]):
-            with self.subTest(names=names), tempfile.TemporaryDirectory() as root:
-                archive = Path(root) / "cnc.zip"
-                with warnings.catch_warnings():
-                    warnings.simplefilter("ignore", UserWarning)
-                    with zipfile.ZipFile(archive, "w") as stream:
-                        for name in names:
-                            stream.writestr(name, b"fixture DLL")
-                with patch.object(game_display, "CNC_ARCHIVE_SHA256", hashlib.sha256(archive.read_bytes()).hexdigest()), \
-                        self.assertRaisesRegex(ValueError, "exactly one ddraw.dll"):
-                    game_display.archive_dll(archive)
+    def test_missing_or_stale_builds_are_refused(self):
+        with tempfile.TemporaryDirectory() as root:
+            with self.assertRaisesRegex(ValueError, "build is missing"):
+                game_display.built_dll(Path(root) / "artifacts")
+            artifacts = self._artifacts(root)
+            with patch.object(game_display.vendor_sources, "verify_vendor",
+                              return_value={"source_fingerprint": "different"}):
+                with self.assertRaisesRegex(ValueError, "does not match"):
+                    game_display.built_dll(artifacts)
+            (artifacts / "ddraw.dll").write_bytes(b"tampered")
+            with patch.object(game_display.vendor_sources, "verify_vendor",
+                              return_value={"source_fingerprint": "current"}):
+                with self.assertRaisesRegex(ValueError, "does not match its build manifest"):
+                    game_display.built_dll(artifacts)
 
 
 class DisplayIniTests(unittest.TestCase):
@@ -162,7 +171,10 @@ class DisplayIniTests(unittest.TestCase):
         self.assertEqual(sections["gamemd-spawn-ra2yrcpp"], {
             "checkfile": ".\\blowfish.dll", "nonexclusive": "false", "tshack": "true", "noactivateapp": "true",
             "adjmouse": "true", "maxfps": "60", "minfps": "-1", "maintas": "false", "boxing": "false",
-            "savesettings": "0"})
+            "singlecpu": "false", "savesettings": "0"})
+        # The runtime pins each seat to its own core; the wrapper must not force CPU 0.
+        self.assertEqual(sections["gamemd-spawn-ra2yrcpp"]["singlecpu"], "false")
+        self.assertNotIn("singlecpu", sections["ddraw"])
 
 
 if __name__ == "__main__":

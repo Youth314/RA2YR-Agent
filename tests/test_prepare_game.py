@@ -136,6 +136,30 @@ class PrepareSafetyTests(unittest.TestCase):
                 with self.subTest(maps_dir=maps_dir), self.assertRaisesRegex(ValueError, "maps_dir"):
                     prepare_game.read_config(config)
 
+    def test_cpu_affinity_is_optional_validated_and_kept(self):
+        with tempfile.TemporaryDirectory() as root:
+            base = Path(root)
+            config = base / "config.json"
+            required = {
+                "source_dir": str(base / "source"),
+                "target_dir": str(base / "target"),
+                "spawner_archive": str(base / "spawner.zip"),
+                "map_file": str(base / "duel.map"),
+                "artifacts_dir": str(base / "artifacts"),
+                "windows_python": r"C:\Python311\python.exe",
+            }
+            for optional in ({}, {"cpu_affinity": {"enabled": False}},
+                             {"cpu_affinity": {"cores": [0, 2]}}):
+                data = {**required, **optional}
+                config.write_text(json.dumps(data))
+                with self.subTest(optional=optional):
+                    self.assertEqual(prepare_game.read_config(config), data)
+            for value in (False, [], {"enabled": "no"}, {"cores": []}, {"cores": [1, 1]},
+                          {"cores": [70]}, {"enabled": True, "extra": 1}):
+                config.write_text(json.dumps({**required, "cpu_affinity": value}))
+                with self.subTest(value=value), self.assertRaisesRegex(ValueError, "cpu_affinity"):
+                    prepare_game.read_config(config)
+
     def test_rejects_artifacts_without_current_vendor_fingerprint(self):
         for fingerprint in (None, "different-source"):
             with self.subTest(fingerprint=fingerprint), tempfile.TemporaryDirectory() as root:
@@ -901,11 +925,13 @@ class PrepareSafetyTests(unittest.TestCase):
         (source / "RA2MD.INI").write_bytes(
             b"; legacy \xff\x80\r\n[Video]\r\nScreenWidth=800\r\nScreenHeight=600\r\n"
             b"VideoBackBuffer=no\r\n[User]\r\nName=original")
-        cnc_archive = base / "cnc.zip"
-        with zipfile.ZipFile(cnc_archive, "w") as stream:
-            stream.writestr("ddraw.dll", b"offline cnc DLL")
-        dll_path = base / "fixture.dll"
-        dll_path.write_bytes(b"offline cnc DLL")
+        display_dll = b"offline cnc DLL"
+        artifacts = Path(config["artifacts_dir"])
+        (artifacts / "ddraw.dll").write_bytes(display_dll)
+        (artifacts / "ddraw-manifest.json").write_text(json.dumps({
+            "source_revision": "baseline", "source_fingerprint": "current",
+            "files": {"ddraw.dll": {"sha256": prepare_game.sha256(artifacts / "ddraw.dll")}},
+        }))
         license_path = base / "LICENSE"
         license_path.write_bytes(b"offline license fixture\n")
         upstream = base / "vendor"
@@ -921,10 +947,8 @@ class PrepareSafetyTests(unittest.TestCase):
             stack.enter_context(patch.object(prepare_game, "patch_loader", side_effect=self._fake_loader))
             guard = stack.enter_context(patch.object(prepare_game, "ensure_not_running"))
             stack.enter_context(patch.object(prepare_game, "print"))
-            stack.enter_context(patch.object(game_display, "CNC_ARCHIVE_SHA256", prepare_game.sha256(cnc_archive)))
-            stack.enter_context(patch.object(game_display, "CNC_DLL_SHA256", prepare_game.sha256(dll_path)))
             stack.enter_context(patch.object(game_display, "LICENSE_PATH", license_path))
-            yield config, source, cnc_archive, guard
+            yield config, source, display_dll, guard
 
     @staticmethod
     def _snapshot(directory):
@@ -997,13 +1021,13 @@ class PrepareSafetyTests(unittest.TestCase):
 
     def test_scoped_update_keeps_provenance_it_cannot_reestablish(self):
         with tempfile.TemporaryDirectory() as root:
-            with self._offline_display_inputs(Path(root)) as (config, _source, cnc_archive, _guard):
+            with self._offline_display_inputs(Path(root)) as (config, _source, _dll, _guard):
                 prepare_game.prepare(config)
                 target = Path(config["target_dir"])
                 before = prepare_game.read_record(target)
                 # A scoped update does not deploy display files, so the record must keep
                 # describing the display that is actually on disk.
-                config["display"] = {"backend": "cnc-ddraw", "archive": str(cnc_archive)}
+                config["display"] = {"backend": "cnc-ddraw"}
                 config["spawn"] = {"credits": 20000}
                 prepare_game.update(config, only={"spawn.ini"})
                 after = prepare_game.read_record(target)
@@ -1017,14 +1041,14 @@ class PrepareSafetyTests(unittest.TestCase):
     def test_source_cnc_source_updates_preserve_user_ini_and_restore_video(self):
         with tempfile.TemporaryDirectory() as root:
             base = Path(root)
-            with self._offline_display_inputs(base) as (config, source, cnc_archive, guard):
+            with self._offline_display_inputs(base) as (config, source, display_dll, guard):
                 source_before = self._snapshot(source)
                 prepare_game.prepare(config)
                 target = Path(config["target_dir"])
                 self.assertEqual(prepare_game.read_record(target)["display"], {"backend": "source"})
                 self.assertEqual((target / "RA2MD.INI").read_bytes(), source_before["RA2MD.INI"])
                 prepare_game.update(config)
-                config["display"] = {"backend": "cnc-ddraw", "archive": str(cnc_archive)}
+                config["display"] = {"backend": "cnc-ddraw"}
                 prepare_game.update(config)
                 record = prepare_game.read_record(target)
                 self.assertEqual(record["display"]["width"], 1280)
@@ -1034,7 +1058,7 @@ class PrepareSafetyTests(unittest.TestCase):
                     "screenwidth": "800", "screenheight": "600", "allowhiresmodes": None})
                 managed = [entry["file"] for entry in record["files"] if entry["method"] == "managed-ini"]
                 self.assertEqual(managed, ["RA2MD.INI"])
-                self.assertEqual((target / "ddraw.dll").read_bytes(), b"offline cnc DLL")
+                self.assertEqual((target / "ddraw.dll").read_bytes(), display_dll)
                 ini = target / "RA2MD.INI"
                 user_data = ini.read_bytes().replace(b"VideoBackBuffer=no", b"VideoBackBuffer=yes").replace(
                     b"Name=original", b"Name=\xd6\xd0\xce\xc4\r\nCustom=keep")
@@ -1061,8 +1085,8 @@ class PrepareSafetyTests(unittest.TestCase):
     def test_update_rejects_managed_video_tampering_without_writing(self):
         for key, old_value in ((b"ScreenWidth", b"1280"), (b"ScreenHeight", b"720"), (b"allowhiresmodes", b"yes")):
             with self.subTest(key=key), tempfile.TemporaryDirectory() as root:
-                with self._offline_display_inputs(Path(root)) as (config, _, archive, _guard):
-                    config["display"] = {"backend": "cnc-ddraw", "archive": str(archive)}
+                with self._offline_display_inputs(Path(root)) as (config, _, _dll, _guard):
+                    config["display"] = {"backend": "cnc-ddraw"}
                     prepare_game.prepare(config)
                     target = Path(config["target_dir"])
                     ini = target / "RA2MD.INI"
@@ -1118,21 +1142,23 @@ class PrepareSafetyTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 process.instance_processes(Path("/offline/launcher.exe"), require_paths=True)
 
-    def test_display_archive_rejection_happens_before_target_creation(self):
-        for constant in ("CNC_ARCHIVE_SHA256", "CNC_DLL_SHA256"):
-            with self.subTest(constant=constant), tempfile.TemporaryDirectory() as root:
-                with self._offline_display_inputs(Path(root)) as (config, source, archive, _guard):
-                    config["display"] = {"backend": "cnc-ddraw", "archive": str(archive)}
-                    before = self._snapshot(source)
-                    with patch.object(game_display, constant, "0" * 64), self.assertRaisesRegex(ValueError, "fingerprint"):
-                        prepare_game.prepare(config)
-                    self.assertFalse(Path(config["target_dir"]).exists())
-                    self.assertEqual(self._snapshot(source), before)
+    def test_stale_display_build_is_refused_before_target_creation(self):
+        with tempfile.TemporaryDirectory() as root:
+            with self._offline_display_inputs(Path(root)) as (config, source, _dll, _guard):
+                config["display"] = {"backend": "cnc-ddraw"}
+                before = self._snapshot(source)
+                stale = {"source_revision": "baseline", "source_fingerprint": "stale"}
+                with patch.object(game_display.vendor_sources, "verify_vendor",
+                                  return_value=stale), \
+                        self.assertRaisesRegex(ValueError, "does not match"):
+                    prepare_game.prepare(config)
+                self.assertFalse(Path(config["target_dir"]).exists())
+                self.assertEqual(self._snapshot(source), before)
 
     def test_display_plan_uses_loaded_context_without_writing(self):
         with tempfile.TemporaryDirectory() as root:
-            with self._offline_display_inputs(Path(root)) as (config, source, archive, _guard):
-                config["display"] = {"backend": "cnc-ddraw", "archive": str(archive)}
+            with self._offline_display_inputs(Path(root)) as (config, source, _dll, _guard):
+                config["display"] = {"backend": "cnc-ddraw"}
                 ctx = prepare_game.load_context(config)
                 before = self._snapshot(source)
                 entries, state = game_display.plan(ctx)
@@ -1145,8 +1171,8 @@ class PrepareSafetyTests(unittest.TestCase):
 
     def test_source_mode_user_video_changes_become_next_cnc_restore_baseline(self):
         with tempfile.TemporaryDirectory() as root:
-            with self._offline_display_inputs(Path(root)) as (config, _source, archive, _guard):
-                config["display"] = {"backend": "cnc-ddraw", "archive": str(archive)}
+            with self._offline_display_inputs(Path(root)) as (config, _source, _dll, _guard):
+                config["display"] = {"backend": "cnc-ddraw"}
                 prepare_game.prepare(config)
                 config["display"] = {"backend": "source"}
                 prepare_game.update(config)
@@ -1157,7 +1183,7 @@ class PrepareSafetyTests(unittest.TestCase):
                 ini.write_bytes(changed)
                 prepare_game.update(config)
                 self.assertEqual(ini.read_bytes(), changed)
-                config["display"] = {"backend": "cnc-ddraw", "archive": str(archive)}
+                config["display"] = {"backend": "cnc-ddraw"}
                 prepare_game.update(config)
                 self.assertEqual(prepare_game.read_record(target)["display"]["video_original"], {
                     "screenwidth": "1024", "screenheight": "768", "allowhiresmodes": None})

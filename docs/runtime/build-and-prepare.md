@@ -2,7 +2,7 @@
 
 ## 组成与来源
 
-使用 Steam 游戏资源、独立 CnCNet spawner 和启动时加载的 ra2yrcpp DLL。实验程序与可变文件位于独立目录，Steam 安装作为资源输入。
+使用 Steam 游戏资源、独立 CnCNet spawner、启动时加载的 ra2yrcpp DLL，以及由 vendored 源码构建的 cnc-ddraw 显示 DLL。实验程序与可变文件位于独立目录，Steam 安装作为资源输入。
 
 [ra2yrcpp 源码快照](../../vendor/ra2yrcpp/) 包含官方基线 `ee215f5a01f709c52b1fe4dd333d16cbe5d5f146` 及 10 个递归依赖，共 5337 个上游文件，约 62.6 MiB。普通 clone 即包含这些源码，无需递归初始化 submodule。快照保留原文件字节和执行位；上游 `.gitignore`、`.gitmodules`、`.gitattributes` 均添加 `.upstream` 后缀，仅供参考。
 
@@ -10,17 +10,27 @@
 
 ra2yrcpp 主库按 GPL 管理，依赖分别遵循其自身许可；根 MIT 仅适用于本项目自有部分。固定提交的 YRpp 未找到明确授权，来源清单标记为 `not-found` / `unverified`；本地导入经用户知情允许，对外分发前须确认授权，不视为受 MIT 或 GPL 覆盖。
 
-DLL、官方 CLI 和 addscn 从同一源码构建。spawner 使用经 SHA-256 校验的外部归档，文件取自 `release/cncnet/`；归档版本识别依赖哈希，而非可漂移的 latest 标签。
+[cnc-ddraw](../../vendor/cnc-ddraw/) 保存 v7.1.0.0 源码快照（上游提交 `541b5de218ec3fbd6ea91e606ebfadc07c1786b0`），逐文件哈希与许可证记录在[来源清单](../../vendor/cnc-ddraw/SOURCES.json)。本项目只保留一处维护补丁：`src/dd.c` 在 `singlecpu=false` 时不再重置进程掩码，原因记录在同一清单的 `local_changes` 里。显示 DLL 由本地构建，不部署上游 release 二进制；升级 cnc-ddraw 时需同步该补丁。
+
+ra2yrcpp 的 DLL、官方 CLI 和 addscn 从同一源码构建。spawner 使用经 SHA-256 校验的外部归档，文件取自 `release/cncnet/`；归档版本识别依赖哈希，而非可漂移的 latest 标签。
 
 ## 构建
 
 在 WSL 中运行，使用 CMake、make、MinGW i686、protoc 3.21.12 及对应 Windows 32 位 protobuf/zlib 库。Windows 运行程序通过现有 PowerShell 和 Python 调用。
 
-从仓库根目录构建：
+从仓库根目录构建引擎：
 
 ```bash
 python3 scripts/build_engine.py --jobs 4
 ```
+
+显示 DLL 单独构建，产物写入同一 artifacts 目录：
+
+```bash
+python3 scripts/build_ddraw.py --jobs 4
+```
+
+[cnc-ddraw 构建入口](../../scripts/build_ddraw.py)把 vendor 源码复制到 `build/ddraw/` 后构建，避免 Makefile 的中间文件改动快照；它校验源码指纹在构建前后一致，并写入 `artifacts/ddraw-manifest.json`（编译器、上游版本、本地补丁、源码指纹与 DLL 哈希）。准备脚本只部署清单校验通过的 DLL，缺失或与当前 vendor 源码不符时拒绝准备。
 
 [构建入口](../../scripts/build_engine.py)从 vendor 快照构建目标静态 protobuf，再构建 DLL、CLI、addscn。原生 protoc 与目标库分别处理。为避免重复 VERSIONINFO，脚本只从输出目录中的 libwinpthread.a 副本移除 version.o；系统库保持原样。上游 CMake 即使关闭 tests 仍会获取独立固定的 GoogleTest，因此 vendor 快照不等于完全离线构建，首次配置可能联网。
 
@@ -38,7 +48,7 @@ python3 scripts/build_engine.py --build-dir build/game-runtime-new --jobs 4
 python3 scripts/build_engine.py --build-dir build/game-runtime --reuse --jobs 4
 ```
 
-构建目录保持唯一：`build/game-runtime` 是规范构建，`--build-dir` 指定的其他目录只用于临时验收，结束后删除。`python3 scripts/check_build_current.py` 校验产物与当前 vendor 源码是否一致；不一致时按上面的命令重建。
+构建目录保持唯一：`build/game-runtime` 是规范构建，`--build-dir` 指定的其他目录只用于临时验收，结束后删除。`python3 scripts/check_build_current.py` 校验引擎与 ddraw 产物是否对应当前 vendor 源码；不一致时按上面的命令重建。
 
 ## 准备游戏目录
 
@@ -58,8 +68,9 @@ python3 scripts/build_engine.py --build-dir build/game-runtime --reuse --jobs 4
 | `instances` | 可选，显式列出每个 agent 槽位的目录；与 `target_dir`、`instances_root` 三选一 |
 | `instances_root` | 可选，目录池根路径：席位 `i` 使用 `<root>/inst-<i+1>`；与上面两项三选一 |
 | `display` | 可选显示配置，省略时沿用安装目录显示方案；窗口化见[显示配置](display.md#窗口化与回退) |
+| `cpu_affinity` | 可选，进程按席位绑核的开关与核列表：`{"enabled": false}` 关闭，`{"cores": [0, 2]}` 显式指定逻辑核；省略时按席位与物理核拓扑自动分配，见[CPU 亲和性](game-process.md#cpu-亲和性) |
 
-`source_dir`、`spawner_archive`、`map_file`、`artifacts_dir` 和 `windows_python` 必须是非空字符串；其中四项须为绝对 WSL 路径。`target_dir`、`instances`、`instances_root` 三选一：单目录形态必须写 `target_dir`，后两者描述整场对局。`display`、`spawn` 可省略；前者沿用安装目录显示方案，后者使用下表中的默认值生成 `spawn.ini`。`maps_dir` 只用于设置页浏览，不参与游戏文件生成；实际地图始终由 `map_file` 决定。
+`source_dir`、`spawner_archive`、`map_file`、`artifacts_dir` 和 `windows_python` 必须是非空字符串；其中四项须为绝对 WSL 路径。`target_dir`、`instances`、`instances_root` 三选一：单目录形态必须写 `target_dir`，后两者描述整场对局。`display`、`spawn`、`cpu_affinity` 可省略；`display` 沿用安装目录显示方案，`spawn` 使用下表中的默认值生成 `spawn.ini`。`maps_dir` 只用于设置页浏览，不参与游戏文件生成；实际地图始终由 `map_file` 决定。
 
 单目录形态下，`port` 与 `seat` 让同一份对局描述可以准备出多个目录：每个目录用 `seat` 选择自己扮演的真人槽位，准备脚本据此写出自己的 `[Settings]` 与指向其他席位的 `[OtherN]` 段。同机多实例时每个目录的 `port` 与各席位的 UDP 端口都必须互不重复。目录池与显式列表则由位置和基址推导这两项。
 
@@ -88,7 +99,8 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 | 实验目录内容 | 用途与管理方式 |
 |---|---|
 | `*.mix` | 图像、音效、规则等静态资源，硬链接到 Steam 安装 |
-| `BINKW32.DLL`、`Blowfish.dll`、`ddraw.dll` | 游戏运行依赖，独立复制 |
+| `BINKW32.DLL`、`Blowfish.dll` | 游戏运行依赖，独立复制 |
+| `ddraw.dll` | source 方案从安装复制；cnc-ddraw 方案使用 `vendor/cnc-ddraw` 的补丁构建，构建清单记录来源与哈希 |
 | `RA2MD.INI` | 实验目录独立保存的游戏设置；窗口化时只管理指定 Video 键 |
 | `DDrawCompat.ini` | source 显示方案从安装复制的配置；切换到 cnc-ddraw 后保留但不生效 |
 | `ddraw.ini`、`cnc-ddraw.LICENSE` | 窗口化配置及上游 MIT 许可；只在选择 cnc-ddraw 时部署 |

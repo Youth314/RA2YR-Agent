@@ -26,6 +26,8 @@ def prepared_target(base):
     (target / instance.MANIFEST_NAME).write_text(json.dumps({"files": []}))
     (target / process.EXE).write_bytes(b"launcher")
     (target / "ra2yrcpp.json").write_text(json.dumps({"port": 14521}))
+    (target / instance.INSTANCE_NAME).write_text(json.dumps(
+        {"schema": instance.INSTANCE_SCHEMA, "seat": 0, "name": "Player1", "port": 14521}))
     return target
 
 
@@ -113,11 +115,19 @@ class ManagerTest(unittest.TestCase):
         self.closed = []
         self.terminated = []
         self.polite_exit = True
+        self.affinity_applied = []
+        self.affinity_reads = []
+        self.affinity_apply_readback = None
+        self.affinity_read_readback = None
+        self.affinity_read_sequence = []
+        self.window_waits = []
         self.patches = [
             patch.object(manager_module.process, "instance_processes",
                          side_effect=lambda exe: list(self.running)),
             patch.object(manager_module.process, "probe_port", return_value=True),
             patch.object(manager_module.process, "wait_for_service", return_value=True),
+            patch.object(manager_module.process, "wait_for_window",
+                         side_effect=self._wait_for_window),
             patch.object(manager_module.process, "launch", side_effect=self._launch),
             patch.object(manager_module.process, "request_quit",
                          side_effect=lambda pid: self.quit.append(pid)),
@@ -129,11 +139,37 @@ class ManagerTest(unittest.TestCase):
             # A polite close either finishes on its own or is followed by a kill.
             patch.object(manager_module.process, "wait_for_exit",
                          side_effect=lambda pid, timeout: self.polite_exit),
+            # Affinity is applied by the manager and read back through Windows.
+            patch.object(manager_module.process, "cpu_topology",
+                         return_value=[(1, [0, 1]), (1, [2, 3])]),
+            patch.object(manager_module.process, "logical_cpu_count", return_value=4),
+            patch.object(manager_module.process, "apply_affinity",
+                         side_effect=self._apply_affinity),
+            patch.object(manager_module.process, "read_affinity",
+                         side_effect=self._read_affinity),
         ]
         for item in self.patches:
             item.start()
             self.addCleanup(item.stop)
         self.manager = GameProcessManager(self.config)
+
+    def _wait_for_window(self, pid):
+        self.window_waits.append(pid)
+        return True
+
+    def _apply_affinity(self, pid, mask):
+        self.affinity_applied.append((pid, mask))
+        return mask if self.affinity_apply_readback is None else self.affinity_apply_readback
+
+    def _read_affinity(self, pid):
+        self.affinity_reads.append(pid)
+        if self.affinity_read_sequence:
+            return self.affinity_read_sequence.pop(0)
+        if self.affinity_read_readback is not None:
+            return self.affinity_read_readback
+        if self.affinity_applied:
+            return self.affinity_applied[-1][1]
+        raise AssertionError("the affinity was read before it was ever set")
 
     def _launch(self, executable, target):
         """A real launch makes the process appear, which the discovery step then sees."""
@@ -294,6 +330,79 @@ class ManagerTest(unittest.TestCase):
         report = self.manager.start()
         self.assertEqual(report["game"]["pid"], 4321)
         self.assertEqual(len(self.launched), 1)
+
+    def test_start_waits_for_the_game_window_before_confirming(self):
+        self.manager.start()
+        self.assertEqual(self.window_waits, [4321])
+
+    def test_an_already_running_game_is_confirmed_without_a_window_wait(self):
+        self.running.append((4321, "2026-10-23T01:00:00"))
+        self.manager.start()
+        self.assertEqual(self.window_waits, [])
+
+    def test_start_pins_the_seat_to_its_own_core(self):
+        report = self.manager.start()
+        self.assertEqual(self.affinity_applied, [(4321, 1)])
+        self.assertEqual(report["affinity"],
+                         {"enabled": True, "seat": 0, "cpu": 0, "mask": 1,
+                          "applied": True, "verified": True})
+
+    def test_the_seat_comes_from_instance_json_for_a_target_directory(self):
+        (self.target / instance.INSTANCE_NAME).write_text(json.dumps(
+            {"schema": instance.INSTANCE_SCHEMA, "seat": 1, "name": "Player2", "port": 14521}))
+        report = GameProcessManager(target=self.target).start()
+        self.assertEqual(self.affinity_applied, [(4321, 4)])
+        self.assertEqual((report["affinity"]["seat"], report["affinity"]["cpu"]), (1, 2))
+
+    def test_a_mask_reset_during_startup_is_applied_again(self):
+        (self.target / instance.INSTANCE_NAME).write_text(json.dumps(
+            {"schema": instance.INSTANCE_SCHEMA, "seat": 1, "name": "Player2", "port": 14521}))
+        # The first read after the service starts sees the game's own CPU 0 mask.
+        self.affinity_read_sequence = [1]
+        report = GameProcessManager(target=self.target).start()
+        self.assertEqual(self.affinity_applied, [(4321, 4), (4321, 4)])
+        self.assertTrue(report["affinity"]["verified"])
+        self.assertTrue(report["affinity"]["reapplied"])
+
+    def test_a_mask_that_does_not_stick_is_reported(self):
+        # The set call succeeds but Windows keeps reporting another mask.
+        self.affinity_apply_readback = 2
+        self.affinity_read_readback = 2
+        report = self.manager.start()
+        self.assertEqual(report["state"], "running")
+        self.assertEqual(report["game"]["pid"], 4321)
+        self.assertFalse(report["affinity"]["verified"])
+        self.assertEqual(report["affinity"]["readback"], 2)
+
+    def test_an_affinity_error_does_not_stop_the_game(self):
+        with patch.object(manager_module.process, "apply_affinity",
+                          side_effect=RuntimeError("access denied")):
+            report = self.manager.start()
+        self.assertEqual(report["state"], "running")
+        self.assertFalse(report["affinity"]["verified"])
+        self.assertIn("access denied", report["affinity"]["error"])
+
+    def test_affinity_can_be_disabled(self):
+        self.config.write_text(json.dumps({"target_dir": str(self.target),
+                                           "cpu_affinity": {"enabled": False}}))
+        report = self.manager.start()
+        self.assertEqual(report["affinity"], {"enabled": False})
+        self.assertEqual(self.affinity_applied, [])
+        self.assertEqual(self.affinity_reads, [])
+
+    def test_a_cores_override_selects_that_core(self):
+        self.config.write_text(json.dumps({"target_dir": str(self.target),
+                                           "cpu_affinity": {"cores": [6, 8]}}))
+        report = self.manager.start()
+        self.assertEqual(self.affinity_applied, [(4321, 1 << 6)])
+        self.assertEqual(report["affinity"]["cpu"], 6)
+
+    def test_a_directory_without_a_seat_reports_why_affinity_is_missing(self):
+        (self.target / instance.INSTANCE_NAME).unlink()
+        report = GameProcessManager(target=self.target).start()
+        self.assertEqual(report["state"], "running")
+        self.assertIn("no seat", report["affinity"]["error"])
+        self.assertEqual(self.affinity_applied, [])
 
 
 class ServerLifecycleTests(unittest.TestCase):

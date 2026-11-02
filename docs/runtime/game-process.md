@@ -4,9 +4,23 @@
 
 ## `start_game`
 
-启动已准备的游戏副本，或在已有实例运行时返回该实例，不会重复启动第二个进程。返回对象包含 `game_id`、`pid`、`state`、`engine_ready`、`port` 与 `directory`。
+启动已准备的游戏副本，或在已有实例运行时返回该实例，不会重复启动第二个进程。返回对象包含 `game_id`、`pid`、`state`、`engine_ready`、`port`、`directory` 与 `affinity`。
 
 启动游戏不等于开始对局：`engine_ready` 只表示观测端口已监听。
+
+## CPU 亲和性
+
+每个席位启动的进程只允许运行在一颗逻辑核上，同一场对局的不同席位分配到不同物理核。分配优先使用 Windows 报出的物理核拓扑：每个物理核取第一颗逻辑核，P 核在前、E 核在后；席位多于物理核时按 `席位 % 物理核数` 回绕。拓扑查询失败时退回偶数逻辑编号（`2 × 席位`），越界按 `2 × (席位 % (逻辑核数 // 2))` 回绕。回绕只发生在核数不足时，说明写在结果的 `note` 里。
+
+席位号来自目录中的 `instance.json`；`start_game` 使用配置里的 `seat`。设置后立即读回掩码。显示包装器使用的 `ddraw.dll` 由本仓库补丁构建，`singlecpu=false` 时不再写进程掩码；spawner 仍会 hook 游戏自己的 `WinMain_LoadSettings`，在启动过程中把进程压到 CPU 0，这一步可能晚于服务端口监听。因此对本次启动的进程，服务就绪后等主窗口出现（有界，最多 30 秒），再读回一次：不一致就重设并再读一次。主窗口产生于该写入之后，确认后分配保持稳定，不按固定时长轮询；已存在的进程直接确认一次。最终读数与重设情况写入结果的 `affinity`（`verified`、`reapplied`，未通过时带 `readback`/`error`）和结构化日志的事件 `game.affinity`。设置失败不阻止启动。
+
+开关与核列表只在运行配置里设置，设置页没有该字段的控件：
+
+```json
+"cpu_affinity": {"enabled": true, "cores": [0, 2, 4, 6]}
+```
+
+`enabled=false` 完全不改动进程掩码，保持系统默认行为。`cores` 必须非空、不重复、取值 0–62（第 63 位无法用有符号掩码回读），席位按 `cores[席位 % 列表长度]` 取核；给出后不再查询拓扑。
 
 ## `get_game_status`
 
@@ -54,8 +68,9 @@
 
 ## 实现位置
 
-- [进程原语](../../src/ra2yr_agent/runtime/process.py)：进程枚举、端口探测、启动、关窗与终止。
-- [实例与配置](../../src/ra2yr_agent/runtime/instance.py)：`game_id` 身份、`game_id` 状态枚举与准备目录校验。
-- [管理器](../../src/ra2yr_agent/runtime/manager.py)：`start`／`status`／`stop`／`focus` 与身份校验。
+- [进程原语](../../src/ra2yr_agent/runtime/process.py)：进程枚举、端口探测、启动、关窗、终止与亲和性读回。
+- [亲和性规则](../../src/ra2yr_agent/runtime/affinity.py)：席位到核的分配、配置校验与回退。
+- [实例与配置](../../src/ra2yr_agent/runtime/instance.py)：`game_id` 身份、`game_id` 状态枚举、准备目录校验与 `instance.json` 读取。
+- [管理器](../../src/ra2yr_agent/runtime/manager.py)：`start`／`status`／`stop`／`focus`、身份校验与亲和性设置/复核。
 - [MCP 服务](../../src/ra2yr_agent/mcp/server.py)：工具声明与分发。
-- [离线检查](../../tests/test_game_process.py)：解析、准备目录、身份复用、停止语义与工具分发。
+- [离线检查](../../tests/test_game_process.py)：解析、准备目录、身份复用、停止语义、亲和性设置与复核、工具分发；分配规则见[亲和性测试](../../tests/test_affinity.py)。

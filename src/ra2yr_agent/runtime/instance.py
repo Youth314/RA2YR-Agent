@@ -9,10 +9,15 @@ from enum import IntEnum
 from pathlib import Path
 
 from ra2yr_agent.runtime.process import EXE
+from ra2yr_agent.runtime import affinity
 from ra2yr_agent.paths import config_path
 
 CONFIG_ENV = "RA2YR_GAME_CONFIG"
 MANIFEST_NAME = "game-runtime-manifest.json"
+#: Written by the preparation step next to the preparation record.
+INSTANCE_NAME = "instance.json"
+#: The only instance description this runtime understands.
+INSTANCE_SCHEMA = 1
 
 
 class GameProcessState(IntEnum):
@@ -79,6 +84,10 @@ def load_config(path) -> dict:
         raise GameProcessError(f"game config has no target_dir: {path}")
     if not Path(target).is_absolute():
         raise GameProcessError(f"target_dir must be an absolute path: {target}")
+    try:
+        affinity.settings(data)
+    except ValueError as error:
+        raise GameProcessError(f"invalid game config {path}: {error}") from error
     return data
 
 
@@ -232,3 +241,37 @@ def target_directory(config) -> tuple[Path, Path]:
     if not executable.is_file():
         raise GameProcessError(f"Missing game launcher: {executable}")
     return target, executable
+
+
+def read_instance(target) -> dict:
+    """Read and validate one prepared directory's self-description.
+
+    The file names the seat this directory plays, which is what decides its CPU
+    core; a directory without one is still a valid game directory, so callers
+    that only need the launcher do not read this.
+    """
+    target = Path(target)
+    path = target / INSTANCE_NAME
+    if not path.is_file():
+        raise GameProcessError(f"not a registered instance: {path} is missing")
+    if not (target / MANIFEST_NAME).is_file():
+        raise GameProcessError(f"not a prepared game directory: {target}")
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, UnicodeError, json.JSONDecodeError) as error:
+        raise GameProcessError(f"unreadable instance description {path}: {error}") from error
+    if not isinstance(data, dict) or data.get("schema") != INSTANCE_SCHEMA:
+        raise GameProcessError(f"unsupported instance description: {path}")
+    seat, port = data.get("seat"), data.get("port")
+    if isinstance(seat, bool) or not isinstance(seat, int) or seat < 0:
+        raise GameProcessError(f"instance description has no seat: {path}")
+    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+        raise GameProcessError(f"instance description has no service port: {path}")
+    name = data.get("name")
+    udp = data.get("udp_port")
+    count = data.get("player_count")
+    return {"seat": seat, "port": port,
+            "name": name if isinstance(name, str) and name else f"Player{seat + 1}",
+            "udp_port": udp if isinstance(udp, int) and not isinstance(udp, bool) else None,
+            "player_count": count if isinstance(count, int) and not isinstance(count, bool) else None,
+            "seats": data.get("seats") if isinstance(data.get("seats"), list) else []}

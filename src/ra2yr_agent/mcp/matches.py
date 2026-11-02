@@ -9,7 +9,6 @@ probed again.
 from __future__ import annotations
 
 import hashlib
-import json
 import secrets
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -18,12 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ra2yr_agent.runtime import GameProcessManager, GameProcessError
-from ra2yr_agent.runtime.instance import MANIFEST_NAME
-
-#: Written by the preparation step next to the preparation record.
-INSTANCE_NAME = "instance.json"
-#: The only instance description this module understands.
-INSTANCE_SCHEMA = 1
+from ra2yr_agent.runtime.instance import INSTANCE_NAME, read_instance as _read_instance
 
 
 class MatchError(ValueError):
@@ -114,32 +108,11 @@ class Match:
 
 
 def read_instance(target) -> dict:
-    """Read one prepared directory's self-description."""
-    target = Path(target)
-    path = target / INSTANCE_NAME
-    if not path.is_file():
-        raise MatchError(f"not a registered instance: {path} is missing")
-    if not (target / MANIFEST_NAME).is_file():
-        raise MatchError(f"not a prepared game directory: {target}")
+    """Read one prepared directory's self-description as a match seat."""
     try:
-        data = json.loads(path.read_text())
-    except (OSError, UnicodeError, json.JSONDecodeError) as error:
-        raise MatchError(f"unreadable instance description {path}: {error}") from error
-    if not isinstance(data, dict) or data.get("schema") != INSTANCE_SCHEMA:
-        raise MatchError(f"unsupported instance description: {path}")
-    seat, port = data.get("seat"), data.get("port")
-    if isinstance(seat, bool) or not isinstance(seat, int) or seat < 0:
-        raise MatchError(f"instance description has no seat: {path}")
-    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
-        raise MatchError(f"instance description has no service port: {path}")
-    name = data.get("name")
-    udp = data.get("udp_port")
-    count = data.get("player_count")
-    return {"seat": seat, "port": port,
-            "name": name if isinstance(name, str) and name else f"Player{seat + 1}",
-            "udp_port": udp if isinstance(udp, int) and not isinstance(udp, bool) else None,
-            "player_count": count if isinstance(count, int) and not isinstance(count, bool) else None,
-            "seats": data.get("seats") if isinstance(data.get("seats"), list) else []}
+        return _read_instance(target)
+    except GameProcessError as error:
+        raise MatchError(str(error)) from error
 
 
 class MatchRegistry:

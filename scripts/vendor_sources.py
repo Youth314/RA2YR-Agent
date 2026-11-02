@@ -65,7 +65,6 @@ def _manifest(data):
     m = _json(data)
     _require(isinstance(m, dict) and type(m.get("format")) is int and m["format"] == 1,
              "unsupported SOURCES format")
-    _require(m.get("baseline_revision") == BASELINE_REVISION, "unexpected baseline revision")
     components = m.get("components")
     _require(isinstance(components, list) and components, "components must be a nonempty array")
     paths = set()
@@ -151,6 +150,11 @@ def verify_vendor(source=ROOT / "vendor/ra2yrcpp", *, diff_base=None):
     raw = manifest_path.read_bytes()
     _whitespace(b"", raw, "SOURCES.json")
     m = _manifest(raw)
+    # Every tree records the upstream revision it was imported from; when the
+    # manifest also declares the tree root, the two must agree.
+    root = next((c for c in m["components"] if c["path"] == "."), None)
+    _require(root is None or m.get("baseline_revision") == root["revision"],
+             "baseline revision does not match the root component")
     expected = dict(m["files"])
     for name, change in m["local_changes"].items():
         if change["sha256"] is None:
@@ -243,6 +247,11 @@ def check_diff(base, head, source=ROOT / "vendor/ra2yrcpp"):
         _whitespace(previous, new.stdout, name)
 
 
+def vendored_trees(root=ROOT / "vendor"):
+    """Every vendored tree that carries a SOURCES.json, in a stable order."""
+    return sorted(path.parent for path in Path(root).glob("*/SOURCES.json"))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--diff-base")
@@ -251,10 +260,14 @@ def main():
     try:
         ancestor = (_git("merge-base", args.diff_base, args.diff_head).stdout.decode().strip()
                     if args.diff_base else None)
-        result = verify_vendor(diff_base=ancestor)
-        if args.diff_base:
-            check_diff(args.diff_base, args.diff_head)
-        print(json.dumps(result, ensure_ascii=False, sort_keys=True))
+        results = []
+        for source in vendored_trees():
+            result = verify_vendor(source, diff_base=ancestor)
+            result["source"] = source.relative_to(ROOT).as_posix()
+            results.append(result)
+            if args.diff_base:
+                check_diff(args.diff_base, args.diff_head, source)
+        print(json.dumps(results, ensure_ascii=False, sort_keys=True))
     except (ValueError, OSError) as exc:
         parser.exit(1, f"ERROR: {exc}\n")
 

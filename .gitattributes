@@ -1,5 +1,7 @@
 # Preserve verified upstream bytes, whitespace and literal Markdown heading markers.
 # Maintenance diffs are checked outside these attributes by scripts/vendor_sources.py.
 /vendor/ra2yrcpp/** -text -whitespace conflict-marker-size=32
-# The provenance manifest is maintained by this project, not upstream.
+/vendor/cnc-ddraw/** -text -whitespace conflict-marker-size=32
+# The provenance manifests are maintained by this project, not upstream.
 /vendor/ra2yrcpp/SOURCES.json text whitespace=blank-at-eol,blank-at-eof,space-before-tab conflict-marker-size=7
+/vendor/cnc-ddraw/SOURCES.json text whitespace=blank-at-eol,blank-at-eof,space-before-tab conflict-marker-size=7

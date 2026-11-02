@@ -13,7 +13,9 @@ from dataclasses import replace
 from pathlib import Path
 from threading import RLock
 
+from ra2yr_agent.observability import record
 from ra2yr_agent.runtime import process
+from ra2yr_agent.runtime import affinity
 
 #: The game bridge listens on loopback; WSL reaches it through localhost.
 LOCALHOST = "127.0.0.1"
@@ -23,6 +25,8 @@ from ra2yr_agent.runtime.instance import (
     GameProcessState,
     default_config_path,
     load_config,
+    match_instances,
+    read_instance,
     target_directory,
 )
 
@@ -110,22 +114,126 @@ class GameProcessManager:
                     f"the launcher did not start from {Path(executable).parent}")
             process.time.sleep(process.POLL_INTERVAL)
 
+    # -- affinity ----------------------------------------------------------
+
+    def _seat(self):
+        """Seat index this directory plays, or ``None`` when it cannot be read."""
+        if self._target is not None:
+            try:
+                return read_instance(self._target)["seat"]
+            except GameProcessError:
+                return None
+        return match_instances(load_config(self._config_path))[0]["seat"]
+
+    def _affinity_settings(self):
+        if self._target is not None:
+            return affinity.settings({})
+        return affinity.settings(load_config(self._config_path))
+
+    def _affinity_target(self):
+        """The core this seat should use, or a report explaining why there is none."""
+        settings = self._affinity_settings()
+        if not settings["enabled"]:
+            return {"enabled": False}
+        seat = self._seat()
+        if seat is None:
+            return {"enabled": True, "seat": None, "cpu": None, "mask": None,
+                    "verified": False,
+                    "error": "no seat in instance.json; the affinity was not applied"}
+        if settings["cores"] is not None:
+            topology = logical = None
+        else:
+            topology = process.cpu_topology()
+            logical = None if topology else process.logical_cpu_count()
+        cpu, mask, note = affinity.allocation(seat, settings, topology=topology,
+                                              logical=logical)
+        target = {"enabled": True, "seat": seat, "cpu": cpu, "mask": mask}
+        if note:
+            target["note"] = note
+        return target
+
+    @staticmethod
+    def _record_affinity(target):
+        if not target.get("enabled"):
+            return
+        if target.get("error"):
+            result = "failed"
+        elif target.get("verified"):
+            result = "verified"
+        else:
+            result = "set"
+        record("game.affinity", result=result,
+               cpu=target.get("cpu"), mask=target.get("mask"))
+
+    def _pin(self, pid):
+        """Pin the seat's core on one process; a failure is reported, not raised."""
+        target = self._affinity_target()
+        if not target["enabled"] or target.get("cpu") is None:
+            self._record_affinity(target)
+            return target
+        try:
+            readback = process.apply_affinity(pid, target["mask"])
+            target.update(applied=True, verified=readback == target["mask"])
+            if target["verified"]:
+                target.pop("readback", None)
+            else:
+                target["readback"] = readback
+        except Exception as error:  # noqa: BLE001 - the game keeps running
+            target.update(applied=False, verified=False,
+                          error=f"{type(error).__name__}: {error}")
+        self._record_affinity(target)
+        return target
+
+    def _confirm(self, pid, target):
+        """Read the mask back after startup and put it back if something reset it.
+
+        The display wrapper no longer writes affinity (its vendored build drops
+        that call), so the only remaining writer is the spawner's early CPU 0
+        assignment; one confirmation after the service starts covers it.
+        """
+        if not target.get("applied") or target.get("cpu") is None:
+            return target
+        try:
+            readback = process.read_affinity(pid)
+            if readback != target["mask"]:
+                target["reapplied"] = True
+                readback = process.apply_affinity(pid, target["mask"])
+            target["verified"] = readback == target["mask"]
+            if target["verified"]:
+                target.pop("readback", None)
+            else:
+                target["readback"] = readback
+        except Exception as error:  # noqa: BLE001 - the game keeps running
+            target.update(verified=False, error=f"{type(error).__name__}: {error}")
+        self._record_affinity(target)
+        return target
+
     # -- operations --------------------------------------------------------
 
     def start(self) -> dict:
         """Start the prepared instance, or report the one already running."""
         target, executable, port = self._settings()
         found = self._discover(executable)
-        if found is None:
+        launched = found is None
+        if launched:
             process.launch(executable, target)
             found = self._await_process(executable)
         instance = self._adopt(found, target, executable, port, engine_ready=False)
+        assigned = self._pin(instance.pid)
         if not instance.engine_ready:
             ready = process.wait_for_service(port)
             instance = replace(instance, engine_ready=ready)
             with self._instances_lock:
                 self._instances[instance.game_id] = instance
-        return {"state": str(instance.state), "game": instance.to_dict()}
+            if launched:
+                # The spawner hooks the game's own LoadSettings, which writes
+                # CPU 0 during startup, possibly after the service is already
+                # listening. The main window exists only after that hook, so
+                # confirm the mask once the window is up.
+                process.wait_for_window(instance.pid)
+            assigned = self._confirm(instance.pid, assigned)
+        return {"state": str(instance.state), "game": instance.to_dict(),
+                "affinity": assigned}
 
     def status(self, game_id=None) -> dict:
         """Report the prepared instance; ``engine_ready`` is not "in a match"."""
