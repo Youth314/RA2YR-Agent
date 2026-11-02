@@ -11,6 +11,7 @@ from pathlib import Path
 from ra2yr_agent.runtime.process import EXE
 from ra2yr_agent.runtime import affinity
 from ra2yr_agent.paths import config_path
+from ra2yr_agent.spawn_schema import SERVICE_PORT_BASE, UDP_PORT_BASE
 
 CONFIG_ENV = "RA2YR_GAME_CONFIG"
 MANIFEST_NAME = "game-runtime-manifest.json"
@@ -92,9 +93,9 @@ def load_config(path) -> dict:
 
 
 #: RA2YRCPP service port of the first seat when the config does not name one.
-DEFAULT_SERVICE_PORT = 14521
+DEFAULT_SERVICE_PORT = SERVICE_PORT_BASE
 #: First UDP port a human seat listens on when the slot does not name one.
-DEFAULT_UDP_PORT = 1234
+DEFAULT_UDP_PORT = UDP_PORT_BASE
 
 
 def match_instances(config) -> list[dict]:

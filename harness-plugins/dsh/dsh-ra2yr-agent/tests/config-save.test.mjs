@@ -194,6 +194,66 @@ test('an instances list replaces target_dir for a whole match', () => {
   assert.equal(errors(validateConfig(empty))[0]?.code, 'count')
 })
 
+test('UDP ports are unique across explicit values and defaults', () => {
+  const players = (...entries) => ({ spawn: { players: entries } })
+  assert.deepEqual(errors(validateConfig({ ...base, ...players(
+    { type: 'agent', color: 0, start: 0, udp_port: 1234 },
+    { type: 'agent', color: 1, start: 1, udp_port: 1234 }) }))
+    .map(issue => [issue.path, issue.code]), [['spawn.players[1].udp_port', 'duplicate']])
+  // An explicit value colliding with the first seat's default.
+  assert.deepEqual(errors(validateConfig({ ...base, ...players(
+    { type: 'agent', color: 0, start: 0 },
+    { type: 'agent', color: 1, start: 1, udp_port: 1234 }) }))
+    .map(issue => [issue.path, issue.code]), [['spawn.players[1].udp_port', 'duplicate']])
+  assert.deepEqual(errors(validateConfig({ ...base, ...players(
+    { type: 'agent', color: 0, start: 0 },
+    { type: 'agent', color: 1, start: 1 }) })), [])
+})
+
+test('service ports must be unique and leave room for every seat', () => {
+  const { target_dir: _ignored, ...shared } = base
+  const spawn = { players: [{ type: 'agent', color: 0, start: 0 },
+    { type: 'agent', color: 1, start: 1 }] }
+  const doc = entries => ({ ...shared, spawn, instances: entries })
+  assert.deepEqual(validateConfig(doc([
+    { target_dir: '/mnt/d/Games/inst-a' }, { target_dir: '/mnt/d/Games/inst-b' }])), [])
+  // An explicit port equal to another seat's derived port.
+  assert.deepEqual(errors(validateConfig(doc([
+    { target_dir: '/mnt/d/Games/inst-a' },
+    { target_dir: '/mnt/d/Games/inst-b', port: 14521 }])))
+    .map(issue => [issue.path, issue.code]), [['instances[1].port', 'duplicate']])
+  assert.deepEqual(errors(validateConfig(doc([
+    { target_dir: '/mnt/d/Games/inst-a', port: 15000 },
+    { target_dir: '/mnt/d/Games/inst-b', port: 15000 }])))
+    .map(issue => [issue.path, issue.code]), [['instances[1].port', 'duplicate']])
+  // The last derived port must stay inside the range.
+  assert.deepEqual(errors(validateConfig({ ...doc([
+    { target_dir: '/mnt/d/Games/inst-a' },
+    { target_dir: '/mnt/d/Games/inst-b' }]), port: 65535 }))
+    .map(issue => [issue.path, issue.code]), [['instances[1].port', 'range']])
+})
+
+test('a single directory must play one of the described agent slots', () => {
+  const one = { ...base, spawn: { players: [{ type: 'agent' }] } }
+  assert.deepEqual(validateConfig({ ...one, seat: 0 }), [])
+  assert.deepEqual(errors(validateConfig({ ...one, seat: 1 })).map(issue => [issue.path, issue.code]),
+    [['seat', 'range']])
+  // A pool derives the seat from the position, so the top-level value is ignored.
+  const { target_dir: _ignored, ...shared } = base
+  assert.deepEqual(validateConfig({ ...shared, instances_root: '/mnt/d/Games/pool',
+    seat: 3, spawn: { players: [{ type: 'agent' }] } }), [])
+})
+
+test('the pool base port must leave room for every seat', () => {
+  const { target_dir: _ignored, ...shared } = base
+  const spawn = { players: [{ type: 'agent', color: 0, start: 0 },
+    { type: 'agent', color: 1, start: 1 }] }
+  const doc = { ...shared, instances_root: '/mnt/d/Games/pool', port: 65535, spawn }
+  assert.deepEqual(errors(validateConfig(doc)).map(issue => [issue.path, issue.code]),
+    [['port', 'range']])
+  assert.deepEqual(validateConfig({ ...doc, port: 65534 }), [])
+})
+
 test('a pool root names the seat directories instead of listing them', () => {
   const { target_dir: _ignored, ...shared } = base
   const match = { ...shared, instances_root: '/mnt/d/Games/ra2yr-instances' }
