@@ -307,13 +307,27 @@ class PrepareSafetyTests(unittest.TestCase):
         # One human plus one AI, in slot order.
         self.assertIn("[SpawnLocations]\nMulti1=0\nMulti2=1\n", text)
 
-        single = prepare_game.spawn_config({}, b"[Header]\nNumberStartingPoints=1\n"
-                                               b"\n[Waypoints]\n0=64110\n")
+        single = prepare_game.spawn_config({"spawn": {"ai_players": 0}},
+                                           b"[Header]\nNumberStartingPoints=1\n"
+                                           b"\n[Waypoints]\n0=64110\n")
         self.assertIn("[SpawnLocations]\nMulti1=0\n", single)
         self.assertNotIn("Multi2=", single.split("[SpawnLocations]")[1])
 
+        # A slot the map cannot seat is refused instead of silently moved to
+        # a position the game picks on its own.
+        with self.assertRaisesRegex(ValueError, "does not define"):
+            prepare_game.spawn_config({}, b"[Header]\nNumberStartingPoints=1\n"
+                                           b"\n[Waypoints]\n0=64110\n")
+
         # No map data at all means the game picks the positions itself.
         self.assertNotIn("[SpawnLocations]", prepare_game.spawn_config({}))
+
+    def test_starting_points_are_capped_at_the_supported_slot_count(self):
+        huge = (b"[Header]\nNumberStartingPoints=999999999\n\n"
+                b"[Waypoints]\n0=1\n1=2\n200000000=3\n")
+        self.assertEqual(prepare_game.starting_waypoints(huge), [0, 1])
+        fallback = b"[Waypoints]\n0=1\n999999999=2\n"
+        self.assertEqual(prepare_game.starting_waypoints(fallback), [0])
 
     def test_explicit_slots_render_houses_spawns_and_teams(self):
         config = {"spawn": {"players": [

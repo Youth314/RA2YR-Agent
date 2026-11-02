@@ -655,7 +655,17 @@ def spawn_config(config, map_bytes=b""):
             "Ip=127.0.0.1",
             f"Port={seat_port(slot, index)}",
         ))
-    return "\n".join(lines) + "\n" + spawn_footer(players, starting_waypoints(map_bytes))
+    waypoints = starting_waypoints(map_bytes)
+    if waypoints:
+        # A slot the map cannot seat used to lose its [SpawnLocations] entry,
+        # which silently let the game pick another position. The settings page
+        # already flags that state, so preparation refuses it as well.
+        for index, slot in enumerate(players):
+            if slot["type"] != SLOT_EMPTY and slot["start"] not in waypoints:
+                raise ValueError(
+                    f"slot {index} starts at waypoint {slot['start']}, which this map "
+                    f"does not define (available: {', '.join(map(str, waypoints))})")
+    return "\n".join(lines) + "\n" + spawn_footer(players, waypoints)
 
 
 #: Colour indexes the lobby offers; the client writes one per player.
@@ -705,6 +715,9 @@ def starting_waypoints(map_bytes):
                 continue
     if declared <= 0:
         declared = max(defined) + 1 if defined else 0
+    # A map cannot seat more slots than the match supports; capping the count
+    # also keeps a map that declares an absurd number from looping over it.
+    declared = min(declared, SPAWN_SLOTS)
     return [index for index in range(declared) if index in defined]
 
 
