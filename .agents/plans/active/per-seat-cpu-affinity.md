@@ -11,7 +11,7 @@
 - 同一台机器上不同席位落在不同物理核；物理核不足以容纳全部席位时按确定性规则回绕，并在工具结果与日志中说明。
 - 分配结果写进工具结果和结构化日志，可复查；设置失败时不静默，结果或日志给出原因。
 - 对齐机制可关闭，关闭后完全不动进程掩码（保持当前行为）。
-- 显示包装器不再写进程掩码：本仓库补丁构建的 `ddraw.dll` 在 `singlecpu=false` 时完全不调用 `SetProcessAffinityMask`；启动后的确认只覆盖 spawner 的早期写入，不依赖固定等待窗口。
+- 显示包装器不再写进程掩码：本仓库补丁构建的 `ddraw.dll` 在 `singlecpu=false` 时完全不调用 `SetProcessAffinityMask`；启动后的确认等主窗口出现再执行，覆盖游戏内 LoadSettings 的 CPU 0 写入。
 - 文档说明该行为、可调参数与故障判断方式；测试覆盖分配、回退、设置路径与关闭路径。
 
 ## 现状与依据
@@ -38,7 +38,7 @@ else if (GetProcessAffinityMask(proc, &proc_affinity, &system_affinity))
 
 本机实测拓扑（Windows `GetLogicalProcessorInformationEx`）：24 逻辑核 / 16 物理核，P 核 0–15 两两成对，E 核 16–23 单线程。偶数编号在本机恰好把前 8 席放在 P 核第一线程，但这是本机观察结果，不作为通用假设；分配改为按查询到的拓扑推导。
 
-时序：`launch` 后轮询发现进程（≤2 秒）→ 设置掩码 → 等待服务（≤60 秒）。spawner 的设置早于窗口与服务监听；cnc-ddraw 的设置在 DirectDraw 初始化，可能晚于服务监听。**因此给 cnc-ddraw 打补丁去掉这次写入**：补丁后只剩 spawner 的早期写入，服务就绪后确认一次即可，不需要固定等待窗口或窗口事件启发式。
+时序：`launch` 后轮询发现进程（≤2 秒）→ 设置掩码 → 等待服务（≤60 秒）。spawner 不只写一次：它 hook 游戏自己的 `WinMain_LoadSettings`，在 gamemd 启动过程中把进程压到 CPU 0，这个时刻可能晚于服务端口监听。**因此给 cnc-ddraw 打补丁去掉它的写入**，并在服务就绪后等主窗口出现（有界，最多 30 秒）再确认一次，主窗口产生于游戏内写入之后。
 
 补丁构建沿用仓库既有做法：`vendor/ra2yrcpp` 用 `SOURCES.json` 记录上游组件、逐文件哈希和 41 条 `local_changes`，`build_engine.py` 固定工具链构建并记录编译器与产物哈希，`prepare_game.py` 部署构建产物。cnc-ddraw 采用同一模式，边界仅限本任务需要的亲和性补丁。
 
@@ -53,7 +53,7 @@ else if (GetProcessAffinityMask(proc, &proc_affinity, &system_affinity))
 | `src/ra2yr_agent/runtime/affinity.py`（新增） | 核分配：拓扑结果解析、按物理核排序与分摊、回退规则、`cpu_affinity` 配置校验 |
 | `src/ra2yr_agent/runtime/process.py` | `logical_cpu_count()`、`cpu_topology()`（`GetLogicalProcessorInformationEx`）、`apply_affinity(pid, mask)`（设置并读回）、`read_affinity(pid)` |
 | `src/ra2yr_agent/runtime/instance.py` | 复用 `instance.json` 读取（`mcp/matches.py` 的读取改为包装）；`load_config` 校验 `cpu_affinity` |
-| `src/ra2yr_agent/runtime/manager.py` | 解析席位与配置；发现进程后设置，服务就绪后确认一次（ddraw 补丁后无晚到写入）；结果增加 `affinity` |
+| `src/ra2yr_agent/runtime/manager.py` | 解析席位与配置；发现进程后设置，等主窗口出现后确认一次；结果增加 `affinity` |
 | `src/ra2yr_agent/observability.py` | `_FIELDS` 增加 `cpu`、`mask`，记录分配事件 |
 | `scripts/run_game.py` | `start` 输出亲和性结果，供手工核对 |
 | `scripts/game_display.py` | `[gamemd-spawn-ra2yrcpp]` 段写 `singlecpu=false`，不写死核号；部署改用本地构建的 `ddraw.dll` |
@@ -69,12 +69,12 @@ else if (GetProcessAffinityMask(proc, &proc_affinity, &system_affinity))
 - 分配：查询 Windows 拓扑，每个物理核取第一颗逻辑核；排序时 P 核（EfficiencyClass 高）在前、E 核在后，席位 *i* 取第 *i* 项；席位多于物理核时取 `i % 物理核数`，结果与日志注明回绕。
 - 回退：拓扑查询失败或数据不可用时，按 `[Environment]::ProcessorCount` 得逻辑核数 *L*，取 `2i`；`2i >= L` 时回绕到 `2 * (i % max(1, L // 2))`。
 - 目标掩码为 `1 << cpu`，恰好一颗核；`cpu_affinity.cores` 给出时按 `cores[i % len]` 取，不再推导。
-- 发现进程后立即设置一次；服务就绪后读回，不一致就重设并再读回（覆盖 spawner 的早期 CPU0 写入）。补丁后 ddraw 不再写掩码，因此不需要固定等待窗口，也不需要等窗口出现。
+- 发现进程后立即设置一次；服务就绪后等游戏主窗口出现（`MainWindowHandle` 非零，最多 30 秒），再读回一次，不一致就重设并再读回。主窗口晚于游戏内 LoadSettings 的 CPU 0 写入，确认后分配保持稳定，不按固定时长轮询；启动前已在运行的进程直接确认一次。
 - cnc-ddraw 补丁：只删 `src/dd.c` 中 `singlecpu=false` 时的 `SetProcessAffinityMask(proc, system_affinity)`；`singlecpu=true` 分支保留但不使用，不改渲染、窗口或其他上游行为。
 - 构建与来源：沿用 ra2yrcpp 的模式——固定上游源码包哈希，`local_changes` 记录补丁与原因，构建前后各校一次源码指纹，构建清单记录编译器版本与产物哈希；部署改用构建产物，不再从固定 zip 解出。
 - 边界：只处理本任务需要的 cnc-ddraw；spawner、`cncnet5.dll` 与游戏自带 DLL 保持固定二进制。
 - 关闭开关时不调用任何亲和性原语，也不触发拓扑查询；失败不中断启动，只上报并记一次日志。
-- 不修改 `RA2MD.INI`：游戏退出会重写该文件；spawner 的早期 CPU0 写入由服务就绪后的确认覆盖。
+- 不修改 `RA2MD.INI`：游戏退出会重写该文件；游戏内 LoadSettings 的 CPU 0 写入由窗口出现后的确认覆盖。
 
 ## 检查点
 
@@ -84,16 +84,16 @@ else if (GetProcessAffinityMask(proc, &proc_affinity, &system_affinity))
 - [x] 部署链改用构建产物并更新四个已准备目录
 - [x] 补丁构建与部署完成，单席位掩码稳定
 - [x] 4 席实测发现游戏内 LoadSettings 的 CPU 0 写入可能晚于服务就绪，运行时改为窗口后确认
-- [ ] 重启 MCP 后重新对局验证窗口后确认
-- [ ] 多 agent 对局验收与清理
+- [x] 重启 MCP 后重新对局验证窗口后确认
+- [x] 多 agent 对局验收与清理
 - [x] 文档同步
-- [ ] 计划收尾
+- [x] 计划收尾
 
 ## 验证方式
 
 1. 单元测试覆盖分配、回退、失败路径、关闭开关，以及补丁构建脚本与 `ddraw.dll` 部署链。
 2. 构建验证：`ddraw.dll` 通过 PE32 i386 校验，构建清单记录编译器、源码指纹与产物哈希；来源声明为“上游 v7.1.0.0 + 本地亲和性补丁”。
-3. 手工：两席位启动后读取 `ProcessorAffinity`，确认分别为 `0x1` 与 `0x4`（或按拓扑推导值），服务就绪后第一次读回即正确，30 秒后复读不变；窗口化渲染与原来一致。
+3. 手工：两席位启动后读取 `ProcessorAffinity`，确认分别为 `0x1` 与 `0x4`（或按拓扑推导值），主窗口出现后第一次读回即正确，30 秒后复读不变；窗口化渲染与原来一致。
 4. 多 agent 对局：用现有 4 agent 配置经 `start_match` 起一局；对局运行中逐进程读取 `(Get-Process -Id <pid>).ProcessorAffinity`，并用 `Win32_PerfFormattedData_PerfOS_Processor` 采样各逻辑核利用率，确认每进程只有一个核、掩码互不相同且分属不同物理核、负载出现在预期核上；同时确认各席位正常进入对局、联机不中断、无新崩溃或声音问题，SYNC 对比一致。
 5. 反例：把开关关闭后启动，确认运行时不再改动掩码，实际保持当前行为（spawner 的 `0x1`）。
 
@@ -113,7 +113,7 @@ else if (GetProcessAffinityMask(proc, &proc_affinity, &system_affinity))
 - 单核绑定后系统仍可能调度其他进程到该核；是否需要提高游戏进程优先级待实机判断。
 - 对局同步是否受"实例分布在不同核"影响，需要多 agent 对局 CRC 对比确认。
 - 自建 `ddraw.dll` 与上游 release 不再逐字节一致，来源声明改为"上游基线 + 本地补丁"；升级 cnc-ddraw 时需 rebase 这一处补丁。
-- 构建可复现性依赖本机 MinGW 版本，记录在构建清单里；spawner 的早期 CPU0 写入仍由启动后确认覆盖。
+- 构建可复现性依赖本机 MinGW 版本，记录在构建清单里；游戏内 LoadSettings 的 CPU 0 写入仍由窗口出现后的确认覆盖（窗口最多等 30 秒）。
 - 若环境中还有第三处设置亲和性，确认会报不一致，需要现场确认调用者。
 
 ## 不做什么
