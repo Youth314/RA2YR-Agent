@@ -217,7 +217,9 @@ test('root adapter sets the learning cwd before baseline and guards each role wi
   }
   ctx.sandboxPolicy = new LearningSandboxPolicy(ctx, { mode: 'danger-full-access', workspaceRoot: '/deployment' })
   apply(ctx, { presetId: 'custom-player', hostPresetId: 'custom-host', toolPrefix: 'mcp__ra2yr__',
-    keepSections: ['harness:identity', 'mcp:ra2yr'], dropSources: [], denyInHost: [], repoRoot: '' })
+    keepSections: ['harness:identity', 'mcp:ra2yr'],
+    hostKeepSections: ['harness:identity', 'mcp:ra2yr', 'tool:bash', 'tool:web_search'],
+    dropSources: [], denyInHost: [], repoRoot: '' })
 
   const prepended = events.find(event => event.name === 'agent/pre-step' && event.options?.prepend)
   assert.ok(prepended)
@@ -282,13 +284,15 @@ test('root adapter sets the learning cwd before baseline and guards each role wi
   // Prompt sections: the player loses non-kept sections; the host keeps them all.
   const assemble = events.find(event => event.name === 'system-prompt/assemble')
   const sections = [{ name: 'harness:identity' }, { name: 'mcp:ra2yr' },
-    { name: 'codegraph:excerpt' }, { name: 'tools:web' }]
+    { name: 'codegraph:excerpt' }, { name: 'tool:web_search' }, { name: 'tool:bash' }]
   const playerPrompt = await assemble.callback({}, { agent: playerAgent },
     async () => ({ sections }))
   assert.deepEqual(playerPrompt.sections.map(section => section.name), ['harness:identity', 'mcp:ra2yr'])
   const hostPrompt = await assemble.callback({}, { agent: replacementHost },
     async () => ({ sections }))
-  assert.deepEqual(hostPrompt.sections, sections)
+  assert.deepEqual(hostPrompt.sections.map(section => section.name),
+    ['harness:identity', 'mcp:ra2yr', 'tool:web_search', 'tool:bash'],
+    'the host keeps its own tool guidance but not unrelated plugin sections')
   const standardPrompt = await assemble.callback({}, { agent: standardAgent },
     async () => ({ sections }))
   assert.deepEqual(standardPrompt.sections, sections, 'other presets keep every section')

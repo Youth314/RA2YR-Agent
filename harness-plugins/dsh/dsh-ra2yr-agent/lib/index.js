@@ -27,7 +27,7 @@ import { prepareStageOrder } from "./prepare-progress.js";
 import { SurfacePolicy } from "./policy.js";
 import { LearningSandboxPolicy } from "./learning-policy.js";
 import { learningWorkspace, roleToolDenial } from "./learning.js";
-import { DEFAULT_KEPT_SECTIONS, selectSections } from "./sections.js";
+import { DEFAULT_HOST_KEPT_SECTIONS, DEFAULT_KEPT_SECTIONS, selectSections } from "./sections.js";
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'ra2yr-agent';
 /** Services the narrowing is built from; the preset registry is read lazily. */
@@ -39,6 +39,7 @@ export const Config = z.object({
     hostPresetId: z.string().default('ra2yr-host'),
     toolPrefix: z.string().default('mcp__ra2yr__'),
     keepSections: z.array(String).default([...DEFAULT_KEPT_SECTIONS]),
+    hostKeepSections: z.array(String).default([...DEFAULT_HOST_KEPT_SECTIONS]),
     repoRoot: z.string().default(''),
     dropSources: z.array(String).default(['plugin:dsh-codegraph']),
     denyInHost: z.array(String).default(['spawn_teammate']),
@@ -214,11 +215,11 @@ export function apply(ctx, config) {
         const preset = composed(agent);
         if (preset !== config.presetId && preset !== config.hostPresetId)
             return next();
-        // The host keeps the skill and web guidance its maintenance tools register.
-        if (preset === config.hostPresetId)
-            return next();
         const upstream = await next();
-        return { ...upstream, sections: selectSections(upstream.sections, config.keepSections) };
+        // The host keeps its maintenance tool guidance; both roles still exclude the
+        // profile's unrelated plugin sections.
+        const kept = preset === config.hostPresetId ? config.hostKeepSections : config.keepSections;
+        return { ...upstream, sections: selectSections(upstream.sections, kept) };
     });
     // The settings page reads through DSH's authenticated /api bridge: a route
     // here inherits the browser session auth the carrier already enforces, so the

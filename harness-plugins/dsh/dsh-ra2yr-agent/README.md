@@ -27,10 +27,11 @@ bundle 补丁同时声明 `ra2yr` 对战预设：MCP 连接在 profile 根挂一
 | `presetId` | `ra2yr` | 受约束的预设标识 |
 | `toolPrefix` | `mcp__ra2yr__` | 游戏工具名前缀，文件与通信工具另按角色名单开放 |
 | `keepSections` | harness identity 与 persona 两段 | 玩家请求允许保留的系统提示词段落名 |
+| `hostKeepSections` | 上述两段、`mcp:ra2yr` 与维护工具说明 | 主持请求允许保留的段落名 |
 
 根入口在 `agent/created`、`agent-preset/selected` 和 `tools/change` 时更新工具 allow 名单：玩家保留游戏工具、通信与只读文件／图片／搜索；主持在此之上保留编辑、命令、skill 与联网。继承工具通过 `ctx.tools.restrict({allow})` 收窄，执行期 guard 同时覆盖 Agent 自有注册工具，拒绝未允许工具和权限升级参数。玩家工具行的 `includeExtensions:true` 将服务端严格标记 `_meta.ra2yr_extension:true` 的工具加入静态名单；主持保持原名单且不接纳扩展。
 
-工具收敛不涉及系统提示词：CodeGraph、GitHub MCP、MCP resources、交付与运行时说明都由各自的插件注册成段落。根入口因此在 `system-prompt/assemble` 里按 `keepSections` 过滤玩家 Agent 的段落，主持与其他预设的会话原样返回。默认保留 `harness:identity` 与 persona 的两段；本仓库的补丁额外保留 `mcp:ra2yr`，让游戏自己的工具说明随服务端更新。
+工具收敛不涉及系统提示词：CodeGraph、GitHub MCP、MCP resources、交付与运行时说明都由各自的插件注册成段落。根入口因此在 `system-prompt/assemble` 里分别按 `keepSections` 与 `hostKeepSections` 过滤两个角色的段落：主持保留 bash、文件与联网工具的说明，但 CodeGraph、GitHub MCP 等无关段落仍然排除；其他预设原样返回。默认保留 `harness:identity` 与 persona 的两段；本仓库的补丁额外保留 `mcp:ra2yr`，让游戏自己的工具说明随服务端更新。
 
 表单分成「对局」「地图」「显示」三个页签，切换页签不丢失未保存的草稿。「对局」页只有玩家槽位与对局两张卡片，槽位在上；科技等级与随机种子在展开「高级配置」后并入对局卡片。「地图」页只放地图选择；「显示」页放显示设置，展开高级配置后追加后端、归档路径与准备路径。JSON 视图不分区，仍编辑整份文档。未填写的字段以占位符显示准备脚本的默认值，开关显示生效状态，只有改动过的字段才会写入文件。
 

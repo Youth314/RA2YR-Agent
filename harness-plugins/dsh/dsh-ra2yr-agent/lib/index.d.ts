@@ -27,8 +27,10 @@ export interface Config {
     hostPresetId: string;
     /** Model-facing name prefix that identifies this server's tools. */
     toolPrefix: string;
-    /** Exact system-prompt section names this preset's Agents may carry. */
+    /** Exact system-prompt section names a player Agent may carry. */
     keepSections: string[];
+    /** Exact system-prompt section names a host Agent may carry. */
+    hostKeepSections: string[];
     /** Checkout root for preparation and legacy config compatibility; empty resolves from this module. */
     repoRoot: string;
     /** Injected message source kinds that a RA2YR turn drops instead of reading. */

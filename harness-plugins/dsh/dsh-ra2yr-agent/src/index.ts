@@ -39,7 +39,7 @@ import { SurfacePolicy } from './policy.ts'
 import { LearningSandboxPolicy } from './learning-policy.ts'
 import { learningWorkspace, roleToolDenial, type RoomRole } from './learning.ts'
 import type {} from '@deepseek-ai/dsh-working-directory'
-import { DEFAULT_KEPT_SECTIONS, selectSections } from './sections.ts'
+import { DEFAULT_HOST_KEPT_SECTIONS, DEFAULT_KEPT_SECTIONS, selectSections } from './sections.ts'
 
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'ra2yr-agent'
@@ -56,8 +56,10 @@ export interface Config {
   hostPresetId: string
   /** Model-facing name prefix that identifies this server's tools. */
   toolPrefix: string
-  /** Exact system-prompt section names this preset's Agents may carry. */
+  /** Exact system-prompt section names a player Agent may carry. */
   keepSections: string[]
+  /** Exact system-prompt section names a host Agent may carry. */
+  hostKeepSections: string[]
   /** Checkout root for preparation and legacy config compatibility; empty resolves from this module. */
   repoRoot: string
   /** Injected message source kinds that a RA2YR turn drops instead of reading. */
@@ -72,6 +74,7 @@ export const Config = z.object({
   hostPresetId: z.string().default('ra2yr-host'),
   toolPrefix: z.string().default('mcp__ra2yr__'),
   keepSections: z.array(String).default([...DEFAULT_KEPT_SECTIONS]),
+  hostKeepSections: z.array(String).default([...DEFAULT_HOST_KEPT_SECTIONS]),
   repoRoot: z.string().default(''),
   dropSources: z.array(String).default(['plugin:dsh-codegraph']),
   denyInHost: z.array(String).default(['spawn_teammate']),
@@ -260,10 +263,11 @@ export function apply(ctx: Context, config: Config): void {
     if (agent === undefined) return next()
     const preset = composed(agent)
     if (preset !== config.presetId && preset !== config.hostPresetId) return next()
-    // The host keeps the skill and web guidance its maintenance tools register.
-    if (preset === config.hostPresetId) return next()
     const upstream = await next()
-    return { ...upstream, sections: selectSections(upstream.sections, config.keepSections) }
+    // The host keeps its maintenance tool guidance; both roles still exclude the
+    // profile's unrelated plugin sections.
+    const kept = preset === config.hostPresetId ? config.hostKeepSections : config.keepSections
+    return { ...upstream, sections: selectSections(upstream.sections, kept) }
   })
 
   // The settings page reads through DSH's authenticated /api bridge: a route

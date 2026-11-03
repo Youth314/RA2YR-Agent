@@ -80,7 +80,7 @@ MCP 子进程的 stdout 只承载 JSON-RPC：等待服务就绪之类的进度�
 
 根行同时使用 `ctx.tools.restrict()` 收窄继承工具，以及执行期 guard 拒绝不允许的 Agent 自有工具。玩家只保留游戏、通信与只读检索；主持额外保留编辑、命令、skill 与联网，并禁止通过工具审批参数扩大写入范围。两个预设的学习工作目录、底层沙箱和开发链接边界见[学习工作区](../learning/README.md#dsh-工作空间与权限)。
 
-系统提示词由两处决定：预设的 persona 只声明身份，根行的 `keepSections` 决定哪些段落可以进入请求。默认保留 `harness:identity` 与 persona 两段，本仓库的补丁额外保留游戏自己的 `mcp:ra2yr`；CodeGraph、GitHub MCP、MCP resources 与运行时说明都不进入对战会话。段落按名字精确匹配，因此其他插件新增段落时默认被排除，需要保留就把它加进 `keepSections`。persona 行同时提供 `includeRuntimeContext: false`，通用的可选运行时快照不进入对战请求；角色说明和沙箱策略等 required 上下文仍会提供有效目录与权限边界。
+系统提示词由两处决定：预设的 persona 只声明身份，根行的 `keepSections` 决定哪些段落可以进入请求。玩家默认保留 `harness:identity` 与 persona 两段，本仓库的补丁额外保留游戏自己的 `mcp:ra2yr`；主持另外保留 bash、文件与联网工具的说明。CodeGraph、GitHub MCP、MCP resources 与运行时说明都不进入这两类会话。段落按名字精确匹配，因此其他插件新增段落时默认被排除，需要保留就把它加进 `keepSections`。persona 行同时提供 `includeRuntimeContext: false`，通用的可选运行时快照不进入对战请求；角色说明和沙箱策略等 required 上下文仍会提供有效目录与权限边界。
 
 预设的插件列表是声明时的快照：DSH 给内置预设新增子插件时不会自动跟随，升级后需要对照 DSH 的 `standard` 预设复查。
 
