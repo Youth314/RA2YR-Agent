@@ -57,7 +57,7 @@ python3 scripts/setup.py check --stage build
 
 `env` 只输出经过 shell 引用的变量设置：`RA2YR_AGENT_HOME`、指向该 HOME 的游戏／Action 配置路径、当前 checkout 的 `RA2YR_AGENT_ROOT` 和当前 Python 的 `RA2YR_PYTHON`。它不固化运行、席位或请求标识。setup 各阶段及 `run` 同样固定这些值，避免旧配置覆盖变量让不同入口读到不同文件；直接调用其他脚本时则遵循原有配置优先级。
 
-也可以始终显式传 `--home`，不用 eval；该选项放在子命令之前。`check` 是只读的初步检查，不创建 HOME、不安装依赖、不连接或启动游戏。检查失败返回非零，按缺失项修复后重试；检查通过不替代准备入口的内容哈希、目录所有权和 Windows 实际互操作校验。
+也可以始终显式传 `--home`，不用 eval；该选项放在子命令之前。`check` 是只读的初步检查，不创建 HOME、不安装依赖、不连接或启动游戏。检查失败返回非零，按缺失项修复后重试；检查通过不替代准备入口的内容哈希、目录所有权和 Windows 实际互操作校验。`windows_python` 使用 Windows 绝对路径时，检查会通过 `wslpath -u` 转换后核对文件是否存在，配置原值不变；该检查不启动 Python，也不验证其版本或运行依赖。
 
 ## 3. 构建与准备
 

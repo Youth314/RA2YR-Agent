@@ -6,7 +6,7 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import platform
 import shlex
 import shutil
@@ -100,6 +100,19 @@ def require_initialized(home: AgentHome) -> None:
             raise ValueError(f"HOME is not initialized; run init first (missing {name})")
 
 
+def windows_python_exists(value: str) -> bool:
+    """Check a configured executable without launching it or changing its spelling."""
+    if os.name != "nt" and PureWindowsPath(value).is_absolute():
+        try:
+            result = subprocess.run(["wslpath", "-u", value], capture_output=True,
+                                    text=True, timeout=15, check=False)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        path = Path(result.stdout.strip())
+        return result.returncode == 0 and path.is_absolute() and path.is_file()
+    return Path(value).is_file() or shutil.which(value) is not None
+
+
 def check(home: AgentHome, stage: str) -> list[tuple[bool, str]]:
     """Read inputs and query tool versions; never prepare directories or start games."""
     checks = [(sys.version_info >= (3, 11), "Python >= 3.11"),
@@ -150,9 +163,8 @@ def check(home: AgentHome, stage: str) -> list[tuple[bool, str]]:
         if config.get("display", {}).get("backend") == "cnc-ddraw":
             for name in ("ddraw.dll", "ddraw-manifest.json"):
                 checks.append(((artifacts / name).is_file(), f"display artifact: {name}"))
-        python = config["windows_python"]
-        checks.append((Path(python).is_file() or shutil.which(python) is not None,
-                       "Windows Python executable (its version/interop is checked during prepare)"))
+        checks.append((windows_python_exists(config["windows_python"]),
+                       "Windows Python executable (existence only; execution is checked during prepare)"))
     elif stage == "dsh":
         checks.extend((shutil.which(tool) is not None, f"DSH command: {tool}")
                       for tool in ("node", "pnpm", "dsh"))

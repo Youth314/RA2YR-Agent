@@ -291,6 +291,40 @@ class SetupTests(unittest.TestCase):
                 self.assertIn("MinGW target library: libz.a", failures)
         self.assertFalse(self.home.root.exists())
 
+    def test_windows_python_absolute_paths_translate_without_execution(self):
+        executable = self.base / "Python with spaces" / "python.exe"
+        executable.parent.mkdir()
+        executable.write_bytes(b"fixture")
+        for value in (r"D:\Python with spaces\python.exe", r"D:/Python with spaces/python.exe",
+                      r"\\server\share\Python with spaces\python.exe"):
+            with self.subTest(value=value), patch.object(setup.subprocess, "run",
+                    return_value=subprocess.CompletedProcess([], 0, str(executable) + "\n", "")) as run:
+                self.assertTrue(setup.windows_python_exists(value))
+                run.assert_called_once_with(["wslpath", "-u", value], capture_output=True,
+                                            text=True, timeout=15, check=False)
+
+    def test_windows_python_translation_failures_and_missing_files_are_rejected(self):
+        value = r"D:\Python\python.exe"
+        for code, output in ((1, str(self.base)), (0, ""), (0, "relative/python.exe"),
+                             (0, str(self.base)), (0, str(self.base / "missing.exe"))):
+            with self.subTest(code=code, output=output), patch.object(setup.subprocess, "run",
+                    return_value=subprocess.CompletedProcess([], code, output, "")):
+                self.assertFalse(setup.windows_python_exists(value))
+        for error in (FileNotFoundError("wslpath"), subprocess.TimeoutExpired("wslpath", 15)):
+            with self.subTest(error=error), patch.object(setup.subprocess, "run", side_effect=error):
+                self.assertFalse(setup.windows_python_exists(value))
+
+    def test_windows_python_native_file_and_command_lookup_do_not_translate(self):
+        executable = self.base / "python.exe"
+        executable.write_bytes(b"fixture")
+        with patch.object(setup.subprocess, "run") as run, \
+                patch.object(setup.shutil, "which", return_value="/tools/python.exe"):
+            self.assertTrue(setup.windows_python_exists(str(executable)))
+            self.assertTrue(setup.windows_python_exists("python.exe"))
+            run.assert_not_called()
+        with patch.object(setup.shutil, "which", return_value=None):
+            self.assertFalse(setup.windows_python_exists("missing-python.exe"))
+
     def test_prepare_checks_game_archive_map_and_artifact_inputs(self):
         game, _ = self.import_sources()
         document = json.loads(game.read_text())
@@ -317,6 +351,16 @@ class SetupTests(unittest.TestCase):
                 patch.object(setup.prepare_game, "POWERSHELL", str(windows)), \
                 patch.object(setup.prepare_game, "SPAWNER_ARCHIVE_SHA256", hashlib.sha256(archive.read_bytes()).hexdigest()):
             self.assertTrue(all(ok for ok, _ in setup.check(self.home, "prepare")))
+            config = self.config("game-runtime.local.json")
+            document["windows_python"] = r"D:\Python with spaces\python.exe"
+            config.write_text(json.dumps(document))
+            with patch.object(setup.subprocess, "run", return_value=subprocess.CompletedProcess(
+                    [], 0, str(windows) + "\n", "")) as translate:
+                self.assertTrue(all(ok for ok, _ in setup.check(self.home, "prepare")))
+                self.assertEqual(translate.call_args.args[0], ["wslpath", "-u", document["windows_python"]])
+            self.assertEqual(json.loads(config.read_text())["windows_python"], document["windows_python"])
+            document["windows_python"] = str(windows)
+            config.write_text(json.dumps(document))
             archive.write_bytes(b"changed")
             Path(document["map_file"]).write_bytes(b"container\0")
             failures = [name for ok, name in setup.check(self.home, "prepare") if not ok]
