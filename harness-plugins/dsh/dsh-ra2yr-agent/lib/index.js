@@ -16,6 +16,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { commonSections, prepareFingerprint, prepareScope, prepareSections } from "./prepare-scope.js";
+import { scopeOf, scopeParentOf } from '@deepseek-ai/dsh-scope';
 import z from '@deepseek-ai/schemastery';
 import { ConfigConflictError, ConfigLocationError, MANIFEST_NAME, defaultRepoRoot, prepareMode, readStatus, resolveConfigPath, saveConfig, targetDirectories } from "./config-surface.js";
 import { validateConfig } from "./config-validate.js";
@@ -66,7 +67,12 @@ export function apply(ctx, config) {
     const composed = (agent) => ctx.get('agentPresets')?.composedPreset(agent.ctx);
     const policy = new SurfacePolicy({
         composedPreset: composed,
-        visibleToolNames: agent => ctx.tools.schemas(agent).map(tool => tool.name),
+        inheritedToolNames: agent => {
+            const scope = scopeOf(agent.ctx);
+            if (scope === undefined)
+                throw new Error('RA2YR 工具限制需要 Agent 工具作用域。');
+            return ctx.tools.schemas(scopeParentOf(scope)).map(tool => tool.name);
+        },
         liveAgents: () => ctx.agents.list(),
     }, {
         presetIds: [config.presetId, config.hostPresetId].filter(id => id !== ''),
@@ -103,6 +109,8 @@ export function apply(ctx, config) {
     });
     // Run before agent-instructions.ensure so first-turn baseline is learning's.
     ctx.on('agent/pre-step', async (payload, next) => {
+        policy.reconcile(payload.agent);
+        learningPolicy?.setReview(payload.agent.session, policy.isReleased(payload.agent));
         if (isRoom(payload.agent)) {
             const workspace = learningWorkspace();
             if (workspace.root !== undefined && ctx.workingDirectory.get(payload.agent.session) !== workspace.root) {

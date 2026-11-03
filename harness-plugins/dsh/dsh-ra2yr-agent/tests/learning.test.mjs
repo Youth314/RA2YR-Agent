@@ -17,6 +17,8 @@ const hooks = registerHooks({ resolve(specifier, context, next) {
           workspaceRoot: request.session?.header.cwd ?? this.workspaceRoot,
           ...(request.session ? { sessionId: request.session.id } : {}) } }
       }`
+    : specifier === '@deepseek-ai/dsh-scope'
+      ? 'export const scopeOf = ctx => ctx.scope; export const scopeParentOf = scope => scope.parent;'
     : specifier === '@deepseek-ai/cordis'
       ? 'export const resolveConfig = (runtime, value) => value;'
     : specifier === '@deepseek-ai/schemastery'
@@ -120,14 +122,21 @@ test('policy resolves persisted presets independently of immutable header cwd an
 test('root adapter prepends effective cwd before baseline and guards Agent-owned tools without a Host', async t => {
   const { root } = fixture(t)
   const events = [], contexts = [], calls = [], routes = new Map()
-  let guard, current = '/main-project'
+  let guard, current = '/main-project', rejectMask = false
+  const inherited = ['read', 'bash', 'mcp__ra2yr__produce']
   const agent = { preset: 'custom-player', session: { id: 'live', preset: 'custom-player', header: Object.freeze({ cwd: current }) },
-    ctx: { tools: { restrict: () => () => {} } }, inject: () => {}, status: 'idle' }
+    ctx: { scope: { parent: { id: 'preset-scope' } }, tools: { restrict: () => {
+      if (rejectMask) throw new Error('mask unavailable')
+      return () => {}
+    } } }, inject: () => {}, status: 'idle' }
   const ctx = {
     on: (name, callback, options) => { events.push({ name, callback, options }) },
     inject: (_services, callback) => callback(ctx), effect: callback => { callback() },
     logger: { info() {}, warn() {} }, agents: { list: () => [agent] },
-    tools: { schemas: () => [{ name: 'read' }, { name: 'bash' }, { name: 'mcp__ra2yr__produce' }], guard: callback => { guard = callback } },
+    tools: { schemas: scope => {
+      assert.equal(scope, agent.ctx.scope.parent, 'mask must read the parent, not own or root-only tools')
+      return inherited.map(name => ({ name }))
+    }, guard: callback => { guard = callback } },
     workingDirectory: { get: () => current, set: async (_agent, path) => { calls.push('set'); current = path } },
     systemPrompt: { context: value => contexts.push(value) },
     connection: { fetch: { register: route => { routes.set(route.path, route.fetch); return () => {} } } },
@@ -160,6 +169,23 @@ test('root adapter prepends effective cwd before baseline and guards Agent-owned
   assert.equal(guard({ agent, name: 'write', arguments: {} }), undefined)
   assert.ok(guard({ agent, name: 'mcp__ra2yr__produce', arguments: {} }))
   assert.ok(guard({ agent, name: 'bash', arguments: { sandbox_permissions: 'danger-full-access' } }))
+  inherited.push('skill')
+  rejectMask = true
+  let entered = false
+  await assert.rejects(prepended.callback({ agent }, async () => { entered = true; return { kind: 'enter' } }), /mask unavailable/)
+  assert.equal(entered, false, 'failed restriction must prevent the next model request')
+  rejectMask = false
+  await prepended.callback({ agent }, async () => ({ kind: 'enter' }))
+  agent.preset = agent.session.preset = 'standard'
+  await prepended.callback({ agent }, async () => ({ kind: 'enter' }))
+  agent.preset = agent.session.preset = 'custom-player'
+  await prepended.callback({ agent }, async () => ({ kind: 'enter' }))
+  assert.equal(ctx.sandboxPolicy.resolve({ session: agent.session }).mode, 'read-only', 'rebind cannot retain stale review permission')
+  // Return to review for the enforcement-unavailable guard checks below.
+  await routes.get('/api/ra2yr-mode/grant')(new Request('http://unit.invalid', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ type: 'client-request', rpcId: 'test', method: 'ra2yr-mode/grant', payload: { sessionId: 'live', review: true } }),
+  }))
   ctx.get = name => name === 'agentPresets' ? { composedPreset: () => agent.preset } : undefined
   assert.match(guard({ agent, name: 'write', arguments: {} }), /enforcement/)
   assert.match(guard({ agent, name: 'bash', arguments: {} }), /enforcement/)

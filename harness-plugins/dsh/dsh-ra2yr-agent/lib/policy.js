@@ -1,14 +1,8 @@
 /**
- * Reconcile the tool mask of one preset's Agents.
+ * Narrow inherited tools without naming Agent-owned registrations.
  *
- * Kept free of harness imports so the reconcile rules can be tested without a
- * running agent: the caller supplies the preset lookup, the visible tool names
- * and the live Agent list.
- *
- * Battle allows role game tools, read-only retrieval and role communication;
- * review uses an explicit editing allow list. These masks narrow inherited
- * tools for presentation. The root dispatch guard also checks Agent-owned
- * tools, which `restrict()` alone cannot constrain.
+ * The caller supplies the parent scope's view, which is unaffected by this
+ * Agent's mask. Own tools remain the responsibility of the dispatch guard.
  *
  * @module dsh-ra2yr-agent/policy
  */
@@ -24,88 +18,66 @@ export class SurfacePolicy {
         this.#environment = environment;
         this.#config = config;
     }
-    /** Bring one Agent's mask in line with its preset and visible tools. */
     reconcile(agent) {
         this.#exclusive(() => { this.#apply(agent); });
     }
-    /** Bring every live Agent's mask in line; called when the registry changes. */
     reconcileAll() {
         this.#exclusive(() => {
             for (const agent of this.#environment.liveAgents())
                 this.#apply(agent);
         });
     }
-    /**
-     * Lift one Agent's mask without forgetting the preset.
-     *
-     * Used when a finished battle session is granted the profile's editing tools:
-     * the mask is the only thing hiding them, so disposing it re-exposes every
-     * inherited tool and the harness reports the additions for the next request.
-     */
     release(agent) {
         this.#exclusive(() => {
-            const current = this.#masks.get(agent);
-            if (current !== undefined) {
-                this.#masks.delete(agent);
-                current.dispose();
-            }
+            const wasReleased = this.#released.has(agent);
             this.#released.add(agent);
-            // Read the unmasked view, then retain only known review tools. New
-            // tools must be explicitly admitted rather than inheriting edit access.
-            const editing = this.#environment.visibleToolNames(agent)
-                .filter(name => REVIEW_TOOLS.has(name))
-                .sort();
-            if (editing.length === 0)
-                return;
             try {
-                this.#masks.set(agent, {
-                    signature: `allow:${editing.join(',')}`,
-                    kind: 'review',
-                    dispose: agent.ctx.tools.restrict({ allow: editing }),
-                });
+                this.#apply(agent);
             }
-            catch {
-                // The registry changed between reading and applying; an unmasked Agent
-                // is the safer half-state than a stale mask.
+            catch (error) {
+                if (!wasReleased)
+                    this.#released.delete(agent);
+                throw error;
             }
         });
     }
-    /** Put the mask back after a release. */
     restore(agent) {
         this.#exclusive(() => {
             if (!this.#released.delete(agent))
                 return;
-            this.#apply(agent);
+            try {
+                this.#apply(agent);
+            }
+            catch (error) {
+                this.#released.add(agent);
+                throw error;
+            }
         });
     }
-    /** Whether this Agent currently runs without the mask. */
     isReleased(agent) {
         return this.#released.has(agent);
     }
-    /** Drop one Agent's mask when it is disposed. */
     forget(agent) {
         this.#exclusive(() => {
             this.#released.delete(agent);
             const current = this.#masks.get(agent);
-            if (current === undefined)
-                return;
             this.#masks.delete(agent);
-            current.dispose();
+            current?.dispose();
         });
     }
-    /** Drop every mask this policy owns. */
     dispose() {
         this.#exclusive(() => {
-            for (const [agent, mask] of [...this.#masks]) {
+            for (const agent of [...this.#masks.keys()]) {
+                const current = this.#masks.get(agent);
                 this.#masks.delete(agent);
-                mask.dispose();
+                current?.dispose();
             }
+            this.#released.clear();
         });
     }
-    /** Run one reconciliation; nested calls are dropped rather than queued. */
     #exclusive(operation) {
-        // `restrict()` and its disposal both announce a tool-registry change, which
-        // re-enters the caller; the mask already in flight is the authoritative one.
+        // Registry effects re-enter through tools/change; the outer replacement
+        // owns that transaction and emits no unmasked intermediate view.
         if (this.#syncing)
             return;
         this.#syncing = true;
@@ -117,47 +89,28 @@ export class SurfacePolicy {
         }
     }
     #apply(agent) {
-        // A released Agent keeps every inherited tool; re-masking it would undo the
-        // grant on the next registry change.
-        if (this.#released.has(agent))
-            return;
         const current = this.#masks.get(agent);
-        if (current?.kind === 'battle') {
-            // While a battle mask is active the visible tools are exactly its allow
-            // list, so an unchanged view means the registry did not move.
-            const visible = [...this.#environment.visibleToolNames(agent)].sort();
-            if (visible.join(',') === current.signature)
-                return;
-        }
-        if (current !== undefined) {
-            this.#masks.delete(agent);
-            current.dispose();
-        }
-        // Read the registry only after dropping the previous mask: a review mask
-        // hides this server's tools, so filtering the masked view would produce an
-        // empty battle list and leave the Agent unmasked.
         const preset = this.#environment.composedPreset(agent);
-        const composed = preset !== undefined && this.#config.presetIds.includes(preset);
-        // `restrict()` resolves names against the GLOBAL registry. Preserve this
-        // server's tools and DSH's globally registered default message tool; tools
-        // registered inside the preset scope stay visible without being listed.
-        const allow = composed
-            ? this.#environment.visibleToolNames(agent)
-                .filter(name => name.startsWith(this.#config.toolPrefix)
-                || PRESERVED_INHERITED_TOOLS.has(name))
-                .sort()
-            : [];
-        const signature = allow.join(',');
-        // An empty list means this server's tools are not registered yet: masking
-        // now would hide every inherited tool, so wait for the registry change.
-        if (signature === '')
+        if (preset === undefined || !this.#config.presetIds.includes(preset)) {
+            this.#released.delete(agent);
+            this.#masks.delete(agent);
+            current?.dispose();
             return;
-        try {
-            this.#masks.set(agent, { signature, kind: 'battle', dispose: agent.ctx.tools.restrict({ allow }) });
         }
-        catch {
-            // A registry that moved between reading and applying leaves the Agent
-            // unmasked, which is the safer half-state than a broken reconciliation.
-        }
+        const kind = this.#released.has(agent) ? 'review' : 'battle';
+        const allow = [...new Set(this.#environment.inheritedToolNames(agent))]
+            .filter(name => kind === 'review' ? REVIEW_TOOLS.has(name)
+            : name.startsWith(this.#config.toolPrefix) || PRESERVED_INHERITED_TOOLS.has(name))
+            .sort();
+        const signature = allow.join(',');
+        if (current?.kind === kind && current.signature === signature)
+            return;
+        // Even an empty inherited surface receives an empty allow mask, rather
+        // than exposing arbitrary tools while the MCP catalog is still arriving.
+        // Install first: a failure keeps the old restriction and propagates. The
+        // first pre-step also reconciles, so no request silently falls back open.
+        const dispose = agent.ctx.tools.restrict({ allow });
+        this.#masks.set(agent, { signature, kind, dispose });
+        current?.dispose();
     }
 }

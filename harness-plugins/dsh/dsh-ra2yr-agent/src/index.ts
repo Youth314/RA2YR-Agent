@@ -21,6 +21,7 @@ import { commonSections, prepareFingerprint, prepareScope, prepareSections } fro
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import { scopeOf, scopeParentOf } from '@deepseek-ai/dsh-scope'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-system-prompt'
@@ -115,7 +116,11 @@ export function apply(ctx: Context, config: Config): void {
 
   const policy = new SurfacePolicy<Agent>({
     composedPreset: composed,
-    visibleToolNames: agent => ctx.tools.schemas(agent).map(tool => tool.name),
+    inheritedToolNames: agent => {
+      const scope = scopeOf(agent.ctx)
+      if (scope === undefined) throw new Error('RA2YR 工具限制需要 Agent 工具作用域。')
+      return ctx.tools.schemas(scopeParentOf(scope)).map(tool => tool.name)
+    },
     liveAgents: () => ctx.agents.list(),
   }, {
     presetIds: [config.presetId, config.hostPresetId].filter(id => id !== ''),
@@ -149,6 +154,8 @@ export function apply(ctx: Context, config: Config): void {
 
   // Run before agent-instructions.ensure so first-turn baseline is learning's.
   ctx.on('agent/pre-step', async (payload, next) => {
+    policy.reconcile(payload.agent)
+    learningPolicy?.setReview(payload.agent.session, policy.isReleased(payload.agent))
     if (isRoom(payload.agent)) {
       const workspace = learningWorkspace()
       if (workspace.root !== undefined && ctx.workingDirectory.get(payload.agent.session) !== workspace.root) {

@@ -25,7 +25,7 @@ const fakeAgent = (record, onRestrict) => {
 /** Host facts the policy reads, with the preset and tool list under test control. */
 const fakeEnvironment = ({ presetOf = () => 'ra2yr', schemasOf = () => [], agents = [] } = {}) => ({
   composedPreset: agent => presetOf(agent),
-  visibleToolNames: agent => schemasOf(agent),
+  inheritedToolNames: agent => schemasOf(agent),
   liveAgents: () => agents,
 })
 
@@ -69,8 +69,8 @@ test('the mask follows the server tools as they register', () => {
   const policy = new SurfacePolicy(fakeEnvironment({ agents: [agent], schemasOf: () => visible }), CONFIG)
 
   policy.reconcile(agent)
-  // No server tools yet: masking now would hide every inherited tool.
-  assert.deepEqual(liveMasks(record), [])
+  // No tools yet: keep an empty allow mask, never fall back to a broad view.
+  assert.deepEqual(liveMasks(record), [[]])
 
   visible = [`${PREFIX}get_game_info`]
   policy.reconcileAll()
@@ -141,10 +141,10 @@ test('releasing an Agent denies the game tools and reveals the rest', () => {
   assert.deepEqual(record.at(-1).allow, ['bash', 'read'])
   assert.deepEqual(liveMasks(record), [['bash', 'read']])
 
-  // A later registry change must not re-mask a released Agent.
+  // Later registry changes reconcile the review list without restoring games.
   schemas = [`${PREFIX}get_game_info`, `${PREFIX}query_units`, 'read']
-  policy.reconcileAll()
-  assert.deepEqual(liveMasks(record), [['bash', 'read']])
+  policy.reconcile(agent)
+  assert.deepEqual(liveMasks(record), [['read']])
 })
 
 test('restoring a released Agent masks it again', () => {
@@ -174,7 +174,7 @@ test('a disposed Agent stops being tracked as released', () => {
   assert.equal(policy.isReleased(agent), false)
 })
 
-test('a rejected restrict leaves the Agent unmasked instead of throwing', () => {
+test('a rejected restrict propagates rather than silently exposing tools', () => {
   const record = []
   const policy = new SurfacePolicy(fakeEnvironment({
     schemasOf: () => [`${PREFIX}get_game_info`],
@@ -182,7 +182,7 @@ test('a rejected restrict leaves the Agent unmasked instead of throwing', () => 
   const rejecting = {
     ctx: { tools: { restrict() { throw new Error('unknown global tool') } } },
   }
-  assert.doesNotThrow(() => policy.reconcile(rejecting))
+  assert.throws(() => policy.reconcile(rejecting), /unknown global tool/)
   assert.deepEqual(liveMasks(record), [])
 
   // A later reconciliation still works once the registry settles.

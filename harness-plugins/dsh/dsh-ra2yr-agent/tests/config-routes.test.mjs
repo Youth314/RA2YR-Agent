@@ -17,7 +17,9 @@ const hooks = registerHooks({
           ? 'export class SandboxPolicyService { static inject = ["sessionProjections"] }'
           : specifier === '@deepseek-ai/cordis'
             ? 'export const resolveConfig = (runtime, value) => value;'
-            : null
+            : specifier === '@deepseek-ai/dsh-scope'
+              ? 'export const scopeOf = ctx => ctx.scope; export const scopeParentOf = scope => scope.parent;'
+              : null
     return source === null ? nextResolve(specifier, context)
       : { url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true }
   },
