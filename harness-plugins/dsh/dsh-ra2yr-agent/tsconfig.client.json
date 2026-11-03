@@ -19,16 +19,16 @@
     "noEmit": true,
     "paths": {
       "react": [
-        "/home/youthz/deepseek-harness/node_modules/@types/react/index.d.ts"
+        "node_modules/@types/react/index.d.ts"
       ],
       "react/jsx-runtime": [
-        "/home/youthz/deepseek-harness/node_modules/@types/react/jsx-runtime.d.ts"
+        "node_modules/@types/react/jsx-runtime.d.ts"
       ],
       "react-dom": [
-        "/home/youthz/deepseek-harness/node_modules/@types/react-dom/index.d.ts"
+        "node_modules/@types/react-dom/index.d.ts"
       ],
       "@deepseek-ai/dsh-client-ui-primitives": [
-        "/home/youthz/deepseek-harness/packages/client/ui-primitives/lib/types/index.d.ts"
+        "packages/client/ui-primitives/lib/types/index.d.ts"
       ]
     }
   },

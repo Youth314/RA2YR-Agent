@@ -4,6 +4,8 @@
 
 ## 前提
 
+首次部署先按[初始化指引](../runtime/setup.md)配置 HOME、加载环境，并使用显式 DSH checkout 构建插件。构建检查与实际 Host 验收是不同层次；当前尚未声明全版本兼容范围，需记录所用宿主 commit 与本机修改。
+
 - DSH 安装中可解析 `@deepseek-ai/dsh-mcp-client`；已能使用其他 MCP 服务的部署通常具备该插件。
 - 本仓库可由 Python 3.11 及以上解释器运行；Python 包路径由[启动脚本](../../scripts/run_mcp.py)设置，不要求先安装本项目为包。
 - 读取真实游戏数据前，按[游戏侧运行环境](../runtime/README.md)完成构建和准备，使 RA2YRCpp 服务可用。工具发现不要求游戏运行，也不会启动游戏；游戏未就绪时，状态工具会明确报错。

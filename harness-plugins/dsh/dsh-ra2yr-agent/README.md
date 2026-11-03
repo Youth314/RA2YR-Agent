@@ -119,11 +119,16 @@ bundle 的根入口同时提供一张设置页（`settings.section`，标题「R
 
 ## 开发
 
-```sh
-npm run typecheck   # 三个 tsconfig：宿主、浏览器半边、构建配置
-npm run build       # tsdown 产出 lib/client.js，再由 tsc 产出宿主半边的 lib/
+先按所选 DSH checkout 自身的说明安装依赖并构建其类型声明，再显式指定该目录；`DSH_ROOT` 由用户设置为绝对路径。入口不会自动安装依赖、修改 DSH 或创建 node_modules 链接，可从任意工作目录调用：
+
+```bash
+node harness-plugins/dsh/dsh-ra2yr-agent/build.mjs typecheck --dsh-root "$DSH_ROOT"
+node harness-plugins/dsh/dsh-ra2yr-agent/build.mjs build --dsh-root "$DSH_ROOT"
+node harness-plugins/dsh/dsh-ra2yr-agent/build.mjs test --dsh-root "$DSH_ROOT"
 ```
 
-`lib/` 随包提交，因为 `link:` 安装不会执行构建脚本。
+上述路径相对项目根目录；在本包目录也可使用 `npm run build -- --dsh-root "$DSH_ROOT"`，`typecheck` 和 `test` 同理。入口从明确指定的 checkout 读取 tsc、tsdown 和依赖类型；临时 tsconfig 位于本包构建目录，每次只清理自身创建的临时目录。typecheck 检查宿主、浏览器与构建配置，不写生成物；build 产出浏览器与宿主代码；test 先构建再执行 Node 测试。
+
+`lib/` 随包提交，因为 `link:` 安装不会执行构建脚本。首次部署与 HOME 环境加载见[统一部署指引](../../../docs/runtime/setup.md)，DSH 的兼容范围须通过选定版本的构建、测试及实际 Host 验收确认，不能由 `*` 依赖声明推导。
 
 浏览器半边由 `tsdown.config.mjs` 打成 lazy-CJS 包装：banner 里的 `id` 必须逐字等于包名，`clean` 必须保持关闭（`lib/` 里还有 tsc 的产物），`dts` 必须显式关闭。改包名要同步改 banner、`exports` 和 `dsh.client`。
