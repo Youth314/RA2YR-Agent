@@ -119,7 +119,7 @@ bundle 的根入口同时提供一张设置页（`settings.section`，标题「R
 
 ## 开发
 
-先按所选 DSH checkout 自身的说明安装依赖并构建其类型声明，再显式指定该目录；`DSH_ROOT` 由用户设置为绝对路径。入口不会自动安装依赖、修改 DSH 或创建 node_modules 链接，可从任意工作目录调用：
+先按所选 DSH checkout 自身的说明安装依赖并构建其类型声明，再显式指定该目录；请将 `DSH_ROOT` 设置为该 checkout 的绝对路径。入口不会自动安装依赖、修改 DSH 或创建 node_modules 链接，可从任意工作目录调用：
 
 ```bash
 node harness-plugins/dsh/dsh-ra2yr-agent/build.mjs typecheck --dsh-root "$DSH_ROOT"

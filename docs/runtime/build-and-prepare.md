@@ -8,7 +8,7 @@
 
 组件 URL、固定提交、许可证、逐文件原始哈希与模式及 `local_changes` 声明统一维护在[来源清单](../../vendor/ra2yrcpp/SOURCES.json)。[来源校验入口](../../scripts/vendor_sources.py)校验来源声明、实际文件及本项目维护的差异。独立 fork 目录仅供参考，不作为构建输入。
 
-ra2yrcpp 主库按 GPL 管理，依赖分别遵循其自身许可；根 MIT 仅适用于本项目自有部分。固定提交的 YRpp 未找到明确授权，来源清单标记为 `not-found` / `unverified`；本地导入经用户知情允许，对外分发前须确认授权，不视为受 MIT 或 GPL 覆盖。
+ra2yrcpp 主库按 GPL 管理，依赖分别遵循其自身许可；根 MIT 仅适用于本项目自有部分。固定提交的 YRpp 未找到明确授权，来源清单标记为 `not-found` / `unverified`；本地导入已在知悉该状态后确认，对外分发前仍须确认授权，不视为受 MIT 或 GPL 覆盖。
 
 [cnc-ddraw](../../vendor/cnc-ddraw/) 保存 v7.1.0.0 源码快照（上游提交 `541b5de218ec3fbd6ea91e606ebfadc07c1786b0`），逐文件哈希与许可证记录在[来源清单](../../vendor/cnc-ddraw/SOURCES.json)。本项目只保留一处维护补丁：`src/dd.c` 在 `singlecpu=false` 时不再重置进程掩码，原因记录在同一清单的 `local_changes` 里。显示 DLL 由本地构建，不部署上游 release 二进制；升级 cnc-ddraw 时需同步该补丁。
 

@@ -19,7 +19,7 @@
 
 ## 快速开始
 
-当前部署基线为 **WSL＋Windows**，需要用户提供 Steam 游戏本体、固定指纹的 spawner 归档和已解包地图；可选 DSH 接入还需要匹配的宿主及构建依赖。先按[从零部署指引](docs/runtime/setup.md)检查前置条件，再在仓库根目录初始化应用数据目录：
+当前部署基线为 **WSL＋Windows**，需自行准备 Steam 游戏本体、固定指纹的 spawner 归档和已解包地图；可选 DSH 接入还需要匹配的宿主及构建依赖。先按[从零部署指引](docs/runtime/setup.md)检查前置条件，再在仓库根目录初始化应用数据目录：
 
 ```bash
 python3 scripts/setup.py --home "$HOME/ra2yr-agent-data" init

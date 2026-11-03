@@ -1,20 +1,20 @@
 # 首次部署与初始化
 
-当前部署基线为 **WSL＋Windows**：Python、构建工具及可选 DSH 在 WSL 中运行，游戏、PowerShell 和用于 patch 的 Python 在 Windows 中运行。游戏资源以用户合法安装的 Steam《红色警戒 2：尤里的复仇》为基线；其他发行版、原生 Windows 部署和免构建发行包尚未验收。
+当前部署基线为 **WSL＋Windows**：Python、构建工具及可选 DSH 在 WSL 中运行，游戏、PowerShell 和用于 patch 的 Python 在 Windows 中运行。游戏资源以合法安装的 Steam《红色警戒 2：尤里的复仇》为基线；其他发行版、原生 Windows 部署和免构建发行包尚未验收。
 
 ## 输入与依赖
 
 | 输入 | 获取及要求 |
 | --- | --- |
 | 项目源码 | 普通 Git clone 已包含 vendor 快照，无需初始化 submodule；Python 侧无第三方包依赖，要求 Python 3.11 以上 |
-| 游戏本体 | 用户自行安装 Steam 游戏，确认 `gamemd.exe`、`BINKW32.DLL`、`Blowfish.dll`、`RA2MD.INI` 和 MIX 资源；文件存在只说明输入初步齐全，不证明发行版兼容 |
+| 游戏本体 | 请自行安装 Steam 游戏，并确认 `gamemd.exe`、`BINKW32.DLL`、`Blowfish.dll`、`RA2MD.INI` 和 MIX 资源；文件存在只说明输入初步齐全，不证明发行版兼容 |
 | WSL 构建工具 | Git、CMake、make、原生 protoc **3.21.12**、MinGW i686 的 gcc/g++/ar/objdump/windres、目标 zlib 头文件和静态库、MinGW runtime；目标 protobuf 从 vendor 构建 |
 | Windows 互操作 | WSL interop、`wslpath`、Windows PowerShell、可从 WSL 调用的 Windows Python；准备脚本使用 Windows 默认系统盘的 PowerShell 路径 |
 | spawner | [CnCNet yr-patches 归档](https://github.com/CnCNet/yr-patches/releases/download/latest/yr-patches.zip)，本地保存为 ZIP；下文说明固定哈希 |
-| 地图 | 用户提供包含 `[Map]` 和 `[Basic]` 的已解包纯 INI 地图；`.mmx`／`.yro` 容器不能直接使用 |
+| 地图 | 需自行准备包含 `[Map]` 和 `[Basic]` 的已解包纯 INI 地图；`.mmx`／`.yro` 容器不能直接使用 |
 | DSH（可选） | 单独安装的 DSH 及其依赖、Node.js 和 pnpm；需核对精确版本／commit，不能将依赖声明中的 `*` 理解为全版本兼容 |
 
-工具安装由用户或系统包管理器负责，setup 不自动执行 sudo、下载游戏或修改 shell 启动文件。安装包名随发行版变化，应按上表核对实际命令和版本；`check --stage build` 会报告缺失命令、protoc 版本及目标库。引擎 CMake 首次配置仍会获取固定提交的[独立 GoogleTest](https://github.com/google/googletest/archive/03597a01ee50ed33e9dfd640b249b4be3799d395.zip)，因此 vendor 完整不等于完全离线构建。
+请自行安装所需工具，可使用系统包管理器；setup 不自动执行 sudo、下载游戏或修改 shell 启动文件。安装包名随发行版变化，应按上表核对实际命令和版本；`check --stage build` 会报告缺失命令、protoc 版本及目标库。引擎 CMake 首次配置仍会获取固定提交的[独立 GoogleTest](https://github.com/google/googletest/archive/03597a01ee50ed33e9dfd640b249b4be3799d395.zip)，因此 vendor 完整不等于完全离线构建。
 
 spawner 的认可 SHA-256 为 `a6d4a85cca7d5c56d864c5a36d9283214d66fb7b5e7ca47b0b65b2078a6bb95f`，以[准备入口](../../scripts/prepare_game.py)的校验为准。上面的 URL 使用浮动 `latest`：若下载内容不匹配，应取得对应归档或经过维护者审查更新固定身份，不能跳过校验。文档没有承诺该历史归档始终可从 latest 下载。
 
@@ -24,7 +24,7 @@ ra2yrcpp 和 cnc-ddraw 的维护补丁分别记录在[引擎来源清单](../../
 
 ## 1. 初始化应用目录
 
-在 WSL 中进入项目根目录，选择一个持久、绝对、无符号链接的目录。下面使用用户显式指定的位置，不是程序默认值：
+在 WSL 中进入项目根目录，选择一个持久、绝对、无符号链接的目录。下面的路径仅为示例，请按需选择；程序没有默认位置：
 
 ```bash
 python3 scripts/setup.py --home "$HOME/ra2yr-agent-data" init
@@ -32,7 +32,7 @@ python3 scripts/setup.py --home "$HOME/ra2yr-agent-data" init
 
 该命令创建 `config/`、`state/`、`logs/`、`cache/`、`tmp/`、`diagnostics/`，以及两个配置文件。游戏配置采用目录池形态，产物目录指向当前 checkout，Windows Python 默认填写 `python.exe`；`source_dir`、`instances_root`、`spawner_archive` 和 `map_file` 留空，必须填写后才能准备游戏。Action 配置默认启用全部内置 Action。配置字段见[准备游戏目录](build-and-prepare.md#准备游戏目录)。
 
-初始化可以重复执行，已有配置原样保留，既不自动升级也不覆盖；更改 checkout 后需要自行核对产物路径。目录解析不创建数据，`init` 才执行创建；磁盘故障等失败可能留下已创建内容，修复原因后重试即可，脚本不会自动删除用户目录。目录与写入约束见[应用目录说明](storage.md)。
+初始化可以重复执行，已有配置原样保留，既不自动升级也不覆盖；更改 checkout 后需要自行核对产物路径。目录解析不创建数据，`init` 才执行创建；磁盘故障等失败可能留下已创建内容，修复原因后重试即可，脚本不会自动删除已有目录。目录与写入约束见[应用目录说明](storage.md)。
 
 ### 迁移已有配置
 
@@ -44,7 +44,7 @@ python3 scripts/setup.py --home "$HOME/ra2yr-agent-data" init \
   --import-actions config/actions.local.json --confirm-import
 ```
 
-只有实际存在的输入才传对应选项；未导入的配置生成默认模板。导入前校验配置基本结构，游戏输入文件、完整对局约束和部署所有权仍由准备阶段校验。已初始化目录若需替换配置，应先备份并由用户明确处理，setup 不提供强制覆盖选项。
+只有实际存在的输入才传对应选项；未导入的配置生成默认模板。导入前校验配置基本结构，游戏输入文件、完整对局约束和部署所有权仍由准备阶段校验。已初始化目录若需替换配置，请先备份，再手动处理，setup 不提供强制覆盖选项。
 
 ## 2. 加载环境与检查
 
@@ -93,7 +93,7 @@ python3 scripts/setup.py check --stage dsh
 python3 scripts/setup.py plugin --dsh-root "$DSH_ROOT"
 ```
 
-`DSH_ROOT` 需要由用户填写，setup 不推断本机其他 checkout 为兼容基线。插件构建入口同时支持类型检查和测试，具体命令见[插件开发说明](../../harness-plugins/dsh/dsh-ra2yr-agent/README.md)。
+请将 `DSH_ROOT` 设置为所选 DSH checkout 的绝对路径，setup 不推断本机其他 checkout 为兼容基线。插件构建入口同时支持类型检查和测试，具体命令见[插件开发说明](../../harness-plugins/dsh/dsh-ra2yr-agent/README.md)。
 
 安装 bundle 必须显式指定实际 profile：
 
@@ -101,7 +101,7 @@ python3 scripts/setup.py plugin --dsh-root "$DSH_ROOT"
 python3 scripts/setup.py plugin --dsh-root "$DSH_ROOT" --install --profile web
 ```
 
-安装会修改该 profile 的依赖，启用配置 HMR 的 Host 可能当场激活 bundle；不要用它试探一个正在使用的 Host。它不会替你重启 Host，给旧进程补环境，或启动替代 Web 服务。给新 Host 加载上述环境后，按其正常方式启动；已运行 Host 若需改变环境或重载插件，须由使用者明确安排。
+安装会修改该 profile 的依赖，启用配置 HMR 的 Host 可能当场激活 bundle；不要用它试探一个正在使用的 Host。它不会替你重启 Host，给旧进程补环境，或启动替代 Web 服务。给新 Host 加载上述环境后，按其正常方式启动；若需改变已运行 Host 的环境或重载插件，请明确安排重启或重载。
 
 ## 统一执行其他命令
 
@@ -111,4 +111,4 @@ python3 scripts/setup.py plugin --dsh-root "$DSH_ROOT" --install --profile web
 python3 scripts/setup.py --home "$HOME/ra2yr-agent-data" run -- python3 scripts/diagnose_game.py
 ```
 
-命令以 argv 直接执行，不经过额外 shell，子进程退出码传回调用者。运行 DSH 等任意命令时同样适用，但其行为、端口冲突及已有进程的处理仍由使用者负责。
+命令以 argv 直接执行，不经过额外 shell，子进程退出码传回调用者。运行 DSH 等任意命令时同样适用；执行前请确认命令行为、端口占用及已有进程的处理方式。
