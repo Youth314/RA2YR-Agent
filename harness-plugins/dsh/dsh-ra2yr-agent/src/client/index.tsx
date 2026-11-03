@@ -1200,11 +1200,13 @@ function ReviewModeButton({ sessionId, rpc, projection }: ReviewModeButtonProps)
   )
 }
 
-/** Native session hooks keep both RA2YR presets current without a summary-list subscription. */
+/** Native session hooks keep the player preset current without a summary-list subscription. */
 export function ReviewToggle({ sessionId, rpc, useProjection }: ReviewToggleProps) {
   const preset = useProjection('agentPreset')
   const projection = useProjection('ra2yrMode')
-  if (preset !== 'ra2yr' && preset !== 'ra2yr-host') return null
+  // The host only manages matches; editing the learning checkout belongs to the
+  // player preset, so its sessions never show this control.
+  if (preset !== 'ra2yr') return null
   return <ReviewModeButton key={sessionId} sessionId={sessionId} rpc={rpc} projection={projection} />
 }
 

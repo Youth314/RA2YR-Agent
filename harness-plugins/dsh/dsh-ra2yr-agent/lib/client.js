@@ -2165,11 +2165,11 @@ window.__ModuleLoader__.load({
 				children: ["切换请求失败：", error]
 			})] });
 		}
-		/** Native session hooks keep both RA2YR presets current without a summary-list subscription. */
+		/** Native session hooks keep the player preset current without a summary-list subscription. */
 		function ReviewToggle({ sessionId, rpc, useProjection }) {
 			const preset = useProjection("agentPreset");
 			const projection = useProjection("ra2yrMode");
-			if (preset !== "ra2yr" && preset !== "ra2yr-host") return null;
+			if (preset !== "ra2yr") return null;
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ReviewModeButton, {
 				sessionId,
 				rpc,

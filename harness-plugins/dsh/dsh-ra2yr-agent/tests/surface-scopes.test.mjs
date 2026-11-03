@@ -148,9 +148,10 @@ test('standard to host masks inherited tools while preserving own spawn; player 
 
 test('review removes inherited game tools and denies own spawn execution even though its schema remains', options, async t => {
   const h = await mount(t)
-  const { agent } = await h.agent('review-host', 'ra2yr-host', true)
+  const { agent } = await h.agent('review-player', 'ra2yr', true)
+  const withOwn = sorted([...playerBattle, 'spawn_player'])
   h.policy.reconcile(agent)
-  assert.deepEqual(h.names(agent), hostBattle)
+  assert.deepEqual(h.names(agent), withOwn)
   h.policy.release(agent)
   assert.equal(h.policy.isReleased(agent), true)
   // restrict() cannot hide own registrations: presentation and dispatch are distinct assertions.
@@ -164,9 +165,11 @@ test('review removes inherited game tools and denies own spawn execution even th
   }
   h.policy.restore(agent)
   assert.equal(h.policy.isReleased(agent), false)
-  assert.deepEqual(h.names(agent), hostBattle)
+  assert.deepEqual(h.names(agent), withOwn)
   await h.execute(agent, 'spawn_player')
-  assert.deepEqual(h.executed, ['spawn_player'])
+  assert.equal(h.executed.includes('spawn_player'), false, 'a player still may not spawn in battle')
+  await h.execute(agent, lifecycle[0])
+  assert.deepEqual(h.executed, [lifecycle[0]])
 })
 
 test('tools/change, review restore and preset rebind never re-expose inherited editing tools in battle', options, async t => {
@@ -196,29 +199,31 @@ test('tools/change, review restore and preset rebind never re-expose inherited e
   assert.deepEqual(h.names(host.agent), hostBattle)
 })
 
-test('both presets expose and execute search/fetch only in review, then revoke them on restore', options, async t => {
+test('the player exposes and executes search/fetch only in review, then revokes them on restore', options, async t => {
   const h = await mount(t)
-  for (const preset of ['ra2yr', 'ra2yr-host']) {
-    const { agent } = await h.agent(`web-${preset}`, preset, preset === 'ra2yr-host')
-    h.policy.reconcile(agent)
-    for (const name of web) {
-      assert.ok(!h.names(agent).includes(name))
-      const before = h.executed.length
-      await h.execute(agent, name)
-      assert.equal(h.executed.length, before, 'battle cannot execute even an explicit web call')
-      assert.ok(modeToolDenial(name, {}, false, prefix), 'own web registrations are also denied in battle')
-    }
-    h.policy.release(agent)
-    for (const name of web) {
-      assert.ok(h.names(agent).includes(name))
-      const before = h.executed.length
-      await h.execute(agent, name)
-      assert.equal(h.executed.length, before + 1)
-      assert.equal(h.executed.at(-1), name)
-    }
-    h.policy.restore(agent)
-    for (const name of web) assert.ok(!h.names(agent).includes(name))
+  const { agent } = await h.agent('web-ra2yr', 'ra2yr')
+  h.policy.reconcile(agent)
+  for (const name of web) {
+    assert.ok(!h.names(agent).includes(name))
+    const before = h.executed.length
+    await h.execute(agent, name)
+    assert.equal(h.executed.length, before, 'battle cannot execute even an explicit web call')
+    assert.ok(modeToolDenial(name, {}, false, prefix), 'own web registrations are also denied in battle')
   }
+  h.policy.release(agent)
+  for (const name of web) {
+    assert.ok(h.names(agent).includes(name))
+    const before = h.executed.length
+    await h.execute(agent, name)
+    assert.equal(h.executed.length, before + 1)
+    assert.equal(h.executed.at(-1), name)
+  }
+  h.policy.restore(agent)
+  for (const name of web) assert.ok(!h.names(agent).includes(name))
+  // The host never enters review, so its battle mask keeps web tools hidden too.
+  const host = await h.agent('web-host', 'ra2yr-host', true)
+  h.policy.reconcile(host.agent)
+  for (const name of web) assert.ok(!h.names(host.agent).includes(name))
 })
 
 // Supply a stale registry snapshot, but let the real ToolRuntime reject it.

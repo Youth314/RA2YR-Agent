@@ -180,15 +180,18 @@ export function apply(ctx, config) {
         let notice;
         if (isRoom(agent)) {
             const state = modeState(ctx, agent.session);
-            reconcileMask(agent, state.selected);
-            if (state.applied !== state.selected) {
-                recordAppliedMode(agent.session, state.selected);
+            // The host has one mode: any stale review record (for example from a
+            // pre-change build) is corrected here instead of granting editing tools.
+            const desired = composed(agent) === config.hostPresetId ? 'battle' : state.selected;
+            reconcileMask(agent, desired);
+            if (state.applied !== desired) {
+                recordAppliedMode(agent.session, desired);
                 // The mode is now at the request boundary: it must be durable before the
                 // model sees either the new tools or the new mode statement.
                 if (!await ctx.sessions.flush(agent.session)) {
                     throw new Error('模式缺少持久化 writer；拒绝继续模型请求。');
                 }
-                notice = modeNotice(state.selected === 'review');
+                notice = modeNotice(desired === 'review');
             }
             const workspace = learningWorkspace();
             if (workspace.root !== undefined && ctx.workingDirectory.get(agent.session) !== workspace.root) {
@@ -340,6 +343,10 @@ export function apply(ctx, config) {
         }
         if (method === MODE_STATE_METHOD) {
             return { ok: true, value: { ...before.projection, review: before.projection.selected === 'review' } };
+        }
+        // Review edits the learning checkout; the host only manages matches.
+        if (String(before.preset) === config.hostPresetId && draft.review === true) {
+            return { ok: false, error: { code: 'ra2yr-mode/role', message: '主持会话不提供复盘模式。', details: {} } };
         }
         try {
             const result = await selectMode(ctx, id, draft.review ? 'review' : 'battle', signal);

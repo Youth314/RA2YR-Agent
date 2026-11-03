@@ -120,17 +120,20 @@ test('same-session projection updates redraw selected/applied modes without any 
   assert.equal(h.calls.length, 0)
 })
 
-test('both presets use native preset projection; standard hides and missing mode never guesses battle', options, async () => {
+test('only the player preset shows the control; host and standard never do, and a missing mode never guesses', options, async () => {
   const h = mount({ preset: 'standard' })
   assert.equal(runtime.screen.queryByRole('button'), null)
   runtime.act(() => {
     h.state.update('ra2yrMode', undefined)
-    h.state.update('agentPreset', 'ra2yr-host')
+    h.state.update('agentPreset', 'ra2yr')
   })
   assert.equal(runtime.screen.getByRole('button').textContent, '模式加载中')
   assert.equal(runtime.screen.getByRole('button').disabled, true)
   runtime.act(() => h.state.update('ra2yrMode', { selected: 'review', applied: null, pending: true }))
   assert.match(runtime.screen.getByRole('button').textContent, /复盘.*下一步生效/)
+  // The host only manages matches, so the player control is not rendered there.
+  runtime.act(() => h.state.update('agentPreset', 'ra2yr-host'))
+  assert.equal(runtime.screen.queryByRole('button'), null)
   runtime.act(() => h.state.update('agentPreset', 'ra2yr'))
   assert.match(runtime.screen.getByRole('button').textContent, /复盘/)
   runtime.act(() => h.state.update('agentPreset', 'standard'))
@@ -184,7 +187,7 @@ test('thrown transport errors are visible and leave a retryable authoritative se
 
 test('cold Sessions receive their projection through the same native push as live ones', options, async () => {
   let h
-  h = mount({ preset: 'ra2yr-host', call: async () => ({ ok: true, value: { cold: true } }) })
+  h = mount({ call: async () => ({ ok: true, value: { cold: true } }) })
   await flushClick(runtime.screen.getByRole('button'))
   assert.match(runtime.screen.getByRole('button').textContent, /复盘.*等待确认/)
   // The Host publishes the committed frame; the reply's own fields are not authority.

@@ -151,11 +151,17 @@ test('root adapter prepends effective cwd before baseline and guards Agent-owned
   let guard, current = '/main-project', rejectMask = false
   const inherited = ['read', 'bash', 'mcp__ra2yr__produce']
   const session = { id: 'live', preset: 'custom-player', header: Object.freeze({ cwd: current }), records: [] }
-  const makeAgent = () => ({ preset: session.preset, session,
-    ctx: { scope: { parent: { id: 'preset-scope' } }, tools: { restrict: () => {
-      if (rejectMask) throw new Error('mask unavailable')
-      return () => {}
-    } } }, inject: () => {}, status: 'idle' })
+  const hostSession = { id: 'host', preset: 'custom-host', header: { cwd: '/main-project' }, records: [] }
+  const liveAgents = []
+  const makeAgent = () => {
+    const created = { preset: session.preset, session,
+      ctx: { scope: { parent: { id: 'preset-scope' } }, tools: { restrict: () => {
+        if (rejectMask) throw new Error('mask unavailable')
+        return () => {}
+      } } }, inject: () => {}, status: 'idle' }
+    liveAgents.push(created)
+    return created
+  }
   let agent = makeAgent()
   let flushes = 0
   const projections = projectionMock()
@@ -164,23 +170,25 @@ test('root adapter prepends effective cwd before baseline and guards Agent-owned
     inject: (_services, callback) => callback(ctx), effect: callback => { callback() },
     logger: { info() {}, warn() {} }, agents: { list: () => [agent] },
     tools: { schemas: scope => {
-      assert.equal(scope, agent.ctx.scope.parent, 'mask must read the parent, not own or root-only tools')
+      assert.ok(scope?.id === 'preset-scope' || scope?.id === 'host-scope',
+        'mask must read an Agent parent scope, not own or root-only tools')
       return inherited.map(name => ({ name }))
     }, guard: callback => { guard = callback } },
     workingDirectory: { get: () => current, set: async (_agent, path) => { calls.push('set'); current = path } },
     systemPrompt: { context: value => contexts.push(value) },
     connection: { fetch: { register: route => { routes.set(route.path, route.fetch); return () => {} } } },
     sessionProjections: projections,
-    sessions: { get: id => id === session.id ? session : undefined, flush: async value => {
-      assert.equal(value, session); flushes++; return true
+    sessions: { get: id => [session, hostSession].find(candidate => candidate.id === id), flush: async value => {
+      assert.ok([session, hostSession].includes(value)); flushes++; return true
     } },
     sessionPersistence: { open() { throw new Error('live unit session must not enter the cold path') } },
     sessionQuery: { observeSession: async id => {
-      assert.equal(id, session.id)
-      return { projections: { values: { agentPreset: session.preset, ra2yrMode: projections.wire(session) } },
+      const target = [session, hostSession].find(candidate => candidate.id === id)
+      assert.ok(target)
+      return { projections: { values: { agentPreset: target.preset, ra2yrMode: projections.wire(target) } },
         [Symbol.dispose]() {} }
     } },
-    get: name => name === 'agentPresets' ? { composedPreset: () => agent.preset }
+    get: name => name === 'agentPresets' ? { composedPreset: value => liveAgents.find(candidate => candidate.ctx === value)?.preset }
       : name === 'fs' || name === 'shell' ? { sandboxMode: 'workspace-write' } : undefined,
   }
   ctx.sandboxPolicy = new LearningSandboxPolicy(ctx, { mode: 'danger-full-access', workspaceRoot: '/deployment' })
@@ -213,9 +221,27 @@ test('root adapter prepends effective cwd before baseline and guards Agent-owned
   assert.ok(session.records.every(record => record.ignorable === true && record.type.startsWith('plugin:ra2yr-mode/')))
   assert.deepEqual(ctx.sandboxPolicy.resolve({ session: agent.session, mode: 'danger-full-access' }),
     { mode: 'workspace-write', workspaceRoot: root, sessionId: 'live' })
-  const hostSession = { id: 'host', preset: 'custom-host', header: { cwd: '/main-project' } }
   assert.equal(ctx.sandboxPolicy.resolve({ session: hostSession, mode: 'danger-full-access' }).mode, 'read-only')
   assert.equal(ctx.sandboxPolicy.resolve({ session: hostSession }).workspaceRoot, root)
+  // The host manages matches only: review selection is refused without writing.
+  const hostAgent = { preset: 'custom-host', session: hostSession,
+    ctx: { scope: { parent: { id: 'host-scope' } }, tools: { restrict: () => () => {} } }, inject() {}, status: 'idle' }
+  liveAgents.push(hostAgent)
+  const hostGrant = await routes.get('/api/ra2yr-mode/grant')(new Request('http://unit.invalid', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ type: 'client-request', rpcId: 'host', method: 'ra2yr-mode/grant', payload: { sessionId: 'host', review: true } }),
+  }))
+  const hostReply = (await hostGrant.json()).result
+  assert.equal(hostReply.ok, false)
+  assert.equal(hostReply.error.code, 'ra2yr-mode/role')
+  assert.deepEqual(hostSession.records, [])
+  // A stale review record from an earlier build cannot grant host editing tools.
+  hostSession.records.push(
+    { type: 'plugin:ra2yr-mode/selected', data: { mode: 'review' }, seq: 0, time: 0, ignorable: true },
+    { type: 'plugin:ra2yr-mode/applied', data: { mode: 'review' }, seq: 1, time: 0, ignorable: true })
+  await prepended.callback({ agent: hostAgent }, async () => ({ kind: 'enter', messages: [] }))
+  assert.equal(projections.wire(hostSession).applied, 'battle')
+  assert.equal(projections.wire(hostSession).selected, 'review', 'the stale intent stays visible but is not applied')
   assert.equal(guard({ agent, name: 'write', arguments: {} }), undefined)
   assert.ok(guard({ agent, name: 'mcp__ra2yr__produce', arguments: {} }))
   assert.ok(guard({ agent, name: 'bash', arguments: { sandbox_permissions: 'danger-full-access' } }))
@@ -243,7 +269,7 @@ test('root adapter prepends effective cwd before baseline and guards Agent-owned
   assert.equal(ctx.sandboxPolicy.resolve({ session: agent.session }).mode, 'workspace-write', 'rebind must preserve the same Session review intent')
   assert.equal(projections.wire(session).selected, 'review')
   assert.equal(projections.wire(session).applied, 'review')
-  ctx.get = name => name === 'agentPresets' ? { composedPreset: () => agent.preset } : undefined
+  ctx.get = name => name === 'agentPresets' ? { composedPreset: value => liveAgents.find(candidate => candidate.ctx === value)?.preset } : undefined
   assert.match(guard({ agent, name: 'write', arguments: {} }), /enforcement/)
   assert.match(guard({ agent, name: 'bash', arguments: {} }), /enforcement/)
   delete process.env.RA2YR_AGENT_HOME
