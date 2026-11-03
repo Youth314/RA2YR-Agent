@@ -19,13 +19,25 @@
 
 ## 快速开始
 
+当前部署基线为 **WSL＋Windows**，需自行准备 Steam 游戏本体、固定指纹的 spawner 归档和已解包地图；可选 DSH 接入还需要匹配的宿主及构建依赖。先按[从零部署指引](docs/runtime/setup.md)检查前置条件，再在仓库根目录初始化应用数据目录：
+
 ```bash
-python3 scripts/build_engine.py --jobs 4
-python3 scripts/prepare_game.py --config config/game-runtime.local.json
-python3 scripts/run_mcp.py
+python3 scripts/setup.py --home "$HOME/ra2yr-agent-data" init
+eval "$(python3 scripts/setup.py --home "$HOME/ra2yr-agent-data" env)"
+python3 scripts/setup.py check --stage build
 ```
 
-前置条件与目录准备见[游戏侧运行环境](docs/runtime/README.md)，接入 Harness 见 [DSH 接入](docs/plugin/README.md)。
+填写新目录中的游戏配置后，分阶段构建与准备；已有配置迁移及重试规则见[部署指引](docs/runtime/setup.md)：
+
+```bash
+python3 scripts/setup.py build --component engine --jobs 4
+python3 scripts/setup.py build --component ddraw --jobs 4
+python3 scripts/setup.py check --stage prepare
+python3 scripts/setup.py prepare
+python3 scripts/setup.py run -- python3 scripts/run_mcp.py
+```
+
+这些步骤不会自动启动游戏。详细说明见[游戏侧运行环境](docs/runtime/README.md)，可选的宿主构建、安装及兼容性验收见 [DSH 接入](docs/plugin/README.md)。
 
 ## 文档
 

@@ -4,6 +4,7 @@
 
 ## 文档导航
 
+- [首次部署与初始化](setup.md)：外部依赖、HOME 初始化、分阶段构建准备与可选 DSH 接入。
 - [应用目录与写入边界](storage.md)：`RA2YR_AGENT_HOME`、配置迁移、临时目录和游戏目录例外。
 - [配置链路](config-chain.md)：字段声明、生成物、插件校验与游戏生效之间的同步关系。
 - [结构化日志与证据采集](logging.md)：日志位置、字段关联、容量限额、只读诊断与归档。
@@ -15,4 +16,4 @@
 - [游戏进程生命周期接口](game-process.md)：11 个生命周期工具（单实例进程、连接、对局与席位）；`start_game`、`get_game_status`、`stop_game` 的详细说明。
 - [实验性逐 House 接管命令](../engine/experimental-house-control.md)：非标准协议的实验命令，不属于 EnginePort 或 MCP API。
 
-首次使用时，先按[构建与准备说明](build-and-prepare.md)完成游戏副本，再按需要阅读[显示配置](display.md)与[运行操作](operations.md)。EnginePort 的连接前提见[引擎接入](../engine/README.md)。
+首次使用时，先按[部署指引](setup.md)检查外部依赖并初始化应用目录，再按[构建与准备说明](build-and-prepare.md)完成游戏副本；显示与运行细节见[显示配置](display.md)与[运行操作](operations.md)。EnginePort 的连接前提见[引擎接入](../engine/README.md)。
