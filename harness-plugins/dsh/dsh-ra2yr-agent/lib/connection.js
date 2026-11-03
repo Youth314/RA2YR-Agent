@@ -98,19 +98,10 @@ export class Ra2yrConnection extends Service {
             }
         }
     }
-    /** Run one call, reopening once when the transport under it has died. */
+    /** Never replay a submitted call: a transport error can hide completed side effects. */
     async use(action) {
         const connection = await this.connect();
-        try {
-            return await action(connection);
-        }
-        catch (error) {
-            this.state.opened = undefined;
-            this.state.connecting = undefined;
-            void connection.dispose().catch(() => { });
-            const retried = await this.connect();
-            return action(retried);
-        }
+        return action(connection);
     }
     /**
      * Give up the host role on behalf of a session that was just disposed.

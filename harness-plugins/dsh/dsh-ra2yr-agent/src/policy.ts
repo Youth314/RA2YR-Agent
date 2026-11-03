@@ -5,12 +5,10 @@
  * running agent: the caller supplies the preset lookup, the visible tool names
  * and the live Agent list.
  *
- * The mask is an allow list of this server's tools plus DSH's default
- * `send_message`, applied through each Agent's scope. `restrict()` only filters
- * what a scope INHERITS, so preset-local tools survive while every other
- * inherited tool disappears from the prompt, lookup and dispatch table. An
- * allow list also excludes tools that appear later, which a deny list would
- * silently admit.
+ * Battle allows role game tools, read-only retrieval and role communication;
+ * review uses an explicit editing allow list. These masks narrow inherited
+ * tools for presentation. The root dispatch guard also checks Agent-owned
+ * tools, which `restrict()` alone cannot constrain.
  *
  * @module dsh-ra2yr-agent/policy
  */
@@ -43,7 +41,9 @@ export interface PolicyConfig {
   readonly toolPrefix: string
 }
 
-const PRESERVED_INHERITED_TOOLS = new Set(['send_message'])
+import { BATTLE_READ_TOOLS, REVIEW_TOOLS } from './learning.ts'
+
+const PRESERVED_INHERITED_TOOLS = new Set(['send_message', 'spawn_player', ...BATTLE_READ_TOOLS])
 
 /** One Agent's applied mask, keyed by the exact allow list it was built from. */
 interface AppliedMask {
@@ -92,11 +92,10 @@ export class SurfacePolicy<A extends MaskAgent> {
         current.dispose()
       }
       this.#released.add(agent)
-      // With the battle mask gone the registry shows everything this preset
-      // mounts; keep an allow list of the tools that are not this server's so
-      // the game tools stay out of a review turn.
+      // Read the unmasked view, then retain only known review tools. New
+      // tools must be explicitly admitted rather than inheriting edit access.
       const editing = this.#environment.visibleToolNames(agent)
-        .filter(name => !name.startsWith(this.#config.toolPrefix))
+        .filter(name => REVIEW_TOOLS.has(name))
         .sort()
       if (editing.length === 0) return
       try {

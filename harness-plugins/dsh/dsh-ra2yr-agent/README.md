@@ -25,27 +25,31 @@ bundle 补丁同时声明 `ra2yr` 对战预设：MCP 连接在 profile 根挂一
 | 键 | 默认 | 说明 |
 | --- | --- | --- |
 | `presetId` | `ra2yr` | 受约束的预设标识 |
-| `toolPrefix` | `mcp__ra2yr__` | 保留的工具名前缀，其余继承工具被排除 |
+| `toolPrefix` | `mcp__ra2yr__` | 游戏工具名前缀，文件与通信工具另按模式名单开放 |
 | `keepSections` | harness identity 与 persona 两段 | 允许进入请求的系统提示词段落名 |
 
-根入口在 `agent/created`、`agent-preset/selected` 和 `tools/change` 三个时机对每个 Agent 施加 `ctx.tools.restrict({allow})`：allow 名单是当时可见且匹配前缀的工具名。名单为空时不施加限制，等本服务的工具注册完成后再补上。限制施加在 Agent 自己的作用域，因此只影响它继承来的工具；预设内部注册的工具照常可见。
+根入口在 `agent/created`、`agent-preset/selected` 和 `tools/change` 时更新工具 allow 名单：对战保留对应角色的游戏工具、通信与只读文件／图片／搜索，复盘使用明确的编辑／命令／skill 名单。继承工具通过 `ctx.tools.restrict({allow})` 收窄，执行期 guard 同时覆盖 Agent 自有注册工具，拒绝未允许工具和权限升级参数。玩家工具行的 `includeExtensions:true` 将服务端严格标记 `_meta.ra2yr_extension:true` 的工具加入静态名单；主持保持原名单且不接纳扩展。
 
 工具收敛不涉及系统提示词：CodeGraph、GitHub MCP、MCP resources、交付与运行时说明都由各自的插件注册成段落。根入口因此在 `system-prompt/assemble` 里按 `keepSections` 过滤该预设 Agent 的段落，其他预设的会话原样返回。默认保留 `harness:identity` 与 persona 的两段；本仓库的补丁额外保留 `mcp:ra2yr`，让游戏自己的工具说明随服务端更新。
 
 表单分成「对局」「地图」「显示」三个页签，切换页签不丢失未保存的草稿。「对局」页只有玩家槽位与对局两张卡片，槽位在上；科技等级与随机种子在展开「高级配置」后并入对局卡片。「地图」页只放地图选择；「显示」页放显示设置，展开高级配置后追加后端、归档路径与准备路径。JSON 视图不分区，仍编辑整份文档。未填写的字段以占位符显示准备脚本的默认值，开关显示生效状态，只有改动过的字段才会写入文件。
 
-预设的 persona 只声明身份；工具能力与结果语义属于服务端下发的 `mcp:ra2yr`，怎么打属于 Agent 自己，两者都不在 persona 里重复。persona 行还负责 `includeRuntimeContext: false`：工作目录、沙箱、审批与 URL 快照因此不进入对战请求。
+预设的 persona 只声明身份；工具能力与结果语义属于服务端下发的 `mcp:ra2yr`，怎么打属于 Agent 自己，两者都不在 persona 里重复。persona 行还负责 `includeRuntimeContext: false`，抑制可选通用快照；学习工作目录、模式及权限等 required 上下文仍由相应服务提供。
 
 ## 复盘模式
 
 对战会话可以在输入框左侧把当前会话切到复盘模式。切换只改这一个 Agent 的工具面与提示词，不改预设：
 
-- 对战：`restrict({allow})` 只保留本服务的工具；
-- 复盘：撤掉对战掩码，换成只保留非游戏工具的 allow 列表，编辑工具因此可见，并跳过段落过滤。
+- 对战：仅开放角色游戏工具、通信和只读文件工具，学习工作区为只读；
+- 复盘：撤下游戏工具，开放明确的编辑工具名单，并跳过对战段落过滤；已有 read-only 策略不会自动提升。
 
 预设必须自己挂载 bash、文件与 skill 插件：预设是隔离的，宿主根层注册的工具插件不会被继承，不挂就没有可放开的工具。persona 行的 `includeRuntimeContext: false` 让复盘请求缺少目录快照，所以复盘模式的运行时上下文自己声明工作目录。
 
 切换意图按会话记录：会话有运行中的 Agent 时立即生效，否则先记账，在该会话下一次 `agent/created` 时应用。工具面在每次模型请求时快照，所以切换在下一轮请求才体现。
+
+两个预设在首轮步骤前把有效 cwd 设为已初始化的学习目录，同时本包根沙箱策略将对应预设的写入根限制到该目录；主仓链接只读、部署配置不可写。原始 session header 保持不变。工作空间初始化、策略替换与升级注意事项统一见[学习工作区](../../../docs/learning/README.md#dsh-工作空间与权限)。
+
+调用已经开始后遇到超时、取消或异常，不自动重放或主动 dispose 共享连接；只有传输实际关闭后，下一次明确调用才重新连接。命令结果未知时应查询对账，不盲目重试。
 
 ## 设置页
 

@@ -122,18 +122,10 @@ export class Ra2yrConnection extends Service {
     }
   }
 
-  /** Run one call, reopening once when the transport under it has died. */
+  /** Never replay a submitted call: a transport error can hide completed side effects. */
   private async use<T>(action: (connection: OpenedConnection) => Promise<T>): Promise<T> {
     const connection = await this.connect()
-    try {
-      return await action(connection)
-    } catch (error: unknown) {
-      this.state.opened = undefined
-      this.state.connecting = undefined
-      void connection.dispose().catch(() => {})
-      const retried = await this.connect()
-      return action(retried)
-    }
+    return action(connection)
   }
 
   /**

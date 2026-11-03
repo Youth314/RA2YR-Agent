@@ -13,7 +13,11 @@ const hooks = registerHooks({
       ? 'const chain = new Proxy(() => chain, { get: () => chain }); export default chain;'
       : specifier === '@deepseek-ai/dsh-llm'
         ? 'export const createUserMessage = value => value;'
-        : null
+        : specifier === '@deepseek-ai/dsh-sandbox-policy'
+          ? 'export class SandboxPolicyService { static inject = ["sessionProjections"] }'
+          : specifier === '@deepseek-ai/cordis'
+            ? 'export const resolveConfig = (runtime, value) => value;'
+            : null
     return source === null ? nextResolve(specifier, context)
       : { url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true }
   },
@@ -28,7 +32,7 @@ const mount = (repoRoot) => {
     effect: callback => { callback() },
     inject: (_services, callback) => { callback(context) },
     get: () => undefined,
-    tools: { schemas: () => [] },
+    tools: { schemas: () => [], guard: () => () => {} },
     agents: { list: () => [] },
     systemPrompt: { context: () => {} },
     connection: { fetch: { register: route => { routes.set(route.path, route.fetch); return () => {} } } },

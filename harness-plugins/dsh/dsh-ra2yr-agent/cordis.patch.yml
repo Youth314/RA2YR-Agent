@@ -8,9 +8,17 @@
 # binding table, and a session without a `tools` row sees no game tools at all.
 #
 # The package's root row (`dsh-ra2yr-agent`) narrows each RA2YR preset's
-# inherited tools to this server's tools plus DSH's default `send_message`;
-# other inherited tools are removed from the prompt, lookup and dispatch table.
+# inherited tools to role game tools, read-only retrieval and communication;
+# an explicit review mask and dispatch guard prevent Agent-owned tool escapes.
+# Replace, never double-register, the root policy provider. Preserve base defaults
+# for every unrelated preset; the replacement only caps the two learning presets.
+- id: sandbox-policy
+  disabled: true
+
 - insert:
+    - id: ra2yr-learning-policy
+      name: 'dsh-ra2yr-agent/learning-policy'
+
     - id: ra2yr-connection
       name: 'dsh-ra2yr-agent/connection'
       config:
@@ -84,6 +92,7 @@
             name: 'dsh-ra2yr-agent/tools'
             config:
               serverName: ra2yr
+              includeExtensions: true
               # Players may claim a seat and use gameplay tools; match/process
               # lifecycle controls are reserved for the host preset.
               tools:
@@ -143,10 +152,29 @@
           - id: ra2yr-host-subagent-control
             name: '@deepseek-ai/dsh-tool-subagent-control'
 
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+
           - id: ra2yr-tools
             name: 'dsh-ra2yr-agent/tools'
             config:
               serverName: ra2yr
+              includeExtensions: false
               # Hosts change matches; unit orders stay with the players.
               tools:
                 - get_current_match

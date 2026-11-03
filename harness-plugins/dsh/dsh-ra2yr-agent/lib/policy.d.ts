@@ -5,12 +5,10 @@
  * running agent: the caller supplies the preset lookup, the visible tool names
  * and the live Agent list.
  *
- * The mask is an allow list of this server's tools plus DSH's default
- * `send_message`, applied through each Agent's scope. `restrict()` only filters
- * what a scope INHERITS, so preset-local tools survive while every other
- * inherited tool disappears from the prompt, lookup and dispatch table. An
- * allow list also excludes tools that appear later, which a deny list would
- * silently admit.
+ * Battle allows role game tools, read-only retrieval and role communication;
+ * review uses an explicit editing allow list. These masks narrow inherited
+ * tools for presentation. The root dispatch guard also checks Agent-owned
+ * tools, which `restrict()` alone cannot constrain.
  *
  * @module dsh-ra2yr-agent/policy
  */

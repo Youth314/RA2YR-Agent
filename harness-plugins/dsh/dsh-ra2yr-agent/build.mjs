@@ -8,8 +8,8 @@ import { fileURLToPath } from 'node:url'
 const plugin = dirname(fileURLToPath(import.meta.url))
 const usage = 'Usage: node build.mjs <build|typecheck|test> --dsh-root <installed DSH checkout>'
 
-function run(command, args) {
-  const result = spawnSync(command, args, { cwd: plugin, stdio: 'inherit' })
+function run(command, args, env = process.env) {
+  const result = spawnSync(command, args, { cwd: plugin, stdio: 'inherit', env })
   if (result.error) throw result.error
   if (result.status !== 0) {
     const error = new Error(`${command} failed (${result.signal ?? result.status})`)
@@ -61,7 +61,8 @@ function main() {
       run(tools.tsc, ['-p', build])
       if (action === 'test') {
         const tests = readdirSync(join(plugin, 'tests')).filter(name => name.endsWith('.test.mjs'))
-        run(process.execPath, ['--test', ...tests.map(name => join(plugin, 'tests', name))])
+        run(process.execPath, ['--test', ...tests.map(name => join(plugin, 'tests', name))],
+          { ...process.env, RA2YR_TEST_DSH_ROOT: dshRoot })
       }
     }
   } finally {

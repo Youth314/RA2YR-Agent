@@ -24,11 +24,13 @@ import { MAP_METHODS, mapReply } from "./map-rpc.js";
 import { PrepareRunner } from "./prepare-runner.js";
 import { prepareStageOrder } from "./prepare-progress.js";
 import { SurfacePolicy } from "./policy.js";
+import { LearningSandboxPolicy } from "./learning-policy.js";
+import { learningWorkspace, modeToolDenial } from "./learning.js";
 import { DEFAULT_KEPT_SECTIONS, selectSections } from "./sections.js";
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'ra2yr-agent';
 /** Services the narrowing is built from; the preset registry is read lazily. */
-export const inject = ['tools', 'agents'];
+export const inject = ['tools', 'agents', 'workingDirectory', 'sandboxPolicy'];
 /** Schema with the defaults the loader applies before `apply` runs. */
 export const Config = z.object({
     presetId: z.string().default('ra2yr'),
@@ -70,6 +72,45 @@ export function apply(ctx, config) {
         presetIds: [config.presetId, config.hostPresetId].filter(id => id !== ''),
         toolPrefix: config.toolPrefix,
     });
+    const learningPolicy = ctx.sandboxPolicy instanceof LearningSandboxPolicy ? ctx.sandboxPolicy : undefined;
+    learningPolicy?.setPresetIds([config.presetId, config.hostPresetId]);
+    const isRoom = (agent) => [config.presetId, config.hostPresetId].includes(composed(agent) ?? '');
+    ctx.tools.guard(exec => {
+        const agent = exec.agent;
+        if (agent === undefined || !isRoom(agent))
+            return undefined;
+        const denial = modeToolDenial(exec.name, exec.arguments, policy.isReleased(agent), config.toolPrefix);
+        if (denial !== undefined)
+            return denial;
+        if (exec.name === 'spawn_player' && composed(agent) !== config.hostPresetId)
+            return '仅主持可派生玩家。';
+        if (['read', 'read_image', 'glob', 'grep', 'write', 'edit', 'bash', 'skill'].includes(exec.name)) {
+            const workspace = learningWorkspace();
+            if (workspace.error !== undefined)
+                return workspace.error;
+            if (learningPolicy === undefined)
+                return '学习沙箱 policy 未挂载；不能仅凭 cwd 宣称写入隔离。';
+            if (['write', 'edit'].includes(exec.name)
+                && ctx.get('fs')?.sandboxMode === undefined) {
+                return '文件 sandbox enforcement 不可用；拒绝学习写入。';
+            }
+            if (exec.name === 'bash'
+                && ctx.get('shell')?.sandboxMode === undefined) {
+                return 'bash sandbox enforcement 不可用；拒绝执行命令。';
+            }
+        }
+        return undefined;
+    });
+    // Run before agent-instructions.ensure so first-turn baseline is learning's.
+    ctx.on('agent/pre-step', async (payload, next) => {
+        if (isRoom(payload.agent)) {
+            const workspace = learningWorkspace();
+            if (workspace.root !== undefined && ctx.workingDirectory.get(payload.agent.session) !== workspace.root) {
+                await ctx.workingDirectory.set(payload.agent, workspace.root);
+            }
+        }
+        return next();
+    }, { prepend: true });
     // Agent-scoped tools (the Team plugin registers them per Agent) are out of
     // reach of the mask, so the host's forbidden calls are refused at dispatch:
     // a teammate would inherit the host preset instead of composing the battle one.
@@ -147,6 +188,7 @@ export function apply(ctx, config) {
     });
     ctx.on('agent/disposed', ({ agent }) => {
         policy.forget(agent);
+        learningPolicy?.setReview(agent.session, false);
         return undefined;
     });
     ctx.effect(() => () => { policy.dispose(); }, 'ra2yr-agent.masks');
@@ -182,13 +224,14 @@ export function apply(ctx, config) {
     });
     // Review mode is a mask lift, not a preset change: the model keeps its
     // history, and the harness reports the added tools on the next request.
-    registerModeContext(ctx, agent => policy.isReleased(agent));
+    registerModeContext(ctx, agent => policy.isReleased(agent), isRoom, agent => ctx.workingDirectory.get(agent.session));
     // A grant may arrive while the session has no live Agent (after a restart,
     // or before the next turn); remember it and apply once the Agent appears.
     const pendingModes = new Map();
     const switchMode = (agent, review) => {
-        if (review === policy.isReleased(agent))
+        if (!isRoom(agent) || review === policy.isReleased(agent))
             return;
+        learningPolicy?.setReview(agent.session, review);
         if (review)
             policy.release(agent);
         else

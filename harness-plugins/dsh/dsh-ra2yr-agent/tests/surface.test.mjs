@@ -37,7 +37,7 @@ test('a preset Agent keeps only the server tools it inherits', () => {
     schemasOf: () => [`${PREFIX}get_game_info`, 'read', `${PREFIX}query_units`],
   }), CONFIG)
   policy.reconcile(fakeAgent(record))
-  assert.deepEqual(liveMasks(record), [[`${PREFIX}get_game_info`, `${PREFIX}query_units`]])
+  assert.deepEqual(liveMasks(record), [[`${PREFIX}get_game_info`, `${PREFIX}query_units`, 'read']])
 })
 
 test('player and host masks retain send_message among inherited tools', () => {
@@ -48,7 +48,7 @@ test('player and host masks retain send_message among inherited tools', () => {
       schemasOf: () => [`${PREFIX}get_game_info`, 'send_message', 'interrupt_agent', 'read'],
     }), CONFIG)
     policy.reconcile(fakeAgent(record))
-    assert.deepEqual(liveMasks(record), [[`${PREFIX}get_game_info`, 'send_message']])
+    assert.deepEqual(liveMasks(record), [[`${PREFIX}get_game_info`, 'read', 'send_message']])
   }
 })
 
@@ -133,7 +133,7 @@ test('releasing an Agent denies the game tools and reveals the rest', () => {
   const agent = fakeAgent(record)
   const policy = new SurfacePolicy(fakeEnvironment({ schemasOf: () => schemas }), CONFIG)
   policy.reconcile(agent)
-  assert.deepEqual(liveMasks(record), [[`${PREFIX}get_game_info`]])
+  assert.deepEqual(liveMasks(record), [[`${PREFIX}get_game_info`, 'read']])
 
   policy.release(agent)
   assert.equal(policy.isReleased(agent), true)

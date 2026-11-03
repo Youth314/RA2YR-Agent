@@ -1,0 +1,50 @@
+/** Learning workspace validation and mode boundaries, independent of the Host. */
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
+/** Inspect only: activation must never initialize a user's HOME. */
+export function learningWorkspace(env = process.env) {
+    try {
+        const home = env.RA2YR_AGENT_HOME;
+        if (!home || !isAbsolute(home) || home.includes('\0') || home.split(sep).includes('..')) {
+            throw new Error('请设置合法的 RA2YR_AGENT_HOME 并显式初始化 learning 工作区');
+        }
+        const root = join(resolve(home), 'learning');
+        for (let path = root;; path = dirname(path)) {
+            const info = lstatSync(path);
+            if (info.isSymbolicLink() || !info.isDirectory())
+                throw new Error('learning 及 HOME 路径必须为无符号链接的目录');
+            if (dirname(path) === path)
+                break;
+        }
+        const marker = join(root, '.ra2yr-learning.json');
+        if (!lstatSync(marker).isFile() || lstatSync(marker).isSymbolicLink()
+            || JSON.stringify(JSON.parse(readFileSync(marker, 'utf8'))) !== '{"schema":1}') {
+            throw new Error('learning 初始化标记无效');
+        }
+        for (const name of ['.git', 'actions', 'knowledge', 'tests']) {
+            const info = lstatSync(join(root, name));
+            if (!info.isDirectory() || info.isSymbolicLink())
+                throw new Error(`learning/${name} 必须为真实目录`);
+        }
+        return { root: realpathSync(root) };
+    }
+    catch (error) {
+        return { error: `学习工作区不可用；请由用户显式运行 learning 初始化。${error instanceof Error ? error.message : String(error)}` };
+    }
+}
+export const BATTLE_READ_TOOLS = new Set(['read', 'read_image', 'glob', 'grep']);
+export const REVIEW_TOOLS = new Set([
+    ...BATTLE_READ_TOOLS, 'write', 'edit', 'bash', 'skill', 'send_message',
+]);
+/** Dispatch backstop: scope masks do not constrain Agent-owned tools. */
+export function modeToolDenial(name, args, review, toolPrefix) {
+    if (args !== null && typeof args === 'object'
+        && ('sandbox_permissions' in args || 'justification' in args)) {
+        return '学习会话禁止权限升级参数；写入边界固定为 learning，不能扩大。';
+    }
+    if (review)
+        return REVIEW_TOOLS.has(name) ? undefined : `复盘模式禁止工具 ${name}；游戏与派生会话工具不可用。`;
+    return name.startsWith(toolPrefix) || BATTLE_READ_TOOLS.has(name)
+        || name === 'send_message' || name === 'spawn_player'
+        ? undefined : `对战模式禁止工具 ${name}；仅允许游戏、只读检索与角色通信。`;
+}

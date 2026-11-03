@@ -38,4 +38,4 @@ export declare function announceMode(agent: Agent, review: boolean): void;
  * @param ctx - profile-root plugin context owning the registration.
  * @param isReview - whether one Agent currently holds the grant.
  */
-export declare function registerModeContext(ctx: Context, isReview: (agent: Agent) => boolean): void;
+export declare function registerModeContext(ctx: Context, isReview: (agent: Agent) => boolean, isRoom: (agent: Agent) => boolean, cwdOf: (agent: Agent) => string): void;

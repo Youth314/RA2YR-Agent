@@ -37,6 +37,8 @@ python3 scripts/setup.py prepare
 python3 scripts/setup.py run -- python3 scripts/run_mcp.py
 ```
 
+需要共享知识和自定义 Action 时，再执行 `python3 scripts/setup.py init-learning` 初始化独立学习仓库，使用方式见[学习工作区](docs/learning/README.md)。
+
 这些步骤不会自动启动游戏。详细说明见[游戏侧运行环境](docs/runtime/README.md)，可选的宿主构建、安装及兼容性验收见 [DSH 接入](docs/plugin/README.md)。
 
 ## 文档

@@ -52,7 +52,7 @@ export declare class Ra2yrConnection extends Service {
      * dead end, and the delay is what the operator sees in the log.
      */
     private waitReady;
-    /** Run one call, reopening once when the transport under it has died. */
+    /** Never replay a submitted call: a transport error can hide completed side effects. */
     private use;
     /**
      * Give up the host role on behalf of a session that was just disposed.

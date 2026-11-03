@@ -277,8 +277,9 @@ class MCPServer:
         arguments = params.get("arguments", {})
         if not isinstance(arguments, Mapping):
             return self._tool_error("arguments must be an object")
-        unknown = set(arguments) - definition["inputSchema"]["properties"].keys()
-        if unknown:
+        schema = definition["inputSchema"]
+        unknown = set(arguments) - schema.get("properties", {}).keys()
+        if unknown and schema.get("additionalProperties", True) is False:
             return self._tool_error("unsupported argument(s): " + ", ".join(sorted(unknown)))
         missing = set(definition["inputSchema"].get("required", ())) - arguments.keys()
         if missing:
