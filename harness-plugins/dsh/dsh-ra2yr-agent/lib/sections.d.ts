@@ -18,6 +18,14 @@ export declare const PERSONA_PREFIX_SECTION = "deployment:persona-prefix";
 export declare const PERSONA_SUFFIX_SECTION = "deployment:persona-suffix";
 /** Sections a battle Agent keeps unless the row overrides the list. */
 export declare const DEFAULT_KEPT_SECTIONS: readonly string[];
+/** Guidance sections owned by the maintenance tools the host mounts. */
+export declare const HOST_TOOL_SECTIONS: readonly string[];
+/**
+ * Sections a host Agent keeps. The host mounts maintenance tools whose own
+ * sections must survive, while the profile's unrelated plugins (CodeGraph,
+ * GitHub MCP, runtime guidance) stay out just as they do for a player.
+ */
+export declare const DEFAULT_HOST_KEPT_SECTIONS: readonly string[];
 /** One assembled prompt section, as the registry hands it over. */
 export interface NamedSection {
     readonly name: string;

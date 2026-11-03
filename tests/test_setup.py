@@ -158,6 +158,18 @@ class SetupTests(unittest.TestCase):
             self.assertEqual(self.config(name).read_bytes(), before[source])
             self.assertEqual(source.read_bytes(), before[source])
 
+    def test_import_actions_uses_explicit_home_not_inherited_learning_modules(self):
+        other = self.base / "unrelated-home" / "learning"
+        other.mkdir(parents=True)
+        (other / "actions.json").write_text('{"modules": ["broken.py"]}')
+        (other / "broken.py").write_text("raise RuntimeError('unrelated HOME must not be loaded')\n")
+        actions = self.base / "actions.json"
+        actions.write_text('{"default": true, "tools": {}}')
+        with patch.dict(os.environ, {HOME_ENV: str(other.parent)}):
+            self.assertEqual(self.main("--home", str(self.home.root), "init", "--import-actions",
+                                       str(actions), "--confirm-import"), 0)
+        self.assertEqual(self.config("actions.local.json").read_bytes(), actions.read_bytes())
+
     def test_import_never_overwrites_existing_files(self):
         game, actions = self.import_sources()
         for name, option, source in (("game-runtime.local.json", "--import-config", game),

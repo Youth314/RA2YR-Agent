@@ -10,6 +10,7 @@
  */
 import { createMcpToolDefinition } from '@deepseek-ai/dsh-mcp-client';
 import { Config as ConfigSchema } from "./config.js";
+import { selectTools } from "./tool-selection.js";
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'ra2yr-tools';
 /** The connection comes from the profile-root row. */
@@ -35,9 +36,8 @@ export async function apply(ctx, config) {
         return;
     }
     const available = connection.tools();
-    const wanted = config.tools.length === 0
-        ? available
-        : available.filter(tool => config.tools.includes(tool.name));
+    // The connection preserves listTools metadata verbatim, including _meta.
+    const wanted = selectTools(available, config.tools, config.includeExtensions);
     for (const missing of config.tools.filter(name => !available.some(tool => tool.name === name))) {
         ctx.logger.warn(`dsh-ra2yr-agent(${config.serverName}): no such tool ${missing}`);
     }

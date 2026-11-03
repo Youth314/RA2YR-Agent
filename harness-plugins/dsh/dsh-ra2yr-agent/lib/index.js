@@ -16,25 +16,30 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { commonSections, prepareFingerprint, prepareScope, prepareSections } from "./prepare-scope.js";
+import { scopeOf, scopeParentOf } from '@deepseek-ai/dsh-scope';
 import z from '@deepseek-ai/schemastery';
 import { ConfigConflictError, ConfigLocationError, MANIFEST_NAME, defaultRepoRoot, prepareMode, readStatus, resolveConfigPath, saveConfig, targetDirectories } from "./config-surface.js";
 import { validateConfig } from "./config-validate.js";
-import { announceMode, registerModeContext } from "./mode.js";
+import { registerRoleContext } from "./role.js";
 import { MAP_METHODS, mapReply } from "./map-rpc.js";
 import { PrepareRunner } from "./prepare-runner.js";
 import { prepareStageOrder } from "./prepare-progress.js";
 import { SurfacePolicy } from "./policy.js";
-import { DEFAULT_KEPT_SECTIONS, selectSections } from "./sections.js";
+import { LearningSandboxPolicy } from "./learning-policy.js";
+import { learningWorkspace, roleToolDenial } from "./learning.js";
+import { DEFAULT_HOST_KEPT_SECTIONS, DEFAULT_KEPT_SECTIONS, selectSections } from "./sections.js";
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'ra2yr-agent';
 /** Services the narrowing is built from; the preset registry is read lazily. */
-export const inject = ['tools', 'agents'];
+export const inject = ['tools', 'agents', 'workingDirectory', 'sandboxPolicy',
+    'sessions', 'sessionPersistence', 'sessionProjections', 'sessionQuery'];
 /** Schema with the defaults the loader applies before `apply` runs. */
 export const Config = z.object({
     presetId: z.string().default('ra2yr'),
     hostPresetId: z.string().default('ra2yr-host'),
     toolPrefix: z.string().default('mcp__ra2yr__'),
     keepSections: z.array(String).default([...DEFAULT_KEPT_SECTIONS]),
+    hostKeepSections: z.array(String).default([...DEFAULT_HOST_KEPT_SECTIONS]),
     repoRoot: z.string().default(''),
     dropSources: z.array(String).default(['plugin:dsh-codegraph']),
     denyInHost: z.array(String).default(['spawn_teammate']),
@@ -49,10 +54,6 @@ const SAVE_METHOD = 'ra2yr-config/save';
 const PREPARE_METHOD = 'ra2yr-config/prepare';
 /** Endpoint the page polls for the preparation job. */
 const PREPARE_STATUS_METHOD = 'ra2yr-config/prepare-status';
-/** Endpoint reporting one Agent's mode, for the button inside its session. */
-const MODE_STATE_METHOD = 'ra2yr-mode/state';
-/** Endpoint granting or lifting review mode for one Agent. */
-const MODE_GRANT_METHOD = 'ra2yr-mode/grant';
 /** Hard cap for one preparation run; hashing large artifacts is slow. */
 const PREPARE_TIMEOUT_MS = 600_000;
 /**
@@ -64,12 +65,72 @@ export function apply(ctx, config) {
     const composed = (agent) => ctx.get('agentPresets')?.composedPreset(agent.ctx);
     const policy = new SurfacePolicy({
         composedPreset: composed,
-        visibleToolNames: agent => ctx.tools.schemas(agent).map(tool => tool.name),
+        inheritedToolNames: agent => {
+            const scope = scopeOf(agent.ctx);
+            if (scope === undefined)
+                throw new Error('RA2YR 工具限制需要 Agent 工具作用域。');
+            return ctx.tools.schemas(scopeParentOf(scope)).map(tool => tool.name);
+        },
         liveAgents: () => ctx.agents.list(),
     }, {
-        presetIds: [config.presetId, config.hostPresetId].filter(id => id !== ''),
+        playerPresetId: config.presetId,
+        hostPresetId: config.hostPresetId,
         toolPrefix: config.toolPrefix,
     });
+    const learningPolicy = ctx.sandboxPolicy instanceof LearningSandboxPolicy ? ctx.sandboxPolicy : undefined;
+    learningPolicy?.setRoleIds(config.presetId, config.hostPresetId);
+    const roleOf = (agent) => {
+        const preset = composed(agent);
+        if (preset === config.hostPresetId)
+            return 'host';
+        return preset === config.presetId ? 'player' : undefined;
+    };
+    const isRoom = (agent) => roleOf(agent) !== undefined;
+    const reconcileMask = (agent) => { policy.reconcile(agent); };
+    const reconcileMasks = () => { for (const agent of ctx.agents.list())
+        reconcileMask(agent); };
+    ctx.tools.guard(exec => {
+        const agent = exec.agent;
+        if (agent === undefined)
+            return undefined;
+        const role = roleOf(agent);
+        if (role === undefined)
+            return undefined;
+        if (exec.name === 'spawn_player' && role !== 'host')
+            return '仅主持可派生玩家。';
+        const denial = roleToolDenial(exec.name, exec.arguments, role, config.toolPrefix);
+        if (denial !== undefined)
+            return denial;
+        if (role === 'host'
+            && ['read', 'read_image', 'glob', 'grep', 'write', 'edit', 'bash', 'skill', 'web_search', 'web_fetch'].includes(exec.name)) {
+            const workspace = learningWorkspace();
+            if (workspace.error !== undefined)
+                return workspace.error;
+            if (learningPolicy === undefined)
+                return '学习沙箱 policy 未挂载；不能仅凭 cwd 宣称写入隔离。';
+            if (['write', 'edit'].includes(exec.name)
+                && ctx.get('fs')?.sandboxMode === undefined) {
+                return '文件 sandbox enforcement 不可用；拒绝学习写入。';
+            }
+            if (exec.name === 'bash'
+                && ctx.get('shell')?.sandboxMode === undefined) {
+                return 'bash sandbox enforcement 不可用；拒绝执行命令。';
+            }
+        }
+        return undefined;
+    });
+    // Run before agent-instructions.ensure so first-turn baseline is learning's.
+    ctx.on('agent/pre-step', async (payload, next) => {
+        const agent = payload.agent;
+        reconcileMask(agent);
+        if (isRoom(agent)) {
+            const workspace = learningWorkspace();
+            if (workspace.root !== undefined && ctx.workingDirectory.get(agent.session) !== workspace.root) {
+                await ctx.workingDirectory.set(agent, workspace.root);
+            }
+        }
+        return next();
+    }, { prepend: true });
     // Agent-scoped tools (the Team plugin registers them per Agent) are out of
     // reach of the mask, so the host's forbidden calls are refused at dispatch:
     // a teammate would inherit the host preset instead of composing the battle one.
@@ -129,20 +190,15 @@ export function apply(ctx, config) {
         connection?.releaseHost?.(String(agent.session.id));
     });
     ctx.on('agent/created', ({ agent }) => {
-        policy.reconcile(agent);
-        const pending = pendingModes.get(String(agent.session.id));
-        if (pending !== undefined) {
-            pendingModes.delete(String(agent.session.id));
-            switchMode(agent, pending);
-        }
+        reconcileMask(agent);
         return undefined;
     });
     ctx.on('agent-preset/selected', () => {
-        policy.reconcileAll();
+        reconcileMasks();
         return undefined;
     });
     ctx.on('tools/change', () => {
-        policy.reconcileAll();
+        reconcileMasks();
         return undefined;
     });
     ctx.on('agent/disposed', ({ agent }) => {
@@ -159,12 +215,11 @@ export function apply(ctx, config) {
         const preset = composed(agent);
         if (preset !== config.presetId && preset !== config.hostPresetId)
             return next();
-        // Review mode is an ordinary editing session with the game tools removed,
-        // so it keeps the sections the mounted tool plugins registered.
-        if (policy.isReleased(agent))
-            return next();
         const upstream = await next();
-        return { ...upstream, sections: selectSections(upstream.sections, config.keepSections) };
+        // The host keeps its maintenance tool guidance; both roles still exclude the
+        // profile's unrelated plugin sections.
+        const kept = preset === config.hostPresetId ? config.hostKeepSections : config.keepSections;
+        return { ...upstream, sections: selectSections(upstream.sections, kept) };
     });
     // The settings page reads through DSH's authenticated /api bridge: a route
     // here inherits the browser session auth the carrier already enforces, so the
@@ -180,65 +235,7 @@ export function apply(ctx, config) {
             }), `ra2yr-agent: config ${method} route`);
         }
     });
-    // Review mode is a mask lift, not a preset change: the model keeps its
-    // history, and the harness reports the added tools on the next request.
-    registerModeContext(ctx, agent => policy.isReleased(agent));
-    // A grant may arrive while the session has no live Agent (after a restart,
-    // or before the next turn); remember it and apply once the Agent appears.
-    const pendingModes = new Map();
-    const switchMode = (agent, review) => {
-        if (review === policy.isReleased(agent))
-            return;
-        if (review)
-            policy.release(agent);
-        else
-            policy.restore(agent);
-        announceMode(agent, review);
-    };
-    const findAgent = (sessionId) => typeof sessionId === 'string'
-        ? ctx.agents.list().find(candidate => String(candidate.session.id) === sessionId)
-        : undefined;
-    const handleMode = (method, payload) => {
-        if (method === MODE_STATE_METHOD) {
-            // The page decides from the session projection whether this is a battle
-            // session; the host only reports the current intent for that session.
-            const sessionId = payload?.sessionId;
-            const agent = findAgent(sessionId);
-            const review = agent !== undefined
-                ? policy.isReleased(agent)
-                : typeof sessionId === 'string' && pendingModes.get(sessionId) === true;
-            return {
-                ok: true,
-                value: {
-                    live: agent !== undefined,
-                    status: agent?.status ?? 'idle',
-                    review: review === true,
-                },
-            };
-        }
-        const draft = payload;
-        if (typeof draft?.sessionId !== 'string' || typeof draft.review !== 'boolean') {
-            return { ok: false, error: { code: 'gateway/bad-request', message: 'sessionId 与 review 必填', details: {} } };
-        }
-        const agent = findAgent(draft.sessionId);
-        if (agent === undefined) {
-            pendingModes.set(draft.sessionId, draft.review);
-            return { ok: true, value: { sessionId: draft.sessionId, review: draft.review, pending: true } };
-        }
-        pendingModes.delete(draft.sessionId);
-        switchMode(agent, draft.review);
-        return { ok: true, value: { sessionId: draft.sessionId, review: policy.isReleased(agent), pending: false } };
-    };
-    ctx.inject(['connection'], (scoped) => {
-        for (const method of [MODE_STATE_METHOD, MODE_GRANT_METHOD]) {
-            scoped.effect(() => scoped.connection.fetch.register({
-                path: `/api/${method}`,
-                methods: ['POST'],
-                requestBody: 'buffered',
-                fetch: (request) => withEnvelope(request, method, payload => handleMode(method, payload)),
-            }), `ra2yr-agent: ${method} route`);
-        }
-    });
+    registerRoleContext(ctx, roleOf, agent => ctx.workingDirectory.get(agent.session));
     ctx.effect(() => () => { runner.dispose(); }, 'ra2yr-agent: prepare runner');
 }
 /** One RPC reply in the Connection envelope; failures stay JSON too. */
@@ -295,7 +292,7 @@ async function withEnvelope(request, method, handle) {
         return new Response('invalid RPC envelope', { status: 400 });
     }
     try {
-        return reply(envelope.rpcId, handle(envelope.payload));
+        return reply(envelope.rpcId, await handle(envelope.payload));
     }
     catch (error) {
         if (error instanceof ConfigLocationError) {

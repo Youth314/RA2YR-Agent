@@ -177,23 +177,33 @@ class ToolCatalog:
 
 
 def build_catalog(settings: ToolSettings | None = None) -> ToolCatalog:
-    settings = settings or load_settings()
+    from ra2yr_agent.learning.actions import load_learning_actions
+
     actions = by_name()
     gameplay_tools = [action.tool_definition() for action in actions.values()
                       if action.exposes_tool]
+    # Package prompt resources remain a closed, strictly compared builtin set.
     validate_tool_prompts([*gameplay_tools, *LIFECYCLE_TOOLS])
+    extensions = load_learning_actions(reserved=set(actions) | LIFECYCLE_NAMES)
+    actions.update((action.name, action) for action in extensions.actions)
+    settings = settings or load_settings(known=frozenset(actions))
+    enabled = settings.enabled - extensions.disabled
+    gameplay_tools.extend(
+        {**action.tool_definition(), "_meta": {"ra2yr_extension": True}}
+        for action in extensions.actions if action.exposes_tool
+    )
     tools: list[dict[str, Any]] = [
-        tool for tool in gameplay_tools if tool["name"] in settings.enabled
+        tool for tool in gameplay_tools if tool["name"] in enabled
     ]
     # Lifecycle tools are infrastructure, not Actions: they are always present
     # and the Action switches cannot narrow them.
     tools.extend(LIFECYCLE_TOOLS)
     enabled_actions = {name: action for name, action in actions.items()
-                       if name in settings.enabled}
+                       if name in enabled}
     return ToolCatalog(
         tools=tuple(tools),
         actions=enabled_actions,
         lifecycle=LIFECYCLE_NAMES,
-        disabled=settings.disabled,
+        disabled=settings.disabled | extensions.disabled,
         source=settings.source,
     )

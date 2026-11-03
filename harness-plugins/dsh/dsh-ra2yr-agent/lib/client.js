@@ -859,8 +859,6 @@ window.__ModuleLoader__.load({
 		const STATUS_METHOD = "ra2yr-config/status";
 		const SAVE_METHOD = "ra2yr-config/save";
 		const PREPARE_METHOD = "ra2yr-config/prepare";
-		const STATE_METHOD = "ra2yr-mode/state";
-		const GRANT_METHOD = "ra2yr-mode/grant";
 		const PREPARE_STATUS_METHOD = "ra2yr-config/prepare-status";
 		const MAP_METHOD = "ra2yr-config/map";
 		/** Section identity shown in the settings navigation. */
@@ -2114,88 +2112,12 @@ window.__ModuleLoader__.load({
 			});
 		}
 		/**
-		* Mode toggle for one battle session, rendered beside the permission control.
-		* @param props - the session it belongs to and the RPC face.
-		* @returns the button, or nothing outside a battle session.
-		*/
-		function ReviewToggle({ sessionId, rpc, presetOf, subscribe }) {
-			const [state, setState] = (0, react.useState)(null);
-			const [preset, setPreset] = (0, react.useState)(() => presetOf());
-			const [busy, setBusy] = (0, react.useState)(false);
-			const [error, setError] = (0, react.useState)(null);
-			(0, react.useEffect)(() => {
-				setPreset(presetOf());
-				return subscribe(() => {
-					setPreset(presetOf());
-				});
-			}, [presetOf, subscribe]);
-			const refresh = (0, react.useCallback)(async () => {
-				const result = await rpc.call("/api", STATE_METHOD, { sessionId });
-				if (result?.ok) setState(result.value);
-			}, [rpc, sessionId]);
-			(0, react.useEffect)(() => {
-				refresh();
-			}, [refresh]);
-			const toggle = (0, react.useCallback)(async () => {
-				if (state === null) return;
-				setBusy(true);
-				try {
-					const result = await rpc.call("/api", GRANT_METHOD, {
-						sessionId,
-						review: !state.review
-					});
-					setError(result?.ok ? null : `${result?.error?.code ?? "error"}`);
-					await refresh();
-				} finally {
-					setBusy(false);
-				}
-			}, [
-				refresh,
-				rpc,
-				sessionId,
-				state
-			]);
-			if (state === null || preset !== "ra2yr") return null;
-			if (error !== null) return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-				variant: "ghost",
-				size: "sm",
-				disabled: true,
-				children: `失败:${error}`
-			});
-			return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-				variant: "ghost",
-				size: "sm",
-				disabled: busy,
-				onClick: () => {
-					toggle();
-				},
-				title: state.live ? state.review ? "当前为复盘模式，点击恢复对战" : "当前为对战模式，点击放开编辑工具" : "会话空闲：选择会记账，下一轮生效",
-				children: state.review ? "复盘" : "对战"
-			});
-		}
-		/**
 		* Register the settings card.
 		* @param ctx - browser plugin context carrying slots and the RPC connection.
 		*/
 		function apply(ctx) {
 			const connection = ctx.get("connection");
 			if (connection === void 0) return;
-			const sessions = ctx.get("sessions");
-			const presetOf = (sessionId) => {
-				const value = (sessions?.list.getSnapshot().byId[sessionId])?.projectionValues?.agentPreset;
-				return typeof value === "string" ? value : void 0;
-			};
-			ctx.slots.inject("conversation.input.left", () => ctx.slots.register({
-				name: "conversation.input.left",
-				id: "ra2yr-review",
-				order: 10,
-				inject: (sessionId) => ({
-					sessionId,
-					rpc: connection.rpc,
-					presetOf: () => presetOf(sessionId),
-					subscribe: (listener) => sessions?.list.subscribe(listener) ?? (() => {})
-				})
-			}, ReviewToggle));
 			ctx.slots.inject("settings.section", () => ctx.slots.register({
 				name: "settings.section",
 				id: SECTION_ID,

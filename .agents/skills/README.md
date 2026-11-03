@@ -14,7 +14,8 @@ Skills 保存可复用的 Agent 工作流程，例如能力调查、游戏验收
 
 | Skill | 用途 |
 | --- | --- |
-| [ra2yr-action](ra2yr-action/SKILL.md) | 编写或修改 Action：可调用接口入口、返回值与错误约定、收录范围 |
+| [ra2yr-action](ra2yr-action/SKILL.md) | 编写或修改主仓内置 Action：可调用接口入口、返回值与错误约定、收录范围 |
+| [ra2yr-learning-action](ra2yr-learning-action/SKILL.md) | 在独立学习工作区生成、实现和验证扩展 Action，只写学习仓库 |
 
 ## 使用范围
 

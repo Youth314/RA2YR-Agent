@@ -62,8 +62,11 @@ def initialize(home: AgentHome, *, import_config: Path | None = None,
             if name == "game-runtime.local.json":
                 prepare_game.read_config(source)
             else:
+                from ra2yr_agent.actions import ACTION_NAMES
+                from ra2yr_agent.learning.actions import load_learning_actions
                 from ra2yr_agent.mcp.config import load_settings
-                load_settings(source)
+                extensions = load_learning_actions(home)
+                load_settings(source, known=ACTION_NAMES | {action.name for action in extensions.actions})
         else:
             document = {"default": True, "tools": {}}
             if name.startswith("game-"):
@@ -182,6 +185,7 @@ def parser() -> argparse.ArgumentParser:
     init.add_argument("--confirm-import", action="store_true")
     doctor = commands.add_parser("check", help="read-only prerequisite checks; not a full runtime acceptance")
     doctor.add_argument("--stage", dest="check_stage", choices=("build", "prepare", "dsh"), default="build")
+    commands.add_parser("init-learning", help="initialize the independent learning Git repository and development links")
     commands.add_parser("env", help="print POSIX shell exports; evaluate explicitly in your shell")
     execute = commands.add_parser("run", help="run a command with this HOME and pinned config paths")
     execute.add_argument("command", nargs=argparse.REMAINDER)
@@ -216,6 +220,11 @@ def main(argv: list[str] | None = None) -> int:
             print("Checks are preliminary; prepare validates hashes, ownership and Windows interop again.")
             return 0 if all(ok for ok, _ in checks) else 1
         require_initialized(home)
+        if args.stage == "init-learning":
+            from ra2yr_agent.learning.workspace import initialize_learning
+            for message in initialize_learning(home):
+                print(message)
+            return 0
         if args.stage == "env":
             env = environment(home)
             for key in (HOME_ENV, "RA2YR_GAME_CONFIG", "RA2YR_ACTIONS_CONFIG", "RA2YR_AGENT_ROOT", "RA2YR_PYTHON"):

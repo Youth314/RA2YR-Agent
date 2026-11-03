@@ -27,6 +27,30 @@ export const DEFAULT_KEPT_SECTIONS: readonly string[] = [
   PERSONA_SUFFIX_SECTION,
 ]
 
+/** Guidance sections owned by the maintenance tools the host mounts. */
+export const HOST_TOOL_SECTIONS: readonly string[] = [
+  'tool:bash',
+  'tool:read',
+  'tool:write',
+  'tool:edit',
+  'tool:glob',
+  'tool:grep',
+  'tool:web_search',
+  'tool:web_fetch',
+]
+
+/**
+ * Sections a host Agent keeps. The host mounts maintenance tools whose own
+ * sections must survive, while the profile's unrelated plugins (CodeGraph,
+ * GitHub MCP, runtime guidance) stay out just as they do for a player.
+ */
+export const DEFAULT_HOST_KEPT_SECTIONS: readonly string[] = [
+  ...DEFAULT_KEPT_SECTIONS,
+  'mcp:ra2yr',
+  'tool:spawn_player',
+  ...HOST_TOOL_SECTIONS,
+]
+
 /** One assembled prompt section, as the registry hands it over. */
 export interface NamedSection {
   readonly name: string

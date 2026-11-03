@@ -8,9 +8,17 @@
 # binding table, and a session without a `tools` row sees no game tools at all.
 #
 # The package's root row (`dsh-ra2yr-agent`) narrows each RA2YR preset's
-# inherited tools to this server's tools plus DSH's default `send_message`;
-# other inherited tools are removed from the prompt, lookup and dispatch table.
+# inherited tools to role game tools, read-only retrieval and communication;
+# an explicit review mask and dispatch guard prevent Agent-owned tool escapes.
+# Replace, never double-register, the root policy provider. Preserve base defaults
+# for every unrelated preset; the replacement only caps the two learning presets.
+- id: sandbox-policy
+  disabled: true
+
 - insert:
+    - id: ra2yr-learning-policy
+      name: 'dsh-ra2yr-agent/learning-policy'
+
     - id: ra2yr-connection
       name: 'dsh-ra2yr-agent/connection'
       config:
@@ -58,32 +66,25 @@
           - id: ra2yr-subagent-control
             name: '@deepseek-ai/dsh-tool-subagent-control'
 
-          # Editing tools for review mode. A preset realm does not inherit the
-          # host's tool plugins, so they are mounted here and hidden from battle
-          # turns by the root row's allow-list mask; releasing that mask in
-          # review mode is what makes them visible again.
+          # Players only read the learning checkout; maintenance tooling stays
+          # in the host composition, so no write, command, skill or web plugin
+          # is mounted here at all.
           - id: agent-instructions
             name: '@deepseek-ai/dsh-agent-instructions'
             config:
               maxBytes: 65536
-          - id: tool-bash
-            name: '@deepseek-ai/dsh-tool-bash'
-            disabled: !!js process.platform === 'win32'
           - id: tool-fs
             name: '@deepseek-ai/dsh-tool-fs'
           - id: tool-fs-search
             name: '@deepseek-ai/dsh-tool-fs-search'
             config:
               sampleOverCapGlobResults: false
-          - id: skill-filesystem
-            name: '@deepseek-ai/dsh-skill-filesystem'
-          - id: tool-skill
-            name: '@deepseek-ai/dsh-tool-skill'
 
           - id: ra2yr-tools
             name: 'dsh-ra2yr-agent/tools'
             config:
               serverName: ra2yr
+              includeExtensions: true
               # Players may claim a seat and use gameplay tools; match/process
               # lifecycle controls are reserved for the host preset.
               tools:
@@ -125,7 +126,7 @@
             name: '@deepseek-ai/dsh-persona'
             config:
               includeRuntimeContext: false
-              prefix: 你是《红色警戒 2：尤里的复仇》的主持 Agent：管理对局，按需创建或联系玩家会话，手动分发席位钥匙，并负责启动与关闭实例；自己不操作部队。
+              prefix: 你是《红色警戒 2：尤里的复仇》的主持 Agent：管理对局，按需创建或联系玩家会话，手动分发席位钥匙，并负责启动与关闭实例；自己不操作部队。对局之间维护共享的学习仓库。
 
           - id: ra2yr-subagent
             name: '@deepseek-ai/dsh-tool-subagent'
@@ -143,10 +144,36 @@
           - id: ra2yr-host-subagent-control
             name: '@deepseek-ai/dsh-tool-subagent-control'
 
+          # Maintenance tooling lives here for good: players only read the
+          # learning checkout, so the host is the single writer.
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+            config:
+              search: true
+              fetch: true
+
           - id: ra2yr-tools
             name: 'dsh-ra2yr-agent/tools'
             config:
               serverName: ra2yr
+              includeExtensions: false
               # Hosts change matches; unit orders stay with the players.
               tools:
                 - get_current_match

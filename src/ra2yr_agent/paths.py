@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Mapping
 
 HOME_ENV = "RA2YR_AGENT_HOME"
-AREAS = frozenset({"config", "state", "logs", "cache", "tmp", "diagnostics"})
+AREAS = frozenset({"config", "state", "logs", "cache", "tmp", "diagnostics", "learning"})
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 

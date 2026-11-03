@@ -5,15 +5,19 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-// The route adapter needs only schema construction and message creation from DSH.
-// Stub those dependencies, not the plugin, and do not start a DSH server.
+// The route adapter needs only schema construction, the sandbox policy service
+// shape and scope lookups from DSH. Stub those dependencies, not the plugin.
 const hooks = registerHooks({
   resolve(specifier, context, nextResolve) {
     const source = specifier === '@deepseek-ai/schemastery'
       ? 'const chain = new Proxy(() => chain, { get: () => chain }); export default chain;'
-      : specifier === '@deepseek-ai/dsh-llm'
-        ? 'export const createUserMessage = value => value;'
-        : null
+      : specifier === '@deepseek-ai/dsh-sandbox-policy'
+        ? 'export class SandboxPolicyService { static inject = ["sessionProjections"] }'
+        : specifier === '@deepseek-ai/cordis'
+          ? 'export const resolveConfig = (runtime, value) => value;'
+          : specifier === '@deepseek-ai/dsh-scope'
+            ? 'export const scopeOf = ctx => ctx.scope; export const scopeParentOf = scope => scope.parent;'
+            : null
     return source === null ? nextResolve(specifier, context)
       : { url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true }
   },
@@ -28,8 +32,9 @@ const mount = (repoRoot) => {
     effect: callback => { callback() },
     inject: (_services, callback) => { callback(context) },
     get: () => undefined,
-    tools: { schemas: () => [] },
+    tools: { schemas: () => [], guard: () => () => {} },
     agents: { list: () => [] },
+    sessionProjections: { register() {} },
     systemPrompt: { context: () => {} },
     connection: { fetch: { register: route => { routes.set(route.path, route.fetch); return () => {} } } },
   }

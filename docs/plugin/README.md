@@ -70,21 +70,21 @@ dsh plugin add /home/youthz/ra2yr-agent/harness-plugins/dsh/dsh-ra2yr-agent --pr
 
 对战与主持预设都挂载 DSH 默认 `tool-subagent-control`，提供 `send_message` 和 `interrupt_agent`；RA2YR 掩码显式保留 `send_message`。玩家的对局钥匙不会自动注入，主持需私下手动交接。
 
-MCP 子进程的 stdout 只承载 JSON-RPC：等待服务就绪之类的进度信息一律走 stderr，协议流不会被日志污染。插件把子进程 stderr 的末尾 8 KiB 保留在内存中，供显式 `diagnose()` 读取，不自动转发；传输关闭后下一次调用会重新拉起子进程并重试一次。单次工具调用默认超时为 180 秒，足以覆盖多席位冷启动。
+MCP 子进程的 stdout 只承载 JSON-RPC：等待服务就绪之类的进度信息一律走 stderr，协议流不会被日志污染。插件把子进程 stderr 的末尾 8 KiB 保留在内存中，供显式 `diagnose()` 读取，不自动转发；传输关闭后下一次明确调用会重新拉起子进程；已经开始的调用发生超时、取消或传输错误时不会自动重放，避免重复副作用。单次工具调用默认超时为 180 秒，足以覆盖多席位冷启动。
 
 主持身份按会话记录：**有对局在跑时**只有该会话可以调用生命周期工具；没有在跑的对局时，第一个调用者直接接任。主持会话被关闭或删除时插件会自动释放身份（调用 `release_host`），主持也可以主动调用它让位；团队成员（team）工具由团队插件注册在 Agent 自己的作用域里，预设掩码无法隐藏，需要彻底去掉时停用该插件。
 
 ## 对战预设
 
-新建会话时选择「RA2YR 对战」（`id: ra2yr`）。该会话的工具集由本包根行 `dsh-ra2yr-agent` 收敛到 `mcp__ra2yr__` 前缀的工具：profile 里其他 MCP 与插件注册的工具不进入请求、不参与查找，也无法执行。
+新建会话时选择「RA2YR 对战」（`id: ra2yr`）。该会话保留玩家游戏工具、通信和只读文件／图片／搜索工具；扩展只接纳服务端标记并且部署允许的 Action。主持预设提供生命周期游戏工具与学习仓库维护工具，不因扩展取得玩家操作能力。
 
-根行用 `ctx.tools.restrict()` 在每个 Agent 自己的作用域上施加 allow 名单。限制只作用于 Agent 继承来的工具，作用域内自己注册的工具照常可见；工具行注册在预设作用域内，因此掩码只影响预设自己挂载的编辑工具。allow 名单按当时的可见工具计算，列表为空时不施加限制，等工具注册完成后再补上。
+根行同时使用 `ctx.tools.restrict()` 收窄继承工具，以及执行期 guard 拒绝不允许的 Agent 自有工具。玩家只保留游戏、通信与只读检索；主持额外保留编辑、命令、skill 与联网，并禁止通过工具审批参数扩大写入范围。两个预设的学习工作目录、底层沙箱和开发链接边界见[学习工作区](../learning/README.md#dsh-工作空间与权限)。
 
-系统提示词由两处决定：预设的 persona 只声明身份，根行的 `keepSections` 决定哪些段落可以进入请求。默认保留 `harness:identity` 与 persona 两段，本仓库的补丁额外保留游戏自己的 `mcp:ra2yr`；CodeGraph、GitHub MCP、MCP resources 与运行时说明都不进入对战会话。段落按名字精确匹配，因此其他插件新增段落时默认被排除，需要保留就把它加进 `keepSections`。persona 行同时提供 `includeRuntimeContext: false`，工作目录、沙箱、审批与 URL 快照不进入对战请求。
+系统提示词由两处决定：预设的 persona 只声明身份，根行的 `keepSections` 决定哪些段落可以进入请求。玩家默认保留 `harness:identity` 与 persona 两段，本仓库的补丁额外保留游戏自己的 `mcp:ra2yr`；主持另外保留 bash、文件与联网工具的说明。CodeGraph、GitHub MCP、MCP resources 与运行时说明都不进入这两类会话。段落按名字精确匹配，因此其他插件新增段落时默认被排除，需要保留就把它加进 `keepSections`。persona 行同时提供 `includeRuntimeContext: false`，通用的可选运行时快照不进入对战请求；角色说明和沙箱策略等 required 上下文仍会提供有效目录与权限边界。
 
 预设的插件列表是声明时的快照：DSH 给内置预设新增子插件时不会自动跟随，升级后需要对照 DSH 的 `standard` 预设复查。
 
-插件包的根入口还提供一张「RA2YR 配置」设置页，用于读写本机的 `config/game-runtime.local.json`：保存带修订号校验，不触发准备；派生文件仍由 [准备步骤](../runtime/build-and-prepare.md)重写，页面上的「准备游戏」按钮以后台任务执行该脚本并轮询结果。页面还核对各目录形态与准备状态（是否存在准备清单、启动器是否存在、生成文件哈希是否相符），用来决定是否跳过准备；输入路径存在性、固定指纹与路径重叠仍由准备步骤负责。
+插件包的根入口还提供一张「RA2YR 配置」设置页，用于读写按[应用目录规则](../runtime/storage.md#配置发现与迁移)选择的本机游戏配置：保存带修订号校验，不触发准备；派生文件仍由 [准备步骤](../runtime/build-and-prepare.md)重写，页面上的「准备游戏」按钮以后台任务执行该脚本并轮询结果。页面还核对各目录形态与准备状态（是否存在准备清单、启动器是否存在、生成文件哈希是否相符），用来决定是否跳过准备；输入路径存在性、固定指纹与路径重叠仍由准备步骤负责。
 
 设置页只编辑**目录池**一种形态：顶层写 `instances_root`，席位 `i` 使用 `<root>/inst-<i+1>`，目录数量由 agent 数量决定，不用手填路径，缺失的目录准备时自动创建。
 
@@ -118,8 +118,8 @@ python3 -m unittest discover -s tests -p 'test_ra2yr_observation_smoke.py' -v
 
 重启 Host 后新建两个会话，一个选「RA2YR 对战」，一个保持默认预设，分别核对：
 
-1. 对战会话的工具列表只包含 `mcp__ra2yr__` 前缀的工具，默认预设会话不包含任何游戏工具。
-2. 对战会话的系统提示词只含 harness identity、对战 persona 与游戏自己的工具说明，不含 CodeGraph、GitHub MCP 或 MCP resources 的段落；默认预设会话保持原样。
+1. 对战会话只包含玩家游戏工具、配置允许的扩展、通信及只读文件工具；默认预设会话不包含游戏工具。
+2. 对战会话保留 identity、persona、游戏说明、学习工作区约定和必要权限上下文，不包含 CodeGraph、GitHub MCP 或 MCP resources 段落；默认预设保持原样。
 3. 在对战会话开始对话后，会话日志里最新一条 `request/header` 记录的工具集与第 1 条一致；工具可见性以实际请求为准，不以界面上出现的配置为准。
 
 ## 生命周期与排错
@@ -133,6 +133,6 @@ python3 -m unittest discover -s tests -p 'test_ra2yr_observation_smoke.py' -v
 - stdout 必须只包含 MCP JSON-RPC；调试信息使用 stderr。不要在启动命令前后加入会向 stdout 打印提示的 shell 包装。
 - DSH 默认可重连失去连接的 MCP 服务。Python 进程重启会重建对象池，之前记录的对象 ID 不可跨进程沿用，应重新查询。
 
-对战预设通过 `ctx.tools.restrict()` 让该会话的工具集只保留 `mcp__ra2yr__` 前缀的工具；该预设实际发布 25 个工具（生产、放置、产线控制和三组单位命令等），不是 MCP 服务的全部 35 个工具。生产、放置、产线控制和单位命令会改变当前对局，是否允许模型调用由使用方决定。它不执行模型提交的 Python Action。
+内置游戏工具仍采用预设显式名单，学习扩展由服务端标记后加入玩家工具集合；可见性配置不能把主持角色变成玩家。生产、放置、产线控制和单位命令会改变当前对局。扩展只加载学习目录中显式登记的受信任 Python 文件，不接受通过工具参数即时提交源码；文件沙箱不隔离 MCP 进程内的扩展执行。
 
 服务端事件由 [dsh-ra2yr-agent](../../harness-plugins/dsh/dsh-ra2yr-agent/README.md) 接收：它取代官方 mcp-client 连到同一个服务，把 `notifications/message` 按队列策略投递给游戏会话。投递策略与配置项见该包的 README 与 `cordis.patch.yml`。

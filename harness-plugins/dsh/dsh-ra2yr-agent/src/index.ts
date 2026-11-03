@@ -21,6 +21,7 @@ import { commonSections, prepareFingerprint, prepareScope, prepareSections } fro
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import { scopeOf, scopeParentOf } from '@deepseek-ai/dsh-scope'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-system-prompt'
@@ -30,18 +31,22 @@ import { ConfigConflictError, ConfigLocationError, MANIFEST_NAME, defaultRepoRoo
   prepareMode, readStatus, resolveConfigPath, saveConfig,
   targetDirectories } from './config-surface.ts'
 import { type ConfigIssue, validateConfig } from './config-validate.ts'
-import { announceMode, registerModeContext } from './mode.ts'
+import { registerRoleContext } from './role.ts'
 import { MAP_METHODS, mapReply } from './map-rpc.ts'
 import { type PreparePlan, PrepareRunner } from './prepare-runner.ts'
 import { prepareStageOrder } from './prepare-progress.ts'
 import { SurfacePolicy } from './policy.ts'
-import { DEFAULT_KEPT_SECTIONS, selectSections } from './sections.ts'
+import { LearningSandboxPolicy } from './learning-policy.ts'
+import { learningWorkspace, roleToolDenial, type RoomRole } from './learning.ts'
+import type {} from '@deepseek-ai/dsh-working-directory'
+import { DEFAULT_HOST_KEPT_SECTIONS, DEFAULT_KEPT_SECTIONS, selectSections } from './sections.ts'
 
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'ra2yr-agent'
 
 /** Services the narrowing is built from; the preset registry is read lazily. */
-export const inject = ['tools', 'agents']
+export const inject = ['tools', 'agents', 'workingDirectory', 'sandboxPolicy',
+  'sessions', 'sessionPersistence', 'sessionProjections', 'sessionQuery']
 
 /** Resolved plugin config. */
 export interface Config {
@@ -51,8 +56,10 @@ export interface Config {
   hostPresetId: string
   /** Model-facing name prefix that identifies this server's tools. */
   toolPrefix: string
-  /** Exact system-prompt section names this preset's Agents may carry. */
+  /** Exact system-prompt section names a player Agent may carry. */
   keepSections: string[]
+  /** Exact system-prompt section names a host Agent may carry. */
+  hostKeepSections: string[]
   /** Checkout root for preparation and legacy config compatibility; empty resolves from this module. */
   repoRoot: string
   /** Injected message source kinds that a RA2YR turn drops instead of reading. */
@@ -67,6 +74,7 @@ export const Config = z.object({
   hostPresetId: z.string().default('ra2yr-host'),
   toolPrefix: z.string().default('mcp__ra2yr__'),
   keepSections: z.array(String).default([...DEFAULT_KEPT_SECTIONS]),
+  hostKeepSections: z.array(String).default([...DEFAULT_HOST_KEPT_SECTIONS]),
   repoRoot: z.string().default(''),
   dropSources: z.array(String).default(['plugin:dsh-codegraph']),
   denyInHost: z.array(String).default(['spawn_teammate']),
@@ -87,12 +95,6 @@ const PREPARE_METHOD = 'ra2yr-config/prepare'
 /** Endpoint the page polls for the preparation job. */
 const PREPARE_STATUS_METHOD = 'ra2yr-config/prepare-status'
 
-/** Endpoint reporting one Agent's mode, for the button inside its session. */
-const MODE_STATE_METHOD = 'ra2yr-mode/state'
-
-/** Endpoint granting or lifting review mode for one Agent. */
-const MODE_GRANT_METHOD = 'ra2yr-mode/grant'
-
 /** Hard cap for one preparation run; hashing large artifacts is slow. */
 const PREPARE_TIMEOUT_MS = 600_000
 
@@ -112,12 +114,65 @@ export function apply(ctx: Context, config: Config): void {
 
   const policy = new SurfacePolicy<Agent>({
     composedPreset: composed,
-    visibleToolNames: agent => ctx.tools.schemas(agent).map(tool => tool.name),
+    inheritedToolNames: agent => {
+      const scope = scopeOf(agent.ctx)
+      if (scope === undefined) throw new Error('RA2YR 工具限制需要 Agent 工具作用域。')
+      return ctx.tools.schemas(scopeParentOf(scope)).map(tool => tool.name)
+    },
     liveAgents: () => ctx.agents.list(),
   }, {
-    presetIds: [config.presetId, config.hostPresetId].filter(id => id !== ''),
+    playerPresetId: config.presetId,
+    hostPresetId: config.hostPresetId,
     toolPrefix: config.toolPrefix,
   })
+
+  const learningPolicy = ctx.sandboxPolicy instanceof LearningSandboxPolicy ? ctx.sandboxPolicy : undefined
+  learningPolicy?.setRoleIds(config.presetId, config.hostPresetId)
+  const roleOf = (agent: Agent): RoomRole | undefined => {
+    const preset = composed(agent)
+    if (preset === config.hostPresetId) return 'host'
+    return preset === config.presetId ? 'player' : undefined
+  }
+  const isRoom = (agent: Agent): boolean => roleOf(agent) !== undefined
+  const reconcileMask = (agent: Agent): void => { policy.reconcile(agent) }
+  const reconcileMasks = (): void => { for (const agent of ctx.agents.list()) reconcileMask(agent) }
+  ctx.tools.guard(exec => {
+    const agent = exec.agent as Agent | undefined
+    if (agent === undefined) return undefined
+    const role = roleOf(agent)
+    if (role === undefined) return undefined
+    if (exec.name === 'spawn_player' && role !== 'host') return '仅主持可派生玩家。'
+    const denial = roleToolDenial(exec.name, exec.arguments, role, config.toolPrefix)
+    if (denial !== undefined) return denial
+    if (role === 'host'
+        && ['read', 'read_image', 'glob', 'grep', 'write', 'edit', 'bash', 'skill', 'web_search', 'web_fetch'].includes(exec.name)) {
+      const workspace = learningWorkspace()
+      if (workspace.error !== undefined) return workspace.error
+      if (learningPolicy === undefined) return '学习沙箱 policy 未挂载；不能仅凭 cwd 宣称写入隔离。'
+      if (['write', 'edit'].includes(exec.name)
+          && (ctx.get('fs') as { sandboxMode?: unknown } | undefined)?.sandboxMode === undefined) {
+        return '文件 sandbox enforcement 不可用；拒绝学习写入。'
+      }
+      if (exec.name === 'bash'
+          && (ctx.get('shell') as { sandboxMode?: unknown } | undefined)?.sandboxMode === undefined) {
+        return 'bash sandbox enforcement 不可用；拒绝执行命令。'
+      }
+    }
+    return undefined
+  })
+
+  // Run before agent-instructions.ensure so first-turn baseline is learning's.
+  ctx.on('agent/pre-step', async (payload, next) => {
+    const agent = payload.agent
+    reconcileMask(agent)
+    if (isRoom(agent)) {
+      const workspace = learningWorkspace()
+      if (workspace.root !== undefined && ctx.workingDirectory.get(agent.session) !== workspace.root) {
+        await ctx.workingDirectory.set(agent, workspace.root)
+      }
+    }
+    return next()
+  }, { prepend: true })
 
   // Agent-scoped tools (the Team plugin registers them per Agent) are out of
   // reach of the mask, so the host's forbidden calls are refused at dispatch:
@@ -184,20 +239,15 @@ export function apply(ctx: Context, config: Config): void {
   })
 
   ctx.on('agent/created', ({ agent }): undefined => {
-    policy.reconcile(agent)
-    const pending = pendingModes.get(String(agent.session.id))
-    if (pending !== undefined) {
-      pendingModes.delete(String(agent.session.id))
-      switchMode(agent, pending)
-    }
+    reconcileMask(agent)
     return undefined
   })
   ctx.on('agent-preset/selected', (): undefined => {
-    policy.reconcileAll()
+    reconcileMasks()
     return undefined
   })
   ctx.on('tools/change', (): undefined => {
-    policy.reconcileAll()
+    reconcileMasks()
     return undefined
   })
   ctx.on('agent/disposed', ({ agent }): undefined => {
@@ -213,11 +263,11 @@ export function apply(ctx: Context, config: Config): void {
     if (agent === undefined) return next()
     const preset = composed(agent)
     if (preset !== config.presetId && preset !== config.hostPresetId) return next()
-    // Review mode is an ordinary editing session with the game tools removed,
-    // so it keeps the sections the mounted tool plugins registered.
-    if (policy.isReleased(agent)) return next()
     const upstream = await next()
-    return { ...upstream, sections: selectSections(upstream.sections, config.keepSections) }
+    // The host keeps its maintenance tool guidance; both roles still exclude the
+    // profile's unrelated plugin sections.
+    const kept = preset === config.hostPresetId ? config.hostKeepSections : config.keepSections
+    return { ...upstream, sections: selectSections(upstream.sections, kept) }
   })
 
   // The settings page reads through DSH's authenticated /api bridge: a route
@@ -235,68 +285,9 @@ export function apply(ctx: Context, config: Config): void {
     }
   })
 
-  // Review mode is a mask lift, not a preset change: the model keeps its
-  // history, and the harness reports the added tools on the next request.
-  registerModeContext(ctx, agent => policy.isReleased(agent))
+  registerRoleContext(ctx, roleOf,
+    agent => ctx.workingDirectory.get(agent.session))
 
-  // A grant may arrive while the session has no live Agent (after a restart,
-  // or before the next turn); remember it and apply once the Agent appears.
-  const pendingModes = new Map<string, boolean>()
-
-  const switchMode = (agent: Agent, review: boolean): void => {
-    if (review === policy.isReleased(agent)) return
-    if (review) policy.release(agent)
-    else policy.restore(agent)
-    announceMode(agent, review)
-  }
-
-  const findAgent = (sessionId: unknown): Agent | undefined =>
-    typeof sessionId === 'string'
-      ? ctx.agents.list().find(candidate => String(candidate.session.id) === sessionId)
-      : undefined
-
-  const handleMode = (method: string, payload: unknown): Record<string, unknown> => {
-    if (method === MODE_STATE_METHOD) {
-      // The page decides from the session projection whether this is a battle
-      // session; the host only reports the current intent for that session.
-      const sessionId = (payload as { sessionId?: unknown } | null)?.sessionId
-      const agent = findAgent(sessionId)
-      const review = agent !== undefined
-        ? policy.isReleased(agent)
-        : typeof sessionId === 'string' && pendingModes.get(sessionId) === true
-      return {
-        ok: true,
-        value: {
-          live: agent !== undefined,
-          status: agent?.status ?? 'idle',
-          review: review === true,
-        },
-      }
-    }
-    const draft = payload as { sessionId?: unknown, review?: unknown } | null
-    if (typeof draft?.sessionId !== 'string' || typeof draft.review !== 'boolean') {
-      return { ok: false, error: { code: 'gateway/bad-request', message: 'sessionId 与 review 必填', details: {} } }
-    }
-    const agent = findAgent(draft.sessionId)
-    if (agent === undefined) {
-      pendingModes.set(draft.sessionId, draft.review)
-      return { ok: true, value: { sessionId: draft.sessionId, review: draft.review, pending: true } }
-    }
-    pendingModes.delete(draft.sessionId)
-    switchMode(agent, draft.review)
-    return { ok: true, value: { sessionId: draft.sessionId, review: policy.isReleased(agent), pending: false } }
-  }
-
-  ctx.inject(['connection'], (scoped) => {
-    for (const method of [MODE_STATE_METHOD, MODE_GRANT_METHOD]) {
-      scoped.effect(() => scoped.connection.fetch.register({
-        path: `/api/${method}`,
-        methods: ['POST'],
-        requestBody: 'buffered',
-        fetch: (request) => withEnvelope(request, method, payload => handleMode(method, payload)),
-      }), `ra2yr-agent: ${method} route`)
-    }
-  })
   ctx.effect(() => () => { runner.dispose() }, 'ra2yr-agent: prepare runner')
 }
 
@@ -333,7 +324,7 @@ async function configResponse(request: Request, repoRoot: string, method: string
 }
 
 /** How every route answers: one authenticated POST carrying a client envelope. */
-type EnvelopeHandler = (payload: unknown) => Record<string, unknown>
+type EnvelopeHandler = (payload: unknown) => Record<string, unknown> | Promise<Record<string, unknown>>
 
 /**
  * Validate the Connection envelope and turn a handler result into a response.
@@ -362,7 +353,7 @@ async function withEnvelope(
     return new Response('invalid RPC envelope', { status: 400 })
   }
   try {
-    return reply(envelope.rpcId, handle(envelope.payload))
+    return reply(envelope.rpcId, await handle(envelope.payload))
   } catch (error: unknown) {
     if (error instanceof ConfigLocationError) {
       return reply(envelope.rpcId, {

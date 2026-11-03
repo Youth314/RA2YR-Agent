@@ -39,6 +39,8 @@ export interface Config {
      * connection row ignores this field.
      */
     tools: string[];
+    /** Include MCP tools explicitly marked as learning extensions. */
+    includeExtensions: boolean;
 }
 /** Schema with the defaults the loader applies before `apply` runs. */
 export declare const Config: z<Partial<Config>, Config>;

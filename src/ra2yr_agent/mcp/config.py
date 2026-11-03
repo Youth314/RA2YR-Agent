@@ -28,12 +28,13 @@ class ToolSettings:
     source: str | None
 
 
-def load_settings(path: Path | None = None) -> ToolSettings:
+def load_settings(path: Path | None = None, *,
+                  known: frozenset[str] | set[str] | None = None) -> ToolSettings:
     """Read the switches; a missing file enables every known tool."""
     target = path or (Path(os.environ[CONFIG_ENV]) if CONFIG_ENV in os.environ
                       else (config_path("actions.local.json")
                             if os.environ.get("RA2YR_AGENT_HOME") else DEFAULT_CONFIG))
-    known = _known_names()
+    known = _known_names() if known is None else frozenset(known)
     if not target.is_file():
         return ToolSettings(enabled=frozenset(known), disabled=frozenset(), source=None)
     try:
@@ -74,4 +75,7 @@ def _known_names() -> frozenset[str]:
     """Only Actions are configurable; lifecycle tools are always registered."""
     from ra2yr_agent.actions import ACTION_NAMES
 
-    return ACTION_NAMES
+    from ra2yr_agent.learning.actions import load_learning_actions
+
+    extensions = load_learning_actions()
+    return ACTION_NAMES | frozenset(action.name for action in extensions.actions)
