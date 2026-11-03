@@ -3,18 +3,19 @@ import { resolveConfig, type Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import { SandboxPolicyService, type SandboxPolicyRequest, type Config } from '@deepseek-ai/dsh-sandbox-policy'
 import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
-import type {} from './mode-types.ts'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import { learningWorkspace } from './learning.ts'
 
 export class LearningSandboxPolicy extends SandboxPolicyService {
-  private readonly presetIds = new Set(['ra2yr', 'ra2yr-host'])
+  /** Only the host maintains the checkout; players stay read-only. */
+  private playerPresetId = 'ra2yr'
+  private hostPresetId = 'ra2yr-host'
 
-  /** Update the shared set in place so Cordis service views see the same targets. */
-  setPresetIds(ids: readonly string[]): void {
-    this.presetIds.clear()
-    for (const id of ids) if (id !== '') this.presetIds.add(id)
+  /** Update the role ids in place so Cordis service views see the same targets. */
+  setRoleIds(player: string, host: string): void {
+    this.playerPresetId = player
+    this.hostPresetId = host
   }
 
   override resolve(request: SandboxPolicyRequest = {}): SandboxExecutionPolicy {
@@ -22,16 +23,17 @@ export class LearningSandboxPolicy extends SandboxPolicyService {
     const session = request.session
     if (session === undefined) return base
     const preset = this.ctx.sessionProjections.stateOf(session, 'agentPreset')
-    if (preset == null || !this.presetIds.has(preset)) return base
+    const host = preset === this.hostPresetId
+    if (preset !== this.playerPresetId && !host) return base
     const workspace = learningWorkspace()
     const standing = super.resolve({ session })
     // Explicit overrides, old permission grants and immutable header.cwd cannot
     // widen these presets. Missing initialization never becomes a writable cwd.
+    const writable = host && workspace.root !== undefined
+      && base.mode !== 'read-only' && standing.mode !== 'read-only'
     return {
       ...base,
-      mode: workspace.root !== undefined
-        && this.ctx.sessionProjections.stateOf(session, 'ra2yrMode')?.applied === 'review'
-        ? (base.mode === 'read-only' || standing.mode === 'read-only' ? 'read-only' : 'workspace-write') : 'read-only',
+      mode: writable ? 'workspace-write' : 'read-only',
       workspaceRoot: workspace.root ?? base.workspaceRoot,
     }
   }

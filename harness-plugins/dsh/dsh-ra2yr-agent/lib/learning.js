@@ -32,19 +32,23 @@ export function learningWorkspace(env = process.env) {
         return { error: `学习工作区不可用；请由用户显式运行 learning 初始化。${error instanceof Error ? error.message : String(error)}` };
     }
 }
-export const BATTLE_READ_TOOLS = new Set(['read', 'read_image', 'glob', 'grep']);
-export const REVIEW_TOOLS = new Set([
-    ...BATTLE_READ_TOOLS, 'write', 'edit', 'bash', 'skill', 'send_message', 'web_search', 'web_fetch',
+/** Read-only retrieval both roles may use. */
+export const PLAYER_READ_TOOLS = new Set(['read', 'read_image', 'glob', 'grep']);
+/** What the host adds to read the learning checkout and maintain it. */
+export const HOST_MAINTENANCE_TOOLS = new Set([
+    ...PLAYER_READ_TOOLS, 'write', 'edit', 'bash', 'skill', 'web_search', 'web_fetch',
 ]);
 /** Dispatch backstop: scope masks do not constrain Agent-owned tools. */
-export function modeToolDenial(name, args, review, toolPrefix) {
+export function roleToolDenial(name, args, role, toolPrefix) {
     if (args !== null && typeof args === 'object'
         && ('sandbox_permissions' in args || 'justification' in args)) {
         return '学习会话禁止权限升级参数；写入边界固定为 learning，不能扩大。';
     }
-    if (review)
-        return REVIEW_TOOLS.has(name) ? undefined : `复盘模式禁止工具 ${name}；游戏与派生会话工具不可用。`;
-    return name.startsWith(toolPrefix) || BATTLE_READ_TOOLS.has(name)
-        || name === 'send_message' || name === 'spawn_player'
-        ? undefined : `对战模式禁止工具 ${name}；仅允许游戏、只读检索与角色通信。`;
+    if (role === 'host') {
+        return name.startsWith(toolPrefix) || HOST_MAINTENANCE_TOOLS.has(name)
+            || name === 'send_message' || name === 'spawn_player'
+            ? undefined : `主持模式禁止工具 ${name}；只允许对局管理、学习维护与通信。`;
+    }
+    return name.startsWith(toolPrefix) || PLAYER_READ_TOOLS.has(name) || name === 'send_message'
+        ? undefined : `玩家模式禁止工具 ${name}；写入、命令与联网由主持完成。`;
 }

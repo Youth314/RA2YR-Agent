@@ -4,7 +4,9 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { registerHooks } from 'node:module'
 import { test } from 'node:test'
-import { learningWorkspace, modeToolDenial, REVIEW_TOOLS } from '../lib/learning.js'
+import {
+  HOST_MAINTENANCE_TOOLS, PLAYER_READ_TOOLS, learningWorkspace, roleToolDenial,
+} from '../lib/learning.js'
 import { selectTools } from '../lib/tool-selection.js'
 
 // Unit tests use the exact public service shape, without booting any Host.
@@ -13,48 +15,37 @@ const hooks = registerHooks({ resolve(specifier, context, next) {
     ? `export class SandboxPolicyService {
         static inject = ['sessionProjections'];
         constructor(ctx, config) { this.ctx = ctx; this.defaultMode = config.mode; this.workspaceRoot = config.workspaceRoot }
-        resolve(request = {}) { return { mode: request.mode ?? request.session?.override ?? this.defaultMode,
-          workspaceRoot: request.session?.header.cwd ?? this.workspaceRoot,
-          ...(request.session ? { sessionId: request.session.id } : {}) } }
+        resolve(request = {}) {
+          const { session } = request
+          return { mode: request.mode ?? (session === undefined ? undefined
+              : this.ctx.sessionProjections.stateOf(session, 'sandboxMode')) ?? this.defaultMode,
+            workspaceRoot: session?.header?.cwd ?? this.workspaceRoot,
+            ...(session === undefined ? {} : { sessionId: session.id }) }
+        }
       }`
     : specifier === '@deepseek-ai/dsh-scope'
       ? 'export const scopeOf = ctx => ctx.scope; export const scopeParentOf = scope => scope.parent;'
     : specifier === '@deepseek-ai/cordis'
       ? 'export const resolveConfig = (runtime, value) => value;'
-    : specifier === 'zod'
-      ? `const schema = new Proxy({ parse: value => value }, { get: (target, key) => key in target ? target[key] : () => schema });
-         export const z = { enum: () => schema, object: () => schema, boolean: () => schema };`
-    : specifier === '@deepseek-ai/dsh-session'
-      ? `export const SessionSeq = value => value;
-         export const pluginRecordOf = event => event.ignorable === true && event.type.startsWith('plugin:') ? event : undefined;
-         export function appendPluginRecord(session, type, data) {
-           const records = session.records ??= [];
-           const seq = records.length;
-           records.push({ type, data: structuredClone(data), seq, time: Date.now(), ignorable: true });
-           return seq;
-         }`
     : specifier === '@deepseek-ai/schemastery'
       ? 'const chain = new Proxy(() => chain, { get: () => chain }); export default chain;'
-      : specifier === '@deepseek-ai/dsh-llm'
-        ? 'export const createUserMessage = value => value;' : null
+      : null
   return source === null ? next(specifier, context)
     : { url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true }
 } })
 const { LearningSandboxPolicy } = await import('../lib/learning-policy.js')
 const { apply } = await import('../lib/index.js')
-const { modeProjectionDefinition, recordAppliedMode } = await import('../lib/mode-state.js')
 hooks.deregister()
 
+/** Session projection reads: the preset names the role, the log holds mode overrides. */
 function projectionMock() {
-  let definition = modeProjectionDefinition
   return {
-    register(value) { definition = value },
+    register() {},
     stateOf(session, key) {
       if (key === 'agentPreset') return session.preset
-      if (key !== 'ra2yrMode') return undefined
-      return (session.records ?? []).reduce((state, event) => definition.apply(state, event), definition.init())
+      if (key === 'sandboxMode') return session.sandboxMode ?? null
+      return undefined
     },
-    wire(session) { return definition.wire.view(this.stateOf(session, 'ra2yrMode')) },
   }
 }
 
@@ -100,179 +91,219 @@ test('extension selection unions tagged MCP metadata with static names; hosts re
   assert.deepEqual(selectTools(available, ['extension'], true).map(t => t.name), ['extension'])
 })
 
-test('explicit battle/review allowlists deny own tools, all game calls in review and escalation', () => {
-  for (const name of ['read', 'read_image', 'glob', 'grep', 'send_message', 'mcp__ra2yr__produce']) {
-    assert.equal(modeToolDenial(name, {}, false, 'mcp__ra2yr__'), undefined)
+test('roleToolDenial permits each role its standing tools and refuses privilege escalation', () => {
+  const prefix = 'mcp__ra2yr__'
+  for (const name of [...PLAYER_READ_TOOLS, 'send_message', `${prefix}produce`]) {
+    assert.equal(roleToolDenial(name, {}, 'player', prefix), undefined)
   }
-  for (const name of ['write', 'edit', 'bash', 'skill', 'web_search', 'web_fetch', 'spawn_teammate', 'own_unsafe_tool']) {
-    assert.ok(modeToolDenial(name, {}, false, 'mcp__ra2yr__'))
+  for (const name of ['write', 'edit', 'bash', 'skill', 'web_search', 'web_fetch',
+    'spawn_player', 'spawn_teammate', 'own_unsafe_tool']) {
+    assert.match(roleToolDenial(name, {}, 'player', prefix), /玩家模式禁止工具/)
   }
-  for (const name of REVIEW_TOOLS) assert.equal(modeToolDenial(name, {}, true, 'mcp__ra2yr__'), undefined)
-  for (const name of ['mcp__ra2yr__produce', 'mcp__ra2yr__extension', 'spawn_player', 'own_unsafe_tool']) {
-    assert.ok(modeToolDenial(name, {}, true, 'mcp__ra2yr__'))
+  for (const name of [...HOST_MAINTENANCE_TOOLS, 'send_message', 'spawn_player', `${prefix}start_match`]) {
+    assert.equal(roleToolDenial(name, {}, 'host', prefix), undefined)
   }
-  for (const sandbox_permissions of ['workspace-write', 'danger-full-access', undefined]) {
-    assert.ok(modeToolDenial('bash', { sandbox_permissions }, true, 'mcp__ra2yr__'))
+  for (const name of ['spawn_teammate', 'interrupt_agent', 'own_unsafe_tool']) {
+    assert.match(roleToolDenial(name, {}, 'host', prefix), /主持模式禁止工具/)
   }
+  // Escalation arguments are refused before the role allow list, for every role.
+  for (const role of ['player', 'host']) {
+    for (const args of [{ sandbox_permissions: 'workspace-write' },
+      { sandbox_permissions: 'danger-full-access' }, { justification: 'trust me' }]) {
+      assert.match(roleToolDenial('read', args, role, prefix), /权限升级/)
+    }
+  }
+  assert.equal(roleToolDenial('read', null, 'player', prefix), undefined)
 })
 
-test('policy resolves persisted presets independently of immutable header cwd and caps every override', t => {
+test('sandbox policy resolves player read-only, caps the host at workspace-write and preserves explicit limits', t => {
   const { root } = fixture(t)
-  const ctx = { sessionProjections: projectionMock() }
-  const service = new LearningSandboxPolicy(ctx, { mode: 'workspace-write', workspaceRoot: '/deployment' })
-  for (const preset of ['ra2yr', 'ra2yr-host']) {
-    const session = { id: preset, preset, header: Object.freeze({ cwd: '/main-project', agentPreset: 'old-preset' }) }
-    assert.deepEqual(service.resolve({ session }), { mode: 'read-only', workspaceRoot: root, sessionId: preset })
-    recordAppliedMode(session, 'review')
-    assert.equal(service.resolve({ session }).mode, 'workspace-write')
-    assert.equal(service.resolve({ session, mode: 'danger-full-access' }).mode, 'workspace-write')
-    session.override = 'read-only'
-    assert.equal(service.resolve({ session }).mode, 'read-only')
-    assert.equal(service.resolve({ session, mode: 'danger-full-access' }).mode, 'read-only')
-    assert.equal(session.header.cwd, '/main-project')
-    delete session.override
-    delete process.env.RA2YR_AGENT_HOME
-    assert.equal(service.resolve({ session }).mode, 'read-only')
-    process.env.RA2YR_AGENT_HOME = root + '/..' // dot-dot HOME is invalid too
-    assert.equal(service.resolve({ session }).mode, 'read-only')
-    process.env.RA2YR_AGENT_HOME = root.slice(0, -'/learning'.length)
-    recordAppliedMode(session, 'battle')
-    assert.equal(service.resolve({ session }).mode, 'read-only')
-  }
+  const service = new LearningSandboxPolicy({ sessionProjections: projectionMock() },
+    { mode: 'danger-full-access', workspaceRoot: '/deployment' })
+  const player = { id: 'player', preset: 'ra2yr', header: Object.freeze({ cwd: '/main-project' }) }
+  const host = { id: 'host', preset: 'ra2yr-host', header: Object.freeze({ cwd: '/main-project' }) }
+
+  assert.deepEqual(service.resolve({ session: player }),
+    { mode: 'read-only', workspaceRoot: root, sessionId: 'player' })
+  assert.equal(service.resolve({ session: player, mode: 'danger-full-access' }).mode, 'read-only')
+  assert.deepEqual(service.resolve({ session: host }),
+    { mode: 'workspace-write', workspaceRoot: root, sessionId: 'host' })
+  // An approved danger request widens neither role beyond the learning root.
+  assert.equal(service.resolve({ session: host, mode: 'danger-full-access' }).mode, 'workspace-write')
+  assert.equal(service.resolve({ session: host, mode: 'read-only' }).mode, 'read-only')
+  // A persisted standing override stays effective.
+  host.sandboxMode = 'read-only'
+  assert.equal(service.resolve({ session: host }).mode, 'read-only')
+  delete host.sandboxMode
+  assert.equal(service.resolve({ session: host }).mode, 'workspace-write')
+  // An immutable header cwd never becomes the boundary.
+  assert.equal(host.header.cwd, '/main-project')
+
+  // A deployment whose base is read-only never grants the host a write.
+  const readOnly = new LearningSandboxPolicy({ sessionProjections: projectionMock() },
+    { mode: 'read-only', workspaceRoot: '/deployment' })
+  assert.equal(readOnly.resolve({ session: host }).mode, 'read-only')
+  assert.equal(readOnly.resolve({ session: host, mode: 'danger-full-access' }).mode, 'read-only')
+
+  // Missing or invalid HOME keeps both roles read-only and claims no learning root.
+  delete process.env.RA2YR_AGENT_HOME
+  assert.equal(service.resolve({ session: host }).mode, 'read-only')
+  assert.equal(service.resolve({ session: host }).workspaceRoot, '/main-project')
+  assert.equal(service.resolve({ session: player }).mode, 'read-only')
+  process.env.RA2YR_AGENT_HOME = root + '/..'
+  assert.equal(service.resolve({ session: host }).mode, 'read-only')
+  process.env.RA2YR_AGENT_HOME = root.slice(0, -'/learning'.length)
+
+  // Other presets keep the base policy unchanged, including explicit overrides.
   const other = { id: 'other', preset: 'standard', header: { cwd: '/other' } }
   assert.deepEqual(service.resolve({ session: other, mode: 'danger-full-access' }),
     { mode: 'danger-full-access', workspaceRoot: '/other', sessionId: 'other' })
-  assert.deepEqual(service.resolve(), { mode: 'workspace-write', workspaceRoot: '/deployment' })
+  assert.deepEqual(service.resolve(), { mode: 'danger-full-access', workspaceRoot: '/deployment' })
+
+  // Rebinding services reads the same role ids in place.
+  service.setRoleIds('custom-player', 'custom-host')
+  const ra2yrPlayer = { id: 'old', preset: 'ra2yr', header: { cwd: '/main-project' } }
+  assert.equal(service.resolve({ session: ra2yrPlayer }).mode, 'danger-full-access')
+  const customHost = { id: 'custom', preset: 'custom-host', header: { cwd: '/main-project' } }
+  assert.equal(service.resolve({ session: customHost }).mode, 'workspace-write')
+  const customPlayer = { id: 'custom-player', preset: 'custom-player', header: { cwd: '/main-project' } }
+  assert.equal(service.resolve({ session: customPlayer }).mode, 'read-only')
 })
 
-test('root adapter prepends effective cwd before baseline and guards Agent-owned tools without a Host', async t => {
+test('root adapter sets the learning cwd before baseline and guards each role without a Host', async t => {
   const { root } = fixture(t)
-  const events = [], contexts = [], calls = [], routes = new Map()
-  let guard, current = '/main-project', rejectMask = false
-  const inherited = ['read', 'bash', 'mcp__ra2yr__produce']
-  const session = { id: 'live', preset: 'custom-player', header: Object.freeze({ cwd: current }), records: [] }
-  const hostSession = { id: 'host', preset: 'custom-host', header: { cwd: '/main-project' }, records: [] }
+  const events = [], contexts = [], routes = new Map()
+  let guard, enforcement = true
+  const setCalls = []
+  const playerSession = { id: 'live', preset: 'custom-player', header: Object.freeze({ cwd: '/main-project' }) }
+  const hostSession = { id: 'host', preset: 'custom-host', header: Object.freeze({ cwd: '/main-project' }) }
+  const cwds = new Map([[playerSession.id, '/main-project'], [hostSession.id, '/main-project']])
   const liveAgents = []
-  const makeAgent = () => {
-    const created = { preset: session.preset, session,
-      ctx: { scope: { parent: { id: 'preset-scope' } }, tools: { restrict: () => {
-        if (rejectMask) throw new Error('mask unavailable')
-        return () => {}
-      } } }, inject: () => {}, status: 'idle' }
-    liveAgents.push(created)
-    return created
+  const presetOf = new Map()
+  const makeAgent = (session, preset) => {
+    const agent = { preset, session,
+      ctx: { scope: { parent: { id: `${preset}scope` } }, tools: { restrict: () => () => {} } },
+      inject() {}, status: 'idle' }
+    presetOf.set(agent.ctx, preset)
+    liveAgents.push(agent)
+    return agent
   }
-  let agent = makeAgent()
-  let flushes = 0
-  const projections = projectionMock()
+  let playerAgent = makeAgent(playerSession, 'custom-player')
+  const hostAgent = makeAgent(hostSession, 'custom-host')
+  const inherited = ['read', 'bash', 'mcp__ra2yr__produce']
   const ctx = {
     on: (name, callback, options) => { events.push({ name, callback, options }) },
     inject: (_services, callback) => callback(ctx), effect: callback => { callback() },
-    logger: { info() {}, warn() {} }, agents: { list: () => [agent] },
-    tools: { schemas: scope => {
-      assert.ok(scope?.id === 'preset-scope' || scope?.id === 'host-scope',
-        'mask must read an Agent parent scope, not own or root-only tools')
-      return inherited.map(name => ({ name }))
-    }, guard: callback => { guard = callback } },
-    workingDirectory: { get: () => current, set: async (_agent, path) => { calls.push('set'); current = path } },
+    logger: { info() {}, warn() {} }, agents: { list: () => liveAgents },
+    tools: {
+      schemas: scope => {
+        assert.match(scope?.id ?? '', /scope$/, 'mask must read an Agent parent scope')
+        return inherited.map(name => ({ name }))
+      },
+      guard: callback => { guard = callback; return () => {} },
+    },
+    workingDirectory: {
+      get: session => cwds.get(session.id),
+      set: async (agent, path) => { setCalls.push([agent.session.id, path]); cwds.set(agent.session.id, path) },
+    },
     systemPrompt: { context: value => contexts.push(value) },
     connection: { fetch: { register: route => { routes.set(route.path, route.fetch); return () => {} } } },
-    sessionProjections: projections,
-    sessions: { get: id => [session, hostSession].find(candidate => candidate.id === id), flush: async value => {
-      assert.ok([session, hostSession].includes(value)); flushes++; return true
-    } },
-    sessionPersistence: { open() { throw new Error('live unit session must not enter the cold path') } },
-    sessionQuery: { observeSession: async id => {
-      const target = [session, hostSession].find(candidate => candidate.id === id)
-      assert.ok(target)
-      return { projections: { values: { agentPreset: target.preset, ra2yrMode: projections.wire(target) } },
-        [Symbol.dispose]() {} }
-    } },
-    get: name => name === 'agentPresets' ? { composedPreset: value => liveAgents.find(candidate => candidate.ctx === value)?.preset }
-      : name === 'fs' || name === 'shell' ? { sandboxMode: 'workspace-write' } : undefined,
+    sessionProjections: projectionMock(),
+    get: name => name === 'agentPresets'
+      ? { composedPreset: value => presetOf.get(value) }
+      : name === 'fs' || name === 'shell'
+        ? (enforcement ? { sandboxMode: 'workspace-write' } : undefined)
+        : undefined,
   }
   ctx.sandboxPolicy = new LearningSandboxPolicy(ctx, { mode: 'danger-full-access', workspaceRoot: '/deployment' })
   apply(ctx, { presetId: 'custom-player', hostPresetId: 'custom-host', toolPrefix: 'mcp__ra2yr__',
-    keepSections: [], dropSources: [], denyInHost: [], repoRoot: '' })
+    keepSections: ['harness:identity', 'mcp:ra2yr'], dropSources: [], denyInHost: [], repoRoot: '' })
+
   const prepended = events.find(event => event.name === 'agent/pre-step' && event.options?.prepend)
   assert.ok(prepended)
-  await prepended.callback({ agent }, async () => { calls.push('baseline'); assert.equal(current, root); return { kind: 'enter', messages: [] } })
-  assert.deepEqual(calls, ['set', 'baseline'])
-  assert.equal(agent.session.header.cwd, '/main-project')
-  assert.deepEqual(ctx.sandboxPolicy.resolve({ session: agent.session }),
+  let baselineCwd
+  await prepended.callback({ agent: playerAgent }, async () => {
+    baselineCwd = cwds.get(playerSession.id)
+    return { kind: 'enter', messages: [] }
+  })
+  assert.equal(baselineCwd, root, 'first-turn baseline must already run in learning')
+  assert.deepEqual(setCalls, [['live', root]])
+  assert.equal(playerSession.header.cwd, '/main-project', 'the immutable header is never rewritten')
+  assert.deepEqual(ctx.sandboxPolicy.resolve({ session: playerSession }),
     { mode: 'read-only', workspaceRoot: root, sessionId: 'live' })
-  assert.equal(guard({ agent, name: 'read', arguments: {} }), undefined)
-  assert.ok(guard({ agent, name: 'own_unsafe_tool', arguments: {} }))
-  const mode = await routes.get('/api/ra2yr-mode/grant')(new Request('http://unit.invalid', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ type: 'client-request', rpcId: 'test', method: 'ra2yr-mode/grant', payload: { sessionId: 'live', review: true } }),
-  }))
-  const selected = (await mode.json()).result.value
-  assert.equal(selected.selected, 'review')
-  assert.equal(selected.applied, 'battle')
-  assert.equal(selected.pending, true)
-  assert.ok(guard({ agent, name: 'write', arguments: {} }), 'selected mode must not alter applied dispatch yet')
-  assert.equal(ctx.sandboxPolicy.resolve({ session }).mode, 'read-only')
-  const enteredReview = await prepended.callback({ agent }, async () => ({ kind: 'enter', messages: [] }))
-  assert.equal(projections.wire(session).applied, 'review')
-  assert.equal(projections.wire(session).pending, false)
-  assert.equal(enteredReview.messages.at(-1).source.mode, 'review')
-  assert.ok(flushes >= 3, 'selection and each accepted boundary must flush native records')
-  assert.ok(session.records.every(record => record.ignorable === true && record.type.startsWith('plugin:ra2yr-mode/')))
-  assert.deepEqual(ctx.sandboxPolicy.resolve({ session: agent.session, mode: 'danger-full-access' }),
-    { mode: 'workspace-write', workspaceRoot: root, sessionId: 'live' })
-  assert.equal(ctx.sandboxPolicy.resolve({ session: hostSession, mode: 'danger-full-access' }).mode, 'read-only')
-  assert.equal(ctx.sandboxPolicy.resolve({ session: hostSession }).workspaceRoot, root)
-  // The host manages matches only: review selection is refused without writing.
-  const hostAgent = { preset: 'custom-host', session: hostSession,
-    ctx: { scope: { parent: { id: 'host-scope' } }, tools: { restrict: () => () => {} } }, inject() {}, status: 'idle' }
-  liveAgents.push(hostAgent)
-  const hostGrant = await routes.get('/api/ra2yr-mode/grant')(new Request('http://unit.invalid', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ type: 'client-request', rpcId: 'host', method: 'ra2yr-mode/grant', payload: { sessionId: 'host', review: true } }),
-  }))
-  const hostReply = (await hostGrant.json()).result
-  assert.equal(hostReply.ok, false)
-  assert.equal(hostReply.error.code, 'ra2yr-mode/role')
-  assert.deepEqual(hostSession.records, [])
-  // A stale review record from an earlier build cannot grant host editing tools.
-  hostSession.records.push(
-    { type: 'plugin:ra2yr-mode/selected', data: { mode: 'review' }, seq: 0, time: 0, ignorable: true },
-    { type: 'plugin:ra2yr-mode/applied', data: { mode: 'review' }, seq: 1, time: 0, ignorable: true })
-  await prepended.callback({ agent: hostAgent }, async () => ({ kind: 'enter', messages: [] }))
-  assert.equal(projections.wire(hostSession).applied, 'battle')
-  assert.equal(projections.wire(hostSession).selected, 'review', 'the stale intent stays visible but is not applied')
-  assert.equal(guard({ agent, name: 'write', arguments: {} }), undefined)
-  assert.ok(guard({ agent, name: 'mcp__ra2yr__produce', arguments: {} }))
-  assert.ok(guard({ agent, name: 'bash', arguments: { sandbox_permissions: 'danger-full-access' } }))
-  const oldAgent = agent
-  for (const event of events.filter(event => event.name === 'agent/disposed')) event.callback({ agent: oldAgent })
-  const recordsBeforeRebuild = session.records.length
-  agent = makeAgent()
-  assert.notEqual(agent, oldAgent)
-  for (const event of events.filter(event => event.name === 'agent/created')) event.callback({ agent })
-  await prepended.callback({ agent }, async () => ({ kind: 'enter', messages: [] }))
-  assert.equal(session.records.length, recordsBeforeRebuild, 'rebuilding an Agent does not reset or duplicate applied mode')
-  assert.equal(guard({ agent, name: 'write', arguments: {} }), undefined)
-  assert.equal(ctx.sandboxPolicy.resolve({ session }).mode, 'workspace-write')
-  inherited.push('skill')
-  rejectMask = true
-  let entered = false
-  await assert.rejects(prepended.callback({ agent }, async () => { entered = true; return { kind: 'enter', messages: [] } }), /mask unavailable/)
-  assert.equal(entered, false, 'failed restriction must prevent the next model request')
-  rejectMask = false
-  await prepended.callback({ agent }, async () => ({ kind: 'enter', messages: [] }))
-  agent.preset = agent.session.preset = 'standard'
-  await prepended.callback({ agent }, async () => ({ kind: 'enter', messages: [] }))
-  agent.preset = agent.session.preset = 'custom-player'
-  await prepended.callback({ agent }, async () => ({ kind: 'enter', messages: [] }))
-  assert.equal(ctx.sandboxPolicy.resolve({ session: agent.session }).mode, 'workspace-write', 'rebind must preserve the same Session review intent')
-  assert.equal(projections.wire(session).selected, 'review')
-  assert.equal(projections.wire(session).applied, 'review')
-  ctx.get = name => name === 'agentPresets' ? { composedPreset: value => liveAgents.find(candidate => candidate.ctx === value)?.preset } : undefined
-  assert.match(guard({ agent, name: 'write', arguments: {} }), /enforcement/)
-  assert.match(guard({ agent, name: 'bash', arguments: {} }), /enforcement/)
+
+  // Player: every write, command, skill, web and spawn call is refused.
+  for (const name of ['write', 'edit', 'bash', 'skill', 'web_search', 'web_fetch']) {
+    assert.match(guard({ agent: playerAgent, name, arguments: {} }), /玩家模式禁止工具/)
+  }
+  // The role guard and the explicit spawn boundary both deny; keep the assertion
+  // independent of which one runs first in the root row.
+  assert.match(guard({ agent: playerAgent, name: 'spawn_player', arguments: {} }),
+    /玩家模式禁止工具|仅主持可派生玩家/)
+  assert.equal(guard({ agent: playerAgent, name: 'read', arguments: {} }), undefined)
+  assert.equal(guard({ agent: playerAgent, name: 'mcp__ra2yr__produce', arguments: {} }), undefined)
+  assert.match(guard({ agent: playerAgent, name: 'write', arguments: { sandbox_permissions: 'danger-full-access' } }),
+    /权限升级/)
+
+  // Host: maintenance tools execute only while the learning sandbox is real.
+  assert.equal(guard({ agent: hostAgent, name: 'write', arguments: {} }), undefined)
+  assert.equal(guard({ agent: hostAgent, name: 'edit', arguments: {} }), undefined)
+  assert.equal(guard({ agent: hostAgent, name: 'bash', arguments: {} }), undefined)
+  assert.equal(guard({ agent: hostAgent, name: 'skill', arguments: {} }), undefined)
+  assert.equal(guard({ agent: hostAgent, name: 'web_search', arguments: {} }), undefined)
+  assert.equal(guard({ agent: hostAgent, name: 'spawn_player', arguments: {} }), undefined)
+  assert.equal(guard({ agent: hostAgent, name: 'mcp__ra2yr__start_match', arguments: {} }), undefined)
+  assert.match(guard({ agent: hostAgent, name: 'spawn_teammate', arguments: {} }), /主持模式禁止工具/)
+
+  enforcement = false
+  assert.match(guard({ agent: hostAgent, name: 'write', arguments: {} }), /enforcement/)
+  assert.match(guard({ agent: hostAgent, name: 'bash', arguments: {} }), /enforcement/)
+  assert.equal(guard({ agent: hostAgent, name: 'read', arguments: {} }), undefined,
+    'reading needs no write enforcement')
+  enforcement = true
+
+  // The same Session keeps its role when its Agent is replaced.
+  playerAgent = makeAgent(playerSession, 'custom-player')
+  const replacementHost = makeAgent(hostSession, 'custom-host')
+  await prepended.callback({ agent: playerAgent }, async () => ({ kind: 'enter', messages: [] }))
+  assert.match(guard({ agent: playerAgent, name: 'write', arguments: {} }), /玩家模式禁止工具/)
+  assert.equal(guard({ agent: replacementHost, name: 'write', arguments: {} }), undefined)
+  assert.equal(setCalls.length, 1, 'a replacement Agent reuses the already-set learning cwd')
+
+  // A standard Agent is neither moved nor narrowed by this root row.
+  const standardSession = { id: 'standard', preset: 'standard', header: Object.freeze({ cwd: '/main-project' }) }
+  cwds.set(standardSession.id, '/main-project')
+  const standardAgent = makeAgent(standardSession, 'standard')
+  await prepended.callback({ agent: standardAgent }, async () => ({ kind: 'enter', messages: [] }))
+  assert.equal(cwds.get(standardSession.id), '/main-project')
+  assert.equal(guard({ agent: standardAgent, name: 'write', arguments: {} }), undefined)
+  assert.equal(guard({ agent: standardAgent, name: 'spawn_teammate', arguments: {} }), undefined)
+
+  // Prompt sections: the player loses non-kept sections; the host keeps them all.
+  const assemble = events.find(event => event.name === 'system-prompt/assemble')
+  const sections = [{ name: 'harness:identity' }, { name: 'mcp:ra2yr' },
+    { name: 'codegraph:excerpt' }, { name: 'tools:web' }]
+  const playerPrompt = await assemble.callback({}, { agent: playerAgent },
+    async () => ({ sections }))
+  assert.deepEqual(playerPrompt.sections.map(section => section.name), ['harness:identity', 'mcp:ra2yr'])
+  const hostPrompt = await assemble.callback({}, { agent: replacementHost },
+    async () => ({ sections }))
+  assert.deepEqual(hostPrompt.sections, sections)
+  const standardPrompt = await assemble.callback({}, { agent: standardAgent },
+    async () => ({ sections }))
+  assert.deepEqual(standardPrompt.sections, sections, 'other presets keep every section')
+
+  // Standing role context names the actual file policy for the host.
+  const roleContext = contexts[0]
+  assert.match(roleContext.text({ agent: playerAgent }), /玩家模式/)
+  const hostText = roleContext.text({ agent: replacementHost })
+  assert.match(hostText, /主持模式/)
+  assert.match(hostText, /实际文件策略：workspace-write/)
+
+  // A missing learning workspace fails closed for host maintenance calls; a
+  // player only reads, and the standing context still reports the failure.
   delete process.env.RA2YR_AGENT_HOME
-  assert.match(guard({ agent, name: 'read', arguments: {} }), /初始化/)
-  assert.match(contexts[0].text({ agent }), /初始化/)
+  assert.match(guard({ agent: replacementHost, name: 'read', arguments: {} }), /初始化/)
+  assert.equal(guard({ agent: playerAgent, name: 'read', arguments: {} }), undefined)
+  assert.match(roleContext.text({ agent: playerAgent }), /初始化/)
 })

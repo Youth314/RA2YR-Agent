@@ -7,7 +7,11 @@ export type LearningWorkspace = {
 };
 /** Inspect only: activation must never initialize a user's HOME. */
 export declare function learningWorkspace(env?: NodeJS.ProcessEnv): LearningWorkspace;
-export declare const BATTLE_READ_TOOLS: Set<string>;
-export declare const REVIEW_TOOLS: Set<string>;
+/** Read-only retrieval both roles may use. */
+export declare const PLAYER_READ_TOOLS: Set<string>;
+/** What the host adds to read the learning checkout and maintain it. */
+export declare const HOST_MAINTENANCE_TOOLS: Set<string>;
+/** Who is speaking: a player fights, a host manages matches and maintains the checkout. */
+export type RoomRole = 'player' | 'host';
 /** Dispatch backstop: scope masks do not constrain Agent-owned tools. */
-export declare function modeToolDenial(name: string, args: unknown, review: boolean, toolPrefix: string): string | undefined;
+export declare function roleToolDenial(name: string, args: unknown, role: RoomRole, toolPrefix: string): string | undefined;

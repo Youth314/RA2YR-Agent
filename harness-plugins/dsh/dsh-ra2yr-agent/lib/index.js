@@ -13,58 +13,6 @@
  *
  * @module dsh-ra2yr-agent
  */
-var __addDisposableResource = (this && this.__addDisposableResource) || function (env, value, async) {
-    if (value !== null && value !== void 0) {
-        if (typeof value !== "object" && typeof value !== "function") throw new TypeError("Object expected.");
-        var dispose, inner;
-        if (async) {
-            if (!Symbol.asyncDispose) throw new TypeError("Symbol.asyncDispose is not defined.");
-            dispose = value[Symbol.asyncDispose];
-        }
-        if (dispose === void 0) {
-            if (!Symbol.dispose) throw new TypeError("Symbol.dispose is not defined.");
-            dispose = value[Symbol.dispose];
-            if (async) inner = dispose;
-        }
-        if (typeof dispose !== "function") throw new TypeError("Object not disposable.");
-        if (inner) dispose = function() { try { inner.call(this); } catch (e) { return Promise.reject(e); } };
-        env.stack.push({ value: value, dispose: dispose, async: async });
-    }
-    else if (async) {
-        env.stack.push({ async: true });
-    }
-    return value;
-};
-var __disposeResources = (this && this.__disposeResources) || (function (SuppressedError) {
-    return function (env) {
-        function fail(e) {
-            env.error = env.hasError ? new SuppressedError(e, env.error, "An error was suppressed during disposal.") : e;
-            env.hasError = true;
-        }
-        var r, s = 0;
-        function next() {
-            while (r = env.stack.pop()) {
-                try {
-                    if (!r.async && s === 1) return s = 0, env.stack.push(r), Promise.resolve().then(next);
-                    if (r.dispose) {
-                        var result = r.dispose.call(r.value);
-                        if (r.async) return s |= 2, Promise.resolve(result).then(next, function(e) { fail(e); return next(); });
-                    }
-                    else s |= 1;
-                }
-                catch (e) {
-                    fail(e);
-                }
-            }
-            if (s === 1) return env.hasError ? Promise.reject(env.error) : Promise.resolve();
-            if (env.hasError) throw env.error;
-        }
-        return next();
-    };
-})(typeof SuppressedError === "function" ? SuppressedError : function (error, suppressed, message) {
-    var e = new Error(message);
-    return e.name = "SuppressedError", e.error = error, e.suppressed = suppressed, e;
-});
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { commonSections, prepareFingerprint, prepareScope, prepareSections } from "./prepare-scope.js";
@@ -72,14 +20,13 @@ import { scopeOf, scopeParentOf } from '@deepseek-ai/dsh-scope';
 import z from '@deepseek-ai/schemastery';
 import { ConfigConflictError, ConfigLocationError, MANIFEST_NAME, defaultRepoRoot, prepareMode, readStatus, resolveConfigPath, saveConfig, targetDirectories } from "./config-surface.js";
 import { validateConfig } from "./config-validate.js";
-import { modeNotice, registerModeContext } from "./mode.js";
-import { modeProjectionDefinition, modeState, recordAppliedMode, selectMode } from "./mode-state.js";
+import { registerRoleContext } from "./role.js";
 import { MAP_METHODS, mapReply } from "./map-rpc.js";
 import { PrepareRunner } from "./prepare-runner.js";
 import { prepareStageOrder } from "./prepare-progress.js";
 import { SurfacePolicy } from "./policy.js";
 import { LearningSandboxPolicy } from "./learning-policy.js";
-import { learningWorkspace, modeToolDenial } from "./learning.js";
+import { learningWorkspace, roleToolDenial } from "./learning.js";
 import { DEFAULT_KEPT_SECTIONS, selectSections } from "./sections.js";
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'ra2yr-agent';
@@ -106,10 +53,6 @@ const SAVE_METHOD = 'ra2yr-config/save';
 const PREPARE_METHOD = 'ra2yr-config/prepare';
 /** Endpoint the page polls for the preparation job. */
 const PREPARE_STATUS_METHOD = 'ra2yr-config/prepare-status';
-/** Endpoint reporting one Agent's mode, for the button inside its session. */
-const MODE_STATE_METHOD = 'ra2yr-mode/state';
-/** Endpoint granting or lifting review mode for one Agent. */
-const MODE_GRANT_METHOD = 'ra2yr-mode/grant';
 /** Hard cap for one preparation run; hashing large artifacts is slow. */
 const PREPARE_TIMEOUT_MS = 600_000;
 /**
@@ -118,7 +61,6 @@ const PREPARE_TIMEOUT_MS = 600_000;
  * @param config - preset identity, surviving tool prefix and section names.
  */
 export function apply(ctx, config) {
-    ctx.sessionProjections.register(modeProjectionDefinition);
     const composed = (agent) => ctx.get('agentPresets')?.composedPreset(agent.ctx);
     const policy = new SurfacePolicy({
         composedPreset: composed,
@@ -130,34 +72,36 @@ export function apply(ctx, config) {
         },
         liveAgents: () => ctx.agents.list(),
     }, {
-        presetIds: [config.presetId, config.hostPresetId].filter(id => id !== ''),
+        playerPresetId: config.presetId,
+        hostPresetId: config.hostPresetId,
         toolPrefix: config.toolPrefix,
     });
     const learningPolicy = ctx.sandboxPolicy instanceof LearningSandboxPolicy ? ctx.sandboxPolicy : undefined;
-    learningPolicy?.setPresetIds([config.presetId, config.hostPresetId]);
-    const isRoom = (agent) => [config.presetId, config.hostPresetId].includes(composed(agent) ?? '');
-    const appliedReview = (agent) => modeState(ctx, agent.session).applied === 'review';
-    const reconcileMask = (agent, mode) => {
-        if (isRoom(agent)) {
-            if ((mode ?? modeState(ctx, agent.session).applied) === 'review')
-                policy.release(agent);
-            else
-                policy.restore(agent);
-        }
-        policy.reconcile(agent);
+    learningPolicy?.setRoleIds(config.presetId, config.hostPresetId);
+    const roleOf = (agent) => {
+        const preset = composed(agent);
+        if (preset === config.hostPresetId)
+            return 'host';
+        return preset === config.presetId ? 'player' : undefined;
     };
+    const isRoom = (agent) => roleOf(agent) !== undefined;
+    const reconcileMask = (agent) => { policy.reconcile(agent); };
     const reconcileMasks = () => { for (const agent of ctx.agents.list())
         reconcileMask(agent); };
     ctx.tools.guard(exec => {
         const agent = exec.agent;
-        if (agent === undefined || !isRoom(agent))
+        if (agent === undefined)
             return undefined;
-        const denial = modeToolDenial(exec.name, exec.arguments, appliedReview(agent), config.toolPrefix);
+        const role = roleOf(agent);
+        if (role === undefined)
+            return undefined;
+        if (exec.name === 'spawn_player' && role !== 'host')
+            return '仅主持可派生玩家。';
+        const denial = roleToolDenial(exec.name, exec.arguments, role, config.toolPrefix);
         if (denial !== undefined)
             return denial;
-        if (exec.name === 'spawn_player' && composed(agent) !== config.hostPresetId)
-            return '仅主持可派生玩家。';
-        if (['read', 'read_image', 'glob', 'grep', 'write', 'edit', 'bash', 'skill'].includes(exec.name)) {
+        if (role === 'host'
+            && ['read', 'read_image', 'glob', 'grep', 'write', 'edit', 'bash', 'skill', 'web_search', 'web_fetch'].includes(exec.name)) {
             const workspace = learningWorkspace();
             if (workspace.error !== undefined)
                 return workspace.error;
@@ -177,32 +121,14 @@ export function apply(ctx, config) {
     // Run before agent-instructions.ensure so first-turn baseline is learning's.
     ctx.on('agent/pre-step', async (payload, next) => {
         const agent = payload.agent;
-        let notice;
+        reconcileMask(agent);
         if (isRoom(agent)) {
-            const state = modeState(ctx, agent.session);
-            // The host has one mode: any stale review record (for example from a
-            // pre-change build) is corrected here instead of granting editing tools.
-            const desired = composed(agent) === config.hostPresetId ? 'battle' : state.selected;
-            reconcileMask(agent, desired);
-            if (state.applied !== desired) {
-                recordAppliedMode(agent.session, desired);
-                // The mode is now at the request boundary: it must be durable before the
-                // model sees either the new tools or the new mode statement.
-                if (!await ctx.sessions.flush(agent.session)) {
-                    throw new Error('模式缺少持久化 writer；拒绝继续模型请求。');
-                }
-                notice = modeNotice(desired === 'review');
-            }
             const workspace = learningWorkspace();
             if (workspace.root !== undefined && ctx.workingDirectory.get(agent.session) !== workspace.root) {
                 await ctx.workingDirectory.set(agent, workspace.root);
             }
         }
-        else
-            reconcileMask(agent);
-        const decision = await next();
-        return notice !== undefined && decision.kind === 'enter'
-            ? { ...decision, messages: [...decision.messages, notice] } : decision;
+        return next();
     }, { prepend: true });
     // Agent-scoped tools (the Team plugin registers them per Agent) are out of
     // reach of the mask, so the host's forbidden calls are refused at dispatch:
@@ -288,9 +214,8 @@ export function apply(ctx, config) {
         const preset = composed(agent);
         if (preset !== config.presetId && preset !== config.hostPresetId)
             return next();
-        // Review mode is an ordinary editing session with the game tools removed,
-        // so it keeps the sections the mounted tool plugins registered.
-        if (appliedReview(agent))
+        // The host keeps the skill and web guidance its maintenance tools register.
+        if (preset === config.hostPresetId)
             return next();
         const upstream = await next();
         return { ...upstream, sections: selectSections(upstream.sections, config.keepSections) };
@@ -309,67 +234,7 @@ export function apply(ctx, config) {
             }), `ra2yr-agent: config ${method} route`);
         }
     });
-    registerModeContext(ctx, appliedReview, isRoom, agent => ctx.workingDirectory.get(agent.session));
-    // Observe through the native read-only Session path, including cold children.
-    // Neither this route nor selection creates/adopts an Agent.
-    const observeMode = async (id, signal) => {
-        const env_1 = { stack: [], error: void 0, hasError: false };
-        try {
-            const observation = __addDisposableResource(env_1, await ctx.sessionQuery.observeSession(id, { signal }), false);
-            const values = observation.projections?.values;
-            const projection = values?.ra2yrMode;
-            if (projection === undefined)
-                throw new Error('会话模式 projection 不可用。');
-            return { projection, preset: values?.agentPreset };
-        }
-        catch (e_1) {
-            env_1.error = e_1;
-            env_1.hasError = true;
-        }
-        finally {
-            __disposeResources(env_1);
-        }
-    };
-    const handleMode = async (method, payload, signal) => {
-        const draft = payload;
-        if (typeof draft?.sessionId !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(draft.sessionId)
-            || (method === MODE_GRANT_METHOD && typeof draft.review !== 'boolean')) {
-            return { ok: false, error: { code: 'gateway/bad-request', message: '合法 sessionId 与 review 必填', details: {} } };
-        }
-        const id = draft.sessionId;
-        const before = await observeMode(id, signal);
-        if (![config.presetId, config.hostPresetId].includes(String(before.preset))) {
-            return { ok: false, error: { code: 'ra2yr-mode/preset', message: '该会话不是 RA2YR 玩家或主持预设。', details: {} } };
-        }
-        if (method === MODE_STATE_METHOD) {
-            return { ok: true, value: { ...before.projection, review: before.projection.selected === 'review' } };
-        }
-        // Review edits the learning checkout; the host only manages matches.
-        if (String(before.preset) === config.hostPresetId && draft.review === true) {
-            return { ok: false, error: { code: 'ra2yr-mode/role', message: '主持会话不提供复盘模式。', details: {} } };
-        }
-        try {
-            const result = await selectMode(ctx, id, draft.review ? 'review' : 'battle', signal);
-            const after = await observeMode(id, signal);
-            return { ok: true, value: { ...after.projection, ...result, sessionId: id } };
-        }
-        catch (error) {
-            if (error instanceof Error && error.name === 'SessionAlreadyOwnedError') {
-                return { ok: false, error: { code: 'ra2yr-mode/conflict', message: '会话正在恢复或被其他 writer 持有，请重试。', details: {} } };
-            }
-            throw error;
-        }
-    };
-    ctx.inject(['connection'], (scoped) => {
-        for (const method of [MODE_STATE_METHOD, MODE_GRANT_METHOD]) {
-            scoped.effect(() => scoped.connection.fetch.register({
-                path: `/api/${method}`,
-                methods: ['POST'],
-                requestBody: 'buffered',
-                fetch: (request) => withEnvelope(request, method, payload => handleMode(method, payload, request.signal)),
-            }), `ra2yr-agent: ${method} route`);
-        }
-    });
+    registerRoleContext(ctx, roleOf, agent => ctx.workingDirectory.get(agent.session));
     ctx.effect(() => () => { runner.dispose(); }, 'ra2yr-agent: prepare runner');
 }
 /** One RPC reply in the Connection envelope; failures stay JSON too. */

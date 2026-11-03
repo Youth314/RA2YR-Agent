@@ -66,32 +66,19 @@
           - id: ra2yr-subagent-control
             name: '@deepseek-ai/dsh-tool-subagent-control'
 
-          # Editing tools for review mode. A preset realm does not inherit the
-          # host's tool plugins, so they are mounted here and hidden from battle
-          # turns by the root row's allow-list mask; releasing that mask in
-          # review mode is what makes them visible again.
+          # Players only read the learning checkout; maintenance tooling stays
+          # in the host composition, so no write, command, skill or web plugin
+          # is mounted here at all.
           - id: agent-instructions
             name: '@deepseek-ai/dsh-agent-instructions'
             config:
               maxBytes: 65536
-          - id: tool-bash
-            name: '@deepseek-ai/dsh-tool-bash'
-            disabled: !!js process.platform === 'win32'
           - id: tool-fs
             name: '@deepseek-ai/dsh-tool-fs'
           - id: tool-fs-search
             name: '@deepseek-ai/dsh-tool-fs-search'
             config:
               sampleOverCapGlobResults: false
-          - id: skill-filesystem
-            name: '@deepseek-ai/dsh-skill-filesystem'
-          - id: tool-skill
-            name: '@deepseek-ai/dsh-tool-skill'
-          - id: tool-web
-            name: '@deepseek-ai/dsh-tool-web'
-            config:
-              search: true
-              fetch: true
 
           - id: ra2yr-tools
             name: 'dsh-ra2yr-agent/tools'
@@ -139,7 +126,7 @@
             name: '@deepseek-ai/dsh-persona'
             config:
               includeRuntimeContext: false
-              prefix: 你是《红色警戒 2：尤里的复仇》的主持 Agent：管理对局，按需创建或联系玩家会话，手动分发席位钥匙，并负责启动与关闭实例；自己不操作部队。
+              prefix: 你是《红色警戒 2：尤里的复仇》的主持 Agent：管理对局，按需创建或联系玩家会话，手动分发席位钥匙，并负责启动与关闭实例；自己不操作部队。对局之间维护共享的学习仓库。
 
           - id: ra2yr-subagent
             name: '@deepseek-ai/dsh-tool-subagent'
@@ -157,6 +144,8 @@
           - id: ra2yr-host-subagent-control
             name: '@deepseek-ai/dsh-tool-subagent-control'
 
+          # Maintenance tooling lives here for good: players only read the
+          # learning checkout, so the host is the single writer.
           - id: agent-instructions
             name: '@deepseek-ai/dsh-agent-instructions'
             config:

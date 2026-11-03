@@ -25,29 +25,25 @@ bundle 补丁同时声明 `ra2yr` 对战预设：MCP 连接在 profile 根挂一
 | 键 | 默认 | 说明 |
 | --- | --- | --- |
 | `presetId` | `ra2yr` | 受约束的预设标识 |
-| `toolPrefix` | `mcp__ra2yr__` | 游戏工具名前缀，文件与通信工具另按模式名单开放 |
-| `keepSections` | harness identity 与 persona 两段 | 允许进入请求的系统提示词段落名 |
+| `toolPrefix` | `mcp__ra2yr__` | 游戏工具名前缀，文件与通信工具另按角色名单开放 |
+| `keepSections` | harness identity 与 persona 两段 | 玩家请求允许保留的系统提示词段落名 |
 
-根入口在 `agent/created`、`agent-preset/selected` 和 `tools/change` 时更新工具 allow 名单：对战保留对应角色的游戏工具、通信与只读文件／图片／搜索，复盘使用明确的编辑／命令／skill 名单。继承工具通过 `ctx.tools.restrict({allow})` 收窄，执行期 guard 同时覆盖 Agent 自有注册工具，拒绝未允许工具和权限升级参数。玩家工具行的 `includeExtensions:true` 将服务端严格标记 `_meta.ra2yr_extension:true` 的工具加入静态名单；主持保持原名单且不接纳扩展。
+根入口在 `agent/created`、`agent-preset/selected` 和 `tools/change` 时更新工具 allow 名单：玩家保留游戏工具、通信与只读文件／图片／搜索；主持在此之上保留编辑、命令、skill 与联网。继承工具通过 `ctx.tools.restrict({allow})` 收窄，执行期 guard 同时覆盖 Agent 自有注册工具，拒绝未允许工具和权限升级参数。玩家工具行的 `includeExtensions:true` 将服务端严格标记 `_meta.ra2yr_extension:true` 的工具加入静态名单；主持保持原名单且不接纳扩展。
 
-工具收敛不涉及系统提示词：CodeGraph、GitHub MCP、MCP resources、交付与运行时说明都由各自的插件注册成段落。根入口因此在 `system-prompt/assemble` 里按 `keepSections` 过滤该预设 Agent 的段落，其他预设的会话原样返回。默认保留 `harness:identity` 与 persona 的两段；本仓库的补丁额外保留 `mcp:ra2yr`，让游戏自己的工具说明随服务端更新。
+工具收敛不涉及系统提示词：CodeGraph、GitHub MCP、MCP resources、交付与运行时说明都由各自的插件注册成段落。根入口因此在 `system-prompt/assemble` 里按 `keepSections` 过滤玩家 Agent 的段落，主持与其他预设的会话原样返回。默认保留 `harness:identity` 与 persona 的两段；本仓库的补丁额外保留 `mcp:ra2yr`，让游戏自己的工具说明随服务端更新。
 
 表单分成「对局」「地图」「显示」三个页签，切换页签不丢失未保存的草稿。「对局」页只有玩家槽位与对局两张卡片，槽位在上；科技等级与随机种子在展开「高级配置」后并入对局卡片。「地图」页只放地图选择；「显示」页放显示设置，展开高级配置后追加后端、归档路径与准备路径。JSON 视图不分区，仍编辑整份文档。未填写的字段以占位符显示准备脚本的默认值，开关显示生效状态，只有改动过的字段才会写入文件。
 
-预设的 persona 只声明身份；工具能力与结果语义属于服务端下发的 `mcp:ra2yr`，怎么打属于 Agent 自己，两者都不在 persona 里重复。persona 行还负责 `includeRuntimeContext: false`，抑制可选通用快照；学习工作目录、模式及权限等 required 上下文仍由相应服务提供。
+预设的 persona 只声明身份；工具能力与结果语义属于服务端下发的 `mcp:ra2yr`，怎么打属于 Agent 自己，两者都不在 persona 里重复。persona 行还负责 `includeRuntimeContext: false`，抑制可选通用快照；角色说明、工作目录与权限等 required 上下文仍由相应服务提供。
 
-## 复盘模式
+## 角色权限
 
-玩家会话可以在输入框左侧切到复盘模式；主持预设始终只管理对局，不显示这个控件，服务端也拒绝主持的复盘选择。切换只改这一个 Session 的模式，不改预设：
+工具面由预设决定，没有运行时模式切换：玩家只执行对局并只读检索学习资料，主持在管理对局之外常驻维护学习仓库。
 
-- 对战：仅开放角色游戏工具、通信和只读文件工具，学习工作区为只读；
-- 复盘：撤下游戏工具，开放明确的编辑工具名单，并跳过对战段落过滤；已有 read-only 策略不会自动提升。
+- 玩家：游戏工具、`send_message`、`read`／`read_image`／`glob`／`grep`；写入、命令、skill 与联网都不可用。
+- 主持：生命周期与 `spawn_player`，以及编辑、命令、skill、`web_search`／`web_fetch`；写入限于 learning，已有 read-only 策略不会自动提升。
 
-预设必须自己挂载 bash、文件与 skill 插件：预设是隔离的，宿主根层注册的工具插件不会被继承，不挂就没有可放开的工具。persona 行的 `includeRuntimeContext: false` 让复盘请求缺少目录快照，所以复盘模式的运行时上下文自己声明工作目录。
-
-切换意图作为可恢复的会话记录保存，投影同时给出“已选择”和“已应用”两种状态：选择立即写入，工具、提示词与沙箱在下一次模型请求前统一切换，所以按钮会先显示“下一步生效”。Agent 关闭、重开或会话在后台恢复后仍按该记录继续，不会回到对战。输入框按钮通过 DSH 原生会话投影订阅，切换后无需切换会话刷新。
-
-选择只通过原生 Session/持久化接口提交：活动会话直接追加记录并 flush；没有活动 Agent 的会话在取得排他写租约后提交，并在不激活 Agent、不触发会话创建事件的前提下发布投影。仓储冲突返回可重试错误，不共享写入位置，也不另存一份模式状态。
+维护插件只挂在主持预设：玩家组合不挂 bash、skill 与 web，因此即使掩码出错也没有可越界的工具。赛后由玩家通过 `send_message` 把结论交给主持统一写入。persona 行的 `includeRuntimeContext: false` 让请求缺少可选目录快照，所以角色上下文自己声明工作目录。
 
 两个预设在首轮步骤前把有效 cwd 设为已初始化的学习目录，同时本包根沙箱策略将对应预设的写入根限制到该目录；主仓链接只读、部署配置不可写。原始 session header 保持不变。工作空间初始化、策略替换与升级注意事项统一见[学习工作区](../../../docs/learning/README.md#dsh-工作空间与权限)。
 

@@ -16,7 +16,8 @@ export interface PolicyEnvironment<A extends MaskAgent> {
     liveAgents(): readonly A[];
 }
 export interface PolicyConfig {
-    readonly presetIds: readonly string[];
+    readonly playerPresetId: string;
+    readonly hostPresetId: string;
     readonly toolPrefix: string;
 }
 export declare class SurfacePolicy<A extends MaskAgent> {
@@ -24,9 +25,6 @@ export declare class SurfacePolicy<A extends MaskAgent> {
     constructor(environment: PolicyEnvironment<A>, config: PolicyConfig);
     reconcile(agent: A): void;
     reconcileAll(): void;
-    release(agent: A): void;
-    restore(agent: A): void;
-    isReleased(agent: A): boolean;
     forget(agent: A): void;
     dispose(): void;
 }

@@ -9,7 +9,7 @@ const dshRoot = process.env.RA2YR_TEST_DSH_ROOT
 const plugin = dirname(dirname(fileURLToPath(import.meta.url)))
 const installed = path => import(pathToFileURL(join(dshRoot, path)).href)
 
-test('actual include schema composes one replacement provider and retains explicit role lists',
+test('actual include schema composes one replacement provider and role-specific presets',
   { skip: !dshRoot && 'run through build.mjs test --dsh-root <checkout>' }, async () => {
   const { entryListSchema, applyEntryPatches } = await installed('vendor/include/lib/index.js')
   const require = createRequire(join(dshRoot, 'vendor/include/package.json'))
@@ -21,23 +21,38 @@ test('actual include schema composes one replacement provider and retains explic
   assert.deepEqual(warnings, [])
   assert.equal(rows.find(row => row.id === 'sandbox-policy').disabled, true)
   assert.equal(rows.filter(row => row.name === 'dsh-ra2yr-agent/learning-policy' && !row.disabled).length, 1)
-  for (const [id, extensions] of [['preset-ra2yr', true], ['preset-ra2yr-host', false]]) {
-    const plugins = rows.find(row => row.id === id).config.plugins
+
+  const pluginsOf = id => rows.find(row => row.id === id).config.plugins
+  const player = pluginsOf('preset-ra2yr')
+  const host = pluginsOf('preset-ra2yr-host')
+  for (const [id, plugins, extensions] of [
+    ['preset-ra2yr', player, true], ['preset-ra2yr-host', host, false],
+  ]) {
     const tools = plugins.find(row => row.id === 'ra2yr-tools').config
     assert.equal(tools.includeExtensions, extensions)
     assert.ok(tools.tools.length > 0)
-    for (const name of ['tool-fs', 'tool-fs-search', 'tool-bash', 'skill-filesystem', 'tool-skill', 'agent-instructions']) {
+    for (const name of ['agent-instructions', 'tool-fs', 'tool-fs-search']) {
       assert.ok(plugins.find(row => row.id === name), `${id} mounts ${name}`)
     }
   }
+  // Players read; the host carries every maintenance plugin the mask admits.
+  for (const name of ['tool-bash', 'skill-filesystem', 'tool-skill', 'tool-web']) {
+    assert.equal(player.find(row => row.id === name), undefined, `player preset must not mount ${name}`)
+    assert.ok(host.find(row => row.id === name), `host preset mounts ${name}`)
+  }
+  assert.ok(player.find(row => row.id === 'ra2yr-subagent-control'))
+  assert.ok(host.find(row => row.id === 'ra2yr-host-subagent-control'))
+  const web = host.find(row => row.id === 'tool-web').config
+  assert.equal(web.search, true)
+  assert.equal(web.fetch, true)
 })
 
-test('actual DSH fs sandbox permits learning, reads dev references, denies canonical dev and deployment writes',
+test('actual DSH fs sandbox permits host learning writes, denies player writes, dev targets and deployment configs',
   { skip: !dshRoot && 'run through build.mjs test --dsh-root <checkout>' }, async t => {
   const { Context } = await installed('vendor/cordis/lib/index.js')
   const { SandboxedFileSystem } = await installed('packages/fs/fs-sandbox/lib/index.js')
   const { FileSystemSkillProvider } = await installed('packages/skill/skill-filesystem/lib/index.js')
-  const { Session, appendPluginRecord } = await installed('packages/core/session/lib/index.js')
+  const { Session } = await installed('packages/core/session/lib/index.js')
   const hooks = registerHooks({ resolve(specifier, context, next) {
     const source = { '@deepseek-ai/dsh-sandbox-policy': 'packages/sandbox/sandbox-policy/lib/index.js',
       '@deepseek-ai/cordis': 'vendor/cordis/lib/index.js' }[specifier]
@@ -71,42 +86,49 @@ test('actual DSH fs sandbox permits learning, reads dev references, denies canon
   t.after(() => { if (previous === undefined) delete process.env.RA2YR_AGENT_HOME; else process.env.RA2YR_AGENT_HOME = previous })
   const ctx = new Context()
   t.after(() => ctx.fiber.dispose())
-  // Isolate policy enforcement from projection plumbing, but publish native mode
-  // records on an actual Session before advancing this unit's keyed read view.
+  // Role comes from the selected preset; no mode records are involved any more.
   ctx.provide('sessionProjections', { register() {}, stateOf: (session, key) =>
-    key === 'agentPreset' ? session.preset : key === 'ra2yrMode'
-      ? { selected: session.appliedMode ?? 'battle', applied: session.appliedMode ?? null } : null })
+    key === 'agentPreset' ? session.preset ?? null : key === 'sandboxMode' ? session.sandboxMode ?? null : null })
   new LearningSandboxPolicy(ctx, { mode: 'workspace-write', workspaceRoot: main })
   new SandboxedFileSystem(ctx, { cwd: root, diffBasisMaxBytes: 1024 * 1024 })
-  const session = Session.create('enforcement', undefined, {
-    version: 4, id: 'enforcement', createdAt: Date.now(), cwd: main, isSeeded: false,
-  })
-  session.preset = 'ra2yr'
-  const applyMode = mode => {
-    appendPluginRecord(session, 'plugin:ra2yr-mode/selected', { mode })
-    appendPluginRecord(session, 'plugin:ra2yr-mode/applied', { mode })
-    session.appliedMode = mode
+  const session = (id, preset) => {
+    const created = Session.create(id, undefined, {
+      version: 4, id, createdAt: Date.now(), cwd: main, isSeeded: false,
+    })
+    created.preset = preset
+    return created
   }
+  const host = session('enforcement-host', 'ra2yr-host')
+  const player = session('enforcement-player', 'ra2yr')
   // Call through Cordis service views, not just the constructed object.
-  applyMode('review')
-  const policy = ctx.sandboxPolicy.resolve({ session })
-  assert.equal(policy.workspaceRoot, root)
-  assert.equal(policy.mode, 'workspace-write')
+  const hostPolicy = ctx.sandboxPolicy.resolve({ session: host })
+  assert.equal(hostPolicy.workspaceRoot, root)
+  assert.equal(hostPolicy.mode, 'workspace-write')
+  assert.equal(ctx.sandboxPolicy.resolve({ session: host, mode: 'danger-full-access' }).mode,
+    'workspace-write', 'an approved danger request is capped at the learning root')
+
   const learningFile = await ctx.fs.resolve('knowledge/new.md')
-  await ctx.fs.writeText(learningFile, 'learning', undefined, undefined, policy)
+  await ctx.fs.writeText(learningFile, 'learning', undefined, undefined, hostPolicy)
   assert.equal(readFileSync(join(root, 'knowledge/new.md'), 'utf8'), 'learning')
   const dev = await ctx.fs.resolve('dev/project/source.py')
   assert.equal(await ctx.fs.readText(dev), 'main reference')
   assert.equal(ctx.fs.processPath(dev), join(main, 'source.py'))
   const denied = error => error.code === 'FS_SANDBOX_DENIED'
-  await assert.rejects(ctx.fs.writeText(dev, 'forbidden', undefined, undefined, policy), denied)
-  await assert.rejects(ctx.fs.editText(dev, { oldString: 'main', newString: 'bad', replaceAll: false }, undefined, undefined, policy), denied)
+  await assert.rejects(ctx.fs.writeText(dev, 'forbidden', undefined, undefined, hostPolicy), denied)
+  await assert.rejects(ctx.fs.editText(dev, { oldString: 'main', newString: 'bad', replaceAll: false },
+    undefined, undefined, hostPolicy), denied)
   const config = await ctx.fs.resolve(join(home, 'config', 'deployment.json'))
-  await assert.rejects(ctx.fs.writeText(config, 'forbidden', undefined, undefined, policy), denied)
+  await assert.rejects(ctx.fs.writeText(config, 'forbidden', undefined, undefined, hostPolicy), denied)
   assert.equal(readFileSync(join(main, 'source.py'), 'utf8'), 'main reference')
   assert.equal(readFileSync(join(home, 'config', 'deployment.json'), 'utf8'), 'deployment')
-  applyMode('battle')
-  await assert.rejects(ctx.fs.writeText(learningFile, 'battle', undefined, undefined, ctx.sandboxPolicy.resolve({ session })), denied)
+
+  // A player is read-only even for an explicit escalation request.
+  const playerPolicy = ctx.sandboxPolicy.resolve({ session: player })
+  assert.equal(playerPolicy.workspaceRoot, root)
+  assert.equal(playerPolicy.mode, 'read-only')
+  assert.equal(ctx.sandboxPolicy.resolve({ session: player, mode: 'danger-full-access' }).mode, 'read-only')
+  await assert.rejects(ctx.fs.writeText(learningFile, 'player', undefined, undefined, playerPolicy), denied)
+  assert.equal(readFileSync(join(root, 'knowledge/new.md'), 'utf8'), 'learning')
 
   const control = new AbortController()
   const skills = new FileSystemSkillProvider(ctx, { invalidate() {}, signal: control.signal }, {
@@ -157,11 +179,11 @@ test('real Loader/Include inherits original raw deployment config and fails clos
     const filename = join(scratch, `fixture-${Math.random()}.yml`)
     writeFileSync(filename, source)
     const ctx = new Context()
-    // No Host, HOME or app boot: only real Cordis lifecycle and a projection read contract.
+    // No Host, HOME or app boot: only real Cordis lifecycle and a projection
+    // read contract. The preset names the role; the session override names the
+    // standing sandbox mode.
     ctx.provide('sessionProjections', { register() {}, stateOf: (session, key) =>
-      key === 'agentPreset' ? session.preset ?? null : key === 'ra2yrMode'
-        ? { selected: session.appliedMode ?? 'battle', applied: session.appliedMode ?? null }
-        : session.override ?? null })
+      key === 'agentPreset' ? session.preset ?? null : session.override ?? null })
     const loaderFiber = ctx.plugin(Loader, { baseUrl: pathToFileURL(scratch + '/').href })
     await loaderFiber
     ctx.loader.builtins.include = Include
@@ -204,6 +226,7 @@ test('real Loader/Include inherits original raw deployment config and fails clos
         key === 'sandboxMode' ? session.override ?? null : null })
       new SandboxPolicyService(nativeCtx, { mode: expectedMode, workspaceRoot: expectedRoot })
       try {
+        // Non-room sessions keep the deployment/base policy untouched.
         for (const request of [{}, { mode: 'danger-full-access' }, ...['standard', 'other', undefined].flatMap(preset =>
           [undefined, '/session-root'].flatMap(cwd => [undefined, 'read-only', 'danger-full-access'].map(override => ({
             session: { id: 'other', preset, override, header: { cwd } },
@@ -212,23 +235,35 @@ test('real Loader/Include inherits original raw deployment config and fails clos
         }
       } finally { await nativeCtx.fiber.dispose() }
       assert.deepEqual(ctx.sandboxPolicy.resolve(), { mode: expectedMode, workspaceRoot: expectedRoot })
-      // Independent service views read the same persisted preset and applied mode.
+
+      // Independent service views read the same role ids and the same learning
+      // root. A player is always read-only; the host is writable only while
+      // neither the approved request nor the standing override is read-only.
       const consumer = ctx.extend()
-      for (const ids of [['ra2yr', 'ra2yr-host'], ['custom-player', 'custom-host']]) {
-        ctx.sandboxPolicy.setPresetIds(ids)
-        for (const preset of ids) {
-          const session = { id: preset, preset, override: 'danger-full-access', header: { cwd: '/main-project' } }
-          assert.equal(consumer.sandboxPolicy.resolve({ session, mode: 'danger-full-access' }).mode, 'read-only')
-          session.appliedMode = 'review'
-          assert.deepEqual(consumer.sandboxPolicy.resolve({ session, mode: 'danger-full-access' }),
-            { mode: 'workspace-write', workspaceRoot: root, sessionId: preset })
-          session.appliedMode = 'battle'
+      for (const [playerPreset, hostPreset] of [['ra2yr', 'ra2yr-host'], ['custom-player', 'custom-host']]) {
+        ctx.sandboxPolicy.setRoleIds(playerPreset, hostPreset)
+        for (const [preset, role] of [[playerPreset, 'player'], [hostPreset, 'host']]) {
+          const escalated = { id: preset, preset, override: 'danger-full-access', header: { cwd: '/main-project' } }
+          const writable = consumer.sandboxPolicy.resolve({ session: escalated, mode: 'danger-full-access' })
+          assert.equal(writable.workspaceRoot, root)
+          assert.equal(writable.mode, role === 'host' ? 'workspace-write' : 'read-only')
+
+          const standing = { id: preset, preset, override: 'read-only', header: { cwd: '/main-project' } }
+          const capped = consumer.sandboxPolicy.resolve({ session: standing })
+          assert.equal(capped.workspaceRoot, root)
+          assert.equal(capped.mode, 'read-only')
+          // A read-only approved request stays read-only for the host too.
+          assert.equal(consumer.sandboxPolicy.resolve({ session: standing, mode: 'read-only' }).mode, 'read-only')
         }
       }
-      const custom = { id: 'custom-player', preset: 'custom-player', header: { cwd: '/main-project' } }
-      custom.appliedMode = 'review'
-      assert.equal(ctx.sandboxPolicy.resolve({ session: custom }).mode,
-        expectedMode === 'read-only' ? 'read-only' : 'workspace-write')
+      const other = { id: 'custom-player', preset: 'custom-player', header: { cwd: '/main-project' } }
+      // The last role binding above owns these ids, so a non-room preset name
+      // resolves through the base policy unchanged.
+      const unrelated = { id: 'other', preset: 'standard', header: { cwd: '/main-project' } }
+      assert.deepEqual(ctx.sandboxPolicy.resolve({ session: unrelated, mode: 'danger-full-access' }),
+        { mode: 'danger-full-access', workspaceRoot: '/main-project', sessionId: 'other' })
+      assert.equal(ctx.sandboxPolicy.resolve({ session: other }).mode, 'read-only',
+        'custom-player is the last bound player id')
     } finally { await ctx.fiber.dispose() }
   }
   for (const source of [

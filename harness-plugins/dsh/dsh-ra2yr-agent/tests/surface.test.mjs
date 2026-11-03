@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
+import { HOST_MAINTENANCE_TOOLS, PLAYER_READ_TOOLS } from '../lib/learning.js'
 import { SurfacePolicy } from '../lib/policy.js'
 
 const PREFIX = 'mcp__ra2yr__'
-const CONFIG = { presetIds: ['ra2yr', 'ra2yr-host'], toolPrefix: PREFIX }
+const CONFIG = { playerPresetId: 'ra2yr', hostPresetId: 'ra2yr-host', toolPrefix: PREFIX }
+const READ = [...PLAYER_READ_TOOLS]
+const MAINTENANCE = [...HOST_MAINTENANCE_TOOLS]
+const sorted = values => [...values].sort()
 
 /** Agent stand-in recording every restriction with its own disposal state. */
 const fakeAgent = (record, onRestrict) => {
@@ -12,9 +16,10 @@ const fakeAgent = (record, onRestrict) => {
   agent.ctx = {
     tools: {
       restrict(filter) {
+        // Reject before recording: a real restrict() that throws installs nothing.
+        if (onRestrict !== undefined) onRestrict()
         const entry = { allow: [...(filter.allow ?? [])], deny: [...(filter.deny ?? [])], live: true }
         record.push(entry)
-        if (onRestrict !== undefined) onRestrict()
         return () => { entry.live = false }
       },
     },
@@ -31,45 +36,87 @@ const fakeEnvironment = ({ presetOf = () => 'ra2yr', schemasOf = () => [], agent
 
 const liveMasks = record => record.filter(entry => entry.live).map(entry => entry.allow)
 
-test('a preset Agent keeps only the server tools it inherits', () => {
+const inheritedSurface = [
+  `${PREFIX}get_game_info`, `${PREFIX}query_units`, 'send_message',
+  'read', 'read_image', 'glob', 'grep', 'write', 'edit', 'bash', 'skill',
+  'web_search', 'web_fetch', 'spawn_player', 'spawn_teammate',
+  'codegraph_explore', 'interrupt_agent',
+]
+
+test('the player mask keeps the tool prefix, read-only retrieval and communication', () => {
   const record = []
   const policy = new SurfacePolicy(fakeEnvironment({
-    schemasOf: () => [`${PREFIX}get_game_info`, 'read', `${PREFIX}query_units`],
+    presetOf: () => 'ra2yr',
+    schemasOf: () => inheritedSurface,
   }), CONFIG)
   policy.reconcile(fakeAgent(record))
-  assert.deepEqual(liveMasks(record), [[`${PREFIX}get_game_info`, `${PREFIX}query_units`, 'read']])
-})
-
-test('player and host masks retain send_message among inherited tools', () => {
-  for (const preset of CONFIG.presetIds) {
-    const record = []
-    const policy = new SurfacePolicy(fakeEnvironment({
-      presetOf: () => preset,
-      schemasOf: () => [`${PREFIX}get_game_info`, 'send_message', 'interrupt_agent', 'read'],
-    }), CONFIG)
-    policy.reconcile(fakeAgent(record))
-    assert.deepEqual(liveMasks(record), [[`${PREFIX}get_game_info`, 'read', 'send_message']])
+  assert.deepEqual(liveMasks(record), [sorted([
+    `${PREFIX}get_game_info`, `${PREFIX}query_units`, 'send_message', ...READ,
+  ])])
+  // No maintenance capability reaches a player, not even as an own fallback.
+  const allow = liveMasks(record)[0]
+  for (const name of ['write', 'edit', 'bash', 'skill', 'web_search', 'web_fetch',
+    'spawn_player', 'spawn_teammate', 'codegraph_explore']) {
+    assert.equal(allow.includes(name), false, `player must not retain ${name}`)
   }
 })
 
-test('an Agent of another preset is left alone', () => {
+test('the host mask keeps maintenance tools, prefix tools and communication', () => {
   const record = []
   const policy = new SurfacePolicy(fakeEnvironment({
-    presetOf: () => 'standard',
-    schemasOf: () => [`${PREFIX}get_game_info`],
+    presetOf: () => 'ra2yr-host',
+    schemasOf: () => inheritedSurface,
   }), CONFIG)
   policy.reconcile(fakeAgent(record))
-  assert.deepEqual(liveMasks(record), [])
+  assert.deepEqual(liveMasks(record), [sorted([
+    `${PREFIX}get_game_info`, `${PREFIX}query_units`, 'send_message', ...MAINTENANCE,
+  ])])
+  const allow = liveMasks(record)[0]
+  for (const name of ['read', 'read_image', 'glob', 'grep', 'write', 'edit', 'bash', 'skill',
+    'web_search', 'web_fetch', 'send_message']) {
+    assert.ok(allow.includes(name), `host retains ${name}`)
+  }
+  // Spawn is Agent-owned and remains outside the mask; the dispatch guard
+  // decides whether the host may call it.
+  for (const name of ['spawn_player', 'spawn_teammate', 'interrupt_agent']) {
+    assert.equal(allow.includes(name), false, `host mask must not name own tool ${name}`)
+  }
 })
 
-test('the mask follows the server tools as they register', () => {
+test('an Agent of another preset is left alone and loses an earlier mask', () => {
+  const record = []
+  let preset = 'ra2yr'
+  const agent = fakeAgent(record)
+  const policy = new SurfacePolicy(fakeEnvironment({
+    presetOf: () => preset,
+    schemasOf: () => inheritedSurface,
+  }), CONFIG)
+  policy.reconcile(agent)
+  assert.equal(liveMasks(record).length, 1)
+
+  preset = 'standard'
+  policy.reconcile(agent)
+  assert.deepEqual(liveMasks(record), [])
+
+  const untouched = fakeAgent(record)
+  policy.reconcile(untouched)
+  assert.equal(record.length, 1, 'a non-room Agent never receives a restriction')
+})
+
+test('an empty inherited surface still receives an empty allow mask', () => {
+  const record = []
+  const policy = new SurfacePolicy(fakeEnvironment({ schemasOf: () => [] }), CONFIG)
+  policy.reconcile(fakeAgent(record))
+  assert.deepEqual(liveMasks(record), [[]])
+})
+
+test('the mask follows the inherited surface as tools register', () => {
   const record = []
   const agent = fakeAgent(record)
   let visible = []
   const policy = new SurfacePolicy(fakeEnvironment({ agents: [agent], schemasOf: () => visible }), CONFIG)
 
   policy.reconcile(agent)
-  // No tools yet: keep an empty allow mask, never fall back to a broad view.
   assert.deepEqual(liveMasks(record), [[]])
 
   visible = [`${PREFIX}get_game_info`]
@@ -79,11 +126,11 @@ test('the mask follows the server tools as they register', () => {
   visible = [`${PREFIX}get_game_info`, `${PREFIX}produce`]
   policy.reconcileAll()
   assert.deepEqual(liveMasks(record), [[`${PREFIX}get_game_info`, `${PREFIX}produce`]])
-  // Replacing a mask must dispose the old one: restrictions intersect.
+  // Restrictions intersect, so replacing a mask must lift the old one.
   assert.equal(record.filter(entry => entry.live).length, 1)
 })
 
-test('an unchanged tool list is not re-applied', () => {
+test('an unchanged allow list is not re-applied', () => {
   const record = []
   const agent = fakeAgent(record)
   const policy = new SurfacePolicy(fakeEnvironment({
@@ -95,7 +142,7 @@ test('an unchanged tool list is not re-applied', () => {
   assert.equal(record.length, 1)
 })
 
-test('a disposed Agent loses its mask while the rest keep theirs', () => {
+test('forget and dispose release only the masks they own', () => {
   const record = []
   const agents = []
   const policy = new SurfacePolicy(fakeEnvironment({
@@ -109,7 +156,7 @@ test('a disposed Agent loses its mask while the rest keep theirs', () => {
   assert.equal(liveMasks(record).length, 2)
 
   policy.forget(first)
-  assert.deepEqual(record.filter(entry => entry.live).length, 1)
+  assert.equal(record.filter(entry => entry.live).length, 1)
 
   policy.dispose()
   assert.deepEqual(liveMasks(record), [])
@@ -127,54 +174,32 @@ test('restricting re-enters reconciliation without recursing', () => {
   assert.deepEqual(liveMasks(record), [[`${PREFIX}get_game_info`]])
 })
 
-test('releasing an Agent denies the game tools and reveals the rest', () => {
+test('a rejected restrict propagates and keeps the previous mask', () => {
   const record = []
-  let schemas = [`${PREFIX}get_game_info`, 'read', 'bash']
-  const agent = fakeAgent(record)
-  const policy = new SurfacePolicy(fakeEnvironment({ schemasOf: () => schemas }), CONFIG)
+  let reject = false
+  const agent = fakeAgent(record, () => {
+    if (reject) throw new Error('unknown global tool')
+  })
+  let visible = [`${PREFIX}get_game_info`]
+  const policy = new SurfacePolicy(fakeEnvironment({ schemasOf: () => visible }), CONFIG)
   policy.reconcile(agent)
-  assert.deepEqual(liveMasks(record), [[`${PREFIX}get_game_info`, 'read']])
+  assert.deepEqual(liveMasks(record), [[`${PREFIX}get_game_info`]])
 
-  policy.release(agent)
-  assert.equal(policy.isReleased(agent), true)
-  // The battle mask is gone; the new allow list keeps only editing tools.
-  assert.deepEqual(record.at(-1).allow, ['bash', 'read'])
-  assert.deepEqual(liveMasks(record), [['bash', 'read']])
+  reject = true
+  visible = [`${PREFIX}get_game_info`, `${PREFIX}not_registered`]
+  assert.throws(() => policy.reconcile(agent), /unknown global tool/)
+  assert.deepEqual(liveMasks(record), [[`${PREFIX}get_game_info`]],
+    'failed install leaves the old mask in force')
 
-  // Later registry changes reconcile the review list without restoring games.
-  schemas = [`${PREFIX}get_game_info`, `${PREFIX}query_units`, 'read']
+  // A later reconciliation still works once the registry settles.
+  reject = false
+  visible = [`${PREFIX}get_game_info`]
   policy.reconcile(agent)
-  assert.deepEqual(liveMasks(record), [['read']])
+  assert.deepEqual(liveMasks(record), [[`${PREFIX}get_game_info`]])
+  assert.equal(record.filter(entry => entry.live).length, 1)
 })
 
-test('restoring a released Agent masks it again', () => {
-  const record = []
-  const agent = fakeAgent(record)
-  const policy = new SurfacePolicy(fakeEnvironment({
-    schemasOf: () => [`${PREFIX}get_game_info`, `${PREFIX}query_units`],
-    agents: [agent],
-  }), CONFIG)
-  policy.reconcile(agent)
-  policy.release(agent)
-  policy.restore(agent)
-  assert.equal(policy.isReleased(agent), false)
-  assert.deepEqual(liveMasks(record), [[`${PREFIX}get_game_info`, `${PREFIX}query_units`]])
-  assert.equal(record.at(-1).deny.length, 0)
-})
-
-test('a disposed Agent stops being tracked as released', () => {
-  const record = []
-  const agent = fakeAgent(record)
-  const policy = new SurfacePolicy(fakeEnvironment({
-    schemasOf: () => [`${PREFIX}get_game_info`],
-  }), CONFIG)
-  policy.reconcile(agent)
-  policy.release(agent)
-  policy.forget(agent)
-  assert.equal(policy.isReleased(agent), false)
-})
-
-test('a rejected restrict propagates rather than silently exposing tools', () => {
+test('a rejected first mask is surfaced rather than swallowed', () => {
   const record = []
   const policy = new SurfacePolicy(fakeEnvironment({
     schemasOf: () => [`${PREFIX}get_game_info`],
@@ -185,7 +210,6 @@ test('a rejected restrict propagates rather than silently exposing tools', () =>
   assert.throws(() => policy.reconcile(rejecting), /unknown global tool/)
   assert.deepEqual(liveMasks(record), [])
 
-  // A later reconciliation still works once the registry settles.
   policy.reconcile(fakeAgent(record))
   assert.deepEqual(liveMasks(record), [[`${PREFIX}get_game_info`]])
 })

@@ -3,13 +3,13 @@ import { resolveConfig } from '@deepseek-ai/cordis';
 import { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy';
 import { learningWorkspace } from "./learning.js";
 export class LearningSandboxPolicy extends SandboxPolicyService {
-    presetIds = new Set(['ra2yr', 'ra2yr-host']);
-    /** Update the shared set in place so Cordis service views see the same targets. */
-    setPresetIds(ids) {
-        this.presetIds.clear();
-        for (const id of ids)
-            if (id !== '')
-                this.presetIds.add(id);
+    /** Only the host maintains the checkout; players stay read-only. */
+    playerPresetId = 'ra2yr';
+    hostPresetId = 'ra2yr-host';
+    /** Update the role ids in place so Cordis service views see the same targets. */
+    setRoleIds(player, host) {
+        this.playerPresetId = player;
+        this.hostPresetId = host;
     }
     resolve(request = {}) {
         const base = super.resolve(request);
@@ -17,17 +17,18 @@ export class LearningSandboxPolicy extends SandboxPolicyService {
         if (session === undefined)
             return base;
         const preset = this.ctx.sessionProjections.stateOf(session, 'agentPreset');
-        if (preset == null || !this.presetIds.has(preset))
+        const host = preset === this.hostPresetId;
+        if (preset !== this.playerPresetId && !host)
             return base;
         const workspace = learningWorkspace();
         const standing = super.resolve({ session });
         // Explicit overrides, old permission grants and immutable header.cwd cannot
         // widen these presets. Missing initialization never becomes a writable cwd.
+        const writable = host && workspace.root !== undefined
+            && base.mode !== 'read-only' && standing.mode !== 'read-only';
         return {
             ...base,
-            mode: workspace.root !== undefined
-                && this.ctx.sessionProjections.stateOf(session, 'ra2yrMode')?.applied === 'review'
-                ? (base.mode === 'read-only' || standing.mode === 'read-only' ? 'read-only' : 'workspace-write') : 'read-only',
+            mode: writable ? 'workspace-write' : 'read-only',
             workspaceRoot: workspace.root ?? base.workspaceRoot,
         };
     }
