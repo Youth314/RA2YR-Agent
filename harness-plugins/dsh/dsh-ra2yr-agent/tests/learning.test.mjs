@@ -21,6 +21,18 @@ const hooks = registerHooks({ resolve(specifier, context, next) {
       ? 'export const scopeOf = ctx => ctx.scope; export const scopeParentOf = scope => scope.parent;'
     : specifier === '@deepseek-ai/cordis'
       ? 'export const resolveConfig = (runtime, value) => value;'
+    : specifier === 'zod'
+      ? `const schema = new Proxy({ parse: value => value }, { get: (target, key) => key in target ? target[key] : () => schema });
+         export const z = { enum: () => schema, object: () => schema, boolean: () => schema };`
+    : specifier === '@deepseek-ai/dsh-session'
+      ? `export const SessionSeq = value => value;
+         export const pluginRecordOf = event => event.ignorable === true && event.type.startsWith('plugin:') ? event : undefined;
+         export function appendPluginRecord(session, type, data) {
+           const records = session.records ??= [];
+           const seq = records.length;
+           records.push({ type, data: structuredClone(data), seq, time: Date.now(), ignorable: true });
+           return seq;
+         }`
     : specifier === '@deepseek-ai/schemastery'
       ? 'const chain = new Proxy(() => chain, { get: () => chain }); export default chain;'
       : specifier === '@deepseek-ai/dsh-llm'
@@ -30,7 +42,21 @@ const hooks = registerHooks({ resolve(specifier, context, next) {
 } })
 const { LearningSandboxPolicy } = await import('../lib/learning-policy.js')
 const { apply } = await import('../lib/index.js')
+const { modeProjectionDefinition, recordAppliedMode } = await import('../lib/mode-state.js')
 hooks.deregister()
+
+function projectionMock() {
+  let definition = modeProjectionDefinition
+  return {
+    register(value) { definition = value },
+    stateOf(session, key) {
+      if (key === 'agentPreset') return session.preset
+      if (key !== 'ra2yrMode') return undefined
+      return (session.records ?? []).reduce((state, event) => definition.apply(state, event), definition.init())
+    },
+    wire(session) { return definition.wire.view(this.stateOf(session, 'ra2yrMode')) },
+  }
+}
 
 function fixture(t) {
   const home = mkdtempSync(join(tmpdir(), 'ra2yr-learning-unit-'))
@@ -92,12 +118,12 @@ test('explicit battle/review allowlists deny own tools, all game calls in review
 
 test('policy resolves persisted presets independently of immutable header cwd and caps every override', t => {
   const { root } = fixture(t)
-  const ctx = { sessionProjections: { stateOf: session => session.preset } }
+  const ctx = { sessionProjections: projectionMock() }
   const service = new LearningSandboxPolicy(ctx, { mode: 'workspace-write', workspaceRoot: '/deployment' })
   for (const preset of ['ra2yr', 'ra2yr-host']) {
     const session = { id: preset, preset, header: Object.freeze({ cwd: '/main-project', agentPreset: 'old-preset' }) }
     assert.deepEqual(service.resolve({ session }), { mode: 'read-only', workspaceRoot: root, sessionId: preset })
-    service.setReview(session, true)
+    recordAppliedMode(session, 'review')
     assert.equal(service.resolve({ session }).mode, 'workspace-write')
     assert.equal(service.resolve({ session, mode: 'danger-full-access' }).mode, 'workspace-write')
     session.override = 'read-only'
@@ -110,7 +136,7 @@ test('policy resolves persisted presets independently of immutable header cwd an
     process.env.RA2YR_AGENT_HOME = root + '/..' // dot-dot HOME is invalid too
     assert.equal(service.resolve({ session }).mode, 'read-only')
     process.env.RA2YR_AGENT_HOME = root.slice(0, -'/learning'.length)
-    service.setReview(session, false)
+    recordAppliedMode(session, 'battle')
     assert.equal(service.resolve({ session }).mode, 'read-only')
   }
   const other = { id: 'other', preset: 'standard', header: { cwd: '/other' } }
@@ -124,11 +150,15 @@ test('root adapter prepends effective cwd before baseline and guards Agent-owned
   const events = [], contexts = [], calls = [], routes = new Map()
   let guard, current = '/main-project', rejectMask = false
   const inherited = ['read', 'bash', 'mcp__ra2yr__produce']
-  const agent = { preset: 'custom-player', session: { id: 'live', preset: 'custom-player', header: Object.freeze({ cwd: current }) },
+  const session = { id: 'live', preset: 'custom-player', header: Object.freeze({ cwd: current }), records: [] }
+  const makeAgent = () => ({ preset: session.preset, session,
     ctx: { scope: { parent: { id: 'preset-scope' } }, tools: { restrict: () => {
       if (rejectMask) throw new Error('mask unavailable')
       return () => {}
-    } } }, inject: () => {}, status: 'idle' }
+    } } }, inject: () => {}, status: 'idle' })
+  let agent = makeAgent()
+  let flushes = 0
+  const projections = projectionMock()
   const ctx = {
     on: (name, callback, options) => { events.push({ name, callback, options }) },
     inject: (_services, callback) => callback(ctx), effect: callback => { callback() },
@@ -140,7 +170,16 @@ test('root adapter prepends effective cwd before baseline and guards Agent-owned
     workingDirectory: { get: () => current, set: async (_agent, path) => { calls.push('set'); current = path } },
     systemPrompt: { context: value => contexts.push(value) },
     connection: { fetch: { register: route => { routes.set(route.path, route.fetch); return () => {} } } },
-    sessionProjections: { stateOf: session => session.preset },
+    sessionProjections: projections,
+    sessions: { get: id => id === session.id ? session : undefined, flush: async value => {
+      assert.equal(value, session); flushes++; return true
+    } },
+    sessionPersistence: { open() { throw new Error('live unit session must not enter the cold path') } },
+    sessionQuery: { observeSession: async id => {
+      assert.equal(id, session.id)
+      return { projections: { values: { agentPreset: session.preset, ra2yrMode: projections.wire(session) } },
+        [Symbol.dispose]() {} }
+    } },
     get: name => name === 'agentPresets' ? { composedPreset: () => agent.preset }
       : name === 'fs' || name === 'shell' ? { sandboxMode: 'workspace-write' } : undefined,
   }
@@ -149,7 +188,7 @@ test('root adapter prepends effective cwd before baseline and guards Agent-owned
     keepSections: [], dropSources: [], denyInHost: [], repoRoot: '' })
   const prepended = events.find(event => event.name === 'agent/pre-step' && event.options?.prepend)
   assert.ok(prepended)
-  await prepended.callback({ agent }, async () => { calls.push('baseline'); assert.equal(current, root); return { kind: 'enter' } })
+  await prepended.callback({ agent }, async () => { calls.push('baseline'); assert.equal(current, root); return { kind: 'enter', messages: [] } })
   assert.deepEqual(calls, ['set', 'baseline'])
   assert.equal(agent.session.header.cwd, '/main-project')
   assert.deepEqual(ctx.sandboxPolicy.resolve({ session: agent.session }),
@@ -160,7 +199,18 @@ test('root adapter prepends effective cwd before baseline and guards Agent-owned
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ type: 'client-request', rpcId: 'test', method: 'ra2yr-mode/grant', payload: { sessionId: 'live', review: true } }),
   }))
-  assert.equal((await mode.json()).result.value.review, true)
+  const selected = (await mode.json()).result.value
+  assert.equal(selected.selected, 'review')
+  assert.equal(selected.applied, 'battle')
+  assert.equal(selected.pending, true)
+  assert.ok(guard({ agent, name: 'write', arguments: {} }), 'selected mode must not alter applied dispatch yet')
+  assert.equal(ctx.sandboxPolicy.resolve({ session }).mode, 'read-only')
+  const enteredReview = await prepended.callback({ agent }, async () => ({ kind: 'enter', messages: [] }))
+  assert.equal(projections.wire(session).applied, 'review')
+  assert.equal(projections.wire(session).pending, false)
+  assert.equal(enteredReview.messages.at(-1).source.mode, 'review')
+  assert.ok(flushes >= 3, 'selection and each accepted boundary must flush native records')
+  assert.ok(session.records.every(record => record.ignorable === true && record.type.startsWith('plugin:ra2yr-mode/')))
   assert.deepEqual(ctx.sandboxPolicy.resolve({ session: agent.session, mode: 'danger-full-access' }),
     { mode: 'workspace-write', workspaceRoot: root, sessionId: 'live' })
   const hostSession = { id: 'host', preset: 'custom-host', header: { cwd: '/main-project' } }
@@ -169,23 +219,30 @@ test('root adapter prepends effective cwd before baseline and guards Agent-owned
   assert.equal(guard({ agent, name: 'write', arguments: {} }), undefined)
   assert.ok(guard({ agent, name: 'mcp__ra2yr__produce', arguments: {} }))
   assert.ok(guard({ agent, name: 'bash', arguments: { sandbox_permissions: 'danger-full-access' } }))
+  const oldAgent = agent
+  for (const event of events.filter(event => event.name === 'agent/disposed')) event.callback({ agent: oldAgent })
+  const recordsBeforeRebuild = session.records.length
+  agent = makeAgent()
+  assert.notEqual(agent, oldAgent)
+  for (const event of events.filter(event => event.name === 'agent/created')) event.callback({ agent })
+  await prepended.callback({ agent }, async () => ({ kind: 'enter', messages: [] }))
+  assert.equal(session.records.length, recordsBeforeRebuild, 'rebuilding an Agent does not reset or duplicate applied mode')
+  assert.equal(guard({ agent, name: 'write', arguments: {} }), undefined)
+  assert.equal(ctx.sandboxPolicy.resolve({ session }).mode, 'workspace-write')
   inherited.push('skill')
   rejectMask = true
   let entered = false
-  await assert.rejects(prepended.callback({ agent }, async () => { entered = true; return { kind: 'enter' } }), /mask unavailable/)
+  await assert.rejects(prepended.callback({ agent }, async () => { entered = true; return { kind: 'enter', messages: [] } }), /mask unavailable/)
   assert.equal(entered, false, 'failed restriction must prevent the next model request')
   rejectMask = false
-  await prepended.callback({ agent }, async () => ({ kind: 'enter' }))
+  await prepended.callback({ agent }, async () => ({ kind: 'enter', messages: [] }))
   agent.preset = agent.session.preset = 'standard'
-  await prepended.callback({ agent }, async () => ({ kind: 'enter' }))
+  await prepended.callback({ agent }, async () => ({ kind: 'enter', messages: [] }))
   agent.preset = agent.session.preset = 'custom-player'
-  await prepended.callback({ agent }, async () => ({ kind: 'enter' }))
-  assert.equal(ctx.sandboxPolicy.resolve({ session: agent.session }).mode, 'read-only', 'rebind cannot retain stale review permission')
-  // Return to review for the enforcement-unavailable guard checks below.
-  await routes.get('/api/ra2yr-mode/grant')(new Request('http://unit.invalid', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ type: 'client-request', rpcId: 'test', method: 'ra2yr-mode/grant', payload: { sessionId: 'live', review: true } }),
-  }))
+  await prepended.callback({ agent }, async () => ({ kind: 'enter', messages: [] }))
+  assert.equal(ctx.sandboxPolicy.resolve({ session: agent.session }).mode, 'workspace-write', 'rebind must preserve the same Session review intent')
+  assert.equal(projections.wire(session).selected, 'review')
+  assert.equal(projections.wire(session).applied, 'review')
   ctx.get = name => name === 'agentPresets' ? { composedPreset: () => agent.preset } : undefined
   assert.match(guard({ agent, name: 'write', arguments: {} }), /enforcement/)
   assert.match(guard({ agent, name: 'bash', arguments: {} }), /enforcement/)

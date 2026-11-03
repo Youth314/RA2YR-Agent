@@ -37,6 +37,7 @@ test('actual DSH fs sandbox permits learning, reads dev references, denies canon
   const { Context } = await installed('vendor/cordis/lib/index.js')
   const { SandboxedFileSystem } = await installed('packages/fs/fs-sandbox/lib/index.js')
   const { FileSystemSkillProvider } = await installed('packages/skill/skill-filesystem/lib/index.js')
+  const { Session, appendPluginRecord } = await installed('packages/core/session/lib/index.js')
   const hooks = registerHooks({ resolve(specifier, context, next) {
     const source = { '@deepseek-ai/dsh-sandbox-policy': 'packages/sandbox/sandbox-policy/lib/index.js',
       '@deepseek-ai/cordis': 'vendor/cordis/lib/index.js' }[specifier]
@@ -70,12 +71,24 @@ test('actual DSH fs sandbox permits learning, reads dev references, denies canon
   t.after(() => { if (previous === undefined) delete process.env.RA2YR_AGENT_HOME; else process.env.RA2YR_AGENT_HOME = previous })
   const ctx = new Context()
   t.after(() => ctx.fiber.dispose())
-  ctx.provide('sessionProjections', { register() {}, stateOf: (session, key) => key === 'agentPreset' ? session.preset : null })
+  // Isolate policy enforcement from projection plumbing, but publish native mode
+  // records on an actual Session before advancing this unit's keyed read view.
+  ctx.provide('sessionProjections', { register() {}, stateOf: (session, key) =>
+    key === 'agentPreset' ? session.preset : key === 'ra2yrMode'
+      ? { selected: session.appliedMode ?? 'battle', applied: session.appliedMode ?? null } : null })
   new LearningSandboxPolicy(ctx, { mode: 'workspace-write', workspaceRoot: main })
   new SandboxedFileSystem(ctx, { cwd: root, diffBasisMaxBytes: 1024 * 1024 })
-  const session = { id: 'enforcement', preset: 'ra2yr', header: Object.freeze({ cwd: main }) }
+  const session = Session.create('enforcement', undefined, {
+    version: 4, id: 'enforcement', createdAt: Date.now(), cwd: main, isSeeded: false,
+  })
+  session.preset = 'ra2yr'
+  const applyMode = mode => {
+    appendPluginRecord(session, 'plugin:ra2yr-mode/selected', { mode })
+    appendPluginRecord(session, 'plugin:ra2yr-mode/applied', { mode })
+    session.appliedMode = mode
+  }
   // Call through Cordis service views, not just the constructed object.
-  ctx.sandboxPolicy.setReview(session, true)
+  applyMode('review')
   const policy = ctx.sandboxPolicy.resolve({ session })
   assert.equal(policy.workspaceRoot, root)
   assert.equal(policy.mode, 'workspace-write')
@@ -92,7 +105,7 @@ test('actual DSH fs sandbox permits learning, reads dev references, denies canon
   await assert.rejects(ctx.fs.writeText(config, 'forbidden', undefined, undefined, policy), denied)
   assert.equal(readFileSync(join(main, 'source.py'), 'utf8'), 'main reference')
   assert.equal(readFileSync(join(home, 'config', 'deployment.json'), 'utf8'), 'deployment')
-  ctx.sandboxPolicy.setReview(session, false)
+  applyMode('battle')
   await assert.rejects(ctx.fs.writeText(learningFile, 'battle', undefined, undefined, ctx.sandboxPolicy.resolve({ session })), denied)
 
   const control = new AbortController()
@@ -146,7 +159,9 @@ test('real Loader/Include inherits original raw deployment config and fails clos
     const ctx = new Context()
     // No Host, HOME or app boot: only real Cordis lifecycle and a projection read contract.
     ctx.provide('sessionProjections', { register() {}, stateOf: (session, key) =>
-      key === 'agentPreset' ? session.preset ?? null : session.override ?? null })
+      key === 'agentPreset' ? session.preset ?? null : key === 'ra2yrMode'
+        ? { selected: session.appliedMode ?? 'battle', applied: session.appliedMode ?? null }
+        : session.override ?? null })
     const loaderFiber = ctx.plugin(Loader, { baseUrl: pathToFileURL(scratch + '/').href })
     await loaderFiber
     ctx.loader.builtins.include = Include
@@ -197,21 +212,21 @@ test('real Loader/Include inherits original raw deployment config and fails clos
         }
       } finally { await nativeCtx.fiber.dispose() }
       assert.deepEqual(ctx.sandboxPolicy.resolve(), { mode: expectedMode, workspaceRoot: expectedRoot })
-      // Service views from independent consumers must share both mutable sets.
+      // Independent service views read the same persisted preset and applied mode.
       const consumer = ctx.extend()
       for (const ids of [['ra2yr', 'ra2yr-host'], ['custom-player', 'custom-host']]) {
         ctx.sandboxPolicy.setPresetIds(ids)
         for (const preset of ids) {
           const session = { id: preset, preset, override: 'danger-full-access', header: { cwd: '/main-project' } }
           assert.equal(consumer.sandboxPolicy.resolve({ session, mode: 'danger-full-access' }).mode, 'read-only')
-          ctx.sandboxPolicy.setReview(session, true)
+          session.appliedMode = 'review'
           assert.deepEqual(consumer.sandboxPolicy.resolve({ session, mode: 'danger-full-access' }),
             { mode: 'workspace-write', workspaceRoot: root, sessionId: preset })
-          ctx.sandboxPolicy.setReview(session, false)
+          session.appliedMode = 'battle'
         }
       }
       const custom = { id: 'custom-player', preset: 'custom-player', header: { cwd: '/main-project' } }
-      consumer.sandboxPolicy.setReview(custom, true)
+      custom.appliedMode = 'review'
       assert.equal(ctx.sandboxPolicy.resolve({ session: custom }).mode,
         expectedMode === 'read-only' ? 'read-only' : 'workspace-write')
     } finally { await ctx.fiber.dispose() }

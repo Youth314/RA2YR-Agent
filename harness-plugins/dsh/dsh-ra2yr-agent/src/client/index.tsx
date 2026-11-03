@@ -17,6 +17,10 @@
 
 import { Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu } from '@deepseek-ai/dsh-client-ui-primitives'
 import { type ReactNode, useCallback, useEffect, useState } from 'react'
+import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type {} from '@deepseek-ai/dsh-client-ui-session/client'
+import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type { Mode, ModeProjection } from '../mode-types'
 import { MapSelector } from './map-selector'
 import { PrepareProgressView } from './prepare-progress'
 import type { PrepareProgress } from '../prepare-progress'
@@ -30,7 +34,6 @@ import {
 const STATUS_METHOD = 'ra2yr-config/status'
 const SAVE_METHOD = 'ra2yr-config/save'
 const PREPARE_METHOD = 'ra2yr-config/prepare'
-const STATE_METHOD = 'ra2yr-mode/state'
 const GRANT_METHOD = 'ra2yr-mode/grant'
 const PREPARE_STATUS_METHOD = 'ra2yr-config/prepare-status'
 const MAP_METHOD = 'ra2yr-config/map'
@@ -364,21 +367,6 @@ interface ConfigStatus {
   instances: Array<{ targetDir: string, manifest: ManifestSummary | null }>
   ready: { configLoadable: boolean, startReady: boolean }
   palette: PlayerColor[]
-}
-
-/** The session-projection slice holding each session's composed preset. */
-interface SessionsFace {
-  list: {
-    getSnapshot(): { byId: Record<string, { projectionValues?: Record<string, unknown> } | undefined> }
-    subscribe(listener: () => void): () => void
-  }
-}
-
-/** One Agent's mode, as the in-session button sees it. */
-interface ModeState {
-  live: boolean
-  status: string
-  review: boolean
 }
 
 /** One refused field from the host validator. */
@@ -1154,60 +1142,70 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
   )
 }
 
-/**
- * Mode toggle for one battle session, rendered beside the permission control.
- * @param props - the session it belongs to and the RPC face.
- * @returns the button, or nothing outside a battle session.
- */
-function ReviewToggle({ sessionId, rpc, presetOf, subscribe }: {
-  sessionId: string
+type ReviewToggleProps = PropsRuntime<'conversation.input.left'> & {
   rpc: ClientRpc
-  presetOf: () => string | undefined
-  subscribe: (listener: () => void) => () => void
-}) {
-  const [state, setState] = useState<ModeState | null>(null)
-  const [preset, setPreset] = useState<string | undefined>(() => presetOf())
+}
+
+type ReviewModeButtonProps = Pick<ReviewToggleProps, 'sessionId' | 'rpc'> & {
+  projection: ModeProjection | undefined
+}
+
+/** Session-keyed interaction state; persisted selection always comes from the projection. */
+function ReviewModeButton({ sessionId, rpc, projection }: ReviewModeButtonProps) {
+  const [pendingTarget, setPendingTarget] = useState<Mode | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  // The session header records the preset it was created with; the projection
-  // is what follows a later switch, so the button reads that instead.
   useEffect(() => {
-    setPreset(presetOf())
-    return subscribe(() => { setPreset(presetOf()) })
-  }, [presetOf, subscribe])
-
-  const refresh = useCallback(async () => {
-    const result = await rpc.call('/api', STATE_METHOD, { sessionId })
-    if (result?.ok) setState(result.value as ModeState)
-  }, [rpc, sessionId])
-
-  useEffect(() => { void refresh() }, [refresh])
+    if (pendingTarget !== null && projection?.selected === pendingTarget) {
+      setPendingTarget(null)
+      setError(null)
+    }
+  }, [pendingTarget, projection?.selected])
 
   const toggle = useCallback(async () => {
-    if (state === null) return
+    if (projection === undefined || busy || pendingTarget !== null) return
+    const target: Mode = projection.selected === 'review' ? 'battle' : 'review'
+    setPendingTarget(target)
     setBusy(true)
+    setError(null)
     try {
-      const result = await rpc.call('/api', GRANT_METHOD, { sessionId, review: !state.review })
-      setError(result?.ok ? null : `${result?.error?.code ?? 'error'}`)
-      await refresh()
+      const result = await rpc.call('/api', GRANT_METHOD, { sessionId, review: target === 'review' })
+      if (!result.ok) throw new Error(result.error.message || result.error.code)
+      // The acknowledgement reports a completed write; the projection remains
+      // the only authority for which mode is current.
+    } catch (cause) {
+      setPendingTarget(null)
+      setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
       setBusy(false)
     }
-  }, [refresh, rpc, sessionId, state])
+  }, [busy, pendingTarget, projection, rpc, sessionId])
 
-  if (state === null || preset !== 'ra2yr') return null
-  if (error !== null) {
-    return <Button variant="ghost" size="sm" disabled>{`失败:${error}`}</Button>
-  }
+  const selected = pendingTarget ?? projection?.selected
+  const label = selected === 'review' ? '复盘' : selected === 'battle' ? '对战' : '模式加载中'
+  const hint = busy ? '正在保存模式选择'
+    : pendingTarget !== null ? `已选择${label}，等待会话投影确认；下一步生效`
+      : projection?.pending ? `已选择${label}，下一步模型请求生效`
+        : projection === undefined ? '等待会话模式投影，暂不能切换'
+          : `当前已应用${label}模式，点击切换`
   return (
-    <Button variant="ghost" size="sm" disabled={busy} onClick={() => { void toggle() }}
-      title={state.live
-        ? (state.review ? '当前为复盘模式，点击恢复对战' : '当前为对战模式，点击放开编辑工具')
-        : '会话空闲：选择会记账，下一轮生效'}>
-      {state.review ? '复盘' : '对战'}
-    </Button>
+    <>
+      <Button variant="ghost" size="sm" disabled={busy || pendingTarget !== null || projection === undefined}
+        onClick={() => { void toggle() }} title={hint}>
+        {label}{busy ? ' · 保存中' : pendingTarget !== null ? ' · 等待确认' : projection?.pending ? ' · 下一步生效' : ''}
+      </Button>
+      {error !== null && <span role="alert">切换请求失败：{error}</span>}
+    </>
   )
+}
+
+/** Native session hooks keep both RA2YR presets current without a summary-list subscription. */
+export function ReviewToggle({ sessionId, rpc, useProjection }: ReviewToggleProps) {
+  const preset = useProjection('agentPreset')
+  const projection = useProjection('ra2yrMode')
+  if (preset !== 'ra2yr' && preset !== 'ra2yr-host') return null
+  return <ReviewModeButton key={sessionId} sessionId={sessionId} rpc={rpc} projection={projection} />
 }
 
 /**
@@ -1225,23 +1223,11 @@ export function apply(ctx: {
   if (connection === undefined) return
   // The permission control owns its own single slot; this list sits right after
   // it in the composer tool row, so the toggle lands beside it.
-  const sessions = ctx.get('sessions') as SessionsFace | undefined
-  const presetOf = (sessionId: string): string | undefined => {
-    const summary = sessions?.list.getSnapshot().byId[sessionId]
-    const value = summary?.projectionValues?.agentPreset
-    return typeof value === 'string' ? value : undefined
-  }
-
   ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
     name: 'conversation.input.left',
     id: 'ra2yr-review',
     order: 10,
-    inject: (sessionId: string) => ({
-      sessionId,
-      rpc: connection.rpc,
-      presetOf: () => presetOf(sessionId),
-      subscribe: (listener: () => void) => sessions?.list.subscribe(listener) ?? (() => {}),
-    }),
+    inject: () => ({ rpc: connection.rpc }),
   }, ReviewToggle))
 
   ctx.slots.inject('settings.section', () => ctx.slots.register({

@@ -23,6 +23,7 @@
       "@deepseek-ai/schemastery": ["vendor/schemastery/lib/types/index.d.ts"],
       "@deepseek-ai/dsh-agent": ["packages/core/agent/lib/types/index.d.ts"],
       "@deepseek-ai/dsh-agent-preset-registry": ["packages/preset/agent-preset-registry/lib/types/index.d.ts"],
+      "@deepseek-ai/dsh-agent-preset-registry/types": ["packages/preset/agent-preset-registry/lib/types/types.d.ts"],
       "@deepseek-ai/dsh-client-connection": ["packages/client/connection/lib/types/index.d.ts"],
       "@deepseek-ai/dsh-llm": ["packages/llm/llm/lib/types/index.d.ts"],
       "@deepseek-ai/dsh-mcp-client": ["packages/mcp/mcp-client/lib/types/index.d.ts"],
@@ -38,7 +39,12 @@
       "@deepseek-ai/dsh-sandbox-policy": ["packages/sandbox/sandbox-policy/lib/types/index.d.ts"],
       "@deepseek-ai/dsh-sandbox": ["packages/sandbox/sandbox/lib/types/index.d.ts"],
       "@deepseek-ai/dsh-working-directory": ["packages/session/working-directory/lib/types/index.d.ts"],
-      "@deepseek-ai/dsh-session-projection": ["packages/session/session-projection/lib/types/index.d.ts"]
+      "@deepseek-ai/dsh-session-projection": ["packages/session/session-projection/lib/types/index.d.ts"],
+      "@deepseek-ai/dsh-session-projection/types": ["packages/session/session-projection/lib/types/types.d.ts"],
+      "@deepseek-ai/dsh-session/types": ["packages/core/session/lib/types/types.d.ts"],
+      "@deepseek-ai/dsh-session-persistence": ["packages/session/session-persistence/lib/types/index.d.ts"],
+      "@deepseek-ai/dsh-session-query": ["packages/session-query/session-query/lib/types/index.d.ts"],
+      "zod": ["node_modules/zod/index.d.ts"]
     }
   },
   "include": ["src"],

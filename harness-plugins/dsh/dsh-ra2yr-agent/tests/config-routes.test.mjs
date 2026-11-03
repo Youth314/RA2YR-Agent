@@ -19,7 +19,14 @@ const hooks = registerHooks({
             ? 'export const resolveConfig = (runtime, value) => value;'
             : specifier === '@deepseek-ai/dsh-scope'
               ? 'export const scopeOf = ctx => ctx.scope; export const scopeParentOf = scope => scope.parent;'
-              : null
+              : specifier === 'zod'
+                ? `const schema = new Proxy({ parse: value => value }, { get: (target, key) => key in target ? target[key] : () => schema });
+                   export const z = { enum: () => schema, object: () => schema, boolean: () => schema };`
+                : specifier === '@deepseek-ai/dsh-session'
+                  ? `export const SessionSeq = value => value;
+                     export const pluginRecordOf = event => event.ignorable === true && event.type.startsWith('plugin:') ? event : undefined;
+                     export const appendPluginRecord = () => { throw new Error('config routes must not write Session mode'); };`
+                  : null
     return source === null ? nextResolve(specifier, context)
       : { url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true }
   },
@@ -36,6 +43,10 @@ const mount = (repoRoot) => {
     get: () => undefined,
     tools: { schemas: () => [], guard: () => () => {} },
     agents: { list: () => [] },
+    sessionProjections: { register() {} },
+    sessions: { get: () => undefined, flush: async () => true },
+    sessionPersistence: { open() { throw new Error('config routes must not open Session persistence') } },
+    sessionQuery: { observeSession() { throw new Error('config routes must not observe Session mode') } },
     systemPrompt: { context: () => {} },
     connection: { fetch: { register: route => { routes.set(route.path, route.fetch); return () => {} } } },
   }

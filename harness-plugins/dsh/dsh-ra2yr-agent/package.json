@@ -67,7 +67,10 @@
     "@deepseek-ai/dsh-sandbox-policy": "*",
     "@deepseek-ai/dsh-sandbox": "*",
     "@deepseek-ai/dsh-working-directory": "*",
-    "@deepseek-ai/dsh-session-projection": "*"
+    "@deepseek-ai/dsh-session-projection": "*",
+    "@deepseek-ai/dsh-session-persistence": "*",
+    "@deepseek-ai/dsh-session-query": "*",
+    "zod": "^4.0.0"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/cordis": {
@@ -116,6 +119,15 @@
       "optional": true
     },
     "@deepseek-ai/dsh-session-projection": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-session-persistence": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-session-query": {
+      "optional": true
+    },
+    "zod": {
       "optional": true
     }
   }
