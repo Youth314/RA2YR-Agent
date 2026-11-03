@@ -34,7 +34,7 @@ export function learningWorkspace(env: NodeJS.ProcessEnv = process.env): Learnin
 
 export const BATTLE_READ_TOOLS = new Set(['read', 'read_image', 'glob', 'grep'])
 export const REVIEW_TOOLS = new Set([
-  ...BATTLE_READ_TOOLS, 'write', 'edit', 'bash', 'skill', 'send_message',
+  ...BATTLE_READ_TOOLS, 'write', 'edit', 'bash', 'skill', 'send_message', 'web_search', 'web_fetch',
 ])
 
 /** Dispatch backstop: scope masks do not constrain Agent-owned tools. */

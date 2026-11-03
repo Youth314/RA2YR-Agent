@@ -17,6 +17,11 @@ for (const preset of ['preset-ra2yr', 'preset-ra2yr-host']) {
     const block = presetBlock(preset)
     assert.match(block, /^\s+name: '@deepseek-ai\/dsh-tool-subagent-control'$/m)
   })
+  test(`${preset} mounts only DSH native search and fetch for the review mask`, () => {
+    const block = presetBlock(preset)
+    assert.match(block, /- id: tool-web\n\s+name: '@deepseek-ai\/dsh-tool-web'\n\s+config:\n\s+search: true\n\s+fetch: true/)
+    assert.doesNotMatch(block, /dsh-tool-browser|browser-use/)
+  })
 }
 
 const toolNames = preset => {

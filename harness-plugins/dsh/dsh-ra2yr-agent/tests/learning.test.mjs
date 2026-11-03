@@ -78,7 +78,7 @@ test('explicit battle/review allowlists deny own tools, all game calls in review
   for (const name of ['read', 'read_image', 'glob', 'grep', 'send_message', 'mcp__ra2yr__produce']) {
     assert.equal(modeToolDenial(name, {}, false, 'mcp__ra2yr__'), undefined)
   }
-  for (const name of ['write', 'edit', 'bash', 'skill', 'spawn_teammate', 'own_unsafe_tool']) {
+  for (const name of ['write', 'edit', 'bash', 'skill', 'web_search', 'web_fetch', 'spawn_teammate', 'own_unsafe_tool']) {
     assert.ok(modeToolDenial(name, {}, false, 'mcp__ra2yr__'))
   }
   for (const name of REVIEW_TOOLS) assert.equal(modeToolDenial(name, {}, true, 'mcp__ra2yr__'), undefined)

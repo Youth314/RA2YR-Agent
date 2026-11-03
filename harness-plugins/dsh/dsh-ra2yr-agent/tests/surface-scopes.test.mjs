@@ -16,6 +16,7 @@ const lifecycle = [`${prefix}connect_game`, `${prefix}start_game`, `${prefix}dis
 const gameplay = [`${prefix}query_units`, `${prefix}move_units`]
 const retrieval = ['read', 'read_image', 'glob', 'grep']
 const editing = ['bash', 'write', 'edit', 'skill']
+const web = ['web_search', 'web_fetch']
 const unrelated = ['codegraph_explore', 'codex_image_generate', 'spawn_agent', 'interrupt_agent']
 const sorted = values => [...values].sort()
 
@@ -66,7 +67,7 @@ async function mount(t) {
     rootDisposers.set(name, register(ctx, name))
   }
   for (const id of ['ra2yr-host', 'ra2yr']) {
-    for (const name of lifecycle) register(presets.get(id).scope.ctx, name)
+    for (const name of [...lifecycle, ...web]) register(presets.get(id).scope.ctx, name)
   }
   for (const name of gameplay) register(presets.get('ra2yr').scope.ctx, name)
   const agents = []
@@ -107,7 +108,7 @@ async function mount(t) {
 
 const hostBattle = sorted([...retrieval, ...lifecycle, 'send_message', 'spawn_player'])
 const playerBattle = sorted([...retrieval, ...lifecycle, ...gameplay, 'send_message'])
-const review = sorted([...retrieval, ...editing, 'send_message', 'spawn_player'])
+const review = sorted([...retrieval, ...editing, ...web, 'send_message', 'spawn_player'])
 
 // This contract test intentionally uses the old visible-name algorithm, not a mocked throw.
 test('real DSH restrict rejects Agent-owned spawn and the swallowed failure leaves inherited tools visible', options, async t => {
@@ -193,6 +194,31 @@ test('tools/change, review restore and preset rebind never re-expose inherited e
   host.rebind('ra2yr-host')
   h.policy.reconcile(host.agent)
   assert.deepEqual(h.names(host.agent), hostBattle)
+})
+
+test('both presets expose and execute search/fetch only in review, then revoke them on restore', options, async t => {
+  const h = await mount(t)
+  for (const preset of ['ra2yr', 'ra2yr-host']) {
+    const { agent } = await h.agent(`web-${preset}`, preset, preset === 'ra2yr-host')
+    h.policy.reconcile(agent)
+    for (const name of web) {
+      assert.ok(!h.names(agent).includes(name))
+      const before = h.executed.length
+      await h.execute(agent, name)
+      assert.equal(h.executed.length, before, 'battle cannot execute even an explicit web call')
+      assert.ok(modeToolDenial(name, {}, false, prefix), 'own web registrations are also denied in battle')
+    }
+    h.policy.release(agent)
+    for (const name of web) {
+      assert.ok(h.names(agent).includes(name))
+      const before = h.executed.length
+      await h.execute(agent, name)
+      assert.equal(h.executed.length, before + 1)
+      assert.equal(h.executed.at(-1), name)
+    }
+    h.policy.restore(agent)
+    for (const name of web) assert.ok(!h.names(agent).includes(name))
+  }
 })
 
 // Supply a stale registry snapshot, but let the real ToolRuntime reject it.
