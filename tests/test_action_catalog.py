@@ -84,7 +84,8 @@ class SettingsTests(unittest.TestCase):
         return Path(handle.name)
 
     def test_a_missing_file_enables_everything(self):
-        settings = load_settings(Path(tempfile.gettempdir()) / "no-such-actions.json")
+        settings = load_settings(Path(tempfile.gettempdir()) / "no-such-actions.json",
+                                 known=ACTION_NAMES)
         self.assertEqual(settings.enabled, ACTION_NAMES)
         self.assertEqual(settings.disabled, frozenset())
         self.assertIsNone(settings.source)

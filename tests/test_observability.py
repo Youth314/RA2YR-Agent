@@ -191,6 +191,11 @@ from ra2yr_agent.engine.ra2yrcpp.client import RA2YRCppError
 
 @requires_proto
 class CommandTraceTests(unittest.TestCase):
+    def setUp(self):
+        # Writers opened by earlier tests stay in the module-level cache; this
+        # class asserts on the complete set, so start from an empty one.
+        obs.close_logs()
+
     def tearDown(self):
         obs.close_logs()
 

@@ -10,10 +10,12 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
+from ra2yr_agent import observability as obs  # noqa: E402
 from ra2yr_agent.engine_port import EnginePort  # noqa: E402
 from ra2yr_agent.engine.observations import QueryValidationError  # noqa: E402
 from ra2yr_agent.engine.ra2yrcpp.client import RA2YRCppClient, RA2YRCppError  # noqa: E402
@@ -79,6 +81,19 @@ class FakeReader:
 
 
 class ObservationSmokeTest(unittest.TestCase):
+    def setUp(self) -> None:
+        # Tool discovery must describe the built-in catalog, not whatever the
+        # host happens to have installed in its learning workspace.
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        environment = patch.dict(os.environ, {"RA2YR_AGENT_HOME": home.name})
+        environment.start()
+        self.addCleanup(environment.stop)
+        # Serving a call opens a trace writer under this home; close it before
+        # the directory is removed or the writer thread can recreate files
+        # while rmtree runs.
+        self.addCleanup(obs.close_logs)
+
     def test_stdio_entrypoint_discovers_tools_without_game_from_another_cwd(self) -> None:
         def exchange(messages):
             # Discovery succeeds even if initialized cannot start the event receiver.
