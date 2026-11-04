@@ -80,6 +80,28 @@ class ObjectPoolTests(unittest.TestCase):
         engine.query_units()
         self.assertEqual(engine.query_units()["returned"], 2)
 
+    def test_current_visibility_beats_the_explored_flag(self):
+        reader, engine = self.make_engine([
+            unit(pointer_self=900),
+            unit(pointer_self=901, coordinates=NS(x=513, y=257, z=0)),
+        ])
+        # Still unexplored, but something keeps the cell in sight: that is how
+        # a building placed outside vision stays observable.
+        reader.map.cells[6].shrouded = True
+        reader.map.cells[6].visibility = -1
+        self.assertEqual(engine.query_units()["returned"], 2)
+        self.assertEqual(engine.query_units(visible=False)["units"], [])
+
+    def test_occluded_cell_drops_the_object_into_history(self):
+        reader, engine = self.make_engine()
+        original = engine.query_units(fields=["*"])["units"][0]
+        reader.map.cells[5].visibility = 0
+        reader.state.current_frame = 43
+        self.assertEqual(engine.query_units()["units"], [])
+        hidden = engine.query_units(visible=False, fields=["*"])["units"][0]
+        self.assertEqual(hidden["id"], original["id"])
+        self.assertEqual(hidden["observed_frame"], 42)
+
     def test_hidden_attributes_are_frozen_and_reappearance_retains_identity(self):
         reader, engine = self.make_engine()
         original = engine.query_units(fields=["*"])["units"][0]

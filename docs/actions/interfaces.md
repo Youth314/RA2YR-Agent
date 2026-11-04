@@ -25,7 +25,8 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 两者参数相同，条件取交集：`id`、`type_name`（精确英文名）、`owner`（`"self"` 或 House 编号）、`visible`、`fields`。默认返回精简字段集，`fields=["*"]` 返回全部；显式列字段时会自动补 `id`、`visible`、`observed_frame`。
 
 - `id` 是本实例分配的不透明观测 ID，单位与建筑共用同一编号空间。
-- `visible=false` 的行是最后可见状态，可能已被摧毁，不能当作实时数据。
+- `visible=false` 的行是曾观测、当前不可见的最后状态，可能已被摧毁，不能当作实时数据。
+- `visible` 是当前能否看到（地图格的绘制状态），不等于“已探索”：未探索但仍在视野内的对象会以 `visible=true` 返回。
 - 建筑多 `garrison` 字段，单位多 `mission`、`veterancy`；投影不适用的字段会报错。
 - 建筑另可点名 `being_repaired`，表示引擎当前的维修状态；它不在默认字段集里，需要 `fields=["being_repaired"]` 或 `fields=["*"]` 才会返回。它表示「正在修」，不是玩家把开关拨到了开：建筑满血后引擎会自行清除这个标记。
 - 建筑还可点名 `is_primary_factory`，表示这栋建筑当前是否是所在产线的主工厂；同样不在默认字段集里。
@@ -36,10 +37,11 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 
 ### `get_map_cells(*, x, y, width=1, height=1, fields=None)`
 
-读一块矩形地图区域，`1×1` 就是单格。默认只给 `land_type` 和 `shrouded`；每行恒带 `x`、`y`、`shrouded`，其余字段按 `fields` 点名，`fields=["*"]` 给全部。
+读一块矩形地图区域，`1×1` 就是单格。默认给 `land_type`、`shrouded` 和 `visible`；每行恒带 `x`、`y`、`shrouded`，其余字段按 `fields` 点名，`fields=["*"]` 给全部。
 
 - `width`、`height` 各为 1–64，且一次最多 1024 格；越界或超限直接报错，不截断。
 - `shrouded=true` 是玩家还没探索过的地形，这类格子只返回坐标和标志，其他字段一律 `null`，不会猜地形。
+- `shrouded` 与 `visible` 是两件事：前者表示“已探索”，后者表示“此刻可见”。未探索但仍在视野内的格（例如己方建筑脚下）会给出 `shrouded=true, visible=true`；`visible` 与 `shroud_state`（视野来源计数）不受 `shrouded` 置空。
 - `land_type` 用引擎枚举渲染成 `{"value", "name"}`；`passability` 是引擎原始值，不是「单位能否进入」的判定，默认不返回。
 - 地图快照与 `frame` 分别读取，不保证同一帧；需要严格同帧时以 `frame` 和后续复核为准。
 

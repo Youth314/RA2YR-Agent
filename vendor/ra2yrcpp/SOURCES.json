@@ -37513,9 +37513,9 @@
       "reason": "Add unit attack target, passenger details, weapon data, extra unit actions, and match score rows"
     },
     "src/ra2/state_parser.cpp": {
-      "sha256": "feb5c815cfb6522ccbcd6dc1d494f762902e3583512b7984f36f832f90e935fc",
+      "sha256": "d6a9177b5bb530ffd5319315904399a29b4817f6c6dd04a767d61e6ebbc11fa5",
       "mode": "100644",
-      "reason": "Parse the local player unit attack target, passenger composition, weapon slot index, and the score screen totals; clear reused messages every frame"
+      "reason": "Parse the local player unit attack target, passenger composition, weapon slot index, and the score screen totals; clear reused messages every frame; derive the explored bit from CopyFlags and export the current visibility and shroud counter; reset the map parse cache when a scenario changes"
     },
     "src/protocol/ra2yrproto/ra2yrproto/production.proto": {
       "sha256": "e3c8711dd07b957a7a2bdb0ef0b533e8f26ca1c6b405d3e9952a44666289579a",
@@ -37590,9 +37590,9 @@
       "reason": "Report a stable service instance id so clients can rebind after a game restart, and carry an optional command trace id"
     },
     "src/hooks_yr.cpp": {
-      "sha256": "d14322eb6231f8554586ef0c1f5d32f5ccaccb7955f126d2f4600d8d65e8dbd6",
+      "sha256": "4cbfee7bcaac3aa18c6f0a37ec5dd9bf97de80eafc7c502ca04a990ca14b5124",
       "mode": "100644",
-      "reason": "Latch the match outcome every frame so match_ended can report won/lost, and expose the score screen totals with the state snapshot"
+      "reason": "Latch the match outcome every frame so match_ended can report won/lost, expose the score screen totals with the state snapshot, and reset the map parse cache when a scenario changes"
     },
     "src/hooks_yr.hpp": {
       "sha256": "d7505cfc87e7806e335f48946811d9eead1f38ca02a58e79fbeb52733f24f490",
@@ -37638,8 +37638,8 @@
       "reason": "Validate native Chronosphere pair and stage ordering without interpreting dispatch as effect success"
     },
     "src/ra2/state_parser.hpp": {
-      "sha256": "61ba7cd1b723fec12a14c20196f86e4f00f0af7dc9077ba05f182678582570cf",
-      "reason": "Declare the score screen parser"
+      "sha256": "65518d21a8ba5b9fe029f26b16a800fc1b1be58224cb542d0811685c14c70280",
+      "reason": "Declare the score screen parser, the cell visibility fields and the map parse cache reset"
     },
     "src/commands_yr.cpp": {
       "sha256": "ec70c561ecdd71502c1a20d4c1ad7f25f3bab6aba85cd12c2eda7f04b2a980b3",

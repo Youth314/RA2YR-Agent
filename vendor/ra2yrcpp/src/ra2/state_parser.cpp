@@ -165,6 +165,8 @@ void Cell::copy_to(ra2yrproto::ra2yr::Cell* dst, const Cell* src) {
   }
   dst->set_wall_owner_index(src->wall_owner_index);
   dst->set_overlay_type_index(src->overlay_type_index);
+  dst->set_visibility(src->visibility);
+  dst->set_shroud_state(src->shroud_state);
 }
 
 void ClassParser::Object() {
@@ -542,6 +544,13 @@ void EventParser::parse() {
   }
 }
 
+//: Authoritative "explored" bit (CopyFlags/AltCellFlags::Mapped). The
+//: IsShrouded helper adds level and neighbour relaxation, so both paths use
+//: this strict form instead.
+static bool cell_shrouded(const CellClass& cc) {
+  return (static_cast<int>(cc.AltFlags) & 0x8) == 0;
+}
+
 static void parse_Cell(Cell* C, int ix, const CellClass& cc) {
   C->radiation_level = cc.RadLevel;
   C->land_type = static_cast<i32>(cc.LandType);
@@ -549,8 +558,9 @@ static void parse_Cell(Cell* C, int ix, const CellClass& cc) {
   C->level = cc.Level;
   C->overlay_data = cc.OverlayData;
   C->tiberium_value = 0;
-  int ff = static_cast<int>(cc.AltFlags);
-  C->shrouded = ((ff & 0x8) == 0);
+  C->shrouded = cell_shrouded(cc);
+  C->visibility = static_cast<i32>(cc.Visibility);
+  C->shroud_state = cc.ShroudCounter;
   C->passability = cc.Passability;
   C->index = ix;
   if (C->land_type ==
@@ -612,24 +622,49 @@ static void apply_cell_stride(
   }
 }
 
+namespace {
+
+//: Cached map cell pointers and scratch buffer for the per-frame diff.
+struct MapParseState {
+  std::vector<CellClass*> cells;
+  LTRBStruct bounds{};
+  bool initialized = false;
+  std::array<Cell, 128> buffer{};
+};
+
+MapParseState g_map_parse;
+
+bool same_bounds(const LTRBStruct& a, const LTRBStruct& b) {
+  return a.Left == b.Left && a.Right == b.Right && a.Top == b.Top &&
+         a.Bottom == b.Bottom;
+}
+
+}  // namespace
+
+void ra2::reset_map_parse_state() { g_map_parse = MapParseState{}; }
+
 // TODO(shmocz): objects
 void ra2::parse_map(
     std::vector<Cell>* previous, MapClass* D,
     gpb::RepeatedPtrField<ra2yrproto::ra2yr::Cell>* difference) {
   static constexpr int chunk = 128;
-  static std::vector<CellClass*> valid_cell_objects;
-  static std::array<Cell, chunk> cell_buf;
+  const auto bounds = D->MapCoordBounds;
 
-  // Initialize valid cells
-  if (valid_cell_objects.empty()) {
-    valid_cell_objects = get_valid_cells(D);
+  // Rebuild when the map changes, so cached CellClass pointers never outlive
+  // the scenario they were taken from.
+  if (!g_map_parse.initialized || !same_bounds(g_map_parse.bounds, bounds) ||
+      g_map_parse.cells.size() != previous->size()) {
+    g_map_parse.cells = get_valid_cells(D);
+    g_map_parse.bounds = bounds;
+    g_map_parse.initialized = true;
+    previous->assign(g_map_parse.cells.size(), Cell{});
   }
 
-  auto* cellbuf = cell_buf.data();
-  auto* cells = valid_cell_objects.data();
+  auto* cellbuf = g_map_parse.buffer.data();
+  auto* cells = g_map_parse.cells.data();
   Cell* prev_cells = previous->data();
 
-  const auto sz = static_cast<int>(valid_cell_objects.size());
+  const auto sz = static_cast<int>(g_map_parse.cells.size());
   const auto cnt = sz / chunk;
   for (int i = 0; i < cnt * chunk; i += chunk) {
     apply_cell_stride<chunk>(&prev_cells[i], cellbuf, &cells[i], difference, D);
@@ -685,7 +720,9 @@ void ra2::parse_MapData(ra2yrproto::ra2yr::MapData* dst, MapClass* src,
               ra2::abi::CellClass_GetContainedTiberiumValue::call(
                   abi, reinterpret_cast<std::uintptr_t>(src_cell)));
         }
-        c.set_shrouded(ra2::abi::CellClass_IsShrouded::call(abi, src_cell));
+        c.set_shrouded(cell_shrouded(*src_cell));
+        c.set_visibility(static_cast<i32>(src_cell->Visibility));
+        c.set_shroud_state(src_cell->ShroudCounter);
         c.set_passability(src_cell->Passability);
         c.set_wall_owner_index(src_cell->WallOwnerIndex);
         c.set_overlay_type_index(src_cell->OverlayTypeIndex);

@@ -217,6 +217,7 @@ struct StateSave : public GameDataInterface {
   void reset_scenario() {
     initial_state = nullptr;
     cells.clear();
+    ra2::reset_map_parse_state();
   }
 
   void execute() {

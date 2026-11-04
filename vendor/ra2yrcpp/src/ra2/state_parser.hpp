@@ -128,6 +128,10 @@ struct Cell {
   std::uintptr_t first_object;
   i32 wall_owner_index;
   i32 overlay_type_index;
+  //: Drawing state: -1 visible, -2 fully occluded, 0..48 shroud animation frame.
+  i32 visibility;
+  //: Number of vision sources covering the cell; 0 means no current sight.
+  i32 shroud_state;
 
   static void copy_to(ra2yrproto::ra2yr::Cell* dst, const Cell* src);
 };
@@ -143,6 +147,9 @@ void parse_prerequisiteGroups(ra2yrproto::ra2yr::PrerequisiteGroups* T);
 
 void parse_map(std::vector<Cell>* previous, MapClass* D,
                gpb::RepeatedPtrField<ra2yrproto::ra2yr::Cell>* difference);
+
+//: Drop cached map cell pointers; call when the scenario or map changes.
+void reset_map_parse_state();
 
 std::vector<CellClass*> get_valid_cells(MapClass* M);
 
