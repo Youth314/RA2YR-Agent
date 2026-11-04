@@ -98,6 +98,7 @@ class EnginePortBuildableTests(unittest.TestCase):
         result = port.list_buildable(include_unavailable=True)
         self.assertEqual(reader.calls, [True])
         self.assertEqual(result["items"][0]["type_id"], "GAPOWR")
+        self.assertEqual(result["frame"], 0)
 
     def test_port_rejects_bad_arguments(self):
         port = EnginePort(reader=Reader(response([])))

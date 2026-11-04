@@ -62,8 +62,10 @@ class ObjectPoolTests(unittest.TestCase):
         unit_ids = {row["id"] for row in result["units"]}
         building_ids = {row["id"] for row in buildings["buildings"]}
         self.assertEqual(len(unit_ids | building_ids), 2002)
-        self.assertEqual(engine.query_units(id=next(iter(building_ids)))["units"], [])
-        self.assertEqual(engine.query_buildings(id=next(iter(unit_ids)))["buildings"], [])
+        with self.assertRaisesRegex(ValueError, "query_buildings"):
+            engine.query_units(id=next(iter(building_ids)))
+        with self.assertRaisesRegex(ValueError, "query_units"):
+            engine.query_buildings(id=next(iter(unit_ids)))
         self.assertEqual(reader.calls.count("map_data"), 1)
 
     def test_queries_refresh_new_frames_automatically(self):

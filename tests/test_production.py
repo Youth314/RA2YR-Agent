@@ -251,6 +251,7 @@ class PortCommandTests(unittest.TestCase):
         result = port.place_query(type="GAPOWR", cells=[[10, 20], [11, 20]])
         self.assertEqual(result["legal"], [{"x": 10, "y": 20}])
         self.assertEqual(len(result["verdicts"]), 2)
+        self.assertIn("frame", result)
 
     def test_placement_refuses_a_building_that_is_not_finished(self):
         objects = {500: obj(500, 900)}

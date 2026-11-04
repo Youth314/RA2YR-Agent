@@ -1,6 +1,6 @@
 {
   "list_buildable": {
-    "description": "查询当前玩家的可建造类型及其可用状态。结果里的 buildable 是引擎当前可建造类型总数，returned 是本次筛选后的条目数。",
+    "description": "查询当前玩家的可建造类型及其可用状态。结果里的 buildable 是引擎当前可建造类型总数，returned 是本次筛选后的条目数；frame 是最近一次观测帧，尚未观测时为 0，判定本身由引擎实时查询。",
     "parameters": {
       "include_unavailable": "是否同时返回已解锁但暂时不可建造的类型；返回项的 available 表示当前能否建造，该参数只影响 returned 的条目。",
       "kind": "按类型分类筛选；省略或为 null 时不限制分类。分类不代表产线，不能据此判断生产能否并行。",
@@ -15,14 +15,14 @@
     }
   },
   "place_query": {
-    "description": "只读查询：让引擎判断这些格能否放下指定建筑，不实际放置。返回建筑占地 foundation、合法格 legal，以及每格的两项邻近检查与 can_place 判定。",
+    "description": "只读查询：让引擎判断这些格能否放下指定建筑，不实际放置。返回合法格 legal 与每格的 proximity、proximity_extra、can_place 判定，并附 frame（查询前最近一次观测帧）。",
     "parameters": {
       "type": "待放置建筑的类型标识或名称。",
       "cells": "候选格列表，每项是 [x, y] 地图格坐标，不是引擎坐标；一次最多 1024 格。"
     }
   },
   "place_building": {
-    "description": "在指定地图格放置 get_production_state 中已完工、等待放置的建筑。整块占地由引擎判定；坐标必填，不自动选址。该格不可放时返回占用、邻近检查与 footprint 等逐格原因。",
+    "description": "在指定地图格放置 get_production_state 中已完工、等待放置的建筑。整块占地由引擎判定；坐标必填，不自动选址。该格不可放时返回 proximity、proximity_extra、can_place 三项逐格原因。",
     "parameters": {
       "type": "待放置建筑的类型标识或名称。",
       "x": "放置位置的地图格横坐标，不是引擎坐标。",

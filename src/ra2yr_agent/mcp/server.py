@@ -60,7 +60,7 @@ class MCPServer:
         seats = self._registry.seats()
         return seats[0].manager if len(seats) == 1 else None
 
-    def _legacy_manager(self) -> Any:
+    def _legacy_manager(self, client: str | None = None) -> Any:
         """The process manager the single-instance tools operate on.
 
         A match may hold several seats and no single ``target_dir``, so those
@@ -73,7 +73,12 @@ class MCPServer:
         if self._registry is not None:
             seats = self._registry.seats()
             if not seats:
-                raise GameProcessError("尚未注册任何席位；先调用 get_current_match 注册当前配置")
+                if client is not None and self._registry.host == client:
+                    raise GameProcessError(
+                        "尚未注册任何席位；先调用 get_current_match 注册当前配置")
+                raise GameProcessError(
+                    "当前 MCP 还没有对局；等待主持会话注册配置并分配席位钥匙，"
+                    "再用 connect_seat 接管")
             raise GameProcessError(
                 f"这场对局有 {len(seats)} 个席位，单实例工具"
                 "（start_game/stop_game/get_game_status/connect_game）不适用；"
@@ -102,7 +107,12 @@ class MCPServer:
     def _seat_port(self, client: str | None) -> Any:
         seats = self._registry.seats()
         if not seats:
-            raise GameProcessError("尚未注册任何席位；先调用 get_current_match 注册当前配置")
+            if client is not None and self._registry.host == client:
+                raise GameProcessError(
+                    "尚未注册任何席位；先调用 get_current_match 注册当前配置")
+            raise GameProcessError(
+                "当前 MCP 还没有对局；等待主持会话注册配置并分配席位钥匙，"
+                "再用 connect_seat 接管")
         if client is None:
             raise GameProcessError("the caller identity is missing; connect_seat needs it")
         seat = self._registry.seat_of(client)
@@ -113,7 +123,8 @@ class MCPServer:
         match_id = self._registry.match_of(seat)
         match = self._registry.get(match_id)
         if seat.index in match.ended_seats:
-            raise GameProcessError("this seat's game instance has ended")
+            raise GameProcessError(
+                "本席位所在对局已结束；等待主持或用户重开，可用 list_matches 查看状态")
         port = self._registry.engine(seat)
         port.set_notice_sink(lambda envelope, seat=seat: self._notify_seat(seat, envelope))
         self._catalog.install(port)
@@ -325,7 +336,7 @@ class MCPServer:
             return self._match_lifecycle(name, arguments, client)
         if name in self.HOST_ONLY:
             self._require_host(client)
-        manager = self._legacy_manager()
+        manager = self._legacy_manager(client)
         if name == "start_game":
             return manager.start()
         if name == "get_game_status":

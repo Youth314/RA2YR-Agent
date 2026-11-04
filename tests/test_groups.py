@@ -37,6 +37,7 @@ class GroupTests(TestCase):
         receipt = self.port.order_units(group="tanks", action="guard")
         self.assertEqual(receipt["group"], "tanks")
         self.assertEqual(receipt["unit_ids"], self.ids[:2])
+        self.assertEqual(receipt["requested"], 2)
         self.assertEqual(receipt["skipped"], [])
         self.assertEqual(len(self.commands.calls), 1)
         self.assertEqual(len(self.commands.calls[0]["pointers"]), 2)
@@ -51,6 +52,7 @@ class GroupTests(TestCase):
         self.assertEqual(groups[0]["active_count"], 2)
         receipt = self.port.order_units(group="tanks", action="guard")
         self.assertEqual(receipt["unit_ids"], self.ids[:2])
+        self.assertEqual(receipt["requested"], 3)
         self.assertEqual(receipt["skipped"],
                          [{"id": self.ids[2], "state": "unobserved",
                            "reason": "out_of_sight"}])
