@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -79,6 +80,15 @@ class FakeReader:
 
 
 class ObservationSmokeTest(unittest.TestCase):
+    def setUp(self) -> None:
+        # Tool discovery must describe the built-in catalog, not whatever the
+        # host happens to have installed in its learning workspace.
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        environment = patch.dict(os.environ, {"RA2YR_AGENT_HOME": home.name})
+        environment.start()
+        self.addCleanup(environment.stop)
+
     def test_stdio_entrypoint_discovers_tools_without_game_from_another_cwd(self) -> None:
         def exchange(messages):
             # Discovery succeeds even if initialized cannot start the event receiver.
