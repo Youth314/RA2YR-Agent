@@ -276,6 +276,9 @@ message ObjectTypeClass {
   int32 turret_count = 29;
   repeated WeaponSlot weapons = 30;
   repeated WeaponSlot elite_weapons = 31;
+  // Footprint used for placement checks, including the bib.
+  int32 foundation_width = 32;
+  int32 foundation_height = 33;
 }
 
 message Object {

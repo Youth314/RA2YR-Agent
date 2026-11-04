@@ -11,8 +11,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from ra2yr_agent.engine.buildable import LINES, readable_entries
-from ra2yr_agent.engine.production import (PRODUCTION_STEPS, base_cell,
-                                           candidate_cells, find_type,
+from ra2yr_agent.engine.production import (PRODUCTION_STEPS, find_type,
                                            project_production, type_key)
 from ra2yr_agent.engine_port import EnginePort
 
@@ -126,33 +125,10 @@ class LookupTests(unittest.TestCase):
         self.assertEqual(readable_entries(NS(entries=[entry]))[0]["pointer_self"], 99)
 
 
-class PlacementTests(unittest.TestCase):
-    def test_base_cell_averages_owned_buildings_only(self):
-        objects = {
-            1: obj(1, 900, x=2560, y=5120),
-            2: obj(2, 900, x=7680, y=5120),
-            3: obj(3, 900, house=OTHER, x=0, y=0),
-            4: obj(4, 900, object_type=1, x=0, y=0),
-        }
-        self.assertEqual(base_cell(objects, house_pointer=HOUSE), (20, 20))
-
-    def test_no_owned_building_cannot_anchor_a_placement(self):
-        with self.assertRaisesRegex(ValueError, "no owned building"):
-            base_cell({}, house_pointer=HOUSE)
-
-    def test_candidate_cells_start_at_the_anchor_and_stay_inside_the_radius(self):
-        cells = candidate_cells((5, 5), radius=1)
-        self.assertEqual(cells[0], (5, 5))
-        self.assertEqual(len(cells), 9)
-        self.assertEqual(set(cells), {(x, y) for x in range(4, 7) for y in range(4, 7)})
-
-    def test_candidate_cells_are_capped_before_the_engine_truncates(self):
-        self.assertEqual(len(candidate_cells((0, 0), radius=40)), 1024)
-
-
 class CommandStub:
     def __init__(self):
         self.calls = []
+        self.place_query_result = None
 
     def read_value(self, field):
         # The engine drops the finished object from the factory once placed.
@@ -176,7 +152,18 @@ class CommandStub:
 
     def place_query(self, **kwargs):
         self.calls.append({"place_query": kwargs})
-        return list(kwargs["cells"])[:1]
+        if self.place_query_result is not None:
+            return self.place_query_result
+        cells = list(kwargs["cells"])
+        legal = cells[:1]
+        return {
+            "legal": legal,
+            "verdicts": [{"cell": {"x": x, "y": y},
+                          "proximity": (x, y) in legal,
+                          "proximity_extra": (x, y) in legal,
+                          "can_place": (x, y) in legal} for x, y in cells],
+            "foundation": (2, 2),
+        }
 
     def place_building(self, **kwargs):
         self.calls.append({"place_building": kwargs})
@@ -231,31 +218,54 @@ class PortCommandTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "list_buildable"):
             port.produce(type="NOPE")
 
-    def test_placement_uses_the_first_legal_cell_from_the_engine(self):
+    def test_placement_uses_the_chosen_cell(self):
         objects = {500: obj(500, 900, x=2560, y=5120)}
         types = catalog((900, "GAPOWR", "Allied Power Plant"))
         port, commands = self.make_port(
             [factory(1, object_pointer=500, timer=PRODUCTION_STEPS)], objects, types)
-        result = port.place_building(type="GAPOWR")
+        result = port.place_building(type="GAPOWR", x=10, y=20)
         self.assertTrue(result["placed"])
         self.assertEqual(result["cell"], {"x": 10, "y": 20})
         queried = commands.calls[0]["place_query"]
         self.assertEqual(queried["type_pointer"], 900)
+        self.assertEqual(queried["cells"], [(10, 20)])
         placed = commands.calls[1]["place_building"]
         self.assertEqual(placed["pointer"], 500)
         self.assertEqual(placed["cell"], (10, 20))
+
+    def test_placement_explains_a_rejected_cell(self):
+        objects = {500: obj(500, 900, x=2560, y=5120)}
+        types = catalog((900, "GAPOWR", "Allied Power Plant"))
+        port, commands = self.make_port(
+            [factory(1, object_pointer=500, timer=PRODUCTION_STEPS)], objects, types)
+        commands.place_query_result = {
+            "legal": [],
+            "verdicts": [{"cell": {"x": 1, "y": 2}, "proximity": False,
+                          "proximity_extra": True, "can_place": False}],
+            "foundation": (3, 2),
+        }
+        with self.assertRaisesRegex(ValueError, "proximity=False"):
+            port.place_building(type="GAPOWR", x=1, y=2)
+
+    def test_place_query_returns_foundation_and_verdicts(self):
+        types = catalog((900, "GAPOWR", "Allied Power Plant"))
+        port, _ = self.make_port([], {}, types)
+        result = port.place_query(type="GAPOWR", cells=[[10, 20], [11, 20]])
+        self.assertEqual(result["foundation"], {"width": 2, "height": 2})
+        self.assertEqual(result["legal"], [{"x": 10, "y": 20}])
+        self.assertEqual(len(result["verdicts"]), 2)
 
     def test_placement_refuses_a_building_that_is_not_finished(self):
         objects = {500: obj(500, 900)}
         types = catalog((900, "GAPOWR", "Allied Power Plant"))
         port, _ = self.make_port([factory(1, object_pointer=500, timer=19)], objects, types)
         with self.assertRaisesRegex(ValueError, "no completed"):
-            port.place_building(type="GAPOWR")
+            port.place_building(type="GAPOWR", x=10, y=20)
 
     def test_placement_refuses_units(self):
         port, _ = self.make_port()
         with self.assertRaisesRegex(ValueError, "not a building"):
-            port.place_building(type="GI")
+            port.place_building(type="GI", x=10, y=20)
 
     def test_cancel_current_needs_an_item_in_production(self):
         port, commands = self.make_port()
@@ -272,10 +282,10 @@ class PortCommandTests(unittest.TestCase):
         self.assertEqual(commands.calls[0]["action"], "cancel_current")
         self.assertEqual(commands.calls[0]["pointer"], 901)
 
-    def test_placement_needs_both_coordinates(self):
+    def test_placement_requires_coordinates(self):
         port, _ = self.make_port()
-        with self.assertRaisesRegex(ValueError, "together"):
-            port.place_building(type="GAPOWR", x=1)
+        with self.assertRaises(TypeError):
+            port.place_building(type="GAPOWR")
 
     def test_remove_queued_passes_the_type_reference(self):
         port, commands = self.make_port()

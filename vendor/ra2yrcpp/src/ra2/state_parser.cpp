@@ -414,6 +414,8 @@ void TypeClassParser::BuildingType() {
   T->set_type(ra2yrproto::ra2yr::ABSTRACT_TYPE_BUILDINGTYPE);
   T->set_is_base_defense(P->IsBaseDefense);
   T->set_wall(P->Wall);
+  T->set_foundation_width(P->GetFoundationWidth());
+  T->set_foundation_height(P->GetFoundationHeight(true));
   T->set_build_category(
       static_cast<ra2yrproto::ra2yr::BuildCategory>(P->BuildCat));
 }

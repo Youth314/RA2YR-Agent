@@ -37509,13 +37509,17 @@
       "reason": "Declarations for the read-only query commands"
     },
     "src/protocol/ra2yrproto/ra2yrproto/ra2yr.proto": {
-      "sha256": "56c22c9f66210354e31f101075488b7a90cf904e726dbe0c568e767e06dc62fa",
-      "reason": "Add unit attack target, passenger details, weapon data, extra unit actions, and match score rows"
+      "sha256": "0fd797ea996fc54532af76ea4089c5216da63fda594402a9d0c80eee6f6af6da",
+      "reason": "Add unit attack target, passenger details, weapon data, extra unit actions, match score rows, and the building foundation size"
+    },
+    "src/protocol/ra2yrproto/ra2yrproto/commands_yr.proto": {
+      "sha256": "6b6743ac6a9a9d701a94a64dec2d6cbe0853067f4f7fae6a2ee4d4e2b09f1f86",
+      "reason": "Report a per-cell placement verdict and the building foundation with each place query"
     },
     "src/ra2/state_parser.cpp": {
-      "sha256": "d6a9177b5bb530ffd5319315904399a29b4817f6c6dd04a767d61e6ebbc11fa5",
+      "sha256": "9c0dbf03ef989b13fe6ce9755063b1a6fa66c7fdf1d1bee3c7bbc3ec062c609f",
       "mode": "100644",
-      "reason": "Parse the local player unit attack target, passenger composition, weapon slot index, and the score screen totals; clear reused messages every frame; derive the explored bit from CopyFlags and export the current visibility and shroud counter; reset the map parse cache when a scenario changes"
+      "reason": "Parse the local player unit attack target, passenger composition, weapon slot index, and the score screen totals; clear reused messages every frame; derive the explored bit from CopyFlags and export the current visibility and shroud counter; reset the map parse cache when a scenario changes; export the building foundation size"
     },
     "src/protocol/ra2yrproto/ra2yrproto/production.proto": {
       "sha256": "e3c8711dd07b957a7a2bdb0ef0b533e8f26ca1c6b405d3e9952a44666289579a",
@@ -37538,8 +37542,8 @@
       "reason": "Declare the production control commands"
     },
     "src/commands_game.cpp": {
-      "sha256": "f3778e509239f0c32c921f788d608a5d0811bbcd9e5aa90b411c3b5f13419554",
-      "reason": "Pass target objects through for attack/capture/repair, dispatch guard as Area_Guard, stop as the idle event, attack_ground on a cell, protect a friendly target, repack a building through its cell-click slot, validate local Chronosphere dispatch, enqueue multiplayer repair as a standard REPAIR OutList event using verified UniqueID/Abstract RTTI, preserve explicit single-player repair, and reject direct superweapon dispatch in multiplayer"
+      "sha256": "266ab9680c738e67e66026d13313edf2177da96bf1f66d5ab9889b96385719a4",
+      "reason": "Pass target objects through for attack/capture/repair, dispatch guard as Area_Guard, stop as the idle event, attack_ground on a cell, protect a friendly target, repack a building through its cell-click slot, validate local Chronosphere dispatch, enqueue multiplayer repair as a standard REPAIR OutList event using verified UniqueID/Abstract RTTI, preserve explicit single-player repair, reject direct superweapon dispatch in multiplayer, and name the out-of-map destination error"
     },
     "src/ra2/state_context.cpp": {
       "sha256": "9523ebb36e4cafbe2a4ff6f19aa79bcb06a624a298ab3c079b3e3b80adb80418",
@@ -37642,8 +37646,8 @@
       "reason": "Declare the score screen parser, the cell visibility fields and the map parse cache reset"
     },
     "src/commands_yr.cpp": {
-      "sha256": "ec70c561ecdd71502c1a20d4c1ad7f25f3bab6aba85cd12c2eda7f04b2a980b3",
-      "reason": "parse the score screen totals when the state is requested"
+      "sha256": "cfea61a1284125f6cd8f15e3bbc6bf26b65f9170d9e5f2a88f64ebbb205072a5",
+      "reason": "parse the score screen totals when the state is requested, and report the foundation plus both display checks for every place-query cell"
     },
     "src/native_log.cpp": {
       "sha256": "de3e06f7c33d9597eb442b8faf5d0fb5c9129e718e3a2a45a2507ba8222cff5c",

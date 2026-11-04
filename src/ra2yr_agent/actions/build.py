@@ -25,9 +25,24 @@ def _validate_place(arguments: Mapping[str, Any]) -> None:
             "type must be a nonempty string")
     for key in ("x", "y"):
         raw = arguments.get(key)
-        if raw is not None:
-            require(not isinstance(raw, bool) and isinstance(raw, int),
-                    f"{key} must be an integer cell index")
+        require(not isinstance(raw, bool) and isinstance(raw, int) and raw >= 0,
+                f"{key} must be a nonnegative integer cell index")
+
+
+def _validate_place_query(arguments: Mapping[str, Any]) -> None:
+    value = arguments.get("type")
+    require(isinstance(value, str) and bool(value.strip()),
+            "type must be a nonempty string")
+    cells = arguments.get("cells")
+    require(isinstance(cells, list) and bool(cells),
+            "cells must be a nonempty list of [x, y] pairs")
+    for pair in cells:
+        require(isinstance(pair, list) and len(pair) == 2,
+                "each cell must be an [x, y] pair")
+        for coordinate in pair:
+            require(not isinstance(coordinate, bool) and isinstance(coordinate, int)
+                    and coordinate >= 0,
+                    "cell coordinates must be nonnegative integers")
 
 
 def _validate_control(arguments: Mapping[str, Any]) -> None:
@@ -70,15 +85,40 @@ ACTIONS = (
         validate=_validate_produce,
     ),
     Action(
+        name="place_query",
+        description=tool_description("place_query"),
+        input_schema=tool_input_schema("place_query", {
+            "type": "object",
+            "required": ["type", "cells"],
+            "properties": {
+                "type": {"type": "string", "minLength": 1},
+                "cells": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 1024,
+                    "items": {
+                        "type": "array",
+                        "minItems": 2,
+                        "maxItems": 2,
+                        "items": {"type": "integer", "minimum": 0},
+                    },
+                },
+            },
+            "additionalProperties": False,
+        }),
+        invoke=lambda port, arguments: port.place_query(**dict(arguments)),
+        validate=_validate_place_query,
+    ),
+    Action(
         name="place_building",
         description=tool_description("place_building"),
         input_schema=tool_input_schema("place_building", {
             "type": "object",
-            "required": ["type"],
+            "required": ["type", "x", "y"],
             "properties": {
                 "type": {"type": "string", "minLength": 1},
-                "x": {"type": ["integer", "null"]},
-                "y": {"type": ["integer", "null"]},
+                "x": {"type": "integer", "minimum": 0},
+                "y": {"type": "integer", "minimum": 0},
             },
             "additionalProperties": False,
         }),

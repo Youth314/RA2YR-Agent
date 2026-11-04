@@ -63,9 +63,13 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 
 提交生产请求，返回 `line`、`type_id`、`type_name`、`requested`、`confirmed`、`cost_each`。`confirmed` 是引擎实际接受的条数，资金不足时可能小于 `requested`。建筑一次只能造一个，`count` 必须为 1，产线已有在产物时再下单会被拒绝。`count` 上限 64。
 
-### `place_building(*, type, x=None, y=None)`
+### `place_query(*, type, cells)`
 
-放置已完工的建筑，返回 `type_id`、`type_name`、`cell`、`position`、`placed`。省略坐标时以本机建筑中心为锚点向外搜索，由引擎判定合法格；给出 `x`、`y` 时按地图格索引放置，该格不合法则报错。
+只读查询：让引擎判断 `cells`（每项 `[x, y]` 地图格索引，一次最多 1024 格）能否放下该建筑，不实际放置。返回 `foundation`（含 bib 的占地宽高）、`legal`（合法的格）和 `verdicts`（逐格的 `proximity`、`proximity_extra`、`can_place`）。三项全部为真才是合法格，`legal` 就是它们的交集。
+
+### `place_building(*, type, x, y)`
+
+在指定地图格放置已完工的建筑，返回 `type_id`、`type_name`、`cell`、`position`、`placed`。坐标必填，不做自动选址；整块占地由引擎判定。该格不可放时直接报错，并给出 footprint 与三项逐格判定。
 
 ### `control_production(*, action, line, type=None, count=1)`
 

@@ -17,8 +17,8 @@ from ..engine.map import (project_map_cells, validate_map_area,
                           validate_map_fields)
 from ..engine.object_pool import ObjectPool, validate_query
 from ..engine.observations import UNIT_TYPES, QueryValidationError
-from ..engine.production import (BUILDING_LINES, base_cell, candidate_cells,
-                                 find_type, project_production)
+from ..engine.production import (BUILDING_LINES, MAX_PLACE_CELLS, find_type,
+                                 project_production)
 from ..engine.state import GameStage, project_state
 from ..engine.ra2yrcpp.client import RA2YRCppClient
 from ..engine.ra2yrcpp.commands import RA2YRCppGameCommands
@@ -296,14 +296,44 @@ class EnginePort:
             "cost_each": item["cost"],
         }
 
-    def place_building(self, *, type: str, x: int | None = None,
-                       y: int | None = None) -> dict[str, Any]:
-        """Place a finished building on the first legal cell near the base."""
+    def place_query(self, *, type: str, cells: list[list[int]]) -> dict[str, Any]:
+        """Check candidate cells with the engine without placing anything."""
+        if not isinstance(cells, (list, tuple)) or not cells:
+            raise ValueError("cells must be a nonempty list of [x, y] pairs")
+        if len(cells) > MAX_PLACE_CELLS:
+            raise ValueError(f"at most {MAX_PLACE_CELLS} cells per query")
+        checked: list[tuple[int, int]] = []
+        for value in cells:
+            if not isinstance(value, (list, tuple)) or len(value) != 2:
+                raise ValueError("each cell must be an [x, y] pair")
+            cell_x, cell_y = value
+            for coordinate, name in ((cell_x, "x"), (cell_y, "y")):
+                if (isinstance(coordinate, bool) or not isinstance(coordinate, int)
+                        or coordinate < 0):
+                    raise ValueError(f"{name} must be a nonnegative integer cell index")
+            checked.append((cell_x, cell_y))
+        self.refresh_state()
+        self._require_in_game()
+        item = self._resolve_type(type)
+        if item["kind"] != "building":
+            raise ValueError(f'"{item["type_id"]}" is not a building and cannot be placed')
+        answer = self._game_commands().place_query(
+            house_pointer=self._house_pointer,
+            type_pointer=item["pointer_self"], cells=checked)
+        return {
+            "type_id": item["type_id"],
+            "type_name": item["type_name"],
+            "foundation": {"width": answer["foundation"][0],
+                           "height": answer["foundation"][1]},
+            "legal": [{"x": x, "y": y} for x, y in answer["legal"]],
+            "verdicts": answer["verdicts"],
+        }
+
+    def place_building(self, *, type: str, x: int, y: int) -> dict[str, Any]:
+        """Place a finished building on the caller-chosen cell."""
         for value, name in ((x, "x"), (y, "y")):
-            if value is not None and (isinstance(value, bool) or not isinstance(value, int)):
-                raise ValueError(f"{name} must be an integer cell index")
-        if (x is None) != (y is None):
-            raise ValueError("x and y must be given together")
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{name} must be a nonnegative integer cell index")
         self.refresh_state()
         self._require_in_game()
         item = self._resolve_type(type)
@@ -316,22 +346,27 @@ class EnginePort:
         building = self._objects.get(factory.object)
         if building is None:
             raise ValueError("the completed building is missing from the observation")
-        cells = [(x, y)] if x is not None else candidate_cells(
-            base_cell(self._objects, house_pointer=self._house_pointer))
         commands = self._game_commands()
-        legal = commands.place_query(house_pointer=self._house_pointer,
-                                     type_pointer=item["pointer_self"], cells=cells)
-        if not legal:
-            target = f"cell ({x}, {y})" if x is not None else "the area around the base"
-            raise ValueError(f'no legal cell for "{item["type_id"]}" at {target}')
-        cell = legal[0]
-        commands.place_building(building=building, pointer=factory.object, cell=cell)
+        answer = commands.place_query(house_pointer=self._house_pointer,
+                                      type_pointer=item["pointer_self"],
+                                      cells=[(x, y)])
+        if (x, y) not in answer["legal"]:
+            verdict = next((v for v in answer["verdicts"]
+                            if (v["cell"]["x"], v["cell"]["y"]) == (x, y)), None)
+            detail = "" if verdict is None else (
+                f' (proximity={verdict["proximity"]}, '
+                f'proximity_extra={verdict["proximity_extra"]}, '
+                f'can_place={verdict["can_place"]})')
+            raise ValueError(
+                f'cell ({x}, {y}) does not accept "{item["type_id"]}"{detail}; '
+                f'footprint is {answer["foundation"][0]}x{answer["foundation"][1]}')
+        commands.place_building(building=building, pointer=factory.object, cell=(x, y))
         placed = self._wait_for_release(item, factory.object)
         return {
             "type_id": item["type_id"],
             "type_name": item["type_name"],
-            "cell": {"x": cell[0], "y": cell[1]},
-            "position": {"x": cell[0] * 256 + 128, "y": cell[1] * 256 + 128},
+            "cell": {"x": x, "y": y},
+            "position": {"x": x * 256 + 128, "y": y * 256 + 128},
             "placed": placed,
         }
 

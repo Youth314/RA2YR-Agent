@@ -17,8 +17,8 @@
 - [x] 文档：职责边界、非原生事件口径、观测字段与自动选址说明、Action 重启说明
 - [x] 测试：宿主学习工作区与进程级日志状态隔离
 - [ ] A：`visibility` 字段就绪；未探索区的己方建筑可查且同格 `shrouded` 仍为 true；单位进入后 1 帧内转可见
-- [ ] A：投影与字段修复完成（`type_id`、`weapon`、`type_name_zh`、`list_buildable`、`unit_lost`、`health<=0`）
-- [ ] B：坐标必填、`place_query` 只读、失败返回逐格原因、无 preview 接口
+- [x] A：投影与字段修复完成（`type_id`、`weapon`、`type_name_zh`、`list_buildable`、`unit_lost`、`health<=0`）
+- [x] B：坐标必填、`place_query` 只读、失败返回逐格原因、无 preview 接口
 - [ ] C：开赛前各席位事件流就绪；身份与 `spawn.ini` 配置声明可查；流程与权限文档合入
 
 ## 预计改动范围
