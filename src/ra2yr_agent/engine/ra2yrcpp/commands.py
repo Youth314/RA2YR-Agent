@@ -133,8 +133,8 @@ class RA2YRCppGameCommands:
         return self.async_client.execute(request)
 
     def place_query(self, *, house_pointer: int, type_pointer: int,
-                    cells: Sequence[tuple[int, int]]) -> list[tuple[int, int]]:
-        """Ask the engine which of the candidate cells accept the building."""
+                    cells: Sequence[tuple[int, int]]) -> dict[str, Any]:
+        """Ask the engine which candidate cells accept the building and why."""
         request = self.proto.commands_yr.PlaceQuery()
         request.house_class = house_pointer
         request.type_class = type_pointer
@@ -144,8 +144,15 @@ class RA2YRCppGameCommands:
             corner.y = cell_y * CELL_SIZE + CELL_SIZE // 2
             corner.z = 0
         response = self.async_client.execute(request)
-        return [(int(c.x) // CELL_SIZE, int(c.y) // CELL_SIZE)
-                for c in response.coordinates]
+        verdicts = [{
+            "cell": {"x": int(v.cell.x) // CELL_SIZE, "y": int(v.cell.y) // CELL_SIZE},
+            "proximity": bool(v.proximity),
+            "proximity_extra": bool(v.proximity_extra),
+            "can_place": bool(v.can_place),
+        } for v in response.verdicts]
+        legal = [(int(c.x) // CELL_SIZE, int(c.y) // CELL_SIZE)
+                 for c in response.coordinates]
+        return {"legal": legal, "verdicts": verdicts}
 
     def place_building(self, *, building: Any, pointer: int,
                        cell: tuple[int, int]) -> Any:

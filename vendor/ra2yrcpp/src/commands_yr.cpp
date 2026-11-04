@@ -200,27 +200,34 @@ auto place_query() {
             fmt::format("invalid house {}", args.house_class()));
       }
 
-      auto r = message_result<ra2yrproto::commands::PlaceQuery>(C);
-      ra2yrproto::commands::PlaceQuery arg;
-      arg.CopyFrom(r);
+      auto r = args;
       r.clear_coordinates();
+      r.clear_verdicts();
 
       // Call for each cell
       if (B != nullptr) {
+        auto* P = reinterpret_cast<BuildingTypeClass*>(B->pointer_self());
+        auto* fnd = ra2::abi::BuildingTypeClass_GetFoundationData::call(
+            cb->abi(), P, true);
+        const auto p_DisplayClass = 0x87F7E8u;
         for (auto& c : args.coordinates()) {
           auto cell_s = ra2::coord_to_cell(c);
+          auto* v = r.add_verdicts();
+          v->mutable_cell()->CopyFrom(c);
           if (cell_s.X < 0 || cell_s.Y < 0) {
             continue;
           }
           auto* cs = reinterpret_cast<CellStruct*>(&cell_s);
-
-          auto p_DisplayClass = 0x87F7E8u;
-          if (cb->abi()->DisplayClass_Passes_Proximity_Check(
-                  p_DisplayClass,
-                  reinterpret_cast<BuildingTypeClass*>(B->pointer_self()),
-                  house->array_index(), cs) &&
-              cb->abi()->BuildingTypeClass_CanPlaceHere(B->pointer_self(), cs,
-                                                        house->self())) {
+          const bool proximity = ra2::abi::DisplayClass_Passes_Proximity_Check::call(
+              cb->abi(), p_DisplayClass, P, house->array_index(), fnd, cs);
+          const bool proximity_extra = ra2::abi::DisplayClass_SomeCheck::call(
+              cb->abi(), p_DisplayClass, P, house->array_index(), fnd, cs);
+          const bool can_place = ra2::abi::BuildingTypeClass_CanPlaceHere::call(
+              cb->abi(), B->pointer_self(), cs, house->self());
+          v->set_proximity(proximity);
+          v->set_proximity_extra(proximity_extra);
+          v->set_can_place(can_place);
+          if (proximity && proximity_extra && can_place) {
             auto* cnew = r.add_coordinates();
             cnew->CopyFrom(c);
           }

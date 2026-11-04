@@ -23,7 +23,7 @@ NOTICE_FIELDS = ("type_id", "type_name", "line", "house_id")
 #: Fields that are identifiers or counts rather than measurements.
 INTEGER_FIELDS = ("house_id", "match_id", "power_output", "power_drain",
                   "cell_x", "cell_y", "type")
-UNIT_LOST_FIELDS = ("house_id", "type_id", "type_name", "kind")
+UNIT_LOST_FIELDS = ("house_id", "type_id", "type_name", "kind", "cell_x", "cell_y")
 PLAYER_DEFEATED_FIELDS = ("house_id", "is_local")
 MATCH_FIELDS = ("match_id", "stage", "house_id", "result")
 POWER_FIELDS = ("house_id", "low_power", "power_output", "power_drain")

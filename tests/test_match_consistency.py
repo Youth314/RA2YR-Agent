@@ -96,6 +96,9 @@ class MatchConsistencyTests(unittest.TestCase):
         directories = self.match()
         registry = MatchRegistry(manager_factory=FakeManager)
         match = registry.create(directories)
+        for seat in match.seats:
+            seat.binding.holder = "agent"
+            seat.stream_started = True
         (directories[1] / "spawnmap.ini").write_bytes(b"a different map")
         with self.assertRaisesRegex(MatchError, "same match"):
             registry.start(match.id)

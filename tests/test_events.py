@@ -188,7 +188,8 @@ class EventActionTests(unittest.TestCase):
     def test_notice_fields_and_urgency_are_action_policy(self):
         cases = [
             ("unit_lost", {"house_id": 2.0, "type_id": "MTNK",
-                           "type_name": "Grizzly Tank", "kind": "unit"}, False),
+                           "type_name": "Grizzly Tank", "kind": "unit",
+                           "cell_x": 12.0, "cell_y": 30.0}, False),
             ("player_defeated", {"house_id": 2.0, "is_local": True}, True),
             ("player_defeated", {"house_id": 3.0, "is_local": False}, False),
             ("player_defeated", {"house_id": 3.0}, False),

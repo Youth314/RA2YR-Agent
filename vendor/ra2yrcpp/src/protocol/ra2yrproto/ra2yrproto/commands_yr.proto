@@ -57,11 +57,23 @@ message AddEvent {
   bool spoof = 3;
 }
 
+// One placement check per candidate cell. `proximity` and `proximity_extra`
+// are the two native display checks; the cell is legal only when both and
+// `can_place` are true.
+message CellVerdict {
+  ra2yrproto.ra2yr.Coordinates cell = 1;
+  bool proximity = 2;
+  bool proximity_extra = 3;
+  bool can_place = 4;
+}
+
 // Return coordinates where the input building can be placed
 message PlaceQuery {
   uint32 type_class = 1;
   uint32 house_class = 2;  // if empty, assume current player
   repeated ra2yrproto.ra2yr.Coordinates coordinates = 3;
+  // Legal cells are the subset of `coordinates` that passed every check.
+  repeated CellVerdict verdicts = 4;
 }
 
 message AddMessage {

@@ -15,7 +15,8 @@ from ra2yr_agent.mcp.server import MCPServer
 def cell(land_type=0, shrouded=False, **kwargs):
     values = dict(land_type=land_type, height=4, level=0, passability=0,
                   overlay_data=0, overlay_type_index=-1, tiberium_value=0,
-                  radiation_level=0.0, wall_owner_index=-1, shrouded=shrouded)
+                  radiation_level=0.0, wall_owner_index=-1, shrouded=shrouded,
+                  visibility=-1, shroud_state=0)
     values.update(kwargs)
     return NS(**values)
 
@@ -36,9 +37,21 @@ class MapCellTests(TestCase):
         self.assertEqual(result["returned"], 1)
         self.assertEqual(result["frame"], self.port._frame)
         row = result["cells"][0]
-        self.assertEqual(set(row), {"x", "y", "land_type", "shrouded"})
+        self.assertEqual(set(row), {"x", "y", "land_type", "shrouded", "visible"})
         self.assertEqual((row["x"], row["y"]), (2, 3))
         self.assertEqual(int(row["land_type"]), 2)
+        self.assertTrue(row["visible"])
+
+    def test_visibility_is_reported_even_for_unexplored_cells(self):
+        self.reader.map.cells[0].visibility = -1
+        row = self.call(x=0, y=0, fields=["visible", "shroud_state"])["cells"][0]
+        self.assertTrue(row["shrouded"])
+        self.assertTrue(row["visible"])
+        self.assertEqual(row["shroud_state"], 0)
+
+        self.reader.map.cells[0].visibility = -2
+        row = self.call(x=0, y=0, fields=["visible"])["cells"][0]
+        self.assertFalse(row["visible"])
 
     def test_the_rectangle_keeps_row_major_order(self):
         rows = self.call(x=1, y=1, width=2, height=2)["cells"]

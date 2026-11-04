@@ -1,11 +1,11 @@
-"""Map cell projection: the terrain the local player can already see."""
+"""Map cell projection: terrain the player has explored and what is visible now."""
 
 from __future__ import annotations
 
 from enum import IntEnum
 from typing import Any
 
-from .observations import QueryValidationError
+from .observations import QueryValidationError, cell_visible
 
 #: Terrain codes as the engine reports them; names follow the engine enum.
 class LandType(IntEnum):
@@ -27,10 +27,10 @@ class LandType(IntEnum):
 MAP_FIELDS = frozenset({
     "land_type", "height", "level", "passability", "overlay_data",
     "overlay_type_index", "tiberium_value", "radiation_level",
-    "wall_owner_index", "shrouded",
+    "wall_owner_index", "shrouded", "visible", "shroud_state",
 })
 #: Short row: what the player sees at a glance.
-DEFAULT_MAP_FIELDS = ("land_type", "shrouded")
+DEFAULT_MAP_FIELDS = ("land_type", "shrouded", "visible")
 #: Fields every row carries regardless of the request. A shrouded row hides its
 #: terrain, so the flag must travel with every row to explain the nulls.
 MAP_IDENTITY = ("x", "y", "shrouded")
@@ -84,6 +84,8 @@ def project_map_cells(map_data: Any, *, x: int, y: int, width: int, height: int,
 
     A shrouded cell is terrain the player has not seen: it keeps its coordinate
     and the shrouded flag, and every other field is null rather than invented.
+    Visibility is not terrain: a cell can still be in sight while unexplored,
+    so `visible` and `shroud_state` are reported regardless of `shrouded`.
     """
     map_width, map_height = int(map_data.width), int(map_data.height)
     if x + width > map_width or y + height > map_height:
@@ -99,6 +101,12 @@ def project_map_cells(map_data: Any, *, x: int, y: int, width: int, height: int,
             entry: dict[str, Any] = {"x": column, "y": row, "shrouded": shrouded}
             for name in fields:
                 if name == "shrouded":
+                    continue
+                if name == "visible":
+                    entry[name] = cell_visible(cell)
+                    continue
+                if name == "shroud_state":
+                    entry[name] = getattr(cell, "shroud_state", None)
                     continue
                 if shrouded:
                     entry[name] = None

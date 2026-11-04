@@ -1,7 +1,7 @@
 # Action 目录
 
 > 本文件由 `scripts/gen_action_docs.py` 从 `src/ra2yr_agent/actions/` 生成，请勿手工编辑。
-> 当前共 36 个 Action：24 个工具、12 个事件处理器。
+> 当前共 37 个 Action：25 个工具、12 个事件处理器。
 
 ## 工具
 
@@ -15,9 +15,10 @@
 | `query_buildings` | 检查当前帧并查询已观测建筑，各筛选条件取交集。不可见记录只保留最后可见状态，对象可能已被摧毁，不能当作隐藏对象的实时数据。 | `id`（integer \| null）：按 query_buildings 返回的观测 ID 筛选；省略或为 null 时不限制 ID。不要自行构造或跨会话沿用 ID。<br>`type_name`（string \| null）：按精确英文类型名筛选；省略或为 null 时不限制类型。<br>`owner`（oneOf）：按归属筛选：self 表示本机玩家，玩家编号来自 get_game_info 的 house_id；省略或为 null 时不限制归属。<br>`visible`（boolean \| null, 默认 True）：按当前可见性筛选：true 只返回当前可见记录，false 只返回最后可见的历史记录，null 不限制可见性。<br>`fields`（array \| null）：选择返回字段；省略或为 null 时返回精简字段，使用 fields=["*"] 时返回全部字段，不能与其他字段混用。显式指定字段时自动补上 id、visible、observed_frame。 |
 | `get_map_cells` | 读取本机玩家所见的一块矩形地图区域，一次最多读取 1024 格。shrouded 格子尚未探索，只提供坐标和未探索标志，不猜测地形。passability 不是单位能否进入的判定。 | `x`（integer, 必填）：矩形起点的地图格横坐标，不是引擎坐标。<br>`y`（integer, 必填）：矩形起点的地图格纵坐标，不是引擎坐标。<br>`width`（integer, 默认 1）：矩形沿横坐标方向覆盖的格数。<br>`height`（integer, 默认 1）：矩形沿纵坐标方向覆盖的格数。<br>`fields`（array \| null）：选择返回字段；省略或为 null 时返回 land_type 和 shrouded，使用 fields=["*"] 时返回全部字段，不能与其他字段混用。每格始终带有 x、y、shrouded。 |
 | `get_production_state` | 按侧边栏顺序返回当前玩家的六条产线。has_factory 表示产线当前是否活跃；空闲产线仍会列出，current=null。current 是在产物品，queue 是后续队列，progress 向 total 递增，ready_to_place 表示建筑已完工、等待 place_building 放置。 | 无 |
-| `list_buildable` | 查询当前玩家的可建造类型及其可用状态。 | `include_unavailable`（boolean, 默认 False）：是否同时返回已解锁但暂时不可建造的类型；返回项的 available 表示当前能否建造。<br>`kind`（oneOf）：按类型分类筛选；省略或为 null 时不限制分类。分类不代表产线，不能据此判断生产能否并行。<br>`line`（oneOf）：按生产线筛选；省略或为 null 时不限制产线。 |
+| `list_buildable` | 查询当前玩家的可建造类型及其可用状态。结果里的 buildable 是引擎当前可建造类型总数，returned 是本次筛选后的条目数。 | `include_unavailable`（boolean, 默认 False）：是否同时返回已解锁但暂时不可建造的类型；返回项的 available 表示当前能否建造，该参数只影响 returned 的条目。<br>`kind`（oneOf）：按类型分类筛选；省略或为 null 时不限制分类。分类不代表产线，不能据此判断生产能否并行。<br>`line`（oneOf）：按生产线筛选；省略或为 null 时不限制产线。 |
 | `produce` | 为当前玩家提交一种类型的生产请求，接受后即返回，不等待生产完成。不同产线并行推进，同一产线内逐项排队，单位排在该产线已有物品之后。建筑一次只生产一个，放置后产线才能开始生产下一座。用 get_production_state 跟踪进度，用 list_buildable 查询可接受的类型。 | `type`（string, 必填）：要生产的类型标识或名称，取自 list_buildable。<br>`count`（integer, 默认 1）：请求生产的数量；建筑只能请求一座。实际接受数量可能少于请求数量，应检查回执。 |
-| `place_building` | 在合法地图格放置 get_production_state 中已完工、等待放置的建筑。x、y 必须同时有值或同时为空；为空时在玩家基地附近自动选址，指定坐标时只尝试该格，不合法则报错。 | `type`（string, 必填）：待放置建筑的类型标识或名称。<br>`x`（integer \| null）：放置位置的地图格横坐标，不是引擎坐标；省略或为 null 时自动选址。<br>`y`（integer \| null）：放置位置的地图格纵坐标，不是引擎坐标；省略或为 null 时自动选址。 |
+| `place_query` | 只读查询：让引擎判断这些格能否放下指定建筑，不实际放置。返回建筑占地 foundation、合法格 legal，以及每格的两项邻近检查与 can_place 判定。 | `type`（string, 必填）：待放置建筑的类型标识或名称。<br>`cells`（array, 必填）：候选格列表，每项是 [x, y] 地图格坐标，不是引擎坐标；一次最多 1024 格。 |
+| `place_building` | 在指定地图格放置 get_production_state 中已完工、等待放置的建筑。整块占地由引擎判定；坐标必填，不自动选址。该格不可放时返回占用、邻近检查与 footprint 等逐格原因。 | `type`（string, 必填）：待放置建筑的类型标识或名称。<br>`x`（integer, 必填）：放置位置的地图格横坐标，不是引擎坐标。<br>`y`（integer, 必填）：放置位置的地图格纵坐标，不是引擎坐标。 |
 | `control_production` | 控制当前玩家的一条产线，并返回更新后的产线状态。cancel_current 要求存在在产物品；remove_queued 必须指定 type，只作用于队列。 | `action`（enum, 必填）：产线操作：suspend 暂停在产物品，resume 恢复生产，cancel_current 取消在产物品，remove_queued 移除排队物品。<br>`line`（enum, 必填）：要操作的生产线。<br>`type`（string \| null）：要从队列移除的类型标识或名称，仅供 remove_queued 使用。<br>`count`（integer, 默认 1）：从队列移除指定类型的数量，仅供 remove_queued 使用。 |
 | `order_units_to_cell` | 向当前观测到且属于本机玩家的单位下达地图格命令。unit_ids 与 group 必须且只能提供一个。回执只确认下令，不代表到达或攻击成功；提交结果未知时不要整批重发。 | `unit_ids`（array）：接受命令的单位观测 ID，来自 query_units。<br>`group`（string）：接受命令的会话分组名称，由 set_group 设置；失效成员会被跳过并报告，全部不可用时不下令。<br>`action`（enum, 必填）：地图格操作：move 移动，attack_move 沿途交战并移动，attack_ground 攻击地图格本身，适用于没有可选对象目标时。<br>`x`（integer, 必填）：目标地图格横坐标，不是引擎坐标。<br>`y`（integer, 必填）：目标地图格纵坐标，不是引擎坐标。 |
 | `order_units_to_target` | 向当前观测到且属于本机玩家的单位下达对象目标命令。unit_ids 与 group 必须且只能提供一个。回执只确认下令，不代表攻击、占领、维修或进入成功；需后续观测确认，提交结果未知时不要整批重发。 | `unit_ids`（array）：接受命令的单位观测 ID，来自 query_units。<br>`group`（string）：接受命令的会话分组名称，由 set_group 设置；失效成员会被跳过并报告，全部不可用时不下令。<br>`action`（enum, 必填）：对象操作：attack 攻击；capture、repair 让工程师进入目标，由游戏判定实际占领或维修效果；enter 进入运输载具或驻军建筑，效果由目标类型决定；guard 保护友方目标。<br>`target_id`（integer, 必填）：当前观测到的目标单位或建筑 ID，来自 query_units 或 query_buildings。 |

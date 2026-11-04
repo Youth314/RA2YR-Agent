@@ -217,6 +217,7 @@ struct StateSave : public GameDataInterface {
   void reset_scenario() {
     initial_state = nullptr;
     cells.clear();
+    ra2::reset_map_parse_state();
   }
 
   void execute() {
@@ -642,6 +643,9 @@ u32 __cdecl ra2yrcpp::hooks_yr::unit_lost(X86Regs* regs) noexcept {
     (*fields)["type_name"].set_string_value(
         std::string(type->Name, strnlen(type->Name, sizeof(type->Name))));
     (*fields)["kind"].set_string_value(kind);
+    const auto& location = object->Location;
+    (*fields)["cell_x"].set_number_value(location.X / 256);
+    (*fields)["cell_y"].set_number_value(location.Y / 256);
     publish_game_event(event);
   } catch (...) {
     OutputDebugStringA("ra2yrcpp: unit_lost callback failed\n");

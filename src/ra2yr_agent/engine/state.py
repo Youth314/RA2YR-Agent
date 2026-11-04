@@ -133,6 +133,10 @@ def project_state(
             continue
         if not obj.on_map or obj.in_limbo or not obj.HasField("coordinates"):
             continue
+        if obj.health <= 0:
+            # A zero-health object is already destroyed; it can linger one
+            # frame before the engine removes it.
+            continue
         cell = _visible_cell(map_data, obj.coordinates.x, obj.coordinates.y)
         if cell is None:
             continue
@@ -142,7 +146,7 @@ def project_state(
         name = type_name(type_info.name if type_info is not None else "", obj.object_type)
         row = {
             "type_name": name,
-            "type_name_zh": type_name_zh(name, obj.object_type),
+            "type_id": getattr(type_info, "id", None) if type_info is not None else None,
             "owner_house_id": owner,
             "is_mine": owner == player.array_index if owner is not None else None,
             "health": {
@@ -158,6 +162,7 @@ def project_state(
             },
         }
         if key == "units":
+            row["type_name_zh"] = type_name_zh(name, obj.object_type)
             row["mission"] = _enum_or_none(Mission, obj.current_mission)
             row["veterancy"] = _enum_or_none(Veterancy, obj.veterancy)
             row["passengers"] = {

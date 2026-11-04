@@ -23,7 +23,9 @@ def _write_seat(target: Path, *, index: int, name: str, names, port: int,
     (target / "spawnmap.ini").write_bytes(b"map")
     (target / "libra2yrcpp.dll").write_bytes(b"dll")
     lines = ["[Settings]", f"Name={name}", f"Port={udp}", "Scenario=spawnmap.ini",
-             f"PlayerCount={len(names)}", "Seed=1", "Protocol=0"]
+             f"PlayerCount={len(names)}", "Seed=1", "Protocol=0",
+             "Side=2", "Color=2", "Credits=10000", "GameSpeed=1",
+             "TechLevel=10", "ShortGame=True", "FogOfWar=No"]
     node = 0
     for position, other in enumerate(names):
         if other == name:
@@ -177,6 +179,9 @@ class SeatRoutingTest(unittest.TestCase):
             def get_player_state(self):
                 return {"seat": self.seat.index}
 
+            def start_events(self):
+                self.started = getattr(self, "started", 0) + 1
+
             def close(self):
                 pass
 
@@ -241,6 +246,33 @@ class SeatRoutingTest(unittest.TestCase):
                 stale = self._call("connect_seat", {"key": used}, "s2")
                 self.assertTrue(stale["result"]["isError"])
                 self.assertIs(self.registry.seat_of("s1"), seat)
+
+    def test_connect_seat_starts_the_stream_and_reports_identity(self):
+        result = self._call("connect_seat", {"key": self.match.keys[0]}, "s1")
+        seat = self.registry.seat_of("s1")
+        self.assertTrue(seat.stream_started)
+        self.assertEqual(seat.engine.started, 1)
+        value = result["result"]["structuredContent"]
+        self.assertIsNone(value["house_id"])
+        self.assertIn("not reached in_game", value["identity_note"])
+
+        # The game answers once it is in game; a reconnect reports who we are.
+        seat.engine.get_player_state = lambda: {
+            "player": {"house_id": 3, "country_id": 2}}
+        again = self._call("connect_seat", {"key": self.match.keys[0]}, "s1")
+        value = again["result"]["structuredContent"]
+        self.assertEqual((value["house_id"], value["country"]), (3, 2))
+        self.assertIsNone(value["identity_note"])
+
+    def test_start_match_refuses_seats_that_did_not_connect(self):
+        match = self.server._registry.matches()[0]
+        blocked = self._call("start_match", {"match": match.id}, "host")
+        self.assertTrue(blocked["result"]["isError"])
+        self.assertIn("no connected agent", blocked["result"]["content"][0]["text"])
+        self._call("connect_seat", {"key": self.match.keys[0]}, "s1")
+        self._call("connect_seat", {"key": self.match.keys[1]}, "s2")
+        started = self._call("start_match", {"match": match.id}, "host")
+        self.assertFalse(started["result"].get("isError", False), started)
 
     def test_connect_seat_needs_the_caller_identity(self):
         result = self._call("connect_seat", {"key": self.match.keys[0]})
@@ -735,6 +767,9 @@ class HostLeaseTest(unittest.TestCase):
         target = Path(tempfile.mkdtemp()) / "a"
         _write_seat(target, index=0, name="a", names=("a",), port=14521, udp=1234)
         match = registry.create([target])
+        for seat in match.seats:
+            seat.binding.holder = "agent"
+            seat.stream_started = True
         registry.claim_host("host")
         registry.start(match.id)
         self.assertTrue(match.running)

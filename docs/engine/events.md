@@ -121,7 +121,7 @@ hook 地址、安装器实际校验的完整签名字节和寄存器约定见[�
 
 ## 己方单位损失
 
-`unit_lost` 接入原生本地 `UnitLost` 雷达/EVA 提醒分支，额外要求单位的 Owner 严格等于当前玩家。只复制 `house_id`、`type_id`、`type_name`、`kind`（`infantry`、`vehicle`、`aircraft`，其中舰船归为 `vehicle`）；不发送指针、可操作对象 ID、攻击者或敌方位置。对应 `unit_lost` Action 以非紧急通知投递这些字段。
+`unit_lost` 接入原生本地 `UnitLost` 雷达/EVA 提醒分支，额外要求单位的 Owner 严格等于当前玩家。只复制 `house_id`、`type_id`、`type_name`、`kind`（`infantry`、`vehicle`、`aircraft`，其中舰船归为 `vehicle`）以及损失位置的 `cell_x`、`cell_y`；不发送指针、可操作对象 ID 或攻击者。对应 `unit_lost` Action 以非紧急通知投递这些字段。
 
 它表示原生损失提醒的**尝试**，不是完整死亡审计：原生分支排除 `Spawned` 子单位，不覆盖建筑，也不承诺每类销毁路径都经过此分支。hook 位于雷达距离/重复抑制之前，因此事件不保证随后真的出现雷达动画或声音。对象离开观察池、进入运输工具、视野消失、出售或部署均不会由本实现自行推断为损失；不得据此计算精确伤亡总数。
 
@@ -164,4 +164,4 @@ Python 验证 hello 版本、流身份、事件序号和帧大小。握手/首�
 
 这两类不是游戏事实，`frame=0`、`interrupt=false`。默认**只写 warning 日志，不通知模型**——它们说明信息可能不完整，正确反应是重新查询状态。需要提示模型时，可以另写一个 Action 订阅这两个名字。重连不能恢复已经丢失的短暂事实，也不会伪造完成通知。
 
-MCP 初始化完成即启动接收，stdin 结束时停止并回收；独立 Python 使用者需显式 `close()`。需要重新构建 DLL 和 Python 绑定才能使用新协议，旧游戏副本不会因仓库源码修改而自动更新；构建、部署边界见[游戏侧运行环境](../runtime/README.md)。
+MCP 不在初始化时启动接收：席位在 `connect_seat` 时启动（单实例模式在首次使用工具、通常为 `connect_game` 时启动），stdin 结束时停止并回收；独立 Python 使用者需显式 `close()`。需要重新构建 DLL 和 Python 绑定才能使用新协议，旧游戏副本不会因仓库源码修改而自动更新；构建、部署边界见[游戏侧运行环境](../runtime/README.md)。

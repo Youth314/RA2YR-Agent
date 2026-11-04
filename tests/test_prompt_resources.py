@@ -25,9 +25,9 @@ from ra2yr_agent.mcp.server import MCPServer
 
 
 # Expected published payloads; intentional text/schema edits update these fingerprints.
-TOOLS_SHA256 = "3f7a5b82465462c3828b11fdcb10e90ccaf7bc8dd3aafe2867446216d38d79dc"
-SCHEMA_SHA256 = "fb47344ccdfc2d569eba95972067c92abba789ea7ac5301229d4039b5ef9c4a6"
-INSTRUCTIONS_SHA256 = "876fecadbdadebc20f96494a8ffd05979c4ca56a057e68383b4f34f3e287261a"
+TOOLS_SHA256 = "721de0266c43efa29af596bece1720797652aaa5e3a04ecd76c8d0b07ae7f90a"
+SCHEMA_SHA256 = "be09493fffea5d0601474b3daf8744317873e38a97ee2ccdb067cb02742313ec"
+INSTRUCTIONS_SHA256 = "f4becfbd1b5a97d840a94739345c2915e62a4424f907ce25bee627a5d83adc2f"
 RESOURCE_NAMES = (
     "mcp-instructions.md",
     "tools/observe.json",
@@ -91,7 +91,7 @@ class PromptPayloadTests(unittest.TestCase):
 
     def test_all_enabled_wire_payload_matches_expected_fingerprints(self):
         catalog = build_catalog(all_enabled())
-        self.assertEqual(len(catalog.tools), 35)
+        self.assertEqual(len(catalog.tools), 36)
         payload = json.dumps(list(catalog.tools), ensure_ascii=False, sort_keys=True,
                              separators=(",", ":")).encode("utf-8")
         self.assertEqual(hashlib.sha256(payload).hexdigest(), TOOLS_SHA256)
@@ -138,7 +138,7 @@ class PromptPayloadTests(unittest.TestCase):
 
     def test_all_published_tool_and_parameter_descriptions_use_chinese(self):
         tools = build_catalog(all_enabled()).tools
-        self.assertEqual(len(tools), 35)
+        self.assertEqual(len(tools), 36)
         count = 0
         for tool in tools:
             with self.subTest(tool=tool["name"]):
@@ -147,7 +147,7 @@ class PromptPayloadTests(unittest.TestCase):
                 with self.subTest(tool=tool["name"], parameter=name):
                     self.assertRegex(schema["description"], r"[\u4e00-\u9fff]")
                 count += 1
-        self.assertEqual(count, 70)
+        self.assertEqual(count, 72)
 
     def test_wildcard_parameter_help_matches_exclusive_selection(self):
         from ra2yr_agent.engine.map import validate_map_fields

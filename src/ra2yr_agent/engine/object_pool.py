@@ -11,18 +11,21 @@ from .observations import QueryValidationError
 
 
 UNIT_FIELDS = frozenset({
-    "id", "type_name", "type_name_zh", "owner_house_id", "is_mine", "health",
-    "position", "mission", "veterancy", "passengers", "passenger_types",
-    "inside_transport", "weapon", "target", "visible", "observed_frame",
+    "id", "type_id", "type_name", "type_name_zh", "owner_house_id", "is_mine",
+    "health", "position", "mission", "veterancy", "passengers",
+    "passenger_types", "inside_transport", "weapon", "target", "visible",
+    "observed_frame",
 })
 BUILDING_FIELDS = ((UNIT_FIELDS - {"mission", "veterancy", "passengers", "passenger_types",
-                                   "inside_transport", "target"})
+                                   "inside_transport", "target", "weapon", "type_name_zh"})
                    | {"garrison", "being_repaired", "is_primary_factory"})
 #: Always returned when the caller names fields, so a row can be referenced later.
 IDENTITY_FIELDS = ("id", "visible", "observed_frame")
 #: Returned when the caller passes no field list: what an agent needs most often.
-DEFAULT_UNIT_FIELDS = ("id", "type_name", "type_name_zh", "is_mine", "health", "position")
-DEFAULT_BUILDING_FIELDS = (*DEFAULT_UNIT_FIELDS, "garrison")
+DEFAULT_UNIT_FIELDS = ("id", "type_id", "type_name", "type_name_zh", "is_mine",
+                       "health", "position")
+DEFAULT_BUILDING_FIELDS = ("id", "type_id", "type_name", "is_mine", "health",
+                           "position", "garrison")
 #: `fields=["*"]` asks for every field of the kind.
 ALL_FIELDS = "*"
 

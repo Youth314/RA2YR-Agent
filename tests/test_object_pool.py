@@ -32,13 +32,24 @@ class ObjectPoolTests(unittest.TestCase):
         self.assertEqual(result["current_player_house_id"], 0)
         self.assertEqual(reader.calls, ["game_state", "map_data"])
         row = result["units"][0]
-        self.assertEqual(set(row), {"id", "type_name", "type_name_zh", "is_mine",
-                                    "health", "position"})
+        self.assertEqual(set(row), {"id", "type_id", "type_name", "type_name_zh",
+                                    "is_mine", "health", "position"})
         full = engine.query_units(fields=["*"])["units"][0]
         self.assertIsNotNone(full["id"])
+        self.assertEqual(full["type_id"], "GI")
         self.assertTrue(full["visible"])
         self.assertEqual(full["observed_frame"], 42)
         self.assertNotIn("pointer", json.dumps(result, default=str))
+
+    def test_zero_health_objects_are_not_reported(self):
+        reader, engine = self.make_engine([unit(health=0)])
+        self.assertEqual(engine.query_units()["returned"], 0)
+
+    def test_unit_only_fields_are_rejected_for_buildings(self):
+        reader, engine = self.make_engine([unit(object_type=6)])
+        for field in ("weapon", "type_name_zh", "mission", "veterancy"):
+            with self.subTest(field=field), self.assertRaises(QueryValidationError):
+                engine.query_buildings(fields=[field])
 
     def test_pool_and_queries_are_unbounded_by_former_response_cap(self):
         objects = [unit(pointer_self=900 + i) for i in range(1001)]
@@ -79,6 +90,28 @@ class ObjectPoolTests(unittest.TestCase):
         reader.state.current_frame = 43
         engine.query_units()
         self.assertEqual(engine.query_units()["returned"], 2)
+
+    def test_current_visibility_beats_the_explored_flag(self):
+        reader, engine = self.make_engine([
+            unit(pointer_self=900),
+            unit(pointer_self=901, coordinates=NS(x=513, y=257, z=0)),
+        ])
+        # Still unexplored, but something keeps the cell in sight: that is how
+        # a building placed outside vision stays observable.
+        reader.map.cells[6].shrouded = True
+        reader.map.cells[6].visibility = -1
+        self.assertEqual(engine.query_units()["returned"], 2)
+        self.assertEqual(engine.query_units(visible=False)["units"], [])
+
+    def test_occluded_cell_drops_the_object_into_history(self):
+        reader, engine = self.make_engine()
+        original = engine.query_units(fields=["*"])["units"][0]
+        reader.map.cells[5].visibility = 0
+        reader.state.current_frame = 43
+        self.assertEqual(engine.query_units()["units"], [])
+        hidden = engine.query_units(visible=False, fields=["*"])["units"][0]
+        self.assertEqual(hidden["id"], original["id"])
+        self.assertEqual(hidden["observed_frame"], 42)
 
     def test_hidden_attributes_are_frozen_and_reappearance_retains_identity(self):
         reader, engine = self.make_engine()
@@ -260,8 +293,8 @@ class ObjectPoolTests(unittest.TestCase):
 class FixedPoolStorageTests(unittest.TestCase):
     @staticmethod
     def row(health=75):
-        return {"type_name": "GI", "type_name_zh": "美国大兵", "owner_house_id": 0,
-                "is_mine": True, "mission": 2, "veterancy": None,
+        return {"type_id": "GI", "type_name": "GI", "type_name_zh": "美国大兵",
+                "owner_house_id": 0, "is_mine": True, "mission": 2, "veterancy": None,
                 "health": {"current": health, "maximum": 125},
                 "position": {"x": 257, "y": 257, "z": 0, "cell_x": 1, "cell_y": 1}}
 

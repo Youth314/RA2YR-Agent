@@ -20,7 +20,7 @@ class SplitStateTests(unittest.TestCase):
                   if not name.startswith("_") and callable(value)}
         self.assertEqual(public, {"refresh_state", "get_game_info", "get_player_state",
                                   "query_units", "query_buildings", "get_map_cells", "list_buildable",
-                                  "get_production_state", "produce", "place_building",
+                                  "get_production_state", "produce", "place_query", "place_building",
                                   "control_production", "order_units_to_cell",
                                   "order_units_to_target", "order_units",
                                   "sell_buildings", "redeploy_building", "set_building_repair", "set_primary_factory",
@@ -290,10 +290,10 @@ class SplitStateTests(unittest.TestCase):
         self.assertEqual(set(result), {"frame", "current_player_house_id", "buildings", "returned"})
         self.assertEqual(result["returned"], 1)
         original = result["buildings"][0]
-        self.assertEqual(set(original), {"id", "type_name", "type_name_zh", "is_mine",
+        self.assertEqual(set(original), {"id", "type_id", "type_name", "is_mine",
                                          "health", "position", "garrison"})
         full = engine.query_buildings(fields=["*"])["buildings"][0]
-        self.assertEqual(set(full), {"id", "visible", "observed_frame", "type_name", "type_name_zh",
+        self.assertEqual(set(full), {"id", "visible", "observed_frame", "type_id", "type_name",
                                      "owner_house_id", "is_mine", "health", "position", "garrison",
                                      "being_repaired", "is_primary_factory"})
         self.assertEqual(engine.query_buildings(owner="self")["returned"], 1)

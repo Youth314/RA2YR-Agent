@@ -15,12 +15,8 @@ from .buildable import LINES, LINE_NAMES
 PRODUCTION_STEPS = 54
 #: Lines whose finished item waits for a placement before the line continues.
 BUILDING_LINES = frozenset({"structures", "defense"})
-#: AbstractType of a placed building in the observation snapshot.
-BUILDING_OBJECT = 6
 #: One place query may carry at most this many cells; the engine truncates.
 MAX_PLACE_CELLS = 1024
-#: Bytes per logical map cell; a cell centre sits half a cell past its origin.
-CELL_SIZE = 256
 
 
 def empty_line(name: str) -> dict[str, Any]:
@@ -112,28 +108,3 @@ def find_type(items: Any, requested: str) -> Mapping[str, Any] | None:
         if needle in type_key(item):
             return item
     return None
-
-
-def base_cell(objects: Mapping[int, Any], *, house_pointer: int) -> tuple[int, int]:
-    """Centre of the player's buildings, used as the placement anchor."""
-    cells = [
-        (obj.coordinates.x // CELL_SIZE, obj.coordinates.y // CELL_SIZE)
-        for obj in objects.values()
-        if obj.pointer_house == house_pointer
-        and obj.object_type == BUILDING_OBJECT
-        and getattr(obj, "on_map", True)
-    ]
-    if not cells:
-        raise ValueError("no owned building to anchor the placement")
-    return (round(sum(x for x, _ in cells) / len(cells)),
-            round(sum(y for _, y in cells) / len(cells)))
-
-
-def candidate_cells(center: tuple[int, int], *, radius: int = 10) -> list[tuple[int, int]]:
-    """Square grid around the anchor, nearest first; the engine keeps the legal ones."""
-    center_x, center_y = center
-    cells = [(center_x + dx, center_y + dy)
-             for dx in range(-radius, radius + 1)
-             for dy in range(-radius, radius + 1)]
-    cells.sort(key=lambda cell: (cell[0] - center_x) ** 2 + (cell[1] - center_y) ** 2)
-    return cells[:MAX_PLACE_CELLS]

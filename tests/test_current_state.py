@@ -47,7 +47,7 @@ class Reader:
     def __init__(self):
         self.calls = []
         self.state = NS(stage=2, current_frame=42, houses=[house(), house(200, 1, False, money=987654)],
-                        object_types=[NS(pointer_self=700, name="GI", strength=125)],
+                        object_types=[NS(pointer_self=700, id="GI", name="GI", strength=125)],
                         objects=[unit()])
         self.map = NS(width=4, height=4, cells=[NS(shrouded=False) for _ in range(16)])
         self.initial = NS(current_frame=1, houses=list(self.state.houses),
@@ -70,6 +70,7 @@ class CurrentStateTests(unittest.TestCase):
         self.assertEqual(result["player"]["money"], 5000)
         self.assertEqual(result["player"]["power"], {"output": 300, "drain": 100})
         row = engine.query_units(fields=["*"])["units"][0]
+        self.assertEqual(row["type_id"], "GI")
         self.assertEqual(row["type_name"], "GI")
         self.assertEqual(row["type_name_zh"], "美国大兵")
         self.assertIs(row["mission"], Mission.MOVE)
@@ -135,11 +136,12 @@ class CurrentStateTests(unittest.TestCase):
                                      pointer_house=200)]
         engine = EnginePort(reader)
         self.assertEqual(set(engine.query_units()["units"][0]),
-                         {"id", "type_name", "type_name_zh", "is_mine", "health", "position"})
+                         {"id", "type_id", "type_name", "type_name_zh", "is_mine",
+                          "health", "position"})
         self.assertEqual(set(engine.query_units(fields=["*"])["units"][0]), set(UNIT_FIELDS))
         building = engine.query_buildings()["buildings"][0]
         self.assertEqual(set(building),
-                         {"id", "type_name", "type_name_zh", "is_mine", "health",
+                         {"id", "type_id", "type_name", "is_mine", "health",
                           "position", "garrison"})
         self.assertEqual(building["garrison"], {"current": 2, "maximum": 5})
         self.assertFalse(building["is_mine"])

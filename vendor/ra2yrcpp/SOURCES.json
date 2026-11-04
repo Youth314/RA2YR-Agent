@@ -36818,7 +36818,7 @@
       "component": "."
     },
     "src/hooks_yr.cpp": {
-      "sha256": "05ff7a62b86b60728a93712930e7b7d2ba89e771cc43cd7c0dd6b724cccf75d6",
+      "sha256": "679c76a0b529ca01db8f985216348cc302faffb7ab288f435f8e444fff5b1172",
       "git_blob": "088c38e017fd8e6e9e8a82e3423377406e149931",
       "mode": "100644",
       "source_path": "src/hooks_yr.cpp",
@@ -37512,10 +37512,14 @@
       "sha256": "56c22c9f66210354e31f101075488b7a90cf904e726dbe0c568e767e06dc62fa",
       "reason": "Add unit attack target, passenger details, weapon data, extra unit actions, and match score rows"
     },
+    "src/protocol/ra2yrproto/ra2yrproto/commands_yr.proto": {
+      "sha256": "822a6bbf6334358dca5ea88d9e874ee9ca3ea48ed63816cfef62f6048bff5680",
+      "reason": "Report a per-cell placement verdict with each place query"
+    },
     "src/ra2/state_parser.cpp": {
-      "sha256": "feb5c815cfb6522ccbcd6dc1d494f762902e3583512b7984f36f832f90e935fc",
+      "sha256": "9dcb1c38cccf3ce5399e57bda33d6af3daf81431540cd45187b1923225ed8d13",
       "mode": "100644",
-      "reason": "Parse the local player unit attack target, passenger composition, weapon slot index, and the score screen totals; clear reused messages every frame"
+      "reason": "Parse the local player unit attack target, passenger composition, weapon slot index, and the score screen totals; clear reused messages every frame; derive the explored bit from CopyFlags and export the current visibility and shroud counter; reset the map parse cache when a scenario changes"
     },
     "src/protocol/ra2yrproto/ra2yrproto/production.proto": {
       "sha256": "e3c8711dd07b957a7a2bdb0ef0b533e8f26ca1c6b405d3e9952a44666289579a",
@@ -37538,8 +37542,8 @@
       "reason": "Declare the production control commands"
     },
     "src/commands_game.cpp": {
-      "sha256": "f3778e509239f0c32c921f788d608a5d0811bbcd9e5aa90b411c3b5f13419554",
-      "reason": "Pass target objects through for attack/capture/repair, dispatch guard as Area_Guard, stop as the idle event, attack_ground on a cell, protect a friendly target, repack a building through its cell-click slot, validate local Chronosphere dispatch, enqueue multiplayer repair as a standard REPAIR OutList event using verified UniqueID/Abstract RTTI, preserve explicit single-player repair, and reject direct superweapon dispatch in multiplayer"
+      "sha256": "266ab9680c738e67e66026d13313edf2177da96bf1f66d5ab9889b96385719a4",
+      "reason": "Pass target objects through for attack/capture/repair, dispatch guard as Area_Guard, stop as the idle event, attack_ground on a cell, protect a friendly target, repack a building through its cell-click slot, validate local Chronosphere dispatch, enqueue multiplayer repair as a standard REPAIR OutList event using verified UniqueID/Abstract RTTI, preserve explicit single-player repair, reject direct superweapon dispatch in multiplayer, and name the out-of-map destination error"
     },
     "src/ra2/state_context.cpp": {
       "sha256": "9523ebb36e4cafbe2a4ff6f19aa79bcb06a624a298ab3c079b3e3b80adb80418",
@@ -37590,9 +37594,9 @@
       "reason": "Report a stable service instance id so clients can rebind after a game restart, and carry an optional command trace id"
     },
     "src/hooks_yr.cpp": {
-      "sha256": "d14322eb6231f8554586ef0c1f5d32f5ccaccb7955f126d2f4600d8d65e8dbd6",
+      "sha256": "679c76a0b529ca01db8f985216348cc302faffb7ab288f435f8e444fff5b1172",
       "mode": "100644",
-      "reason": "Latch the match outcome every frame so match_ended can report won/lost, and expose the score screen totals with the state snapshot"
+      "reason": "Latch the match outcome every frame so match_ended can report won/lost, expose the score screen totals with the state snapshot, carry the loss cell in unit_lost, reset the map parse cache when a scenario changes"
     },
     "src/hooks_yr.hpp": {
       "sha256": "d7505cfc87e7806e335f48946811d9eead1f38ca02a58e79fbeb52733f24f490",
@@ -37638,12 +37642,12 @@
       "reason": "Validate native Chronosphere pair and stage ordering without interpreting dispatch as effect success"
     },
     "src/ra2/state_parser.hpp": {
-      "sha256": "61ba7cd1b723fec12a14c20196f86e4f00f0af7dc9077ba05f182678582570cf",
-      "reason": "Declare the score screen parser"
+      "sha256": "7dfa455d1bf4b5a741683fc8b270d468242eebb348adaf77af4342758da461a8",
+      "reason": "Declare the score screen parser, the cell visibility and shroud counter fields, and the map parse cache reset"
     },
     "src/commands_yr.cpp": {
-      "sha256": "ec70c561ecdd71502c1a20d4c1ad7f25f3bab6aba85cd12c2eda7f04b2a980b3",
-      "reason": "parse the score screen totals when the state is requested"
+      "sha256": "0c79dc080b3c775e1106d106d988f8e48e18f28a275d1d143fe3c43a146f6f23",
+      "reason": "parse the score screen totals when the state is requested, and report both display checks for every place-query cell"
     },
     "src/native_log.cpp": {
       "sha256": "de3e06f7c33d9597eb442b8faf5d0fb5c9129e718e3a2a45a2507ba8222cff5c",

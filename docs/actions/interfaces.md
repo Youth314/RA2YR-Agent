@@ -25,7 +25,10 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 两者参数相同，条件取交集：`id`、`type_name`（精确英文名）、`owner`（`"self"` 或 House 编号）、`visible`、`fields`。默认返回精简字段集，`fields=["*"]` 返回全部；显式列字段时会自动补 `id`、`visible`、`observed_frame`。
 
 - `id` 是本实例分配的不透明观测 ID，单位与建筑共用同一编号空间。
-- `visible=false` 的行是最后可见状态，可能已被摧毁，不能当作实时数据。
+- `type_id` 是规则 ID（如 `GAPOWR`），与 `list_buildable` 返回的 `type_id` 同名可比对；`type_name` 是显示名。
+- `type_name_zh` 只对单位提供；建筑不返回该字段，请求它会报错。
+- `visible=false` 的行是曾观测、当前不可见的最后状态，可能已被摧毁，不能当作实时数据。
+- `visible` 是当前能否看到（地图格的绘制状态），不等于“已探索”：未探索但仍在视野内的对象会以 `visible=true` 返回。
 - 建筑多 `garrison` 字段，单位多 `mission`、`veterancy`；投影不适用的字段会报错。
 - 建筑另可点名 `being_repaired`，表示引擎当前的维修状态；它不在默认字段集里，需要 `fields=["being_repaired"]` 或 `fields=["*"]` 才会返回。它表示「正在修」，不是玩家把开关拨到了开：建筑满血后引擎会自行清除这个标记。
 - 建筑还可点名 `is_primary_factory`，表示这栋建筑当前是否是所在产线的主工厂；同样不在默认字段集里。
@@ -36,10 +39,11 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 
 ### `get_map_cells(*, x, y, width=1, height=1, fields=None)`
 
-读一块矩形地图区域，`1×1` 就是单格。默认只给 `land_type` 和 `shrouded`；每行恒带 `x`、`y`、`shrouded`，其余字段按 `fields` 点名，`fields=["*"]` 给全部。
+读一块矩形地图区域，`1×1` 就是单格。默认给 `land_type`、`shrouded` 和 `visible`；每行恒带 `x`、`y`、`shrouded`，其余字段按 `fields` 点名，`fields=["*"]` 给全部。
 
 - `width`、`height` 各为 1–64，且一次最多 1024 格；越界或超限直接报错，不截断。
 - `shrouded=true` 是玩家还没探索过的地形，这类格子只返回坐标和标志，其他字段一律 `null`，不会猜地形。
+- `shrouded` 与 `visible` 是两件事：前者表示“已探索”，后者表示“此刻可见”。未探索但仍在视野内的格（例如己方建筑脚下）会给出 `shrouded=true, visible=true`；`visible` 与 `shroud_state`（引擎遮蔽计数，负数表示已探索、`1` 表示被遮蔽）不受 `shrouded` 置空。
 - `land_type` 用引擎枚举渲染成 `{"value", "name"}`；`passability` 是引擎原始值，不是「单位能否进入」的判定，默认不返回。
 - 地图快照与 `frame` 分别读取，不保证同一帧；需要严格同帧时以 `frame` 和后续复核为准。
 
@@ -47,7 +51,7 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 
 ### `list_buildable(*, include_unavailable=False, kind=None, line=None)`
 
-询问引擎当前可建造的类型，判定来自游戏自身 `CanBuild`。每项含 `type_id`、`type_name`、`kind`、`line`、`cost`、`tech_level`、`available`。`include_unavailable=true` 会带上已解锁但暂时不可造的类型。
+询问引擎当前可建造的类型，判定来自游戏自身 `CanBuild`。每项含 `type_id`、`type_name`、`kind`、`line`、`cost`、`tech_level`、`available`。结果里的 `buildable` 是引擎当前可建造类型总数，`returned` 是本次筛选后的条目数；`include_unavailable=true` 会带上已解锁但暂时不可造的类型，只影响 `returned`。
 
 产线取值：`structures`、`defense`、`infantry`、`vehicles`、`naval`、`aircraft`。不同产线并行推进，同一条产线内串行排队；`kind` 是显示分类，不能用来判断并行性。
 
@@ -59,9 +63,13 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 
 提交生产请求，返回 `line`、`type_id`、`type_name`、`requested`、`confirmed`、`cost_each`。`confirmed` 是引擎实际接受的条数，资金不足时可能小于 `requested`。建筑一次只能造一个，`count` 必须为 1，产线已有在产物时再下单会被拒绝。`count` 上限 64。
 
-### `place_building(*, type, x=None, y=None)`
+### `place_query(*, type, cells)`
 
-放置已完工的建筑，返回 `type_id`、`type_name`、`cell`、`position`、`placed`。省略坐标时以本机建筑中心为锚点向外搜索，由引擎判定合法格；给出 `x`、`y` 时按地图格索引放置，该格不合法则报错。
+只读查询：让引擎判断 `cells`（每项 `[x, y]` 地图格索引，一次最多 1024 格）能否放下该建筑，不实际放置。返回 `legal`（合法的格）和 `verdicts`（逐格的 `proximity`、`proximity_extra`、`can_place`）。三项全部为真才是合法格，`legal` 就是它们的交集。
+
+### `place_building(*, type, x, y)`
+
+在指定地图格放置已完工的建筑，返回 `type_id`、`type_name`、`cell`、`position`、`placed`。坐标必填，不做自动选址；整块占地由引擎判定。该格不可放时直接报错，并给出三项逐格判定。
 
 ### `control_production(*, action, line, type=None, count=1)`
 

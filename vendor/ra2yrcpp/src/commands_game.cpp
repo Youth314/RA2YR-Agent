@@ -267,7 +267,8 @@ struct UnitOrderCtx {
       if (!uo().has_coordinates() ||
           uo().coordinates().x() < 0 || uo().coordinates().y() < 0 ||
           ra2::get_map_cell(uo().coordinates()) == nullptr) {
-        throw std::runtime_error("invalid destination cell");
+        throw std::runtime_error(
+            "destination cell is outside the playable map");
       }
     }
     if (uo().action() == UnitAction::UNIT_ACTION_SELL_CELL) {
