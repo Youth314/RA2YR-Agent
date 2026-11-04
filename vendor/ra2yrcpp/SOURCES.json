@@ -37590,9 +37590,9 @@
       "reason": "Report a stable service instance id so clients can rebind after a game restart, and carry an optional command trace id"
     },
     "src/hooks_yr.cpp": {
-      "sha256": "4cbfee7bcaac3aa18c6f0a37ec5dd9bf97de80eafc7c502ca04a990ca14b5124",
+      "sha256": "679c76a0b529ca01db8f985216348cc302faffb7ab288f435f8e444fff5b1172",
       "mode": "100644",
-      "reason": "Latch the match outcome every frame so match_ended can report won/lost, expose the score screen totals with the state snapshot, and reset the map parse cache when a scenario changes"
+      "reason": "Latch the match outcome every frame so match_ended can report won/lost, expose the score screen totals with the state snapshot, carry the loss cell in unit_lost, and reset the map parse cache when a scenario changes"
     },
     "src/hooks_yr.hpp": {
       "sha256": "d7505cfc87e7806e335f48946811d9eead1f38ca02a58e79fbeb52733f24f490",

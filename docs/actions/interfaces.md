@@ -25,6 +25,8 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 两者参数相同，条件取交集：`id`、`type_name`（精确英文名）、`owner`（`"self"` 或 House 编号）、`visible`、`fields`。默认返回精简字段集，`fields=["*"]` 返回全部；显式列字段时会自动补 `id`、`visible`、`observed_frame`。
 
 - `id` 是本实例分配的不透明观测 ID，单位与建筑共用同一编号空间。
+- `type_id` 是规则 ID（如 `GAPOWR`），与 `list_buildable` 返回的 `type_id` 同名可比对；`type_name` 是显示名。
+- `type_name_zh` 只对单位提供；建筑不返回该字段，请求它会报错。
 - `visible=false` 的行是曾观测、当前不可见的最后状态，可能已被摧毁，不能当作实时数据。
 - `visible` 是当前能否看到（地图格的绘制状态），不等于“已探索”：未探索但仍在视野内的对象会以 `visible=true` 返回。
 - 建筑多 `garrison` 字段，单位多 `mission`、`veterancy`；投影不适用的字段会报错。
@@ -49,7 +51,7 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 
 ### `list_buildable(*, include_unavailable=False, kind=None, line=None)`
 
-询问引擎当前可建造的类型，判定来自游戏自身 `CanBuild`。每项含 `type_id`、`type_name`、`kind`、`line`、`cost`、`tech_level`、`available`。`include_unavailable=true` 会带上已解锁但暂时不可造的类型。
+询问引擎当前可建造的类型，判定来自游戏自身 `CanBuild`。每项含 `type_id`、`type_name`、`kind`、`line`、`cost`、`tech_level`、`available`。结果里的 `buildable` 是引擎当前可建造类型总数，`returned` 是本次筛选后的条目数；`include_unavailable=true` 会带上已解锁但暂时不可造的类型，只影响 `returned`。
 
 产线取值：`structures`、`defense`、`infantry`、`vehicles`、`naval`、`aircraft`。不同产线并行推进，同一条产线内串行排队；`kind` 是显示分类，不能用来判断并行性。
 

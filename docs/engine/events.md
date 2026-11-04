@@ -121,7 +121,7 @@ hook 地址、安装器实际校验的完整签名字节和寄存器约定见[�
 
 ## 己方单位损失
 
-`unit_lost` 接入原生本地 `UnitLost` 雷达/EVA 提醒分支，额外要求单位的 Owner 严格等于当前玩家。只复制 `house_id`、`type_id`、`type_name`、`kind`（`infantry`、`vehicle`、`aircraft`，其中舰船归为 `vehicle`）；不发送指针、可操作对象 ID、攻击者或敌方位置。对应 `unit_lost` Action 以非紧急通知投递这些字段。
+`unit_lost` 接入原生本地 `UnitLost` 雷达/EVA 提醒分支，额外要求单位的 Owner 严格等于当前玩家。只复制 `house_id`、`type_id`、`type_name`、`kind`（`infantry`、`vehicle`、`aircraft`，其中舰船归为 `vehicle`）以及损失位置的 `cell_x`、`cell_y`；不发送指针、可操作对象 ID 或攻击者。对应 `unit_lost` Action 以非紧急通知投递这些字段。
 
 它表示原生损失提醒的**尝试**，不是完整死亡审计：原生分支排除 `Spawned` 子单位，不覆盖建筑，也不承诺每类销毁路径都经过此分支。hook 位于雷达距离/重复抑制之前，因此事件不保证随后真的出现雷达动画或声音。对象离开观察池、进入运输工具、视野消失、出售或部署均不会由本实现自行推断为损失；不得据此计算精确伤亡总数。
 
