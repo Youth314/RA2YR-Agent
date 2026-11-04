@@ -34,7 +34,8 @@ def cell_visible(cell: Any) -> bool | None:
     return visibility == VISIBLE
 
 
-def _visible_cell(map_data: Any, x: int, y: int) -> tuple[int, int] | None:
+def _cell_coordinates(map_data: Any, x: int, y: int) -> tuple[int, int] | None:
+    """Convert a lepton coordinate to one map cell, if the snapshot covers it."""
     cell_x = _cell_coordinate(x)
     cell_y = _cell_coordinate(y)
     if cell_x < 0 or cell_y < 0 or cell_x >= map_data.width or cell_y >= map_data.height:
@@ -42,12 +43,38 @@ def _visible_cell(map_data: Any, x: int, y: int) -> tuple[int, int] | None:
     index = cell_y * map_data.width + cell_x
     if index >= len(map_data.cells):
         return None
-    cell = map_data.cells[index]
-    visible = cell_visible(cell)
-    if visible is None:
-        # Older snapshots: the explored flag is all we have.
-        if cell.shrouded:
-            return None
-    elif not visible:
-        return None
     return cell_x, cell_y
+
+
+def _cell_is_visible(map_data: Any, cell: tuple[int, int]) -> bool | None:
+    """Whether the map snapshot's cell was drawn for the local player.
+
+    Older snapshots only carry the explored flag, so they fall back to it.
+    """
+    cell_x, cell_y = cell
+    index = cell_y * map_data.width + cell_x
+    if index >= len(map_data.cells):
+        return None
+    row = map_data.cells[index]
+    visible = cell_visible(row)
+    if visible is None:
+        return not bool(row.shrouded)
+    return visible
+
+
+def visible_object_addresses(map_data: Any) -> set[int]:
+    """Addresses attached to at least one currently visible map cell.
+
+    The map snapshot exports the first object of each cell. Buildings are
+    attached to every cell they occupy, so this recovers a building whose
+    center cell is still shrouded but another footprint cell is drawn.
+    """
+    addresses: set[int] = set()
+    for row in map_data.cells:
+        if not cell_visible(row):
+            continue
+        for item in getattr(row, "objects", ()):
+            address = getattr(item, "pointer_self", 0)
+            if address:
+                addresses.add(address)
+    return addresses

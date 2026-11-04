@@ -5,7 +5,9 @@ from __future__ import annotations
 from enum import IntEnum
 from typing import Any
 
-from .observations import QueryValidationError, UNIT_TYPES, _visible_cell
+from .observations import (QueryValidationError, UNIT_TYPES,
+                           _cell_coordinates, _cell_is_visible,
+                           visible_object_addresses)
 from .unit_names import UNIT_NAMES_ZH
 
 
@@ -128,6 +130,7 @@ def project_state(
     houses = {house.self: house.array_index for house in state.houses if house.self}
     types = {item.pointer_self: item for item in type_catalog if item.pointer_self}
     types.update({item.pointer_self: item for item in state.object_types if item.pointer_self})
+    visible_addresses = visible_object_addresses(map_data)
     for obj in state.objects:
         if obj.object_type not in UNIT_TYPES and obj.object_type != 6:
             continue
@@ -137,8 +140,16 @@ def project_state(
             # A zero-health object is already destroyed; it can linger one
             # frame before the engine removes it.
             continue
-        cell = _visible_cell(map_data, obj.coordinates.x, obj.coordinates.y)
+        cell = _cell_coordinates(map_data, obj.coordinates.x, obj.coordinates.y)
         if cell is None:
+            continue
+        visible = _cell_is_visible(map_data, cell)
+        if visible is None:
+            continue
+        if obj.object_type == 6:
+            visible = (visible or obj.pointer_self in visible_addresses
+                       or bool(getattr(obj, "footprint_visible", False)))
+        if not visible:
             continue
         key = "buildings" if obj.object_type == 6 else "units"
         type_info = types.get(obj.pointer_technotypeclass)
