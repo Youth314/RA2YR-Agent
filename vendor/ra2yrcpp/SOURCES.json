@@ -37642,12 +37642,12 @@
       "reason": "Validate native Chronosphere pair and stage ordering without interpreting dispatch as effect success"
     },
     "src/ra2/state_parser.hpp": {
-      "sha256": "65518d21a8ba5b9fe029f26b16a800fc1b1be58224cb542d0811685c14c70280",
-      "reason": "Declare the score screen parser, the cell visibility fields and the map parse cache reset"
+      "sha256": "7dfa455d1bf4b5a741683fc8b270d468242eebb348adaf77af4342758da461a8",
+      "reason": "Declare the score screen parser, the cell visibility and shroud counter fields, and the map parse cache reset"
     },
     "src/commands_yr.cpp": {
-      "sha256": "cfea61a1284125f6cd8f15e3bbc6bf26b65f9170d9e5f2a88f64ebbb205072a5",
-      "reason": "parse the score screen totals when the state is requested, and report the foundation plus both display checks for every place-query cell"
+      "sha256": "7f5b4411331bde50f8820ea69a7e925bde81f907837f9146bedac741b300599b",
+      "reason": "parse the score screen totals when the state is requested, and report the building footprint and both display checks for every place-query cell"
     },
     "src/native_log.cpp": {
       "sha256": "de3e06f7c33d9597eb442b8faf5d0fb5c9129e718e3a2a45a2507ba8222cff5c",

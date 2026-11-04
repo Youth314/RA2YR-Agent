@@ -130,7 +130,7 @@ struct Cell {
   i32 overlay_type_index;
   //: Drawing state: -1 visible, -2 fully occluded, 0..48 shroud animation frame.
   i32 visibility;
-  //: Number of vision sources covering the cell; 0 means no current sight.
+  //: Engine shroud counter; observed values are -2/-1 (explored) and 1 (shrouded).
   i32 shroud_state;
 
   static void copy_to(ra2yrproto::ra2yr::Cell* dst, const Cell* src);
