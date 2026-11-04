@@ -64,6 +64,8 @@ class Seat:
     manager: GameProcessManager
     engine: object | None = field(default=None, repr=False)
     binding: Binding = field(default_factory=Binding)
+    #: Whether a claimed agent started this seat's event receiver.
+    stream_started: bool = False
 
     def to_dict(self) -> dict:
         return {"seat": self.index, "name": self.name,
@@ -179,6 +181,15 @@ class MatchRegistry:
         match = self.get(match_id)
         if not match.seats:
             return {"match": match.id, "seats": []}
+        unbound = [seat.index for seat in match.seats if seat.binding.holder is None]
+        if unbound:
+            raise MatchError("seats " + ", ".join(map(str, unbound))
+                             + " have no connected agent; every agent must call "
+                               "connect_seat before start_match")
+        unstarted = [seat.index for seat in match.seats if not seat.stream_started]
+        if unstarted:
+            raise MatchError("seats " + ", ".join(map(str, unstarted))
+                             + " have no event stream; reconnect them with connect_seat")
         # The seats were registered earlier; prove the directories still agree
         # before the game would load two different configurations or maps.
         problems = check_match([seat.target for seat in match.seats])

@@ -38,6 +38,13 @@ def _instance(root: Path, name: str, seat: int, port: int,
     return target
 
 
+def _ready(match):
+    """Pretend every agent connected: start_match requires it."""
+    for seat in match.seats:
+        seat.binding.holder = "agent"
+        seat.stream_started = True
+
+
 class FakeManager:
     def __init__(self, target):
         self.target = Path(target)
@@ -227,6 +234,30 @@ class MatchLifecycleTest(unittest.TestCase):
         _instance(self.root, "a", 0, 14521, match=("a", "b"))
         _instance(self.root, "b", 1, 14522, match=("a", "b"))
 
+    def test_start_requires_every_agent_to_connect(self):
+        class Manager:
+            def __init__(self, target):
+                self.target = target
+
+            def start(self):
+                return {"state": "running", "game": None}
+
+            def status(self):
+                return {"state": "stopped", "game": None}
+
+        registry = MatchRegistry(manager_factory=Manager)
+        match = registry.create([self.root / "a", self.root / "b"])
+        with self.assertRaisesRegex(MatchError, "no connected agent"):
+            registry.start(match.id)
+        for seat in match.seats:
+            seat.binding.holder = "agent"
+        with self.assertRaisesRegex(MatchError, "no event stream"):
+            registry.start(match.id)
+        for seat in match.seats:
+            seat.stream_started = True
+        self.assertEqual([seat["state"] for seat in registry.start(match.id)["seats"]],
+                         ["running", "running"])
+
     def test_start_reports_each_seat_and_survives_one_failure(self):
         class Manager:
             def __init__(self, target):
@@ -243,6 +274,7 @@ class MatchLifecycleTest(unittest.TestCase):
 
         registry = MatchRegistry(manager_factory=Manager)
         match = registry.create([self.root / "a", self.root / "b"])
+        _ready(match)
         result = registry.start(match.id)
         states = [seat["state"] for seat in result["seats"]]
         self.assertEqual(states, ["running", "error"])
@@ -416,6 +448,7 @@ class ConcurrentStartTest(unittest.TestCase):
 
         registry = MatchRegistry(manager_factory=Manager)
         match = registry.create([self.root / "a", self.root / "b", self.root / "c"])
+        _ready(match)
         result = registry.start(match.id)
         self.assertEqual([seat["state"] for seat in result["seats"]],
                          ["running", "running", "running"])
@@ -435,6 +468,7 @@ class ConcurrentStartTest(unittest.TestCase):
 
         registry = MatchRegistry(manager_factory=Manager)
         match = registry.create([self.root / "a", self.root / "b", self.root / "c"])
+        _ready(match)
         result = registry.start(match.id)
         self.assertEqual([seat["state"] for seat in result["seats"]],
                          ["running", "error", "running"])

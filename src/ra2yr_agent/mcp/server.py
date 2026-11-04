@@ -146,6 +146,13 @@ class MCPServer:
             # Actions own the decision to notify; the catalog only wires them.
             self._catalog.install(self._engine_port)
             self._events_attached = True
+            start = getattr(self._engine_port, "start_events", None)
+            if callable(start):
+                try:
+                    start()
+                except Exception as exc:  # noqa: BLE001 - a missing build must not fail tools
+                    logging.getLogger(__name__).warning(
+                        "could not start RA2YR event receiver: %s", exc)
         return self._engine_port
 
     def _notify(self, envelope: dict[str, Any]) -> None:
@@ -176,18 +183,6 @@ class MCPServer:
     def _encode(message: dict[str, Any], *, ensure_ascii: bool) -> str:
         return json.dumps(message, ensure_ascii=ensure_ascii, separators=(",", ":")) + "\n"
 
-    def _start_events(self) -> None:
-        if self._registry is not None and len(self._registry.seats()) != 1:
-            # Seats start their own stream when first used.
-            return
-        try:
-            start = getattr(self._port(), "start_events", None)
-            if callable(start):
-                start()
-        except Exception as exc:
-            # A missing engine build must not prevent MCP initialization/tools/list.
-            logging.getLogger(__name__).warning("could not start RA2YR event receiver: %s", exc)
-
     @staticmethod
     def _error(request_id: Any, code: int, message: str) -> dict[str, Any]:
         return {"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": message}}
@@ -205,8 +200,6 @@ class MCPServer:
         if not isinstance(method, str):
             return None if notification else self._error(request_id, -32600, "Invalid Request")
         if notification and method == "notifications/initialized":
-            if self._output is not None:
-                self._start_events()
             return None
         if notification and method == "notifications/cancelled":
             return None
@@ -407,6 +400,9 @@ class MCPServer:
 
         names = seat_names(config)
         udp_ports = agent_udp_ports(config)
+        spawn = config.get("spawn")
+        players = spawn.get("players") if isinstance(spawn, dict) else None
+        from ra2yr_agent.runtime.instance import spawn_declaration
         for item in instances:
             seat = item["seat"]
             self._check_instance(item, agents, names,
@@ -445,6 +441,7 @@ class MCPServer:
                           "directory": str(seat.target), "port": seat.port,
                           "bound": seat.binding.holder is not None,
                           "key": key if available else None,
+                          "spawn": spawn_declaration(seat.target, seat.index, players),
                           "prompt": None if not available
                           else self._seat_prompt(seat.name, seat.index, key)})
         return {"match": match.id, "name": match.name, "seats": seats,
@@ -557,9 +554,41 @@ class MCPServer:
                                    "reason": "taken over"},
                           "target": displaced, "epoch": seat.binding.epoch,
                           "match": self._registry.match_of(seat)})
+        identity = self._start_seat_stream(seat)
         return {"seat": seat.index, "name": seat.name, "match": self._registry.match_of(seat),
                 "key": key, "epoch": seat.binding.epoch, "displaced": displaced,
-                "directory": str(seat.target), "port": seat.port}
+                "directory": str(seat.target), "port": seat.port,
+                "house_id": identity.get("house_id") if identity else None,
+                "country": identity.get("country") if identity else None,
+                "identity_note": None if identity else "game has not reached in_game yet"}
+
+    def _start_seat_stream(self, seat: Any) -> dict[str, Any] | None:
+        """Start this seat's receiver once and report the identity the game has."""
+        try:
+            port = self._registry.engine(seat)
+            port.set_notice_sink(lambda envelope, seat=seat: self._notify_seat(seat, envelope))
+            self._catalog.install(port)
+            start = getattr(port, "start_events", None)
+            if callable(start):
+                start()
+            seat.stream_started = True
+            return self._seat_identity(port)
+        except Exception as exc:  # noqa: BLE001 - connecting must not depend on the game
+            logging.getLogger(__name__).warning(
+                "could not start the seat event stream: %s", exc)
+            return None
+
+    @staticmethod
+    def _seat_identity(port: Any) -> dict[str, Any] | None:
+        """The local player's house and country, or None before in_game."""
+        try:
+            state = port.get_player_state()
+        except Exception:  # noqa: BLE001 - no game yet is a normal answer
+            return None
+        player = state.get("player") if isinstance(state, Mapping) else None
+        if not isinstance(player, Mapping):
+            return None
+        return {"house_id": player.get("house_id"), "country": player.get("country_id")}
 
     def _answer(self, line: str) -> dict[str, Any] | None:
         """Decode and dispatch one input line."""

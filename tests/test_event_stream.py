@@ -213,7 +213,7 @@ class EventPortTests(unittest.TestCase):
         port.close()
         port.close()
 
-    def test_mcp_starts_receiver_after_initialized_and_closes_on_eof(self):
+    def test_mcp_starts_receiver_on_first_tool_use_and_closes_on_eof(self):
         calls = []
 
         def subscribe(_handler):
@@ -225,9 +225,13 @@ class EventPortTests(unittest.TestCase):
                                start_events=lambda: calls.append("start"),
                                close=lambda: calls.append("close"))
         server = MCPServer(engine_port=port)
-        server.run(StringIO('{"jsonrpc":"2.0","method":"notifications/initialized"}\n'),
-                   StringIO())
+        # Initialization alone no longer starts the receiver.
+        server.handle({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        self.assertNotIn("start", calls)
+        server._port()
         event_actions = sum(action.handles_events for action in server._catalog.actions.values())
+        self.assertEqual(calls, ["subscribe"] * event_actions + ["start"])
+        server.run(StringIO(""), StringIO())
         self.assertEqual(calls, ["subscribe"] * event_actions + ["start", "close"]
                          + ["unsubscribe"] * event_actions)
         self.assertIsNone(server._output)
