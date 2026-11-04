@@ -414,8 +414,6 @@ void TypeClassParser::BuildingType() {
   T->set_type(ra2yrproto::ra2yr::ABSTRACT_TYPE_BUILDINGTYPE);
   T->set_is_base_defense(P->IsBaseDefense);
   T->set_wall(P->Wall);
-  T->set_foundation_width(P->GetFoundationWidth());
-  T->set_foundation_height(P->GetFoundationHeight(true));
   T->set_build_category(
       static_cast<ra2yrproto::ra2yr::BuildCategory>(P->BuildCat));
 }
@@ -896,9 +894,17 @@ ra2::parse_AbstractTypeClasses(
   auto [D, T_] = init_arrays<AbstractTypeClass>(T);
 
   for (int i = 0; i < D->Count; i++) {
-    // TODO: UB?
-    ra2::TypeClassParser P({abi, D->Items[i]}, &T->at(i));
-    P.parse();
+    // One malformed type must not leave the whole catalog half-filled: the
+    // snapshot keeps retrying only while this list is empty, so an aborted
+    // parse would silently hide every later type.
+    try {
+      ra2::TypeClassParser P({abi, D->Items[i]}, &T->at(i));
+      P.parse();
+    } catch (const std::exception& e) {
+      eprintf("failed to parse type class {}: {}", i, e.what());
+    } catch (...) {
+      eprintf("failed to parse type class {}", i);
+    }
   }
   return T;
 }

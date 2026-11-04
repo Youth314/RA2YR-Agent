@@ -37509,17 +37509,17 @@
       "reason": "Declarations for the read-only query commands"
     },
     "src/protocol/ra2yrproto/ra2yrproto/ra2yr.proto": {
-      "sha256": "0fd797ea996fc54532af76ea4089c5216da63fda594402a9d0c80eee6f6af6da",
-      "reason": "Add unit attack target, passenger details, weapon data, extra unit actions, match score rows, and the building foundation size"
+      "sha256": "56c22c9f66210354e31f101075488b7a90cf904e726dbe0c568e767e06dc62fa",
+      "reason": "Add unit attack target, passenger details, weapon data, extra unit actions, and match score rows"
     },
     "src/protocol/ra2yrproto/ra2yrproto/commands_yr.proto": {
       "sha256": "6b6743ac6a9a9d701a94a64dec2d6cbe0853067f4f7fae6a2ee4d4e2b09f1f86",
       "reason": "Report a per-cell placement verdict and the building foundation with each place query"
     },
     "src/ra2/state_parser.cpp": {
-      "sha256": "9c0dbf03ef989b13fe6ce9755063b1a6fa66c7fdf1d1bee3c7bbc3ec062c609f",
+      "sha256": "9dcb1c38cccf3ce5399e57bda33d6af3daf81431540cd45187b1923225ed8d13",
       "mode": "100644",
-      "reason": "Parse the local player unit attack target, passenger composition, weapon slot index, and the score screen totals; clear reused messages every frame; derive the explored bit from CopyFlags and export the current visibility and shroud counter; reset the map parse cache when a scenario changes; export the building foundation size"
+      "reason": "Parse the local player unit attack target, passenger composition, weapon slot index, and the score screen totals; clear reused messages every frame; derive the explored bit from CopyFlags and export the current visibility and shroud counter; reset the map parse cache when a scenario changes"
     },
     "src/protocol/ra2yrproto/ra2yrproto/production.proto": {
       "sha256": "e3c8711dd07b957a7a2bdb0ef0b533e8f26ca1c6b405d3e9952a44666289579a",
@@ -37594,9 +37594,9 @@
       "reason": "Report a stable service instance id so clients can rebind after a game restart, and carry an optional command trace id"
     },
     "src/hooks_yr.cpp": {
-      "sha256": "679c76a0b529ca01db8f985216348cc302faffb7ab288f435f8e444fff5b1172",
+      "sha256": "61229b9fa3961f74ec6f95cc5a6e50433e4840ffb1b7a4f63eac896a38eb06d7",
       "mode": "100644",
-      "reason": "Latch the match outcome every frame so match_ended can report won/lost, expose the score screen totals with the state snapshot, carry the loss cell in unit_lost, and reset the map parse cache when a scenario changes"
+      "reason": "Latch the match outcome every frame so match_ended can report won/lost, expose the score screen totals with the state snapshot, carry the loss cell in unit_lost, reset the map parse cache and the type catalog when a scenario changes"
     },
     "src/hooks_yr.hpp": {
       "sha256": "d7505cfc87e7806e335f48946811d9eead1f38ca02a58e79fbeb52733f24f490",
