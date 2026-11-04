@@ -217,9 +217,6 @@ struct StateSave : public GameDataInterface {
   void reset_scenario() {
     initial_state = nullptr;
     cells.clear();
-    // The type array is rebuilt for every match; a cached copy from before the
-    // scenario loaded would keep stale pointers and blank entries.
-    type_classes()->Clear();
     ra2::reset_map_parse_state();
   }
 

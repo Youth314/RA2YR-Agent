@@ -200,7 +200,7 @@ auto place_query() {
             fmt::format("invalid house {}", args.house_class()));
       }
 
-      auto r = message_result<ra2yrproto::commands::PlaceQuery>(C);
+      auto r = args;
       r.clear_coordinates();
       r.clear_verdicts();
 
@@ -209,11 +209,6 @@ auto place_query() {
         auto* P = reinterpret_cast<BuildingTypeClass*>(B->pointer_self());
         auto* fnd = ra2::abi::BuildingTypeClass_GetFoundationData::call(
             cb->abi(), P, true);
-        // GetFoundationData returns the foundation cell offsets, not a size.
-        r.set_foundation_width(
-            static_cast<std::uint32_t>(P->GetFoundationWidth()));
-        r.set_foundation_height(
-            static_cast<std::uint32_t>(P->GetFoundationHeight(true)));
         const auto p_DisplayClass = 0x87F7E8u;
         for (auto& c : args.coordinates()) {
           auto cell_s = ra2::coord_to_cell(c);

@@ -152,11 +152,7 @@ class RA2YRCppGameCommands:
         } for v in response.verdicts]
         legal = [(int(c.x) // CELL_SIZE, int(c.y) // CELL_SIZE)
                  for c in response.coordinates]
-        return {
-            "legal": legal,
-            "verdicts": verdicts,
-            "foundation": (int(response.foundation_width), int(response.foundation_height)),
-        }
+        return {"legal": legal, "verdicts": verdicts}
 
     def place_building(self, *, building: Any, pointer: int,
                        cell: tuple[int, int]) -> Any:

@@ -36818,7 +36818,7 @@
       "component": "."
     },
     "src/hooks_yr.cpp": {
-      "sha256": "05ff7a62b86b60728a93712930e7b7d2ba89e771cc43cd7c0dd6b724cccf75d6",
+      "sha256": "679c76a0b529ca01db8f985216348cc302faffb7ab288f435f8e444fff5b1172",
       "git_blob": "088c38e017fd8e6e9e8a82e3423377406e149931",
       "mode": "100644",
       "source_path": "src/hooks_yr.cpp",
@@ -37513,8 +37513,8 @@
       "reason": "Add unit attack target, passenger details, weapon data, extra unit actions, and match score rows"
     },
     "src/protocol/ra2yrproto/ra2yrproto/commands_yr.proto": {
-      "sha256": "6b6743ac6a9a9d701a94a64dec2d6cbe0853067f4f7fae6a2ee4d4e2b09f1f86",
-      "reason": "Report a per-cell placement verdict and the building foundation with each place query"
+      "sha256": "822a6bbf6334358dca5ea88d9e874ee9ca3ea48ed63816cfef62f6048bff5680",
+      "reason": "Report a per-cell placement verdict with each place query"
     },
     "src/ra2/state_parser.cpp": {
       "sha256": "9dcb1c38cccf3ce5399e57bda33d6af3daf81431540cd45187b1923225ed8d13",
@@ -37594,9 +37594,9 @@
       "reason": "Report a stable service instance id so clients can rebind after a game restart, and carry an optional command trace id"
     },
     "src/hooks_yr.cpp": {
-      "sha256": "61229b9fa3961f74ec6f95cc5a6e50433e4840ffb1b7a4f63eac896a38eb06d7",
+      "sha256": "679c76a0b529ca01db8f985216348cc302faffb7ab288f435f8e444fff5b1172",
       "mode": "100644",
-      "reason": "Latch the match outcome every frame so match_ended can report won/lost, expose the score screen totals with the state snapshot, carry the loss cell in unit_lost, reset the map parse cache and the type catalog when a scenario changes"
+      "reason": "Latch the match outcome every frame so match_ended can report won/lost, expose the score screen totals with the state snapshot, carry the loss cell in unit_lost, reset the map parse cache when a scenario changes"
     },
     "src/hooks_yr.hpp": {
       "sha256": "d7505cfc87e7806e335f48946811d9eead1f38ca02a58e79fbeb52733f24f490",
@@ -37646,8 +37646,8 @@
       "reason": "Declare the score screen parser, the cell visibility and shroud counter fields, and the map parse cache reset"
     },
     "src/commands_yr.cpp": {
-      "sha256": "7f5b4411331bde50f8820ea69a7e925bde81f907837f9146bedac741b300599b",
-      "reason": "parse the score screen totals when the state is requested, and report the building footprint and both display checks for every place-query cell"
+      "sha256": "0c79dc080b3c775e1106d106d988f8e48e18f28a275d1d143fe3c43a146f6f23",
+      "reason": "parse the score screen totals when the state is requested, and report both display checks for every place-query cell"
     },
     "src/native_log.cpp": {
       "sha256": "de3e06f7c33d9597eb442b8faf5d0fb5c9129e718e3a2a45a2507ba8222cff5c",

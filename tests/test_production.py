@@ -162,7 +162,6 @@ class CommandStub:
                           "proximity": (x, y) in legal,
                           "proximity_extra": (x, y) in legal,
                           "can_place": (x, y) in legal} for x, y in cells],
-            "foundation": (2, 2),
         }
 
     def place_building(self, **kwargs):
@@ -242,16 +241,14 @@ class PortCommandTests(unittest.TestCase):
             "legal": [],
             "verdicts": [{"cell": {"x": 1, "y": 2}, "proximity": False,
                           "proximity_extra": True, "can_place": False}],
-            "foundation": (3, 2),
         }
         with self.assertRaisesRegex(ValueError, "proximity=False"):
             port.place_building(type="GAPOWR", x=1, y=2)
 
-    def test_place_query_returns_foundation_and_verdicts(self):
+    def test_place_query_returns_legal_cells_and_verdicts(self):
         types = catalog((900, "GAPOWR", "Allied Power Plant"))
         port, _ = self.make_port([], {}, types)
         result = port.place_query(type="GAPOWR", cells=[[10, 20], [11, 20]])
-        self.assertEqual(result["foundation"], {"width": 2, "height": 2})
         self.assertEqual(result["legal"], [{"x": 10, "y": 20}])
         self.assertEqual(len(result["verdicts"]), 2)
 

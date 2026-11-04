@@ -74,8 +74,6 @@ message PlaceQuery {
   repeated ra2yrproto.ra2yr.Coordinates coordinates = 3;
   // Legal cells are the subset of `coordinates` that passed every check.
   repeated CellVerdict verdicts = 4;
-  uint32 foundation_width = 5;
-  uint32 foundation_height = 6;
 }
 
 message AddMessage {

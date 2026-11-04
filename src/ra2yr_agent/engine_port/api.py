@@ -323,8 +323,6 @@ class EnginePort:
         return {
             "type_id": item["type_id"],
             "type_name": item["type_name"],
-            "foundation": {"width": answer["foundation"][0],
-                           "height": answer["foundation"][1]},
             "legal": [{"x": x, "y": y} for x, y in answer["legal"]],
             "verdicts": answer["verdicts"],
         }
@@ -358,8 +356,7 @@ class EnginePort:
                 f'proximity_extra={verdict["proximity_extra"]}, '
                 f'can_place={verdict["can_place"]})')
             raise ValueError(
-                f'cell ({x}, {y}) does not accept "{item["type_id"]}"{detail}; '
-                f'footprint is {answer["foundation"][0]}x{answer["foundation"][1]}')
+                f'cell ({x}, {y}) does not accept "{item["type_id"]}"{detail}')
         commands.place_building(building=building, pointer=factory.object, cell=(x, y))
         placed = self._wait_for_release(item, factory.object)
         return {
