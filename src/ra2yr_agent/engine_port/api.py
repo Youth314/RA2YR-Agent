@@ -236,7 +236,9 @@ class EnginePort:
         if line is not None and line not in LINES:
             raise ValueError("line must be one of: " + ", ".join(LINES))
         response = self._reader.list_buildable(include_unavailable=include_unavailable)
-        return project_buildable(response, kind=kind, line=line)
+        result = project_buildable(response, kind=kind, line=line)
+        result["frame"] = self._frame
+        return result
 
     def get_production_state(self) -> dict[str, Any]:
         """Report the six production lines of the current player."""
@@ -321,6 +323,7 @@ class EnginePort:
             house_pointer=self._house_pointer,
             type_pointer=item["pointer_self"], cells=checked)
         return {
+            "frame": self._frame,
             "type_id": item["type_id"],
             "type_name": item["type_name"],
             "legal": [{"x": x, "y": y} for x, y in answer["legal"]],
@@ -497,6 +500,7 @@ class EnginePort:
             ids = usable
         else:
             members = self._groups.members(name)
+            requested = len(members)
             pointers, ids = [], []
             for member in members:
                 try:

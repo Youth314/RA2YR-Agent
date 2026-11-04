@@ -214,6 +214,12 @@ class ObjectPool:
         selected = validate_query(id, type_name, owner, visible, fields, kind=kind)
         if owner == "self":
             owner = self.player_id
+        if id is not None and id in self._by_id:
+            found = self._slots[self._by_id[id]]["kind"]
+            if found != kind:
+                other = "buildings" if kind == "units" else "units"
+                raise ValueError(
+                    f"id {id} belongs to {other}; query it with query_{other} instead")
         slots = self._by_id.values() if id is None else (() if id not in self._by_id else (self._by_id[id],))
         matches = []
         for slot in slots:

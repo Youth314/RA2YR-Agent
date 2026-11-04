@@ -52,6 +52,28 @@ def _render(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
+def _describe(value: Any) -> str:
+    """The JSON type and rendered value, short enough for an error message."""
+    if value is None:
+        kind = "null"
+    elif isinstance(value, bool):
+        kind = "boolean"
+    elif isinstance(value, (int, float)):
+        kind = "number"
+    elif isinstance(value, str):
+        kind = "string"
+    elif isinstance(value, Mapping):
+        kind = "object"
+    elif isinstance(value, (list, tuple)):
+        kind = "array"
+    else:
+        kind = type(value).__name__
+    rendered = _render(value)
+    if len(rendered) > 80:
+        rendered = rendered[:77] + "..."
+    return f"got {kind} {rendered}"
+
+
 def _same(left: Any, right: Any) -> bool:
     """JSON equality: booleans never equal numbers, and 1 never equals true."""
     if isinstance(left, bool) != isinstance(right, bool):
@@ -84,7 +106,7 @@ def _check_type(expected: Any, value: Any, path: str) -> None:
             raise ValueError(f"unsupported schema type {name!r} in {_label(path)}")
         if predicate(value):
             return
-    _fail(path, f"must be of type {' or '.join(names)}")
+    _fail(path, f"must be of type {' or '.join(names)}; {_describe(value)}")
 
 
 def _check_scalar(schema: Mapping[str, Any], value: Any, path: str) -> None:
@@ -150,10 +172,12 @@ def _check(schema: Mapping[str, Any], value: Any, path: str) -> None:
     if "oneOf" in schema:
         matches = sum(1 for option in schema["oneOf"] if _matches(option, value, path))
         if matches != 1:
-            _fail(path, f"must match exactly one of {len(schema['oneOf'])} allowed shapes")
+            _fail(path, f"must match exactly one of {len(schema['oneOf'])} allowed shapes; "
+                  + _describe(value))
     if "anyOf" in schema:
         if not any(_matches(option, value, path) for option in schema["anyOf"]):
-            _fail(path, f"must match one of {len(schema['anyOf'])} allowed shapes")
+            _fail(path, f"must match one of {len(schema['anyOf'])} allowed shapes; "
+                  + _describe(value))
     if isinstance(value, Mapping):
         _check_object(schema, value, path)
     elif isinstance(value, (list, tuple)) and not isinstance(value, str):

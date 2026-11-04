@@ -274,7 +274,16 @@ class SeatRoutingTest(unittest.TestCase):
         started = self._call("start_match", {"match": match.id}, "host")
         self.assertFalse(started["result"].get("isError", False), started)
 
-    def test_connect_seat_needs_the_caller_identity(self):
+    def test_a_player_is_not_told_to_call_host_only_tools(self):
+        self._call("connect_seat", {"key": self.match.keys[0]}, "s1")
+        match = self.registry.matches()[0]
+        match.ended_seats.add(0)
+        ended = self._call("get_player_state", {}, "s1")
+        self.assertTrue(ended["result"]["isError"])
+        self.assertIn("list_matches", ended["result"]["content"][0]["text"])
+        self.assertIn("已结束", ended["result"]["content"][0]["text"])
+
+    def test_start_match_refuses_seats_that_did_not_connect(self):
         result = self._call("connect_seat", {"key": self.match.keys[0]})
         self.assertTrue(result["result"]["isError"])
         self.assertIn("caller identity", result["result"]["content"][0]["text"])

@@ -111,6 +111,16 @@ class ArgumentTests(unittest.TestCase):
         self.assert_invalid(schema, {"y": False})
         self.assert_invalid({"oneOf": [{}, {}]}, {})
 
+    def test_errors_echo_the_actual_value_and_json_type(self):
+        action = by_name()["query_units"]
+        with self.assertRaisesRegex(ValueError, 'got string "0"'):
+            action.validate({"owner": "0"})
+        with self.assertRaisesRegex(ValueError, 'got boolean true'):
+            action.validate({"owner": True})
+        for owner in (0, "self", None):
+            with self.subTest(owner=owner):
+                action.validate({"owner": owner})
+
     def test_custom_validation_is_preserved_and_runs_after_schema(self):
         calls = []
         def custom(arguments):
