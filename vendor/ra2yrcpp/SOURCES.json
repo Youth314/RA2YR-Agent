@@ -37509,17 +37509,17 @@
       "reason": "Declarations for the read-only query commands"
     },
     "src/protocol/ra2yrproto/ra2yrproto/ra2yr.proto": {
-      "sha256": "56c22c9f66210354e31f101075488b7a90cf904e726dbe0c568e767e06dc62fa",
-      "reason": "Add unit attack target, passenger details, weapon data, extra unit actions, and match score rows"
+      "sha256": "1ef7f336327558fb0f22c06adfc8e78f7eec945616a04f9378069cd38de43358",
+      "reason": "Add unit attack target, passenger details, weapon data, extra unit actions, match score rows, and building footprint visibility; reserve the object footprint flag for a future safe native implementation"
     },
     "src/protocol/ra2yrproto/ra2yrproto/commands_yr.proto": {
       "sha256": "822a6bbf6334358dca5ea88d9e874ee9ca3ea48ed63816cfef62f6048bff5680",
       "reason": "Report a per-cell placement verdict with each place query"
     },
     "src/ra2/state_parser.cpp": {
-      "sha256": "9dcb1c38cccf3ce5399e57bda33d6af3daf81431540cd45187b1923225ed8d13",
+      "sha256": "e2c2daae4a79fcbeebc60016377ae1b235bce4b024385b9d7b18286252e833df",
       "mode": "100644",
-      "reason": "Parse the local player unit attack target, passenger composition, weapon slot index, and the score screen totals; clear reused messages every frame; derive the explored bit from CopyFlags and export the current visibility and shroud counter; reset the map parse cache when a scenario changes"
+      "reason": "Parse the local player unit attack target, passenger composition, weapon slot index, and the score screen totals; clear reused messages every frame; derive the explored bit from CopyFlags and export the current visibility and shroud counter; reset the map parse cache when a scenario changes; keep the native building footprint flag off because MapClass/GetBuilding is unsafe during scenario loading"
     },
     "src/protocol/ra2yrproto/ra2yrproto/production.proto": {
       "sha256": "e3c8711dd07b957a7a2bdb0ef0b533e8f26ca1c6b405d3e9952a44666289579a",

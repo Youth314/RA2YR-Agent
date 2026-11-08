@@ -324,6 +324,10 @@ message Object {
   TargetClass target = 31;
   // Raw target pointer, used to map the target onto a pooled observation.
   uint32 pointer_target = 32;
+  // Reserved for a future safe native footprint check. The parser keeps it
+  // false because MapClass/GetBuilding is unsafe during scenario loading; the
+  // Python projection derives building visibility from the map cells instead.
+  bool footprint_visible = 33;
 }
 
 message Passenger {

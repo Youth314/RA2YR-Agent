@@ -288,6 +288,10 @@ void ClassParser::Building() {
   T->set_occupants(static_cast<i32>(P->Occupants.Count));
   T->set_being_repaired(P->IsBeingRepaired);
   T->set_is_primary_factory(P->IsPrimaryFactory);
+  // Native MapClass/GetBuilding lookups are unsafe while a scenario is still
+  // loading. The Python projection derives a building's footprint visibility
+  // from the already-parsed map cells instead.
+  T->set_footprint_visible(false);
   if (P->Type != nullptr) {
     T->set_max_occupants(P->Type->MaxNumberOccupants);
   }

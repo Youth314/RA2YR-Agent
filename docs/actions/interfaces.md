@@ -28,7 +28,7 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 - `type_id` 是规则 ID（如 `GAPOWR`），与 `list_buildable` 返回的 `type_id` 同名可比对；`type_name` 是显示名。
 - `type_name_zh` 只对单位提供；建筑不返回该字段，请求它会报错。
 - `visible=false` 的行是曾观测、当前不可见的最后状态，可能已被摧毁，不能当作实时数据。
-- `visible` 是当前能否看到（地图格的绘制状态），不等于“已探索”：未探索但仍在视野内的对象会以 `visible=true` 返回。
+- `visible` 是当前能否看到（地图格的绘制状态），不等于“已探索”：未探索但仍在视野内的对象会以 `visible=true` 返回。建筑按任一实际占地格判断，`position` 仍是中心格，可能仍在未探索区。
 - 建筑多 `garrison` 字段，单位多 `mission`、`veterancy`；投影不适用的字段会报错。
 - 建筑另可点名 `being_repaired`，表示引擎当前的维修状态；它不在默认字段集里，需要 `fields=["being_repaired"]` 或 `fields=["*"]` 才会返回。它表示「正在修」，不是玩家把开关拨到了开：建筑满血后引擎会自行清除这个标记。
 - 建筑还可点名 `is_primary_factory`，表示这栋建筑当前是否是所在产线的主工厂；同样不在默认字段集里。

@@ -105,6 +105,34 @@ class ObjectPoolTests(unittest.TestCase):
         self.assertEqual(engine.query_units()["returned"], 2)
         self.assertEqual(engine.query_units(visible=False)["units"], [])
 
+    def test_partial_footprint_keeps_identity_and_history(self):
+        reader, engine = self.make_engine([
+            unit(object_type=6, pointer_house=200),
+        ])
+        center = 1 * 4 + 1
+        left = 1 * 4 + 0
+        first = engine.query_buildings(fields=["*"])["buildings"][0]
+        self.assertTrue(first["visible"])
+
+        reader.state.current_frame = 43
+        reader.state.objects[0].footprint_visible = True
+        reader.map.cells[center].shrouded = True
+        row = engine.query_buildings(fields=["*"])["buildings"][0]
+        self.assertEqual(row["id"], first["id"])
+        self.assertTrue(row["visible"])
+        self.assertEqual(row["observed_frame"], 43)
+        self.assertIsNotNone(engine._pool.resolve_address(first["id"]))
+
+        reader.state.current_frame = 44
+        reader.state.objects[0].footprint_visible = False
+        reader.map.cells[left].shrouded = True
+        self.assertEqual(engine.query_buildings()["returned"], 0)
+        hidden = engine.query_buildings(visible=False, fields=["*"])["buildings"][0]
+        self.assertEqual(hidden["id"], first["id"])
+        self.assertEqual(hidden["observed_frame"], 43)
+        with self.assertRaisesRegex(QueryValidationError, "not currently observed"):
+            engine._pool.resolve_address(first["id"])
+
     def test_occluded_cell_drops_the_object_into_history(self):
         reader, engine = self.make_engine()
         original = engine.query_units(fields=["*"])["units"][0]
