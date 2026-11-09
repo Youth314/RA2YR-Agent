@@ -20,7 +20,7 @@ from ..engine.observations import UNIT_TYPES, QueryValidationError
 from ..engine.production import (BUILDING_LINES, MAX_PLACE_CELLS, find_type,
                                  project_production)
 from ..engine.state import GameStage, project_state
-from ..engine.ra2yrcpp.client import RA2YRCppClient
+from ..engine.ra2yrcpp.client import RA2YRCppClient, RA2YRCppError
 from ..engine.ra2yrcpp.commands import RA2YRCppGameCommands
 from ..engine.ra2yrcpp.observations import RA2YRCppObservationReader
 from .link import GameLink
@@ -102,6 +102,12 @@ class EnginePort:
         self._event_client: Any = None
         self._groups = GroupRegistry()
         self._closed = False
+        self._connection = "unknown"
+
+    @property
+    def connection_state(self) -> str:
+        """Last observed transport state; reads update it, no probe is made here."""
+        return self._connection
 
     def _game_commands(self) -> RA2YRCppGameCommands:
         if self._commands is not None:
@@ -167,7 +173,12 @@ class EnginePort:
             raise ValueError("force must be a boolean")
         was_ready = self._pool_ready
         self._pool_ready = False
-        state = self._reader.read_value("game_state").data.game_state
+        try:
+            state = self._reader.read_value("game_state").data.game_state
+        except RA2YRCppError:
+            self._connection = "disconnected"
+            raise
+        self._connection = "connected"
         signature = tuple(sorted((house.self, house.array_index, house.current_player)
                                  for house in state.houses if house.self))
         key = (int(state.stage), state.current_frame, signature)
@@ -185,7 +196,11 @@ class EnginePort:
         map_data = None
         type_catalog = ()
         if state.stage == GameStage.IN_GAME:
-            map_data = self._reader.read_value("map_data").data.map_data
+            try:
+                map_data = self._reader.read_value("map_data").data.map_data
+            except RA2YRCppError:
+                self._connection = "disconnected"
+                raise
             if not state.object_types:
                 # Upstream includes the type catalog only in the first snapshot.
                 initial = self._reader.read_value("initial_game_state").data.initial_game_state
@@ -389,7 +404,12 @@ class EnginePort:
         """Wait until the factory stops holding the completed building."""
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            state = self._reader.read_value("game_state").data.game_state
+            try:
+                state = self._reader.read_value("game_state").data.game_state
+            except RA2YRCppError:
+                self._connection = "disconnected"
+                raise
+            self._connection = "connected"
             factory = next(
                 (f for f in state.factories
                  if f.owner == self._house_pointer

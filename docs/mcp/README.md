@@ -38,6 +38,8 @@ Action 工具清单以 [catalog.md](../actions/catalog.md) 为准；完整工具
 | 连接已退役 | `isError: true`；重新 `connect_seat` 或检查席位绑定 |
 | Action 被配置关闭 | `isError: true`，提示已被配置禁用 |
 
+席位与连接错误在 `structuredContent` 中返回稳定字段：`code`、`retryable`、`action`，并附可得的 `match_id`、`seat_id`、`seat_index`。`seat_taken_over` 不可重试，应向主持索取新钥匙；`game_disconnected` 可重试，重连后再次调用。
+
 工具错误不会伪装成空对局或任务执行结果。
 
 ## 进程与连接工具

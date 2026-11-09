@@ -348,7 +348,7 @@ async for f in timer.every(10):    # 每 10 帧一次
    - [x] `register_match` 能复用存活进程的 `match_id`/`seat_id`。
    - [x] 钥匙说明出现在 `connect_seat` 描述与玩家/主持 role context。
 3. 连接轴与错误码：`DISCONNECTED`、`game_disconnected`、`seat_not_bound`。
-   - [ ] 断线/恢复工具行为符合错误表。
+   - [x] 断线/恢复工具行为符合错误表。
 4. 事件契约：列全 `EnginePort` 必须发出的事件并对齐 native。
    - [ ] Action 所需事件无缺失，有测试。
 5. 帧时钟与等待原语：`wait_frames`/`frames()`，空闲零轮询。

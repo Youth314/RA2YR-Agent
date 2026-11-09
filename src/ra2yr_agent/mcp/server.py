@@ -15,6 +15,10 @@ from typing import Any, TextIO
 
 from ra2yr_agent.engine.ra2yrcpp.client import RA2YRCppError
 from ra2yr_agent.mcp.catalog import ToolCatalog, build_catalog
+from ra2yr_agent.mcp.errors import (ToolError, game_disconnected, match_ended,
+                                   seat_key_invalid, seat_not_bound, seat_taken_over,
+                                   seat_unknown)
+from ra2yr_agent.mcp.matches import MatchError
 from ra2yr_agent.mcp.presentation import readable_value
 from ra2yr_agent.prompts import mcp_instructions
 from ra2yr_agent.runtime import GameProcessError
@@ -63,27 +67,46 @@ class MCPServer:
         if envelope.get("notice") == "match_ended" and self._registry is not None:
             self._registry.mark_ended(seat)
 
+    def _seat_context(self, client: str | None) -> dict[str, Any]:
+        """Identity fields shared by seat errors, from the binding or its displacement."""
+        if self._registry is None:
+            return {}
+        seat = self._registry.seat_of(client)
+        if seat is None:
+            displaced = self._registry.displaced(client)
+            if displaced is None:
+                return {}
+            return {"match_id": displaced.get("match_id"),
+                    "seat_id": displaced.get("seat_id"),
+                    "seat_index": displaced.get("seat_index")}
+        return {"match_id": self._registry.match_of(seat),
+                "seat_id": getattr(seat.manager, "seat_id", None),
+                "seat_index": seat.index}
+
     def _seat_port(self, client: str | None) -> Any:
         seats = self._registry.seats()
         if not seats:
-            raise GameProcessError(
+            raise seat_unknown(
                 "当前 MCP 还没有对局；先调用 register_match 注册配置，再用 connect_seat 接管")
         if client is None:
-            raise GameProcessError("the caller identity is missing; connect_seat needs it")
+            raise seat_not_bound("the caller identity is missing; connect_seat needs it")
         seat = self._registry.seat_of(client)
         if seat is None:
             displaced = self._registry.displaced(client)
             if displaced is not None:
-                raise GameProcessError(
-                    "seat_taken_over: 你的席位已被接管，密钥已换发。"
-                    "不要重试；向主持报告并停止该席位的操作。")
-            raise GameProcessError(
-                "seat_not_bound: 当前会话还没有绑定席位；先调用 connect_seat。")
+                raise seat_taken_over(
+                    "你的席位已被接管，密钥已换发。不要重试；向主持报告并停止该席位的操作。",
+                    match_id=displaced.get("match_id"),
+                    seat_id=displaced.get("seat_id"),
+                    seat_index=displaced.get("seat_index"))
+            raise seat_not_bound("当前会话还没有绑定席位；先调用 connect_seat。")
         match_id = self._registry.match_of(seat)
         match = self._registry.get(match_id)
         if seat.index in match.ended_seats:
-            raise GameProcessError(
-                "本席位所在对局已结束；等待主持或用户重开，可用 list_matches 查看状态")
+            raise match_ended(
+                "本席位所在对局已结束；等待主持或用户重开，可用 list_matches 查看状态",
+                match_id=match_id, seat_id=getattr(seat.manager, "seat_id", None),
+                seat_index=seat.index)
         port = self._registry.engine(seat)
         port.set_notice_sink(lambda envelope, seat=seat: self._notify_seat(seat, envelope))
         self._catalog.install(port)
@@ -158,8 +181,12 @@ class MCPServer:
         return {"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": message}}
 
     @staticmethod
-    def _tool_error(message: str) -> dict[str, Any]:
-        return {"content": [{"type": "text", "text": message}], "isError": True}
+    def _tool_error(error: str | ToolError) -> dict[str, Any]:
+        if isinstance(error, ToolError):
+            return {"content": [{"type": "text",
+                                  "text": f"{error.code}: {error.message}"}],
+                    "structuredContent": error.structured(), "isError": True}
+        return {"content": [{"type": "text", "text": error}], "isError": True}
 
     def handle(self, message: Any) -> dict[str, Any] | None:
         if not isinstance(message, Mapping) or message.get("jsonrpc") != "2.0":
@@ -251,7 +278,18 @@ class MCPServer:
         if action is None:
             try:
                 value = self._lifecycle(name, arguments, client)
-            except (ValueError, GameProcessError, RA2YRCppError) as exc:
+            except ToolError as exc:
+                return self._tool_error(exc)
+            except MatchError as exc:
+                if name == "connect_seat":
+                    return self._tool_error(seat_key_invalid(str(exc)))
+                return self._tool_error(str(exc))
+            except RA2YRCppError as exc:
+                if isinstance(exc.__cause__, OSError):
+                    return self._tool_error(
+                        game_disconnected(str(exc), **self._seat_context(client)))
+                return self._tool_error(str(exc))
+            except (ValueError, GameProcessError) as exc:
                 return self._tool_error(str(exc))
             except Exception as error:  # noqa: BLE001 - keep the stream alive
                 logging.getLogger(__name__).exception("game process operation failed")
@@ -261,7 +299,14 @@ class MCPServer:
                 if action.validate is not None:
                     action.validate(arguments)
                 value = readable_value(action.invoke(self._port(client), arguments))
-            except (ValueError, GameProcessError, RA2YRCppError) as exc:
+            except ToolError as exc:
+                return self._tool_error(exc)
+            except RA2YRCppError as exc:
+                if isinstance(exc.__cause__, OSError):
+                    return self._tool_error(
+                        game_disconnected(str(exc), **self._seat_context(client)))
+                return self._tool_error(str(exc))
+            except (ValueError, GameProcessError) as exc:
                 return self._tool_error(str(exc))
             except Exception:
                 return self._tool_error("game operation failed")

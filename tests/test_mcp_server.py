@@ -139,9 +139,9 @@ class RegistryBindingTest(unittest.TestCase):
             def seats():
                 return [object(), object()]
 
-        from ra2yr_agent.runtime import GameProcessError
+        from ra2yr_agent.mcp.errors import ToolError
         server = server_module.MCPServer(registry=Registry())
-        with self.assertRaisesRegex(GameProcessError, "caller identity"):
+        with self.assertRaisesRegex(ToolError, "caller identity"):
             server._port()
 
 
@@ -257,6 +257,48 @@ class SeatRoutingTest(unittest.TestCase):
         value = again["result"]["structuredContent"]
         self.assertEqual((value["house_id"], value["country"]), (3, 2))
         self.assertIsNone(value["identity_note"])
+
+    def test_unbound_tool_returns_structured_seat_not_bound(self):
+        result = self._call("get_player_state", {}, "nobody")["result"]
+        self.assertTrue(result["isError"])
+        structured = result["structuredContent"]
+        self.assertEqual(structured["code"], "seat_not_bound")
+        self.assertFalse(structured["retryable"])
+        self.assertEqual(structured["action"], "connect_seat")
+        self.assertIn("seat_not_bound", result["content"][0]["text"])
+
+    def test_stale_key_returns_structured_seat_key_invalid(self):
+        key = self.match.keys[0]
+        self._call("connect_seat", {"key": key}, "s1")
+        result = self._call("connect_seat", {"key": key}, "s2")["result"]
+        self.assertEqual(result["structuredContent"]["code"], "seat_key_invalid")
+        self.assertEqual(result["structuredContent"]["action"], "request_new_key")
+        self.assertFalse(result["structuredContent"]["retryable"])
+
+    def test_ended_seat_returns_structured_match_ended(self):
+        self._call("connect_seat", {"key": self.match.keys[0]}, "s1")
+        self.match.ended_seats.add(0)
+        result = self._call("get_player_state", {}, "s1")["result"]
+        self.assertEqual(result["structuredContent"]["code"], "match_ended")
+        self.assertEqual(result["structuredContent"]["match_id"], self.match.id)
+        self.assertEqual(result["structuredContent"]["seat_index"], 0)
+
+    def test_disconnected_game_returns_retryable_game_disconnected(self):
+        from ra2yr_agent.engine.ra2yrcpp.client import RA2YRCppError
+
+        self._call("connect_seat", {"key": self.match.keys[0]}, "s1")
+        engine = self.engines[0]
+
+        def refused():
+            raise RA2YRCppError("connection refused") from ConnectionRefusedError("refused")
+
+        engine.get_player_state = refused
+        result = self._call("get_player_state", {}, "s1")["result"]
+        structured = result["structuredContent"]
+        self.assertEqual(structured["code"], "game_disconnected")
+        self.assertTrue(structured["retryable"])
+        self.assertEqual(structured["action"], "reconnect")
+        self.assertEqual(structured["seat_index"], 0)
 
     def test_start_match_refuses_seats_that_did_not_connect(self):
         match = self.server._registry.matches()[0]
