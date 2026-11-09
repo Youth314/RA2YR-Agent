@@ -350,7 +350,8 @@ async for f in timer.every(10):    # 每 10 帧一次
 3. 连接轴与错误码：`DISCONNECTED`、`game_disconnected`、`seat_not_bound`。
    - [x] 断线/恢复工具行为符合错误表。
 4. 事件契约：列全 `EnginePort` 必须发出的事件并对齐 native。
-   - [ ] Action 所需事件无缺失，有测试。
+   - [x] Action 所需事件无缺失，有测试。
+   - 审计：现有 16 个事件已覆盖全部现有 Action；原生没有通用“普通单位受击”，雷达事件也不覆盖“首次发现普通敌方”，两者不进入本计划。
 5. 帧时钟与等待原语：`wait_frames`/`frames()`，空闲零轮询。
    - [ ] 多等待者共享一个帧源；取消后不再唤醒。
    - [ ] 读取返回的 `frame` 与查询时点一致（含 `list_buildable`）。
