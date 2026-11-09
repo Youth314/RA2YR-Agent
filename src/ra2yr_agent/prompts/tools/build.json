@@ -1,6 +1,6 @@
 {
   "list_buildable": {
-    "description": "查询当前玩家的可建造类型及其可用状态。结果里的 buildable 是引擎当前可建造类型总数，returned 是本次筛选后的条目数；frame 是最近一次观测帧，尚未观测时为 0，判定本身由引擎实时查询。",
+    "description": "查询当前玩家的可建造类型及其可用状态。结果里的 buildable 是引擎当前可建造类型总数，returned 是本次筛选后的条目数；frame 是本次查询前刷新到的帧；判定本身由引擎实时查询。",
     "parameters": {
       "include_unavailable": "是否同时返回已解锁但暂时不可建造的类型；返回项的 available 表示当前能否建造，该参数只影响 returned 的条目。",
       "kind": "按类型分类筛选；省略或为 null 时不限制分类。分类不代表产线，不能据此判断生产能否并行。",

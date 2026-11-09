@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import time
 from collections.abc import Callable, Sequence
 from copy import deepcopy
 from typing import Any
-from threading import RLock
+from threading import Condition, RLock, Thread
 
 from ..engine.buildable import (KINDS, LINE_NAMES, LINES, project_buildable,
                                 readable_entries)
@@ -63,6 +64,14 @@ def _id_batch(ids: Any, field: str, noun: str) -> list[int]:
     return values
 
 
+#: How often the on-demand frame pump probes the game while someone waits.
+FRAME_POLL_INTERVAL = 0.05
+
+
+class FrameWaitCancelled(RuntimeError):
+    """The caller cancelled a frame wait before the target frame arrived."""
+
+
 class EnginePort:
     """Expose readable observations and player commands; raw protocol stays below."""
 
@@ -103,11 +112,104 @@ class EnginePort:
         self._groups = GroupRegistry()
         self._closed = False
         self._connection = "unknown"
+        self._reader_lock = RLock()
+        self._frame_lock = Condition()
+        self._frame_waiters = 0
+        self._frame_pump: Thread | None = None
+        self._frame_pumps = 0
+        self.frame_poll_interval = FRAME_POLL_INTERVAL
 
     @property
     def connection_state(self) -> str:
         """Last observed transport state; reads update it, no probe is made here."""
         return self._connection
+
+    @property
+    def frame(self) -> int:
+        """The latest frame any read has observed for this seat."""
+        return self._frame
+
+    def wait_frames(self, count: int, *, timeout: float | None = None,
+                    cancel: Any | None = None) -> int:
+        """Block until the game frame reaches ``当前帧 + count``; return that frame.
+
+        The pump runs only while at least one waiter exists, so an idle seat does
+        no polling. ``cancel`` is any object with ``is_set()``; it raises
+        :class:`FrameWaitCancelled`. A timeout raises ``TimeoutError``.
+        """
+        if isinstance(count, bool) or not isinstance(count, int) or count < 1:
+            raise ValueError("count must be a positive integer")
+        if timeout is not None and (isinstance(timeout, bool) or not isinstance(timeout, (int, float))
+                                    or not math.isfinite(timeout) or timeout <= 0):
+            raise ValueError("timeout must be a finite positive number")
+        if cancel is not None and not callable(getattr(cancel, "is_set", None)):
+            raise ValueError("cancel must expose is_set()")
+        with self._frame_lock:
+            target = self._frame + count
+            self._frame_waiters += 1
+            self._start_frame_pump()
+        deadline = None if timeout is None else time.monotonic() + timeout
+        try:
+            while True:
+                with self._frame_lock:
+                    if self._closed:
+                        raise RuntimeError("frame clock is closed")
+                    if cancel is not None and cancel.is_set():
+                        raise FrameWaitCancelled("frame wait cancelled")
+                    if self._frame >= target:
+                        return self._frame
+                    if deadline is not None:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise TimeoutError(
+                                f"frame {target} not reached; last frame {self._frame}")
+                        self._frame_lock.wait(remaining)
+                    else:
+                        self._frame_lock.wait()
+        finally:
+            with self._frame_lock:
+                self._frame_waiters -= 1
+
+    def frames(self, *, timeout: float | None = None,
+               cancel: Any | None = None) -> Any:
+        """Yield once per observed frame advance; cancelling raises."""
+        while True:
+            yield self.wait_frames(1, timeout=timeout, cancel=cancel)
+
+    def _start_frame_pump(self) -> None:
+        """Start the shared pump; caller holds the frame lock."""
+        if self._frame_pump is not None and self._frame_pump.is_alive():
+            return
+        self._frame_pumps += 1
+        self._frame_pump = Thread(target=self._frame_pump_loop,
+                                  name="ra2yr-frame-pump", daemon=True)
+        self._frame_pump.start()
+
+    def _frame_pump_loop(self) -> None:
+        while True:
+            with self._frame_lock:
+                if self._frame_waiters == 0 or self._closed:
+                    self._frame_pump = None
+                    return
+            self._probe_frame()
+            time.sleep(self.frame_poll_interval)
+
+    def _probe_frame(self) -> None:
+        """Read the current frame without touching the projection cache."""
+        try:
+            with self._reader_lock:
+                state = self._reader.read_value("game_state").data.game_state
+        except Exception:  # noqa: BLE001 - the pump must survive one bad probe
+            self._connection = "disconnected"
+            with self._frame_lock:
+                self._frame_lock.notify_all()
+            return
+        self._connection = "connected"
+        frame = int(state.current_frame)
+        with self._frame_lock:
+            if frame > self._frame:
+                self._frame = frame
+            self._frame_lock.notify_all()
 
     def _game_commands(self) -> RA2YRCppGameCommands:
         if self._commands is not None:
@@ -163,6 +265,13 @@ class EnginePort:
             }
 
     def refresh_state(self, *, force: bool = False) -> dict[str, Any]:
+        with self._reader_lock:
+            result = self._refresh_state(force=force)
+        with self._frame_lock:
+            self._frame_lock.notify_all()
+        return result
+
+    def _refresh_state(self, *, force: bool = False) -> dict[str, Any]:
         """Probe game state, fully refresh once per observed frame/roster key.
 
         The protocol has no frame-only read. Even a cache hit transfers game
@@ -250,9 +359,12 @@ class EnginePort:
             raise ValueError("kind must be one of: " + ", ".join(KINDS))
         if line is not None and line not in LINES:
             raise ValueError("line must be one of: " + ", ".join(LINES))
-        response = self._reader.list_buildable(include_unavailable=include_unavailable)
+        self.refresh_state()
+        frame = self._frame
+        with self._reader_lock:
+            response = self._reader.list_buildable(include_unavailable=include_unavailable)
         result = project_buildable(response, kind=kind, line=line)
-        result["frame"] = self._frame
+        result["frame"] = frame
         return result
 
     def get_production_state(self) -> dict[str, Any]:
@@ -270,7 +382,8 @@ class EnginePort:
 
     def _resolve_type(self, requested: str) -> dict[str, Any]:
         """Look the type up in the engine's own buildable list."""
-        response = self._reader.list_buildable(include_unavailable=True)
+        with self._reader_lock:
+            response = self._reader.list_buildable(include_unavailable=True)
         item = find_type(readable_entries(response), requested)
         if item is None:
             raise ValueError(
@@ -405,7 +518,8 @@ class EnginePort:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             try:
-                state = self._reader.read_value("game_state").data.game_state
+                with self._reader_lock:
+                    state = self._reader.read_value("game_state").data.game_state
             except RA2YRCppError:
                 self._connection = "disconnected"
                 raise
@@ -879,6 +993,8 @@ class EnginePort:
         with self._event_lock:
             self._closed = True
             client, self._event_client = self._event_client, None
+        with self._frame_lock:
+            self._frame_lock.notify_all()
         if client is not None:
             client.close()
 

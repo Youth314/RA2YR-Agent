@@ -51,7 +51,7 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 
 ### `list_buildable(*, include_unavailable=False, kind=None, line=None)`
 
-询问引擎当前可建造的类型，判定来自游戏自身 `CanBuild`。每项含 `type_id`、`type_name`、`kind`、`line`、`cost`、`tech_level`、`available`；`frame` 是最近一次观测帧，首次调用前尚未观测时为 0，判定本身由引擎实时查询。结果里的 `buildable` 是引擎当前可建造类型总数，`returned` 是本次筛选后的条目数；`include_unavailable=true` 会带上已解锁但暂时不可造的类型，只影响 `returned`。
+询问引擎当前可建造的类型，判定来自游戏自身 `CanBuild`。每项含 `type_id`、`type_name`、`kind`、`line`、`cost`、`tech_level`、`available`；`frame` 是本次查询前刷新到的帧；判定本身由引擎实时查询。结果里的 `buildable` 是引擎当前可建造类型总数，`returned` 是本次筛选后的条目数；`include_unavailable=true` 会带上已解锁但暂时不可造的类型，只影响 `returned`。
 
 产线取值：`structures`、`defense`、`infantry`、`vehicles`、`naval`、`aircraft`。不同产线并行推进，同一条产线内串行排队；`kind` 是显示分类，不能用来判断并行性。
 

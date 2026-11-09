@@ -28,7 +28,7 @@ class SplitStateTests(unittest.TestCase):
                           "set_group", "query_groups", "clear_group",
                                   "notify_agent", "set_notice_sink", "subscribe_events",
                                   "start_events", "close",
-                                  "attach_game"})
+                                  "attach_game", "wait_frames", "frames"})
         signature = inspect.signature(EnginePort.refresh_state)
         self.assertEqual(list(signature.parameters), ["self", "force"])
         self.assertEqual(signature.parameters["force"].kind, inspect.Parameter.KEYWORD_ONLY)

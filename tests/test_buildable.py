@@ -30,6 +30,10 @@ class Reader:
         self.answer = answer
         self.calls = []
 
+    def read_value(self, name):
+        return NS(data=NS(game_state=NS(current_frame=0, stage=0, houses=[],
+                                        objects=[], object_types=[], factories=[])))
+
     def list_buildable(self, *, include_unavailable=False):
         self.calls.append(include_unavailable)
         return self.answer
