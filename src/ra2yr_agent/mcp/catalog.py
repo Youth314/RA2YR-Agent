@@ -18,17 +18,19 @@ from .config import ToolSettings, load_settings
 
 LIFECYCLE_TOOLS: tuple[dict[str, Any], ...] = (
     {
-        "name": "release_host",
-        "description": tool_description("release_host"),
-        "inputSchema": tool_input_schema("release_host", {
+        "name": "register_match",
+        "description": tool_description("register_match"),
+        "inputSchema": tool_input_schema("register_match", {
             "type": "object", "properties": {}, "additionalProperties": False,
         }),
     },
     {
-        "name": "get_current_match",
-        "description": tool_description("get_current_match"),
-        "inputSchema": tool_input_schema("get_current_match", {
-            "type": "object", "properties": {}, "additionalProperties": False,
+        "name": "get_seat_keys",
+        "description": tool_description("get_seat_keys"),
+        "inputSchema": tool_input_schema("get_seat_keys", {
+            "type": "object",
+            "properties": {"match": {"type": "string", "minLength": 1}},
+            "additionalProperties": False,
         }),
     },
     {
@@ -62,63 +64,12 @@ LIFECYCLE_TOOLS: tuple[dict[str, Any], ...] = (
         }),
     },
     {
-        "name": "rotate_seat",
-        "description": tool_description("rotate_seat"),
-        "inputSchema": tool_input_schema("rotate_seat", {
-            "type": "object",
-            "properties": {
-                "match": {"type": "string", "minLength": 1},
-                "seat": {"type": "integer", "minimum": 0},
-            },
-            "required": ["match", "seat"],
-            "additionalProperties": False,
-        }),
-    },
-    {
-        "name": "start_game",
-        "description": tool_description("start_game"),
-        "inputSchema": tool_input_schema("start_game", {
-            "type": "object", "properties": {}, "additionalProperties": False,
-        }),
-    },
-    {
-        "name": "get_game_status",
-        "description": tool_description("get_game_status"),
-        "inputSchema": tool_input_schema("get_game_status", {
-            "type": "object",
-            "properties": {"game_id": {"type": ["string", "null"], "minLength": 1}},
-            "additionalProperties": False,
-        }),
-    },
-    {
         "name": "connect_seat",
         "description": tool_description("connect_seat"),
         "inputSchema": tool_input_schema("connect_seat", {
             "type": "object",
             "properties": {"key": {"type": "string", "minLength": 1}},
             "required": ["key"],
-            "additionalProperties": False,
-        }),
-    },
-    {
-        "name": "connect_game",
-        "description": tool_description("connect_game"),
-        "inputSchema": tool_input_schema("connect_game", {
-            "type": "object",
-            "properties": {"game_id": {"type": ["string", "null"], "minLength": 1}},
-            "additionalProperties": False,
-        }),
-    },
-    {
-        "name": "stop_game",
-        "description": tool_description("stop_game"),
-        "inputSchema": tool_input_schema("stop_game", {
-            "type": "object",
-            "properties": {
-                "game_id": {"type": "string", "minLength": 1},
-                "force": {"type": "boolean", "default": False},
-            },
-            "required": ["game_id"],
             "additionalProperties": False,
         }),
     },

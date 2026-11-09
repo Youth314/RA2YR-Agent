@@ -344,9 +344,9 @@ async for f in timer.every(10):    # 每 10 帧一次
 1. handoff 与 `seat_id`：启动脚本生成并写入，MCP 读取。
    - [x] 同一进程多次读取 `seat_id` 稳定；重启后变化。
 2. 删除 host 独占、`epoch`、`rotate_seat`/`issue_key`、`connect_game`、`start_game`/`stop_game`/`get_game_status`；`get_current_match` 改名 `register_match`；`connect_seat` 不返回 key。
-   - [ ] 旧 key 被拒；同 session 重新 claim 幂等；DSH 队列在 claim 后清空。
-   - [ ] `register_match` 能复用存活进程的 `match_id`/`seat_id`。
-   - [ ] 钥匙说明出现在 `connect_seat` 描述与玩家/主持 role context。
+   - [x] 旧 key 被拒；同 session 重新 claim 幂等；DSH 队列在 claim 后清空。
+   - [x] `register_match` 能复用存活进程的 `match_id`/`seat_id`。
+   - [x] 钥匙说明出现在 `connect_seat` 描述与玩家/主持 role context。
 3. 连接轴与错误码：`DISCONNECTED`、`game_disconnected`、`seat_not_bound`。
    - [ ] 断线/恢复工具行为符合错误表。
 4. 事件契约：列全 `EnginePort` 必须发出的事件并对齐 native。

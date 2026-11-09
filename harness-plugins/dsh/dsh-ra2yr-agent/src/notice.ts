@@ -14,8 +14,6 @@ export interface NoticeEnvelope {
   readonly urgent?: boolean
   /** Session that currently controls the seat this notice belongs to. */
   readonly target?: string
-  /** Seat epoch when the notice was produced; older epochs are stale. */
-  readonly epoch?: number
   /** Match registration that produced the notice; prevents cross-match delivery. */
   readonly match?: string
 }
@@ -33,7 +31,6 @@ export function readEnvelope(params: unknown): NoticeEnvelope | undefined {
     ...(candidate.data === undefined ? {} : { data: candidate.data }),
     ...(typeof candidate.target === 'string' && candidate.target !== ''
       ? { target: candidate.target } : {}),
-    ...(typeof candidate.epoch === 'number' ? { epoch: candidate.epoch } : {}),
     ...(typeof candidate.match === 'string' && candidate.match !== ''
       ? { match: candidate.match } : {}),
   }

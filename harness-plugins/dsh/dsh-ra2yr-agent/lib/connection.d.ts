@@ -54,13 +54,6 @@ export declare class Ra2yrConnection extends Service {
     private waitReady;
     /** Never replay a submitted call: a transport error can hide completed side effects. */
     private use;
-    /**
-     * Give up the host role on behalf of a session that was just disposed.
-     *
-     * Without this a closed host session keeps the role for the life of the MCP
-     * process, and every later host session is refused.
-     */
-    releaseHost(sessionId: string): void;
     /** Resolve once the child process answered `initialize`. */
     whenReady(): Promise<void>;
     /** Server instructions, empty until the connection is ready. */

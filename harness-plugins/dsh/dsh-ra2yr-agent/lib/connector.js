@@ -55,15 +55,15 @@ function createStderrTail() {
  * Open the connection once.
  *
  * `notifications/message` params go straight to `onEvent`; a throwing handler
- * is logged instead of breaking the transport. A successful `connect_game`
- * reports the calling session to `onConnectGame`.
+ * is logged instead of breaking the transport. A successful `connect_seat`
+ * reports the calling session to `onSeatBound`, so its queue starts clean.
  * @param ctx - plugin context owning the child process.
  * @param config - resolved server config.
  * @param onEvent - receiver for each notification's params.
- * @param onConnectGame - receiver for the session that attached the game.
+ * @param onSeatBound - receiver for the session that bound a seat.
  * @returns the live connection handle.
  */
-export async function open(ctx, config, onEvent, onConnectGame = () => { }, onClose = () => { }, logger = hostLogger()) {
+export async function open(ctx, config, onEvent, onSeatBound = () => { }, onClose = () => { }, logger = hostLogger()) {
     const connectionTrace = newTraceId();
     const instanceId = `mcp-${newTraceId()}`;
     const client = new Client({ name: 'dsh-ra2yr-agent', version: '0.1.0' }, { capabilities: {} });
@@ -145,8 +145,8 @@ export async function open(ctx, config, onEvent, onConnectGame = () => { }, onCl
                     result: result.isError ? 'error' : 'ok' });
             }
             // A failed call keeps the previous owner; seat-aware servers route events themselves.
-            if (name === 'connect_game' && !result.isError)
-                onConnectGame(agent);
+            if (name === 'connect_seat' && !result.isError)
+                onSeatBound(agent);
             return result;
         }
         catch (error) {

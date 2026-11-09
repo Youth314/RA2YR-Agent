@@ -13,7 +13,7 @@
 - [构建与准备游戏目录](build-and-prepare.md)：第三方来源与许可、构建前提、运行配置、准备和更新副本。
 - [窗口化与回退](display.md)：cnc-ddraw 设置、尺寸选项、配置保护和回退。
 - [启动、命令行与排错](operations.md)：游戏进程命令、上游 CLI 行为、故障排查和相关实现入口。
-- [游戏进程生命周期接口](game-process.md)：11 个生命周期工具（单实例进程、连接、对局与席位）；`start_game`、`get_game_status`、`stop_game` 的详细说明。
+- [对局与席位生命周期接口](game-process.md)：6 个生命周期工具（`register_match`、`connect_seat`、`get_seat_keys`、`list_matches`、`start_match`、`stop_match`）与 handoff 身份的说明。
 - [实验性逐 House 接管命令](../engine/experimental-house-control.md)：非标准协议的实验命令，不属于 EnginePort 或 MCP API。
 
 首次使用时，先按[部署指引](setup.md)检查外部依赖并初始化应用目录，再按[构建与准备说明](build-and-prepare.md)完成游戏副本；显示与运行细节见[显示配置](display.md)与[运行操作](operations.md)。EnginePort 的连接前提见[引擎接入](../engine/README.md)。

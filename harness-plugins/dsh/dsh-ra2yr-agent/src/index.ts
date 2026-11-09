@@ -230,14 +230,6 @@ export function apply(ctx: Context, config: Config): void {
     return { ...decision, messages: kept }
   })
 
-  // A host session that is closed or deleted must not keep the role: the MCP
-  // process outlives it, and every later host session would be refused.
-  ctx.on('agent/disposed', ({ agent }) => {
-    const connection = ctx.get('ra2yrConnection') as
-      { releaseHost?: (sessionId: string) => void } | undefined
-    connection?.releaseHost?.(String(agent.session.id))
-  })
-
   ctx.on('agent/created', ({ agent }): undefined => {
     reconcileMask(agent)
     return undefined

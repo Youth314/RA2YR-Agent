@@ -86,19 +86,19 @@ export interface OpenedConnection {
  * Open the connection once.
  *
  * `notifications/message` params go straight to `onEvent`; a throwing handler
- * is logged instead of breaking the transport. A successful `connect_game`
- * reports the calling session to `onConnectGame`.
+ * is logged instead of breaking the transport. A successful `connect_seat`
+ * reports the calling session to `onSeatBound`, so its queue starts clean.
  * @param ctx - plugin context owning the child process.
  * @param config - resolved server config.
  * @param onEvent - receiver for each notification's params.
- * @param onConnectGame - receiver for the session that attached the game.
+ * @param onSeatBound - receiver for the session that bound a seat.
  * @returns the live connection handle.
  */
 export async function open(
   ctx: Context,
   config: Config,
   onEvent: (params: unknown) => void,
-  onConnectGame: (agent: unknown) => void = () => {},
+  onSeatBound: (agent: unknown) => void = () => {},
   onClose: () => void = () => {},
   logger: HostLogger = hostLogger(),
 ): Promise<OpenedConnection> {
@@ -187,7 +187,7 @@ export async function open(
           result: result.isError ? 'error' : 'ok' })
       }
       // A failed call keeps the previous owner; seat-aware servers route events themselves.
-      if (name === 'connect_game' && !result.isError) onConnectGame(agent)
+      if (name === 'connect_seat' && !result.isError) onSeatBound(agent)
       return result
     } catch (error) {
       logger.emit({ ...context, phase: 'command.end', duration_ms: performance.now() - started,

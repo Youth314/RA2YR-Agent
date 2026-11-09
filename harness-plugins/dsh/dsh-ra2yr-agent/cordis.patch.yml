@@ -29,7 +29,7 @@
         cwd: !!js process.env.RA2YR_AGENT_ROOT || '/home/youthz/ra2yr-agent'
         # Queued events tolerated before the batch is delivered immediately.
         maxPending: 32
-        # Empty: the bridge targets events by seat holder, or by connect_game.
+        # Empty: the bridge targets events by seat holder, or by connect_seat.
         targetSession: ''
 
     - id: preset-ra2yr
@@ -176,15 +176,11 @@
               includeExtensions: false
               # Hosts change matches; unit orders stay with the players.
               tools:
-                - get_current_match
-                - release_host
+                - register_match
+                - get_seat_keys
                 - list_matches
                 - start_match
                 - stop_match
-                - rotate_seat
-                - start_game
-                - get_game_status
-                - stop_game
 
     - id: ra2yr-agent
       name: 'dsh-ra2yr-agent'

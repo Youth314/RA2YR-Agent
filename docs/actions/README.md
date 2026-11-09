@@ -1,6 +1,6 @@
 # Actions
 
-Action 是游戏操作工具的唯一入口：它自带名称、描述、参数 schema、校验和实现，MCP 服务据此发布游戏工具；只处理事件的 Action 不注册为工具，而是把游戏事实变成通知。`start_game` 等生命周期工具不由 Action 定义，见 [MCP catalog](../../src/ra2yr_agent/mcp/catalog.py) 与 [lifecycle.json](../../src/ra2yr_agent/prompts/tools/lifecycle.json)。
+Action 是游戏操作工具的唯一入口：它自带名称、描述、参数 schema、校验和实现，MCP 服务据此发布游戏工具；只处理事件的 Action 不注册为工具，而是把游戏事实变成通知。`connect_seat` 等生命周期工具不由 Action 定义，见 [MCP catalog](../../src/ra2yr_agent/mcp/catalog.py) 与 [lifecycle.json](../../src/ra2yr_agent/prompts/tools/lifecycle.json)。
 
 ## 这组文档
 
@@ -26,7 +26,7 @@ Action 是游戏操作工具的唯一入口：它自带名称、描述、参数 
 - 键名写错会让服务启动失败并报 `unknown tool name(s)`，不会静默忽略。
 - 被关闭的工具不出现在 `tools/list`，直接调用返回「已被配置禁用」。
 - 被关闭的事件处理器不再产生对应通知。
-- 配置只作用于 Action。11 个生命周期工具不是 Action，始终注册；其中 `start_game`、`get_game_status`、`stop_game`、`connect_game` 是单实例工具，多席位对局中会被拒绝。把生命周期工具的名字写进配置会按未知名报错。
+- 配置只作用于 Action。6 个生命周期工具不是 Action，始终注册。把生命周期工具的名字写进配置会按未知名报错。
 
 配置只能收窄：文件不能新增 Action，也不能改变被启用 Action 的语义。
 

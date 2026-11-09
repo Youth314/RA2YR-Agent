@@ -1,63 +1,35 @@
 {
-  "start_game": {
-    "description": "启动已准备好的游戏实例；若已在运行，则返回现有实例。启动游戏进程不会开始对局，也不会改变当前会话。只适用于只有单一实例的对局；多席位对局请用 list_matches 查看状态、start_match/stop_match 控制进程。",
+  "register_match": {
+    "description": "注册或刷新当前多人对局配置：读取席位目录、校验端口与准备状态，返回 match_id 与每个席位的 seat_id、席位序号、目录、端口和持有状态。不返回钥匙；钥匙由 get_seat_keys 读取、由主持分发。配置未变化时重复调用返回同一场对局。",
     "parameters": {}
   },
-  "get_game_status": {
-    "description": "读取游戏进程 ID、运行状态及观测服务是否就绪。engine_ready 只表示端口正在监听，不代表已进入对局。只适用于只有单一实例的对局；多席位对局请用 list_matches 查看状态、start_match/stop_match 控制进程。",
+  "get_seat_keys": {
+    "description": "读取当前对局的席位钥匙表：每个席位的 seat_id、席位序号、名称、端口、是否已被持有，以及当前有效的钥匙。钥匙是接管席位的能力：谁拿到它，谁就能通过 connect_seat 成为该席位的持有者；每次成功接管都会换发新钥匙，旧钥匙立即失效。本工具不轮换、不改变持有者，只应由主持会话使用，并只通过 send_message 发给目标席位。",
     "parameters": {
-      "game_id": "要查询的游戏实例 ID，来自 start_game 或 get_game_status；省略或为 null 时查询当前实例，未知 ID 会报错。"
-    }
-  },
-  "connect_game": {
-    "description": "将命令通道连接到当前运行的游戏实例，可安全重复调用。游戏重启后，或错误提示连接已失效时调用。返回实例 ID、游戏实例是否发生变化，以及连接状态。只适用于只有单一实例的对局；多席位对局请用 list_matches 查看状态、start_match/stop_match 控制进程。",
-    "parameters": {
-      "game_id": "要连接的游戏实例 ID，来自 start_game 或 get_game_status；省略或为 null 时连接当前实例。"
-    }
-  },
-  "stop_game": {
-    "description": "关闭游戏进程，返回进程是否已退出；礼貌关闭（系统关闭命令）失败时会自动终止进程并标记 forced。关闭游戏会丢失未保存的对局进度。只适用于只有单一实例的对局；多席位对局请用 list_matches 查看状态、start_match/stop_match 控制进程。",
-    "parameters": {
-      "game_id": "要关闭的游戏实例 ID，来自 start_game 或 get_game_status；服务重启后应重新获取，不能沿用旧 ID。",
-      "force": "true 直接强制终止进程，false 先发送系统关闭命令等待退出，超时后自动终止。"
+      "match": "对局标识；只有一场对局时可省略。"
     }
   },
   "connect_seat": {
-    "description": "凭席位钥匙接管一场对局中的一个玩家席位。成功后旧钥匙立即作废，返回一把新钥匙；被接管的会话失去该席位的控制权。接管同时幂等启动该席位的事件接收；游戏已进入 in_game 时返回本地玩家的 house_id 与 country，尚未开局时二者为 null 并附 identity_note。同一场对局中每个会话只能控制一个席位，接管新席位会放开原来的席位。",
+    "description": "凭席位钥匙接管一个玩家席位。钥匙是能力凭证：成功后 MCP 记住这个会话对应哪个席位，工具调用与事件都会路由到它；同时旧钥匙立即失效、换发新钥匙，旧持有者无法再用旧钥匙接管。返回 match_id、seat_id 与席位序号，进入对局后附带本地玩家的 house_id 与 country。一个会话同一时间只持有一个席位；接管新席位会释放原席位。密钥失效不是错误重试信号，向主持索取新钥匙即可。",
     "parameters": {
-      "key": "席位钥匙，由主持或上一位持钥者提供。作废或未知的钥匙会被拒绝。"
+      "key": "席位钥匙，由主持或上一位持钥者通过消息提供。失效或未知的钥匙会被拒绝。"
     }
   },
   "list_matches": {
-    "description": "列出当前进程登记的对局、席位、服务端口与各席位的持有状态。只读。",
+    "description": "列出当前进程登记的对局、席位、服务端口、seat_id 与持有状态。只读。",
     "parameters": {}
   },
   "start_match": {
-    "description": "启动一场对局的所有实例，并逐个报告结果。需要主持身份。每个席位都必须已有 agent 调用 connect_seat 且事件接收已启动，否则拒绝起局并指出未就绪的席位；启动前还会核对各席目录的地图、引擎与共享对局参数。",
+    "description": "启动一场对局的所有实例并逐个报告结果。每个席位都必须已被 connect_seat 接管且事件接收已启动；启动前会核对各席目录的地图、引擎与共享对局参数。不返回钥匙。",
     "parameters": {
-      "match": "对局标识，来自 get_current_match 或 list_matches。"
+      "match": "对局标识，来自 register_match 或 list_matches。"
     }
   },
   "stop_match": {
-    "description": "关闭一场对局的所有实例并逐席返回结果。只有所有实例确认停止后才清理席位钥匙和绑定；若有实例仍运行或状态不明，对局会保留以便重试。需要主持身份。",
+    "description": "关闭一场对局的所有实例并逐席返回结果。只有所有实例确认停止后才清理席位钥匙和绑定；仍有实例运行或状态不明时保留对局以便重试。",
     "parameters": {
-      "match": "对局标识，来自 get_current_match 或 list_matches。",
+      "match": "对局标识，来自 register_match 或 list_matches。",
       "force": "true 直接强制终止，false 先请求正常关闭再终止。"
     }
-  },
-  "rotate_seat": {
-    "description": "为某个席位换发新钥匙并作废旧钥匙，用于钥匙丢失或原持有者消失。席位当前持有者会被保留，只换钥匙；需要主持身份。",
-    "parameters": {
-      "match": "对局标识。",
-      "seat": "席位序号，来自 get_current_match 或 list_matches。"
-    }
-  },
-  "get_current_match": {
-    "description": "读取当前保存的多人对局配置：返回席位数量、每个席位对应的运行目录与服务端口、尚未被认领的席位钥匙、该席位准备目录 spawn.ini 的配置声明（PlayerCount、Side、Color、Credits、GameSpeed、TechLevel、ShortGame、FogOfWar、起始路点）以及可选的起始提示词。配置声明是准备时的配置，不是实时观测。此工具不会创建玩家或自动注入钥匙；主持需手动交给目标会话。同一配置重复调用返回同一场对局；钥匙被认领后不再返回，需要时用 rotate_seat 换发。目录尚未准备或与当前配置不一致时会要求重新准备。",
-    "parameters": {}
-  },
-  "release_host": {
-    "description": "主持主动放弃主持身份，让之后调用生命周期工具的会话接任。关闭或删除主持会话时插件会自动调用它；主持身份被一个已不存在的会话占住时，可以新建会话后由旧会话释放，或重启 MCP。",
-    "parameters": {}
   }
 }

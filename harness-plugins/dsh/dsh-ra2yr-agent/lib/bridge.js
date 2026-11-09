@@ -2,10 +2,10 @@
  * Delivery policy for server events: buffer them, merge repeats, and hand the
  * batch to the game agent at the moment it can accept model-facing context.
  *
- * Targeted events belong to the current seat holder and carry a match id and
- * seat epoch, so transfers and directory reuse cannot inherit stale queues.
- * Untargeted legacy events fall back to the configured session or `connect_game`
- * owner; they wait in a queue when no suitable live Agent exists.
+ * Targeted events belong to the current seat holder and carry a match id, so
+ * transfers and directory reuse cannot inherit stale queues. Untargeted legacy
+ * events fall back to the configured session or the session that bound a seat;
+ * they wait in a queue when no suitable live Agent exists.
  *
  * @module
  */
@@ -33,7 +33,7 @@ export function createBridge(ctx, config) {
         let found = channels.get(id);
         if (found === undefined) {
             found = { queue: new PendingQueue(config.maxPending),
-                route: { match: undefined, epoch: -1, ended: false } };
+                route: { match: undefined, ended: false } };
             channels.set(id, found);
         }
         return found;
@@ -105,7 +105,7 @@ export function createBridge(ctx, config) {
             return decision;
         return { kind: 'enter', messages: [...decision.messages, message(queue.drain(), false)] };
     });
-    // A new owner starts clean: anything queued before the connection describes a
+    // A new binding starts clean: anything queued before connect_seat describes a
     // match this session has not observed, and stale notices mislead.
     const setOwner = (agent) => {
         owner = agent ?? undefined;
@@ -114,13 +114,13 @@ export function createBridge(ctx, config) {
             const dropped = routed.queue.count;
             routed.queue.drain();
             ctx.logger.info(`dsh-ra2yr-agent(${config.serverName}): dropped ${String(dropped)} event(s) `
-                + 'queued before connect_game');
+                + 'queued before connect_seat');
         }
         if (pending.size !== 0) {
             const dropped = pending.count;
             pending.drain();
             ctx.logger.info(`dsh-ra2yr-agent(${config.serverName}): dropped ${String(dropped)} event(s) `
-                + 'queued before connect_game');
+                + 'queued before connect_seat');
         }
     };
     const notify = (params) => {

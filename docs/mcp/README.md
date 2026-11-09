@@ -33,9 +33,9 @@ Action 工具清单以 [catalog.md](../actions/catalog.md) 为准；完整工具
 | 未知工具、未知参数、缺少必填参数 | `isError: true`，可读原因 |
 | 参数类型或范围不合法 | `isError: true`，可读原因 |
 | 未进入对局 | `isError: true`，例如需要先开始一局 |
-| 游戏没有在运行 | `isError: true`；单实例模式提示先 `start_game`、再 `connect_game`，多席位模式先 `connect_seat` |
+| 游戏没有在运行 | `isError: true`；先 `connect_seat` 绑定席位 |
 | 下令回执缺失或超时 | `isError: true`，说明提交结果未知，不应自动重试 |
-| 连接已退役 | `isError: true`；单实例模式提示 `connect_game`，多席位模式重新 `connect_seat` 或检查席位绑定 |
+| 连接已退役 | `isError: true`；重新 `connect_seat` 或检查席位绑定 |
 | Action 被配置关闭 | `isError: true`，提示已被配置禁用 |
 
 工具错误不会伪装成空对局或任务执行结果。

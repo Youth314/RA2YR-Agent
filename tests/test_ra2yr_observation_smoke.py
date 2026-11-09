@@ -141,10 +141,8 @@ class ObservationSmokeTest(unittest.TestCase):
                           "sell_buildings", "redeploy_building", "set_building_repair",
                           "set_primary_factory", "set_rally_point", "unload_building", "launch_superweapon", "launch_chronosphere",
                           "set_group", "query_groups", "clear_group",
-                          "release_host", "get_current_match", "list_matches", "start_match", "stop_match",
-                          "rotate_seat",
-                          "start_game", "get_game_status", "connect_seat",
-                          "connect_game", "stop_game"])
+                          "register_match", "get_seat_keys", "list_matches", "start_match", "stop_match",
+                          "connect_seat"])
         self.assertEqual(responses[2]["result"], {})
         self.assertTrue(responses[3]["result"]["isError"])
         self.assertIn("unsupported", responses[3]["result"]["content"][0]["text"])
@@ -233,10 +231,8 @@ class ObservationSmokeTest(unittest.TestCase):
                           "sell_buildings", "redeploy_building", "set_building_repair",
                           "set_primary_factory", "set_rally_point", "unload_building", "launch_superweapon", "launch_chronosphere",
                           "set_group", "query_groups", "clear_group",
-                          "release_host", "get_current_match", "list_matches", "start_match", "stop_match",
-                          "rotate_seat",
-                          "start_game", "get_game_status", "connect_seat",
-                          "connect_game", "stop_game"])
+                          "register_match", "get_seat_keys", "list_matches", "start_match", "stop_match",
+                          "connect_seat"])
         query_tool = tools["result"]["tools"][2]
         self.assertEqual(set(query_tool["inputSchema"]["properties"]),
                          {"id", "type_name", "owner", "visible", "fields"})

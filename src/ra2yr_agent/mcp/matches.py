@@ -44,12 +44,11 @@ class Binding:
 
     key_hash: str = ""
     holder: str | None = None
-    epoch: int = 0
     acquired_at: str = ""
     revoked: set[str] = field(default_factory=set)
 
     def to_dict(self) -> dict:
-        return {"holder": self.holder, "epoch": self.epoch,
+        return {"holder": self.holder,
                 "acquired_at": self.acquired_at, "bound": self.holder is not None}
 
 
@@ -128,7 +127,8 @@ class MatchRegistry:
     def __init__(self, *, manager_factory=None, engine_factory=None) -> None:
         self._matches: dict[str, Match] = {}
         self._audit: list[dict] = []
-        self._host: str | None = None
+        #: Sessions that lost a seat through a takeover; used only for error text.
+        self._displaced: dict[str, dict] = {}
         self._manager = manager_factory or (lambda target: GameProcessManager(target=target))
         self._engine_factory = engine_factory or self._default_engine
 
@@ -339,51 +339,24 @@ class MatchRegistry:
                        for seat in self.seats()):
                 return candidate
 
-    # -- host --------------------------------------------------------------
+    # -- displaced sessions -------------------------------------------------
 
-    @property
-    def host(self) -> str | None:
-        return self._host
-
-    def claim_host(self, client) -> None:
-        """Lifecycle operations require the host while a match is running.
-
-        With no running match there is nothing to protect, so whichever session
-        arrives first takes the role; that also unsticks a host session that is
-        gone but never released.
-        """
+    def displaced(self, client) -> dict | None:
+        """Why this session lost its last seat, or None when it never had one."""
         if not isinstance(client, str) or not client:
-            raise MatchError("this operation needs a caller identity")
-        if self._host is None or not self._running():
-            if self._host != client:
-                self._audit.append({"action": "host", "client": client, "seat": None,
-                                    "match": "", "epoch": 0,
-                                    "at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
-            self._host = client
+            return None
+        return self._displaced.get(client)
+
+    def _displace(self, client, seat: Seat, reason: str) -> None:
+        if not isinstance(client, str) or not client:
             return
-        if self._host != client:
-            raise MatchError("only the host session may change matches")
-
-    def _running(self) -> bool:
-        return any(match.running for match in self._matches.values())
-
-    def release_host(self) -> None:
-        """Forget the host binding so a later session can take it."""
-        if self._host is None:
-            return
-        previous, self._host = self._host, None
-        self._audit.append({"action": "release-host", "client": previous, "seat": None,
-                            "match": "", "epoch": 0,
-                            "at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
-
-    def issue_key(self, seat: Seat) -> str:
-        """Rotate one seat's key without taking control of it (host operation)."""
-        fresh = self._take_key()
-        seat.binding.revoked.add(seat.binding.key_hash)
-        seat.binding.key_hash = key_hash(fresh)
-        self._match_of(seat).set_key(seat, fresh)
-        self._record(seat, "rotate", seat.binding.holder)
-        return fresh
+        self._displaced[client] = {
+            "match_id": self.match_of(seat),
+            "seat_id": getattr(seat.manager, "seat_id", None),
+            "seat_index": seat.index,
+            "seat_name": seat.name,
+            "reason": reason,
+        }
 
     def seat_by_key(self, key) -> Seat | None:
         if not isinstance(key, str) or not key:
@@ -413,11 +386,13 @@ class MatchRegistry:
             if other is not seat and other.binding.holder == client:
                 other.binding.holder = None
                 self._record(other, "release", client)
+        if previous is not None and previous != client:
+            self._displace(previous, seat, "seat_taken_over")
+        self._displaced.pop(client, None)
         seat.binding.revoked.add(seat.binding.key_hash)
         fresh = self._take_key()
         seat.binding.key_hash = key_hash(fresh)
         seat.binding.holder = client
-        seat.binding.epoch += 1
         seat.binding.acquired_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         self._match_of(seat).set_key(seat, fresh)
         self._record(seat, "claim", client)
@@ -445,13 +420,13 @@ class MatchRegistry:
             seat.binding.key_hash = ""
             seat.binding.revoked.clear()
             seat.binding.holder = None
-            seat.binding.epoch = 0
             seat.binding.acquired_at = ""
         removed.keys.clear()
         removed.ended_seats.clear()
         removed.running = False
-        if not self._matches:
-            self.release_host()
+        for client, record in list(self._displaced.items()):
+            if record.get("match_id") == removed.id:
+                self._displaced.pop(client, None)
 
     def refresh(self, match: Match) -> bool:
         """Re-read each seat's description; report whether anything changed."""
@@ -481,7 +456,6 @@ class MatchRegistry:
     def _record(self, seat: Seat, action: str, client) -> None:
         self._audit.append({"seat": seat.index, "match": self.match_of(seat),
                             "action": action, "client": client,
-                            "epoch": seat.binding.epoch,
                             "at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
 
     def match_of(self, seat: Seat) -> str:
@@ -522,4 +496,3 @@ class MatchRegistry:
     def close(self) -> None:
         for match in list(self._matches.values()):
             self.retire(match)
-        self.release_host()

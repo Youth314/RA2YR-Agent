@@ -13,8 +13,6 @@ export interface NoticeEnvelope {
     readonly urgent?: boolean;
     /** Session that currently controls the seat this notice belongs to. */
     readonly target?: string;
-    /** Seat epoch when the notice was produced; older epochs are stale. */
-    readonly epoch?: number;
     /** Match registration that produced the notice; prevents cross-match delivery. */
     readonly match?: string;
 }

@@ -164,42 +164,37 @@ class BindingTest(unittest.TestCase):
         self.assertEqual(seat.index, 0)
         self.assertIsNone(displaced)
         self.assertEqual(seat.binding.holder, "session-1")
-        self.assertEqual(seat.binding.epoch, 1)
         self.assertNotEqual(fresh, first)
         self.assertIsNone(self.registry.seat_by_key(first))
         self.assertIs(self.registry.seat_by_key(fresh), seat)
         self.assertIs(self.registry.seat_of("session-1"), seat)
 
-    def test_a_transfer_displaces_the_previous_holder_and_bumps_the_epoch(self):
+    def test_a_transfer_displaces_the_previous_holder(self):
         _, first, _ = self.registry.claim(self.match.keys[0], "session-1")
         seat, second, displaced = self.registry.claim(first, "session-2")
 
         self.assertEqual(displaced, "session-1")
         self.assertEqual(seat.binding.holder, "session-2")
-        self.assertEqual(seat.binding.epoch, 2)
         self.assertIsNone(self.registry.seat_by_key(first))
         self.assertIsNone(self.registry.seat_of("session-1"))
         self.assertIs(self.registry.seat_of("session-2"), seat)
         self.assertIsNotNone(self.registry.seat_by_key(second))
+        self.assertEqual(self.registry.displaced("session-1")["reason"], "seat_taken_over")
+        self.assertEqual(self.registry.displaced("session-1")["seat_index"], 0)
 
     def test_reclaiming_own_seat_rotates_the_key_without_displacement(self):
         seat, first, _ = self.registry.claim(self.match.keys[0], "session-1")
-        for rotate in (False, True):
-            with self.subTest(host_rotated=rotate):
-                used = self.registry.issue_key(seat) if rotate else first
-                epoch = seat.binding.epoch
-                reclaimed, fresh, displaced = self.registry.claim(used, "session-1")
+        reclaimed, fresh, displaced = self.registry.claim(first, "session-1")
 
-                self.assertIs(reclaimed, seat)
-                self.assertIsNone(displaced)
-                self.assertEqual(seat.binding.holder, "session-1")
-                self.assertEqual(seat.binding.epoch, epoch + 1)
-                self.assertNotEqual(fresh, used)
-                self.assertIsNone(self.registry.seat_by_key(used))
-                self.assertIs(self.registry.seat_by_key(fresh), seat)
-                self.assertEqual(self.match.keys[0], fresh)
-                with self.assertRaisesRegex(MatchError, "unknown seat key"):
-                    self.registry.claim(used, "session-2")
+        self.assertIs(reclaimed, seat)
+        self.assertIsNone(displaced)
+        self.assertEqual(seat.binding.holder, "session-1")
+        self.assertNotEqual(fresh, first)
+        self.assertIsNone(self.registry.seat_by_key(first))
+        self.assertIs(self.registry.seat_by_key(fresh), seat)
+        self.assertEqual(self.match.keys[0], fresh)
+        with self.assertRaisesRegex(MatchError, "unknown seat key"):
+            self.registry.claim(first, "session-2")
 
     def test_unknown_keys_are_rejected(self):
         with self.assertRaisesRegex(MatchError, "unknown seat key"):
@@ -215,14 +210,13 @@ class BindingTest(unittest.TestCase):
         self.assertEqual(seat_b.binding.holder, "session-1")
         self.assertIs(self.registry.seat_of("session-1"), seat_b)
 
-    def test_rotation_and_audit(self):
-        seat, _, _ = self.registry.claim(self.match.keys[0], "session-1")
-        rotated = self.registry.issue_key(seat)
+    def test_a_successful_claim_clears_an_earlier_displacement(self):
+        _, first, _ = self.registry.claim(self.match.keys[0], "session-1")
+        self.registry.claim(first, "session-2")
+        self.assertIsNotNone(self.registry.displaced("session-1"))
 
-        self.assertIsNotNone(self.registry.seat_by_key(rotated))
-        self.assertEqual(seat.binding.holder, "session-1")
-        actions = [entry["action"] for entry in self.registry.audit()]
-        self.assertEqual(actions, ["claim", "rotate"])
+        self.registry.claim(self.match.keys[1], "session-1")
+        self.assertIsNone(self.registry.displaced("session-1"))
 
 
 class MatchLifecycleTest(unittest.TestCase):
@@ -378,7 +372,7 @@ class MatchLifecycleTest(unittest.TestCase):
         self.assertTrue(all(registry.seat_by_key(key) is None
                             for key in (first_key, second_key)))
         self.assertTrue(all(seat.binding.holder is None and not seat.binding.key_hash
-                            and not seat.binding.revoked and seat.binding.epoch == 0
+                            and not seat.binding.revoked
                             and not seat.binding.acquired_at for seat in match.seats))
 
 
@@ -390,13 +384,13 @@ class KeyLifecycleTest(unittest.TestCase):
         self.addCleanup(lambda: __import__("shutil").rmtree(self.root, ignore_errors=True))
         _instance(self.root, "a", 0, 14521)
 
-    def test_rotation_updates_the_handed_out_key(self):
+    def test_claim_updates_the_handed_out_key(self):
         registry = MatchRegistry(manager_factory=lambda target: None)
         match = registry.create([self.root / "a"])
         stale = match.key_of(match.seats[0])
-        fresh = registry.issue_key(match.seats[0])
+        registry.claim(stale, "session-a")
+        fresh = match.key_of(match.seats[0])
         self.assertNotEqual(stale, fresh)
-        self.assertEqual(match.key_of(match.seats[0]), fresh)
         self.assertIs(registry.seat_by_key(fresh), match.seats[0])
         self.assertIsNone(registry.seat_by_key(stale))
 

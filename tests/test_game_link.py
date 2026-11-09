@@ -124,53 +124,5 @@ class AttachedPortTests(unittest.TestCase):
         self.assertEqual(port._player_state, {})
 
 
-class ConnectToolTests(unittest.TestCase):
-    class Port:
-        def __init__(self):
-            self.attach_calls = []
-
-        def set_notice_sink(self, _sink):
-            pass
-
-        def subscribe_events(self, _handler):
-            return lambda: None
-
-        def attach_game(self):
-            self.attach_calls.append(True)
-            return {"instance_id": "instance-a", "restarted": True, "attached": True}
-
-    class Manager:
-        def __init__(self, game):
-            self._game = game
-
-        def status(self, game_id=None):
-            return {"state": "running", "game": self._game, "directory": "/game", "port": 14521}
-
-    def call(self, server, **arguments):
-        return server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                              "params": {"name": "connect_game", "arguments": arguments}})
-
-    def test_connect_reports_the_attachment(self):
-        port, server = self.Port(), None
-        server = MCPServer(engine_port=port, game_manager=self.Manager({"game_id": "g1"}))
-        result = self.call(server)["result"]
-        self.assertFalse(result["isError"])
-        self.assertEqual(result["structuredContent"]["game"]["game_id"], "g1")
-        self.assertTrue(result["structuredContent"]["connection"]["restarted"])
-        self.assertEqual(port.attach_calls, [True])
-
-    def test_connect_without_a_running_game_explains_itself(self):
-        server = MCPServer(engine_port=self.Port(), game_manager=self.Manager(None))
-        result = self.call(server)["result"]
-        self.assertTrue(result["isError"])
-        self.assertIn("start_game", result["content"][0]["text"])
-
-    def test_connect_rejects_a_blank_game_id(self):
-        server = MCPServer(engine_port=self.Port(), game_manager=self.Manager({"game_id": "g1"}))
-        result = self.call(server, game_id="")["result"]
-        self.assertTrue(result["isError"])
-        self.assertIn("game_id", result["content"][0]["text"])
-
-
 if __name__ == "__main__":
     unittest.main()
