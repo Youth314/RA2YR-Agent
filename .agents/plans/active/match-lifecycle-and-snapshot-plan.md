@@ -1,0 +1,460 @@
+# 对局生命周期、席位路由、读路径与 Action 运行时
+
+> 所属分支：feat/match-lifecycle-action-runtime
+> 状态：实施中（`plans/active/`）
+> 范围：MCP server、游戏进程、DSH 会话的身份/生命周期/路由，只读状态，以及 Action 的调度与组合。不涉及具体操作 Action 的语义（建造、交战策略等）。
+
+## 1. 目标
+
+把分散在 `MatchRegistry`、`EnginePort`、`GameLink`、`EventStream`、DSH 插件里的判断收口：
+
+- 统一“当前是哪一局、哪个席位、哪个游戏进程、哪个 DSH 会话”；
+- 工具调用、事件、后台脚本走同一条身份链；
+- 席位转移、密钥换发有明确且可解析的错误语义；
+- `EnginePort` 只保证“当前游戏状态”，同一帧内读取一致；
+- Action 是可调度、可组合的函数：模型调用、事件、帧、其他 Action 的调用对它是等价的。
+
+## 2. 身份与所有权
+
+```text
+session_id      DSH MCP client ↔ MCP server
+match_id        MCP 的逻辑分组（一次联机一个）
+seat_id         一个游戏进程/席位实例
+seat_index      match 内的逻辑槽位
+frame           游戏帧
+```
+
+| 概念 | owner | 使用方 |
+|---|---|---|
+| `seat_id` / `seat_index` | 启动脚本生成并写入 handoff | `MatchRegistry`、读取、事件 |
+| `match_id` | `register_match` 生成，handoff 持久化 | 事件信封、DSH 换局重置 |
+| lifecycle state | `MatchRegistry` | 工具门禁、Action 取消 |
+| `frame` | `EnginePort` 帧时钟 | 读取结果、等待原语 |
+| 可见性、字段语义 | `EnginePort` / Action | 查询与视图 |
+
+规则：
+
+- 一个 session 同时只持有一个 seat；`connect_seat` 会释放该 session 之前的 seat；
+- `seat_id` 在进程启动时由 Python 生成，格式 `seat-` + 12 位十六进制，写入 handoff；MCP 只读取；
+- 端口可复用，因此 `seat_id` 不绑定端口号，只绑定“这次启动的进程实例”；
+- `seat_index` 是槽位，跨进程重启保持；`seat_id` 是实例身份，重启即变化；
+- `match_id` 由 `register_match` 生成，经环境变量传给启动器；进程存活时以 handoff 为准，MCP 重启后从 handoff 读回，不重新生成；
+- session→seat 绑定只存在 MCP 内存；MCP 重启后重新 `connect_seat`，不持久化；`seat_id`/`match_id` 由 handoff 持久化；
+- 观战进程不是 seat：不产生 `seat_id`/`seat_index`，不进入 `connect_seat`/`get_seat_keys`；由独立启动脚本拉起，不接 MCP。
+
+### 2.1 host 是角色，不是会话身份
+
+- host 由 preset 区分，host 会话的调用彼此等效；
+- MCP 不维护“唯一的 host 会话”，不做 claim/takeover/独占校验；
+- 多个 host 会话的并发由使用者保证，机制上不加锁；
+- host-only 工具通过 preset 的工具可见性控制，不在 MCP 运行时校验。
+
+## 3. 当前事实与要删除的旧机制
+
+- 一个 MCP server 进程持有一个 `MatchRegistry`，可注册多场 `Match`；一个 `Match` 含多个 `Seat`，一个 `Seat` 对应一个游戏进程/端口；
+- `Seat` 目前有 `index/port/target/manager/engine/binding/stream_started`，无 `seat_id`；
+- 绑定：`binding.holder` 存 session，`binding.epoch` 在每次 claim 递增；
+- 密钥：`connect_seat(key)` claim 后旧 key 失效并换新 key；`connect_game` 是单实例旧残留；`rotate_seat` 是 host-only 换 key；
+- host 目前是“首个调用者”，由 `claim_host`/`release_host` 维护；
+- Action 目前是同步 dataclass，`invoke`/`on_event` 二选一，`validate_action` 禁止协程；事件回调在接收线程上执行，必须短。
+
+要删除的旧机制：
+
+- `epoch`：它只用于“同一 session 重新 claim 时丢旧队列”，由“`connect_seat` 成功后清该会话队列”取代；
+- `rotate_seat` 与 `MatchRegistry.issue_key`：接管已自动轮换 key；
+- `connect_game`：`connect_seat` 是唯一席位绑定入口；
+- `start_game`、`stop_game`、`get_game_status`：单实例进程工具，由 `start_match`/`stop_match`/`list_matches` 取代；
+- `get_current_match`：改名 `register_match`，只注册席位，不再返回钥匙；
+- host 的 claim/release/独占校验：host 由 preset 决定。
+
+## 4. 启动脚本与交接文件
+
+所有启动路径（含测试、MCP 注册）统一走启动脚本。每个 seat 一份 `handoff.json`，放在该 seat 的实例目录；`instance.json` 保持为准备阶段的静态记录，不写运行期字段。
+
+```json
+{
+  "schema": 1,
+  "match_id": "match-...",
+  "seat_id": "seat-...",
+  "seat_index": 0,
+  "pid": 12345,
+  "start_time": "...",
+  "port": 14521,
+  "host": "127.0.0.1",
+  "status": "starting"
+}
+```
+
+要求：
+
+- 端口监听后再原子写入；组件读同一份文件，不各自重新计算；
+- 进程退出/端口失效后能识别 stale；
+- 单机测试没有 `start_match` 时也生成 `match_id`，格式保持一致；
+- 重连判定以进程身份为准：`seat_id` 相同即同一进程/同一局；handoff 缺失时用 `pid + port` 比对；
+- `register_match` 发现进程存活且 handoff 存在时复用 `match_id`/`seat_id`，否则生成新的。
+
+## 5. 生命周期
+
+状态分两轴，不混在一个枚举里：
+
+```text
+stage:      NONE / LOADING / IN_GAME / EXIT_GAME   （来自游戏）
+connection: CONNECTED / DISCONNECTED               （来自 MCP 与进程）
+```
+
+- `DISCONNECTED` 表示连不上游戏、不知道游戏内状态；断线期间工具调用返回 `game_disconnected`，恢复后重新读 stage；
+- 换局判定：`stage` 回到 `LOADING`、`EXIT_GAME`、roster 变化、frame 回退、进程退出；判定只在 `EnginePort` 一处做；
+- 席位连接状态不广播；工具返回明确错误，模型自行转告主持；
+- 生命周期变化不触发“快照失效”，只取消该席位的 Action 任务并重置帧缓存。
+
+## 6. 连接与密钥
+
+`connect_seat(key)` 是唯一的席位绑定入口：
+
+```text
+消费 key
+→ 找到 seat
+→ 释放该 session 之前占有的其他 seat
+→ 记录旧 holder
+→ 旧 key 失效，生成新 key
+→ holder = 当前 session
+→ 启动/保持事件流
+→ 返回 match_id/seat_id/seat_index（in_game 时附 house_id/country）
+→ 不返回新 key
+```
+
+- 密钥就是能力：谁拿到新 key，谁就能接管；新 key 由使用者、host 或上一持有者通过 `send_message` 传递；
+- 旧 session 持有旧 key，接管后无法再 claim；
+- `register_match` 取代 `get_current_match`：读取配置、注册/刷新席位，只返回对局摘要，不返回 key；
+- 删除 `start_game`、`stop_game`、`get_game_status`、`connect_game`、`rotate_seat`；进程控制由 `start_match`/`stop_match`/`list_matches` 覆盖；
+- 新增 host-only（preset 可见性）的 `get_seat_keys`，返回 `match_id` 与每个席位的 `seat_id/seat_index/name/port/holder/key`；
+- `get_seat_keys` 不轮换、不改绑；只发布给 host preset；
+- 模型通过三处了解钥匙机制：`connect_seat` 的工具描述、玩家/主持 preset 的 role context、`seat_taken_over` 错误文本。内容：钥匙让 MCP 知道你是谁；每次接管换新钥匙，旧钥匙立即失效；失效不是 bug，向主持要新钥匙，不要重试；
+- 旧工具在实施期间暂留以保证测试可运行，计划结束前删干净。
+
+## 7. 路由
+
+```text
+工具调用：DSH session → MCP session→seat → seat_id/port/EnginePort → Action
+事件：EnginePort → Action → MCP 加 target/match/seat → DSH 按 target 投递
+```
+
+事件信封：
+
+```text
+target(session), match_id, seat_id, seat_index, frame
+```
+
+- `target` 用于 DSH 投递；`seat_id` 是信息字段，不参与投递判断；
+- 无 `epoch`；换局由 `match_id` 变化重置；
+- `connect_seat` 成功后，插件清空该会话的通道队列。
+
+## 8. 席位接管错误
+
+旧 holder 在席位被接管后的调用必须返回明确错误。
+
+| code | 场景 | 模型动作 |
+|---|---|---|
+| `seat_taken_over` | 曾是 holder，席位被新 session claim | 停止并通知主持，不重试 |
+| `seat_key_invalid` | 使用旧/失效 key 调 `connect_seat` | 向主持要新 key，不自动重试 |
+| `seat_not_bound` | 当前 session 从未绑定 seat | 先 `connect_seat` |
+| `seat_unknown` | seat/key 不存在 | 请求主持重新分配 |
+| `match_ended` | 对局已结束 | 停止 |
+| `game_disconnected` | 游戏连接不可用 | 等待/重连，不是席位丢失 |
+
+错误载荷：
+
+```json
+{
+  "isError": true,
+  "content": [{
+    "type": "text",
+    "text": "seat_taken_over: 你的席位已被接管，密钥已换发。不要重试；向主持报告并停止该席位的操作。"
+  }],
+  "structuredContent": {
+    "code": "seat_taken_over",
+    "retryable": false,
+    "action": "stop_and_notify_host",
+    "match_id": "match-...",
+    "seat_id": "seat-...",
+    "seat_index": 1
+  }
+}
+```
+
+- 不广播 `seat_lost` 事件；工具错误足够；
+- 保留最小的 displaced 记忆（session → 上次 seat/match/原因），用于把 `seat_not_bound` 细化为 `seat_taken_over`；成功 claim 时清除，不广播、不落盘。
+
+## 9. 读路径与帧时钟
+
+`EnginePort` 只承诺：**每次读取反映当前游戏状态，同一帧内一致**。
+
+- `refresh_state()` 每次拉取 `game_state`，缓存键是 `(stage, frame, roster)`；命中缓存说明是同一帧；
+- `IN_GAME` 时读全量 `map_data`；没有增量协议，也不在引擎侧做增量；
+- 不保存跨帧历史、不提供 `revision`/`stale`、不做失效广播；
+- 换局/重连时重置帧缓存，旧对象引用自然失效；
+- 已知例外：`list_buildable` 不 refresh，返回的 `frame` 是最近观测帧；按 bug 修复（native 响应带查询帧，或先 refresh 再查询）。
+
+帧时钟：
+
+- 每个席位一个共享帧信号，所有等待者共用，不各自轮询；
+- `await ctx.wait_frames(n)`：等待帧号到达 `当前帧 + n`，返回实际帧号；
+- `ctx.frames()`：异步迭代每次帧推进；
+- 空闲时零轮询；存在等待者时才保证帧推进，优先用 native 帧事件，拿不到时用按需泵（频率可配）；
+- 计时基于游戏帧，不是墙钟；暂停不走、加速变快。
+
+查询与 Action 直接消费当前状态；记忆（上一帧位置、曾经可见的建筑等）由 Action 自行维护，或由 Action 组合共享。
+
+## 10. Action 运行时
+
+### 10.1 定位
+
+Action 是可被调度、可组合的函数。工具调用、事件处理、后台任务、被其他 Action 调用，都是同一逻辑的不同触发方式，不改变函数本身。
+
+### 10.2 统一入口
+
+```text
+trigger = tool_call(args) | game_event(e) | frame_tick(f) | timer | action_call(args)
+dispatch(action, trigger) → 同一份 Action 逻辑
+```
+
+### 10.3 执行模型
+
+- 每个席位一个线程，线程里跑一个 asyncio loop；
+- Action 是 `async def run(ctx, trigger)`，等待通过 `await` 挂起；
+- 事件从接收线程经 `call_soon_threadsafe` 投递，不阻塞接收线程；
+- `EnginePort` 的同步调用放到线程/命令 worker，不阻塞 loop；
+- 席位之间天然隔离（不同进程/端口），各自占一个线程。
+
+### 10.4 原语
+
+框架只提供少量基础原语，其余交给 Action 库：
+
+```text
+ctx.world            当前帧一致的世界状态（只读）
+ctx.wait_frames(n)   等帧
+ctx.frames()         帧迭代
+ctx.command(...)     经命令网关下发（串行、带 origin、返回回执）
+ctx.on(event, fn)    订阅游戏事件
+ctx.publish(name, x) 席位内广播
+ctx.require(name)    取已启动的 Action 服务
+ctx.start / ctx.stop 启动/停止后台任务
+ctx.notify(...)      通知模型（走现有 notice 通道）
+ctx.log(...)         结构化日志
+```
+
+### 10.5 组合
+
+- Action 之间可以直接 `await` 调用，像函数一样复用；
+- 服务声明 `provides`，使用方声明 `requires`，运行时按依赖启动；provider 未就绪时等待或失败；
+- 组合仅限同一席位；跨席位不调用；
+- 高阶函数（`retry`、`sequence`、`every`）写在 Action 库里，框架不特殊对待。
+
+### 10.6 timer 是库
+
+timer 不作为框架原语，而是用 `wait_frames` 写出的库：
+
+```python
+await timer.sleep(10)              # 等 10 帧
+async for f in timer.every(10):    # 每 10 帧一次
+    ...
+```
+
+需要“一处计时、多方复用”时，再写一个后台 Action 用 `ctx.publish` 广播；框架不内置时钟服务。
+
+### 10.7 命令与并发
+
+- 每席位一个命令网关：单 worker、单在途命令；Action 本身并发运行，只有写串行；
+- ra2yrcpp 的 worker 线程串行执行，但 USER 命令队列只按类型排序，**不保证提交顺序**；因此不能依赖原生排序，网关是唯一的写入口；
+- 读取无锁，使用当前帧视图；
+- “解析目标 + 下发命令”在同一次 `ctx.command()` 内完成，中间不 `await`，这一段天然原子；
+- 需要跨 `await` 持有单位时用按对象的租约（unit/building id + TTL），只影响写；其他 Action 对该对象下单返回 `busy`，读不受影响；租约接口预留，默认不强制；
+- 所有命令带 origin（模型 / action id），日志可归因。
+
+### 10.8 失败与取消
+
+- 调用链共享取消：父任务取消时，子调用一起取消，避免已停任务继续下发命令；
+- 异常默认向上冒泡；库可用 `retry`/`catch` 包装；
+- 后台任务根节点的异常由监督者记录、按策略重试/停止，并通知当前 holder；
+- 席位级失败（`seat_taken_over`、`match_ended`、`game_disconnected`）由框架统一取消该席位全部任务，Action 不处理；
+- 命令被游戏拒绝作为回执返回调用方，由 Action 决定后续。
+
+### 10.9 后台任务的可见性
+
+- 模型可查询在跑的任务、状态、最后错误；
+- 启动/停止入口按 preset 决定可见性；
+- 后台任务的全部命令带 origin，日志可归因。
+
+### 10.10 加载与默认动作
+
+内置 Action 不再特殊：与用户 Action 走同一个加载器，默认动作以“可同步的配置目录”形式存在。
+
+```text
+<home>/actions/
+├── actions.json
+├── default/        # 主仓维护，sync 时整体替换
+└── extensions/     # 用户/agent 维护，sync 不碰
+```
+
+规则：
+
+- 两个目录都递归扫描 `*.py`，按相对路径排序加载；模块导出 `ACTION` 或 `ACTIONS`；
+- 没有 home 时（测试、脚本）以包内 default 目录为根，使用同一加载器；
+- `actions.json` 只放 `default` 与按 `id` 的开关，不再列模块；新增文件即被发现；
+- `sync_actions` 用临时目录原子替换 `default/`；想改默认动作就复制到 `extensions/`；
+- 唯一性只做必要限制：`id` 全局唯一（含禁用项）；工具名只需在**启用的工具**之间唯一，禁用项允许重名；
+- 迁移：`learning/` 里的模块复制到 `extensions/`，开关迁到 `actions.json`，旧学习加载器下线；
+- 模型可见文本写进 Action：`description` 是整体说明，`input_schema` 里每个参数写中文说明；生命周期工具的少量文案留在代码，不再需要“工具集与提示 JSON 严格 1:1”的校验；
+- 生命周期工具不属于 actions 目录，也不参与动作开关。
+
+需要放宽 `validate_action` 的同步限制，支持 async；事件订阅、工具暴露、后台声明仍是可选包装。
+
+工具目录热更新（针对 Action 文件，不是对局中替换运行实例）：
+
+- 服务端声明 `tools.listChanged`，提供显式 `reload_actions`；
+- 重建目录时先 `close()` 旧目录注销事件订阅，再整体替换并发送 `notifications/tools/list_changed`；
+- 插件订阅该通知，重新拉取 `tools/list`，各 preset 重新注册并 dispose 旧注册；
+- 运行中的后台实例保持旧代码，只有新启动的实例使用新代码；
+- 核心 Python 代码改动仍需重启 MCP。
+
+## 11. 数据域
+
+读路径确定后逐项补，先记录已知缺口：
+
+- **meta**：地图名、模式、颜色、队伍、起始位置；多数目前 unavailable；
+- **units/buildings**：字段集、敌方字段裁剪（血量、mission、garrison、主工厂）；
+- **own**：生产队列/能力、雷达、经济、电力；雷达当前缺失，记 `NOT_EXPORTED`；
+- **map**：当前可见 / 已探索 / 未知的语义，cell 字段与地形暴露范围；
+- **可见性细节**：运输内单位、伪装/潜伏、建筑驻军是否出现在列表中。
+
+## 12. 隐私
+
+- 读取是当前玩家视角，不是全知视图；不可见对象/格不进入列表；
+- 字段按所属方/可见性裁剪；
+- native raw proto 不直接暴露给上层。
+
+## 13. 兼容与迁移
+
+- `EnginePort` 保留现有查询接口，逐步迁移到 Action；
+- `query_buildings` 有 16 个调用点，不做一次性大迁移；
+- 旧工具在实施期间暂留，计划结束前删除。
+
+## 14. 实施阶段与检查点
+
+1. handoff 与 `seat_id`：启动脚本生成并写入，MCP 读取。
+   - [ ] 同一进程多次读取 `seat_id` 稳定；重启后变化。
+2. 删除 host 独占、`epoch`、`rotate_seat`/`issue_key`、`connect_game`、`start_game`/`stop_game`/`get_game_status`；`get_current_match` 改名 `register_match`；`connect_seat` 不返回 key。
+   - [ ] 旧 key 被拒；同 session 重新 claim 幂等；DSH 队列在 claim 后清空。
+   - [ ] `register_match` 能复用存活进程的 `match_id`/`seat_id`。
+   - [ ] 钥匙说明出现在 `connect_seat` 描述与玩家/主持 role context。
+3. 连接轴与错误码：`DISCONNECTED`、`game_disconnected`、`seat_not_bound`。
+   - [ ] 断线/恢复工具行为符合错误表。
+4. 事件契约：列全 `EnginePort` 必须发出的事件并对齐 native。
+   - [ ] Action 所需事件无缺失，有测试。
+5. 帧时钟与等待原语：`wait_frames`/`frames()`，空闲零轮询。
+   - [ ] 多等待者共享一个帧源；取消后不再唤醒。
+   - [ ] 读取返回的 `frame` 与查询时点一致（含 `list_buildable`）。
+6. Action 运行时与加载：调度线程、统一 dispatch、组合、取消与监督、命令网关、`home/actions` 目录与 sync。
+   - [ ] 后台 Action 由事件启动；组合调用可用；席位失效时全部取消。
+   - [ ] 默认动作从家目录加载，`sync_actions` 更新后生效；`extensions/` 不受影响。
+   - [ ] 修改动作文件后调用 `reload_actions`，模型下一轮看到新工具，无需重启 MCP/DSH。
+   - [ ] 并发写由网关排序，不依赖 ra2yrcpp 队列顺序；读不加锁；解析与下发之间的同步段不 `await`。
+7. Action 边界：校验顺序、回执、部分成功、目标竞态、坐标 presence、非 in_game 门禁。
+   - [ ] 每类行为有明确契约与测试。
+8. 数据域逐个补齐（§11）。
+   - [ ] 字段可用性明确，无静默 0/空。
+9. 验收：按 §16 的 L1→L5 顺序执行。
+   - [ ] L1、L2 全绿后才进入实机；
+   - [ ] L3、L4 实机通过并归档证据；
+   - [ ] L5 清理完成，旧机制无残留。
+
+## 15. 预计改动范围
+
+| 位置 | 用途 |
+|---|---|
+| `src/ra2yr_agent/mcp/` | `MatchRegistry`/`Seat` 去掉 host/epoch，加 `seat_id`、密钥语义 |
+| `src/ra2yr_agent/engine_port/` | 帧时钟、一致读取、错误码、事件补齐 |
+| `src/ra2yr_agent/actions/` | Action 抽象扩展（async、组合、后台、`id`）；默认动作目录 |
+| `src/ra2yr_agent/learning/` | 旧加载器下线，迁移到 `home/actions/extensions` |
+| 启动脚本与 handoff | 统一启动、`seat_id`/`match_id` 生成 |
+| DSH 插件 | 队列清理、去掉 epoch/`release_host`、preset 可见性 |
+| `src/ra2yr_agent/prompts/`、插件 `role.ts` | 钥匙机制说明与工具文案 |
+| `docs/`、prompt、catalog | 工具增删与语义 |
+| `tests/` | 身份、接管、断线、帧时钟、运行时、Action 契约 |
+
+## 16. 验收
+
+四层门禁，逐层通过后才进入下一层；任一层失败先修复，不跳过。离线项不得用实机结果替代，实机项不得用 mock 替代。
+
+### 16.1 L1 离线单测（无进程、无游戏）
+
+| 主题 | 断言 |
+|---|---|
+| handoff/`seat_id` | 格式、原子写、stale 识别；进程存活时 `register_match` 复用 `match_id`/`seat_id`，进程退出后生成新的 |
+| 密钥 | claim 后旧 key 失效、新 key 可 claim；同 session 重复 claim 幂等；`get_seat_keys` 不轮换；displaced 错误形状 |
+| 错误表 | 6 个错误码的 `structuredContent` 字段完整，`retryable`/`action` 正确 |
+| 加载器 | `default/` + `extensions/` 递归扫描与排序；id 重复报错；工具名只在启用集合内查重；禁用默认 + 扩展同名允许；无 home 回退包内 default |
+| sync | 原子替换 `default/`，`extensions/` 不变；失败时旧目录仍可用 |
+| 帧时钟 | 假帧源：`wait_frames(10)` 在 `start+10` 返回；多等待者共享；取消后不再唤醒；空闲时帧源调用次数为 0 |
+| 命令网关 | 单 worker；提交顺序即执行顺序；读不排队；租约 `busy`；origin 标记 |
+| 统一入口 | tool/event/frame/action_call 四种 trigger 进入同一逻辑 |
+| 取消 | 父任务取消传播到子调用；席位级失败取消全部任务 |
+| 热更新 | 重建目录后旧事件订阅已注销；新目录工具列表正确 |
+| 提示词 | `connect_seat` 描述和 role context 含钥匙机制文本 |
+
+### 16.2 L2 集成（真实 MCP stdio + 假 EnginePort/reader）
+
+- `initialize` 返回 `tools.listChanged: true`；
+- `reload_actions` 后收到 `notifications/tools/list_changed`；
+- 插件测试：收到通知后重新 `tools/list`、按 preset 重新注册、dispose 旧注册；allowlist 里被删的工具跳过并告警；
+- `connect_seat` 成功后该会话通道队列清空；
+- MCP 重启模拟：注册 → claim → 停 server（保留 handoff）→ 新 server `register_match` → 同一 `match_id`/`seat_id`；旧 key 失效，新 key 可 claim；
+- 断线模拟：reader 抛连接错误 → `game_disconnected`，恢复后继续；
+- 阶段变化/帧回退 → 帧缓存重置。
+
+### 16.3 L3 实机单席位
+
+1. `register_match` → `connect_seat` → `start_match`；
+2. `query_*`、事件投递、`wait_frames` 正常；
+3. 一个后台 Action（例如 `match_started` 后展开基地）自动执行并下发命令；
+4. 命令网关在真实游戏下有序，后台 Action 与工具调用不互相覆盖；
+5. 修改 `extensions/` 中的动作文件 → `reload_actions` → 下一轮模型看到新工具，MCP 进程不变；
+6. `stop_match` 后进程/端口/handoff 清理干净。
+
+### 16.4 L4 实机双席位
+
+1. 两席位各自 `connect_seat`、`start_match`；
+2. 事件按目标投递，不串席；
+3. 接管：第二会话 claim seat 1 → 旧会话得到 `seat_taken_over`，旧后台任务全部停止，新 key 可用；
+4. 停掉一个游戏进程 → 该席位 `game_disconnected`，另一席位不受影响；
+5. 对局结束 → `match_ended`、任务取消、可重新注册；
+6. `sync_actions` 只更新 `default/`，`extensions/` 保留。
+
+### 16.5 L5 收尾门禁
+
+- 全仓 grep 旧工具名、`epoch`、`release_host`、`connect_game`：代码、文档、prompt、插件、测试都无残留；
+- 文档同步：`docs/runtime/game-process.md`、`docs/actions/README.md`、`docs/plugin/README.md`、`docs/architecture.md`；
+- `python3 -m unittest discover -s tests`、插件测试、`CI_DIFF_BASE=main ./scripts/check-ci.sh`、`git diff --check`；
+- 验收进程、端口、临时 HOME、handoff、证据目录全部清理。
+
+### 16.6 环境与证据
+
+- 离线使用临时 `RA2YR_AGENT_HOME`，不触碰真实家目录和配置；
+- 实机使用两套独立准备目录、独立端口；验收前记录进程/端口基线，结束后对照清理；
+- 证据放 `local/evidence/<日期>-<主题>/`（日志、测试输出、工具列表前后对比），实机项标注已验证/未验证；
+- L3/L4 需要实机窗口时由使用者配合执行，离线部分先行完成。
+
+### 16.7 只能实机确认的
+
+- ra2yrcpp 并发请求的真实时序；网关只负责把顺序固定，不验证原生排序；
+- DSH 收到 `list_changed` 后模型上下文中的工具确实更新；
+- native 帧事件是否可用；不可用时验证按需泵路径；
+- Python 线程取消只在 `await` 点生效，确认没有“卡死但停不掉”的路径。
+
+## 17. 非目标
+
+- 不定义具体操作 Action（建造、交战策略等）的语义；
+- 不做全知视图；
+- 不引入长期快照仓库、revision、stale；
+- 不做跨席位 Action 调用；
+- 不决定 native 是否新增 `PlayerView`。
