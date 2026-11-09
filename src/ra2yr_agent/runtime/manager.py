@@ -14,8 +14,8 @@ from pathlib import Path
 from threading import RLock
 
 from ra2yr_agent.observability import record
+from ra2yr_agent.runtime import affinity, handoff
 from ra2yr_agent.runtime import process
-from ra2yr_agent.runtime import affinity
 
 #: The game bridge listens on loopback; WSL reaches it through localhost.
 LOCALHOST = "127.0.0.1"
@@ -60,6 +60,10 @@ class GameProcessManager:
         self._instances: dict[str, GameInstance] = {}
         # Event-driven status checks may race explicit stop calls.
         self._instances_lock = RLock()
+        # Match context, supplied by the registry; standalone use leaves them empty.
+        self.match_id: str | None = None
+        self.seat_index: int | None = None
+        self.seat_id: str | None = None
 
     # -- discovery ---------------------------------------------------------
 
@@ -94,7 +98,39 @@ class GameProcessManager:
                     executable=str(executable), directory=str(target), port=port,
                     engine_ready=ready, state=GameProcessState.RUNNING)
             self._instances[updated.game_id] = updated
+        self._write_handoff(target, pid=pid, start_time=created_at, port=port,
+                            status="ready" if ready else "starting")
         return updated
+
+    def _write_handoff(self, target, *, pid, start_time, port, status) -> None:
+        """Keep one record per process instance and reuse it after an MCP restart."""
+        try:
+            existing = handoff.read(target)
+        except GameProcessError:
+            existing = None
+        same = (existing is not None and existing["pid"] == pid
+                and (not existing["start_time"] or not start_time
+                     or existing["start_time"] == start_time))
+        match_id = self.match_id or (existing["match_id"] if same else None)
+        if match_id is None:
+            match_id = handoff.new_match_id()
+        seat_id = existing["seat_id"] if same else handoff.new_seat_id()
+        record = {
+            "schema": handoff.SCHEMA,
+            "match_id": match_id,
+            "seat_id": seat_id,
+            "seat_index": self.seat_index if self.seat_index is not None else 0,
+            "pid": pid,
+            "start_time": start_time or "",
+            "port": port,
+            "host": LOCALHOST,
+            "status": status,
+        }
+        if existing == record:
+            self.match_id, self.seat_id = match_id, seat_id
+            return
+        handoff.write(target, record)
+        self.match_id, self.seat_id = match_id, seat_id
 
     def _forget_executable(self, executable):
         with self._instances_lock:
@@ -225,6 +261,8 @@ class GameProcessManager:
             instance = replace(instance, engine_ready=ready)
             with self._instances_lock:
                 self._instances[instance.game_id] = instance
+            self._write_handoff(target, pid=instance.pid, start_time=instance.created_at,
+                                port=port, status="ready" if ready else "starting")
             if launched:
                 # The spawner hooks the game's own LoadSettings, which writes
                 # CPU 0 during startup, possibly after the service is already
@@ -299,6 +337,12 @@ class GameProcessManager:
         if process.wait_for_exit(instance.pid, timeout=TERMINATE_GRACE):
             with self._instances_lock:
                 self._instances.pop(game_id, None)
+            try:
+                handoff.mark_stopped(self._settings()[0], pid=instance.pid,
+                                     start_time=instance.created_at)
+            except Exception:  # noqa: BLE001 - a stale record must not block stopping
+                logging.getLogger(__name__).warning(
+                    "could not mark handoff stopped for %s", instance.pid)
             return {"game_id": game_id, "state": str(GameProcessState.STOPPED),
                     "stopped": True, "forced": forced}
         return {"game_id": game_id, "state": str(GameProcessState.RUNNING),

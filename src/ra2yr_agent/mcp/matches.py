@@ -10,13 +10,13 @@ from __future__ import annotations
 
 import hashlib
 import secrets
-import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
 from ra2yr_agent.runtime import GameProcessManager, GameProcessError
+from ra2yr_agent.runtime import handoff
 from ra2yr_agent.runtime.instance import INSTANCE_NAME, read_instance as _read_instance
 from ra2yr_agent.runtime.match_check import check_match
 
@@ -68,9 +68,13 @@ class Seat:
     stream_started: bool = False
 
     def to_dict(self) -> dict:
-        return {"seat": self.index, "name": self.name,
+        data = {"seat": self.index, "name": self.name,
                 "directory": str(self.target), "port": self.port,
                 **self.binding.to_dict()}
+        seat_id = getattr(self.manager, "seat_id", None)
+        if seat_id:
+            data["seat_id"] = seat_id
+        return data
 
 
 @dataclass
@@ -136,11 +140,11 @@ class MatchRegistry:
 
     # -- registration ------------------------------------------------------
 
-    def create(self, targets, name="") -> Match:
+    def create(self, targets, name="", *, match_id=None) -> Match:
         """Register the seats described by these prepared directories."""
         if not targets:
             raise MatchError("a match needs at least one prepared directory")
-        entries = []
+        prepared = []
         seen_ports = set()
         seen_targets = set()
         for target in targets:
@@ -155,18 +159,37 @@ class MatchRegistry:
             if info["port"] in seen_ports:
                 raise MatchError(f"two seats share service port {info['port']}")
             seen_ports.add(info["port"])
+            try:
+                previous = handoff.live(directory)
+            except GameProcessError as error:
+                raise MatchError(str(error)) from error
+            prepared.append((directory, info, previous))
+        live = [item[2] for item in prepared]
+        known = {item["match_id"] for item in live if item is not None}
+        if match_id is None:
+            if all(item is not None for item in live) and len(known) == 1:
+                match_id = known.pop()
+            else:
+                match_id = handoff.new_match_id()
+        entries = []
+        for directory, info, previous in prepared:
             fresh = self._take_key()
             binding = Binding(key_hash=key_hash(fresh))
+            manager = self._manager(directory)
+            if manager is not None:
+                manager.match_id = match_id
+                manager.seat_index = info["seat"]
+                if previous is not None:
+                    manager.seat_id = previous["seat_id"]
             entries.append((Seat(name=info["name"], index=info["seat"],
                                  target=directory, port=info["port"],
-                                 manager=self._manager(directory),
-                                 binding=binding), fresh))
+                                 manager=manager, binding=binding), fresh))
         entries.sort(key=lambda item: item[0].index)
         seats = [seat for seat, _key in entries]
         keys = [key for _seat, key in entries]
         if len({seat.index for seat in seats}) != len(seats):
             raise MatchError("two directories claim the same seat")
-        match = Match(id="match-" + uuid.uuid4().hex, seats=seats, name=name, keys=keys)
+        match = Match(id=match_id, seats=seats, name=name, keys=keys)
         self._matches[match.id] = match
         return match
 

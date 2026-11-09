@@ -342,7 +342,7 @@ async for f in timer.every(10):    # 每 10 帧一次
 ## 14. 实施阶段与检查点
 
 1. handoff 与 `seat_id`：启动脚本生成并写入，MCP 读取。
-   - [ ] 同一进程多次读取 `seat_id` 稳定；重启后变化。
+   - [x] 同一进程多次读取 `seat_id` 稳定；重启后变化。
 2. 删除 host 独占、`epoch`、`rotate_seat`/`issue_key`、`connect_game`、`start_game`/`stop_game`/`get_game_status`；`get_current_match` 改名 `register_match`；`connect_seat` 不返回 key。
    - [ ] 旧 key 被拒；同 session 重新 claim 幂等；DSH 队列在 claim 后清空。
    - [ ] `register_match` 能复用存活进程的 `match_id`/`seat_id`。
