@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from .shroud import cell_visible as _shroud_visible
+
 
 UNIT_TYPES = frozenset({1, 2, 15})  # UNIT, AIRCRAFT, INFANTRY
 
@@ -70,8 +72,9 @@ def visible_object_addresses(map_data: Any) -> set[int]:
     center cell is still shrouded but another footprint cell is drawn.
     """
     addresses: set[int] = set()
-    for row in map_data.cells:
-        if not cell_visible(row):
+    width = int(map_data.width)
+    for index, row in enumerate(map_data.cells):
+        if not _shroud_visible(map_data, index % width, index // width):
             continue
         for item in getattr(row, "objects", ()):
             address = getattr(item, "pointer_self", 0)

@@ -5,7 +5,8 @@ from __future__ import annotations
 from enum import IntEnum
 from typing import Any
 
-from .observations import QueryValidationError, cell_visible
+from .observations import QueryValidationError
+from .shroud import cell_visible
 
 #: Terrain codes as the engine reports them; names follow the engine enum.
 class LandType(IntEnum):
@@ -103,7 +104,7 @@ def project_map_cells(map_data: Any, *, x: int, y: int, width: int, height: int,
                 if name == "shrouded":
                     continue
                 if name == "visible":
-                    entry[name] = cell_visible(cell)
+                    entry[name] = cell_visible(map_data, column, row)
                     continue
                 if name == "shroud_state":
                     entry[name] = getattr(cell, "shroud_state", None)

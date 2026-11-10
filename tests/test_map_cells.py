@@ -42,14 +42,14 @@ class MapCellTests(TestCase):
         self.assertEqual(int(row["land_type"]), 2)
         self.assertTrue(row["visible"])
 
-    def test_visibility_is_reported_even_for_unexplored_cells(self):
-        self.reader.map.cells[0].visibility = -1
+    def test_visibility_follows_the_mapped_bit(self):
+        self.reader.map.cells[0].shrouded = False
         row = self.call(x=0, y=0, fields=["visible", "shroud_state"])["cells"][0]
-        self.assertTrue(row["shrouded"])
+        self.assertFalse(row["shrouded"])
         self.assertTrue(row["visible"])
         self.assertEqual(row["shroud_state"], 0)
 
-        self.reader.map.cells[0].visibility = -2
+        self.reader.map.cells[0].shrouded = True
         row = self.call(x=0, y=0, fields=["visible"])["cells"][0]
         self.assertFalse(row["visible"])
 

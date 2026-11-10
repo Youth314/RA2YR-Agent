@@ -103,8 +103,8 @@ class CurrentStateTests(unittest.TestCase):
             unit(object_type=6, pointer_house=200, coordinates=NS(x=513, y=257, z=0)),
         ]
         engine = EnginePort(reader)
-        self.assertEqual(engine.query_units()["returned"], 3)
-        self.assertEqual(engine.query_buildings()["returned"], 3)
+        self.assertEqual(engine.query_units()["returned"], 2)
+        self.assertEqual(engine.query_buildings()["returned"], 2)
 
     def test_building_footprint_visibility_uses_any_cell(self):
         reader = Reader()
@@ -160,12 +160,26 @@ class CurrentStateTests(unittest.TestCase):
         reader.state.objects = [tracked]
         center = 1 * 4 + 1
         left = 1 * 4 + 0
-        reader.map.cells[center] = NS(shrouded=False, visibility=-2)
+        reader.map.cells[center] = NS(shrouded=True, visibility=-2)
         reader.map.cells[left] = NS(
             shrouded=False, visibility=-1,
             objects=[NS(pointer_self=tracked.pointer_self)])
         engine = EnginePort(reader)
         self.assertEqual(engine.query_units()["returned"], 0)
+
+    def test_enemy_unit_visibility_uses_height_projection(self):
+        reader = Reader()
+        reader.map = NS(width=16, height=16, cells=[
+            NS(shrouded=False, level=0) for _ in range(16 * 16)
+        ])
+        reader.map.cells[8 * 16 + 8] = NS(shrouded=True, level=12)
+        reader.map.cells[2 * 16 + 2] = NS(shrouded=False, level=0)
+        reader.state.objects = [unit(
+            pointer_house=200,
+            coordinates=NS(x=8 * 256 + 128, y=8 * 256 + 128, z=0),
+        )]
+        engine = EnginePort(reader)
+        self.assertEqual(engine.query_units()["returned"], 1)
 
     def test_own_units_are_observed_even_when_the_cell_is_not_visible(self):
         reader = Reader()
@@ -184,9 +198,9 @@ class CurrentStateTests(unittest.TestCase):
         reader.state.objects = [building]
         center = 1 * 4 + 1
         left = 1 * 4 + 0
-        reader.map.cells[center] = NS(shrouded=False, visibility=-2)
+        reader.map.cells[center] = NS(shrouded=True, visibility=-2)
         reader.map.cells[left] = NS(
-            shrouded=False, visibility=-2,
+            shrouded=True, visibility=-2,
             objects=[NS(pointer_self=building.pointer_self)])
         engine = EnginePort(reader)
         self.assertEqual(engine.query_buildings()["returned"], 0)

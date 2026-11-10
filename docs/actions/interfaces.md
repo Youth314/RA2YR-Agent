@@ -27,8 +27,9 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 - `id` 是本实例分配的不透明观测 ID，单位与建筑共用同一编号空间。
 - `type_id` 是规则 ID（如 `GAPOWR`），与 `list_buildable` 返回的 `type_id` 同名可比对；`type_name` 是显示名。
 - `type_name_zh` 只对单位提供；建筑不返回该字段，请求它会报错。
-- `visible=false` 的行是曾观测、当前不可见的最后状态，可能已被摧毁，不能当作实时数据。己方单位和建筑不受地图可见性过滤，始终返回并标记 `visible=true`；地图位图滞后时也不会漏掉己方 MCV 等单位。
-- `visible` 是当前能否看到（地图格的绘制状态），不等于“已探索”：未探索但仍在视野内的对象会以 `visible=true` 返回。建筑按任一实际占地格判断，`position` 仍是中心格，可能仍在未探索区。
+- `visible=false` 的行是曾观测、当前不可见的最后状态，可能已被摧毁，不能当作实时数据。
+- 对象可见性使用原生 `Mapped` 位并复现地形高度投影；不能直接拿对象地面格判断。己方 MCV 也可能位于高于地面的格，查询会按投影后的格判定。
+- `visible` 是经过高度投影后的当前可见性；`shrouded` 是地面格的原始 `Mapped` 位，两者不是同一个坐标口径。建筑按任一实际占地格判断，`position` 仍是中心格，可能仍在未探索区。
 - 建筑多 `garrison` 字段，单位多 `mission`、`veterancy`、`deployed`、`deploying`；投影不适用的字段会报错。
 - 敌方内部状态不返回：`mission`、`veterancy`、`passengers`、`garrison`、`being_repaired`、`is_primary_factory` 对非本机对象为 `null`；`health`、`weapon`、`position` 等外形可见信息保留。`deployed`/`deploying` 来自 `UnitClass`，步兵恒为 `false`；`undeploying` 引擎未导出。
 - 建筑另可点名 `being_repaired`，表示引擎当前的维修状态；它不在默认字段集里，需要 `fields=["being_repaired"]` 或 `fields=["*"]` 才会返回。它表示「正在修」，不是玩家把开关拨到了开：建筑满血后引擎会自行清除这个标记。
@@ -44,7 +45,7 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 
 - `width`、`height` 各为 1–64，且一次最多 1024 格；越界或超限直接报错，不截断。
 - `shrouded=true` 是玩家还没探索过的地形，这类格子只返回坐标和标志，其他字段一律 `null`，不会猜地形。
-- `shrouded` 与 `visible` 是两件事：前者表示“已探索”，后者表示“此刻可见”。未探索但仍在视野内的格（例如己方建筑脚下）会给出 `shrouded=true, visible=true`；`visible` 与 `shroud_state`（引擎遮蔽计数，负数表示已探索、`1` 表示被遮蔽）不受 `shrouded` 置空。
+- `shrouded` 是地面格的原始 `Mapped` 位（已探索为 `false`），`visible` 是经过地形高度投影后的当前可见性；两者不是同一个坐标口径。`shroud_state` 是引擎原始遮蔽计数，仅作诊断，不能替代 `Mapped`。
 - `land_type` 用引擎枚举渲染成 `{"value", "name"}`；`passability` 是引擎原始值，不是「单位能否进入」的判定，默认不返回。
 - 地图快照与 `frame` 分别读取，不保证同一帧；需要严格同帧时以 `frame` 和后续复核为准。
 
