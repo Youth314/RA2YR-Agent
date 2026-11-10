@@ -179,6 +179,15 @@ class LoaderTests(unittest.TestCase):
         self.assertTrue((created / "build.py").is_file())
         self.assertIsNone(seed_defaults(self.home))
 
+    def test_a_failed_sync_keeps_the_previous_defaults(self):
+        self.tool("default", name="old", identity="old")
+        with patch("ra2yr_agent.actions.loader._copy_defaults",
+                   side_effect=RuntimeError("copy failed")):
+            with self.assertRaises(RuntimeError):
+                sync_defaults(self.home)
+        loaded = load_actions(self.home)
+        self.assertIn("old", {action.name for action in loaded.actions})
+
     def test_sync_replaces_default_and_keeps_extensions_and_config(self):
         self.tool("default", name="stale", identity="stale")
         self.tool("extensions", name="extra", identity="extra")
