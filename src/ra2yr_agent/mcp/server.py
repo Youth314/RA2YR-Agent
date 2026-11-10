@@ -107,6 +107,7 @@ class MCPServer:
         match_id = self._registry.match_of(seat)
         match = self._registry.get(match_id)
         if seat.index in match.ended_seats:
+            self._close_runtime_for(seat)
             raise match_ended(
                 "本席位所在对局已结束；等待主持或用户重开，可用 list_matches 查看状态",
                 match_id=match_id, seat_id=getattr(seat.manager, "seat_id", None),
@@ -342,6 +343,17 @@ class MCPServer:
                 self._runtimes[key] = runtime
             return runtime
 
+    def _close_runtime_for(self, seat: Any) -> None:
+        """Stop the previous holder's loop before a takeover or after a match ends."""
+        try:
+            port = self._registry.engine(seat)
+        except Exception:  # noqa: BLE001 - a dead process has no loop to stop
+            return
+        with self._runtime_lock:
+            runtime = self._runtimes.pop(id(port), None)
+        if runtime is not None:
+            runtime.close()
+
     def _close_runtimes(self) -> None:
         with self._runtime_lock:
             runtimes, self._runtimes = list(self._runtimes.values()), {}
@@ -567,7 +579,9 @@ class MCPServer:
             raise GameProcessError("no match is registered; a seat key cannot be used yet")
         if client is None:
             raise GameProcessError("the caller identity is missing; connect_seat needs it")
-        seat, _fresh, _previous = self._registry.claim(arguments["key"], client)
+        seat, _fresh, previous = self._registry.claim(arguments["key"], client)
+        if previous is not None:
+            self._close_runtime_for(seat)
         identity = self._start_seat_stream(seat)
         return {"match_id": self._registry.match_of(seat),
                 "seat_id": getattr(seat.manager, "seat_id", None),
