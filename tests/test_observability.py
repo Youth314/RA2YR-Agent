@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import shutil
 import tempfile
 from threading import Event
 import unittest
@@ -12,6 +13,15 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from ra2yr_agent import observability as obs
 from ra2yr_agent.paths import AgentHome, StorageError
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _seed_actions(home):
+    target = Path(home) / "actions"
+    target.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(ROOT / "src/ra2yr_agent/actions/default", target / "default")
 
 
 class LoggingTests(unittest.TestCase):
@@ -133,6 +143,7 @@ class LoggingTests(unittest.TestCase):
                 return lambda: None
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {
                 "RA2YR_AGENT_HOME": tmp, "RA2YR_DIAGNOSTIC_LOG": "1"}):
+            _seed_actions(tmp)
             server = MCPServer(engine_port=Port())
             reply = server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                                    "params": {"name": "get_game_info", "arguments": {},
@@ -156,6 +167,7 @@ class LoggingTests(unittest.TestCase):
                 return lambda: None
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {
                 "RA2YR_AGENT_HOME": tmp, "RA2YR_DIAGNOSTIC_LOG": "0"}):
+            _seed_actions(tmp)
             server = MCPServer(engine_port=Port())
             reply = server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                                    "params": {"name": "get_game_info", "arguments": {}}})

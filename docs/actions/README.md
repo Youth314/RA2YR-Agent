@@ -8,27 +8,28 @@ Action 是游戏操作工具的唯一入口：它自带名称、描述、参数 
 - [interfaces.md](interfaces.md)：Action 可以调用的 EnginePort 接口，按能力分组。
 - [conventions.md](conventions.md)：返回形态、枚举、对象 ID、错误类型与刷新语义。
 
-## 配置开关
+## 加载与配置
 
-部署可以用一个 JSON 文件关闭指定的 Action。设置 HOME 后默认读取 `$RA2YR_AGENT_HOME/config/actions.local.json`，未设置时兼容读取仓库内配置；文件不存在时部署侧默认允许全部 Action。环境变量 `RA2YR_ACTIONS_CONFIG` 可以指向另一个路径。扩展的学习目录开关仍需同时允许，完整配置关系见[学习工作区](../learning/README.md#目录配置与部署限制)。
+内置 Action 与扩展 Action 走同一个文件加载器：
+
+- 包内默认：`src/ra2yr_agent/actions/default/`；
+- 应用 HOME：`<home>/actions/default/**/*.py`（框架管理，`sync_actions` 整体替换）与 `<home>/actions/extensions/**/*.py`（用户维护）；
+- 未设置 `RA2YR_AGENT_HOME` 时只加载包内默认；设置后 HOME 是唯一来源，`default` 缺失时用 `sync_actions` 播种，不回退包内副本；
+- 每个 `.py` 导出 `ACTION` 或 `ACTIONS`，递归扫描、按相对路径排序，不写 pyc；
+- `id` 全局唯一（含禁用项）；工具名只在启用的工具之间唯一，禁用项允许重名。
+
+开关分两层：
 
 ```json
-{"default": true, "tools": {"order_units": false, "control_production": false}}
+{"default": true, "tools": {"order_units": false}}
 ```
 
-| 字段 | 含义 |
-| --- | --- |
-| `default` | 没有单独列出的 Action 是否启用，缺省为 `true` |
-| `tools` | 名字到布尔值的映射，键必须是 Action 名 |
+- `<home>/actions/actions.json` 按 `id` 控制已加载的 Action，缺省启用；写错 id 会让加载失败；
+- `$RA2YR_AGENT_HOME/config/actions.local.json`（或 `RA2YR_ACTIONS_CONFIG`）继续作为部署开关，只能在上面的结果上继续收窄；
+- 被关闭的工具不出现在 `tools/list`，直接调用返回「已被配置禁用」；事件处理器关闭后不再产生通知；
+- 6 个生命周期工具不是 Action，始终注册。
 
-规则：
-
-- 键名写错会让服务启动失败并报 `unknown tool name(s)`，不会静默忽略。
-- 被关闭的工具不出现在 `tools/list`，直接调用返回「已被配置禁用」。
-- 被关闭的事件处理器不再产生对应通知。
-- 配置只作用于 Action。6 个生命周期工具不是 Action，始终注册。把生命周期工具的名字写进配置会按未知名报错。
-
-配置只能收窄：文件不能新增 Action，也不能改变被启用 Action 的语义。
+模块路径、导入错误、schema 或重名问题会在构建目录时失败，不发布半套工具。修改后需明确重启 MCP 并让客户端重新发现；热更新尚未实现。
 
 ## 模型文本的维护
 

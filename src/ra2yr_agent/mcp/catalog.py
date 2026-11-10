@@ -9,9 +9,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from ra2yr_agent.actions import Action, by_name
-from ra2yr_agent.prompts import (tool_description, tool_input_schema,
-                                validate_tool_prompts)
+from ra2yr_agent.actions.base import Action
+from ra2yr_agent.actions.loader import action_id, load_actions
+from ra2yr_agent.prompts import tool_description, tool_input_schema
+
+from ra2yr_agent.paths import AgentHome
 
 from .config import ToolSettings, load_settings
 
@@ -128,33 +130,30 @@ class ToolCatalog:
 
 
 def build_catalog(settings: ToolSettings | None = None) -> ToolCatalog:
-    from ra2yr_agent.learning.actions import load_learning_actions
-
-    actions = by_name()
-    gameplay_tools = [action.tool_definition() for action in actions.values()
-                      if action.exposes_tool]
-    # Package prompt resources remain a closed, strictly compared builtin set.
-    validate_tool_prompts([*gameplay_tools, *LIFECYCLE_TOOLS])
-    extensions = load_learning_actions(reserved=set(actions) | LIFECYCLE_NAMES)
-    actions.update((action.name, action) for action in extensions.actions)
-    settings = settings or load_settings(known=frozenset(actions))
-    enabled = settings.enabled - extensions.disabled
-    gameplay_tools.extend(
-        {**action.tool_definition(), "_meta": {"ra2yr_extension": True}}
-        for action in extensions.actions if action.exposes_tool
-    )
-    tools: list[dict[str, Any]] = [
-        tool for tool in gameplay_tools if tool["name"] in enabled
-    ]
-    # Lifecycle tools are infrastructure, not Actions: they are always present
-    # and the Action switches cannot narrow them.
-    tools.extend(LIFECYCLE_TOOLS)
-    enabled_actions = {name: action for name, action in actions.items()
-                       if name in enabled}
+    loaded = load_actions(AgentHome.from_env(required=False))
+    by_id = {action_id(action): action for action in loaded.actions}
+    settings = settings or load_settings(known=frozenset(by_id))
+    # ``actions.json`` is the action switch; deployment config can narrow it
+    # further but never re-enable something the action tree disabled.
+    enabled = loaded.enabled & settings.enabled
+    gameplay_tools: list[dict[str, Any]] = []
+    for identity, action in by_id.items():
+        if identity not in enabled or not action.exposes_tool:
+            continue
+        tool = action.tool_definition()
+        if identity in loaded.extensions:
+            tool = {**tool, "_meta": {"ra2yr_extension": True}}
+        gameplay_tools.append(tool)
+    tools: list[dict[str, Any]] = [*gameplay_tools, *LIFECYCLE_TOOLS]
+    enabled_actions = {action.name: action for identity, action in by_id.items()
+                       if identity in enabled}
+    disabled_ids = (set(by_id) - loaded.enabled) | set(settings.disabled)
+    disabled_names = frozenset(action.name for identity, action in by_id.items()
+                               if identity in disabled_ids)
     return ToolCatalog(
         tools=tuple(tools),
         actions=enabled_actions,
         lifecycle=LIFECYCLE_NAMES,
-        disabled=settings.disabled | extensions.disabled,
+        disabled=disabled_names,
         source=settings.source,
     )

@@ -51,7 +51,8 @@ class SetupTests(unittest.TestCase):
     def test_init_creates_all_areas_and_templates(self):
         self.assertFalse(self.home.root.exists())
         self.assertEqual(self.main("init"), 0)
-        self.assertEqual({p.name for p in self.home.root.iterdir()}, AREAS)
+        self.assertEqual({p.name for p in self.home.root.iterdir()}, AREAS | {"actions"})
+        self.assertTrue((self.home.root / "actions" / "default").is_dir())
         self.assertTrue(all(self.home.directory(area).is_dir() for area in AREAS))
         game = json.loads(self.config("game-runtime.local.json").read_text())
         self.assertNotIn("target_dir", game)

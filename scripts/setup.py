@@ -15,6 +15,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
+from ra2yr_agent.actions.loader import seed_defaults  # noqa: E402
 from ra2yr_agent.paths import AREAS, AgentHome, HOME_ENV  # noqa: E402
 
 if __package__:
@@ -63,10 +64,10 @@ def initialize(home: AgentHome, *, import_config: Path | None = None,
                 prepare_game.read_config(source)
             else:
                 from ra2yr_agent.actions import ACTION_NAMES
-                from ra2yr_agent.learning.actions import load_learning_actions
+                from ra2yr_agent.actions.loader import action_id, load_actions
                 from ra2yr_agent.mcp.config import load_settings
-                extensions = load_learning_actions(home)
-                load_settings(source, known=ACTION_NAMES | {action.name for action in extensions.actions})
+                loaded = load_actions(home)
+                load_settings(source, known=ACTION_NAMES | {action_id(action) for action in loaded.actions})
         else:
             document = {"default": True, "tools": {}}
             if name.startswith("game-"):
@@ -89,6 +90,9 @@ def initialize(home: AgentHome, *, import_config: Path | None = None,
             messages.append(f"created {path}")
         else:
             messages.append(f"preserved {path}")
+    seeded = seed_defaults(home)
+    if seeded is not None:
+        messages.append(f"created {seeded}")
     return messages
 
 

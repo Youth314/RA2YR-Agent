@@ -72,10 +72,9 @@ def _parse(data: Any, target: Path) -> tuple[bool, dict[str, bool]]:
 
 
 def _known_names() -> frozenset[str]:
-    """Only Actions are configurable; lifecycle tools are always registered."""
-    from ra2yr_agent.actions import ACTION_NAMES
+    """Only Actions are configurable, keyed by stable id."""
+    from ra2yr_agent.actions.loader import action_id, load_actions
+    from ra2yr_agent.paths import AgentHome
 
-    from ra2yr_agent.learning.actions import load_learning_actions
-
-    extensions = load_learning_actions()
-    return ACTION_NAMES | frozenset(action.name for action in extensions.actions)
+    loaded = load_actions(AgentHome.from_env(required=False))
+    return frozenset(action_id(action) for action in loaded.actions)

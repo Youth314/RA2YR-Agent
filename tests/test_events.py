@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from test_current_state import Reader
 from ra2yr_agent.actions import ACTION_NAMES
-from ra2yr_agent.actions.events import ACTIONS as EVENT_ACTIONS, BUILDING_READY
+from ra2yr_agent.actions.default.events import ACTIONS as EVENT_ACTIONS, BUILDING_READY
 from ra2yr_agent.mcp.config import ToolSettings
 from ra2yr_agent.engine_port import EnginePort
 from ra2yr_agent.mcp.catalog import build_catalog

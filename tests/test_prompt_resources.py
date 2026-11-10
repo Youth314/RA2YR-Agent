@@ -25,8 +25,8 @@ from ra2yr_agent.mcp.server import MCPServer
 
 
 # Expected published payloads; intentional text/schema edits update these fingerprints.
-TOOLS_SHA256 = "b4adbf476a55dc9d88cc14858db21176f0e0100389e3e94168c208149b7fe6aa"
-SCHEMA_SHA256 = "61d8000fcd7a89e57782f1b7f59e7f87877c3530c47fc769d859bd9bb2519090"
+TOOLS_SHA256 = "bbbcc083c87e3382a72ad4f0d53a662d98f983a45630672151e0b4cc545b6eb0"
+SCHEMA_SHA256 = "dd47b5803c279e2aeccf6672ecd4d33e663b442cb9baf3f5363127d0b998cd03"
 INSTRUCTIONS_SHA256 = "490e4a2820b850687152d737c19660a5a08ecc374d92658a8e19bc624451b644"
 RESOURCE_NAMES = (
     "mcp-instructions.md",
@@ -367,27 +367,6 @@ class PromptValidationTests(unittest.TestCase):
         definitions.append(definitions[0])
         self.assert_resource_error(lambda: prompts.validate_tool_prompts(definitions),
                                    "duplicate.*" + definitions[0]["name"])
-
-    def test_invalid_parameters_fail_before_config_narrowing(self):
-        settings = ToolSettings(enabled=frozenset(), disabled=ACTION_NAMES, source="test")
-        with fake_resources(changed_tool("produce", transform=lambda entry:
-                            entry["parameters"].pop("type"))):
-            self.assert_resource_error(lambda: build_catalog(settings), "missing.*produce.*type")
-
-    def test_missing_category_is_not_silently_ignored(self):
-        with fake_resources({"tools/build.json": None}):
-            self.assert_resource_error(lambda: build_catalog(all_enabled()), "missing")
-
-    def test_missing_prompt_for_a_disabled_action_still_fails(self):
-        settings = ToolSettings(enabled=ACTION_NAMES - {"produce"},
-                                disabled=frozenset({"produce"}), source="test")
-        with fake_resources(changed_tool("produce", remove=True)):
-            self.assert_resource_error(lambda: build_catalog(settings), "missing.*produce")
-
-    def test_unknown_resource_fails_even_when_all_actions_are_disabled(self):
-        settings = ToolSettings(enabled=frozenset(), disabled=ACTION_NAMES, source="test")
-        with fake_resources({"tools/extra.json": '{"not_a_tool": {"description": "unexpected", "parameters": {}}}'}):
-            self.assert_resource_error(lambda: build_catalog(settings), "unknown.*not_a_tool")
 
     def test_no_tool_resources_fail_clearly(self):
         overrides = {name: None for name in RESOURCE_NAMES[1:]}

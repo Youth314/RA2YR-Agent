@@ -67,27 +67,36 @@ def generate(root: Path, name: str, description: str, params: list[str], optiona
     existing = load_learning_actions(home)
     if name in ACTION_NAMES | LIFECYCLE_NAMES | {item.name for item in existing.actions}:
         raise ValueError(f"Action name already exists: {name}")
-    manifest_path = checked_path(root, "actions.json")
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    destination = checked_path(root, f"actions/{name}.py")
-    if destination.exists():
+    actions_root = home.root / "actions"
+    if actions_root.is_symlink():
+        raise ValueError(f"refusing to write through a symlinked Action root: {actions_root}")
+    manifest_path = actions_root / "actions.json"
+    if manifest_path.is_symlink():
+        raise ValueError(f"refusing to replace a symlinked manifest: {manifest_path}")
+    destination = actions_root / "extensions" / f"{name}.py"
+    if destination.exists() or destination.is_symlink():
         raise ValueError(f"refusing to overwrite: {destination}")
     schema = {"type": "object", "properties": dict(entries),
               "required": [key for key in names if key not in optional], "additionalProperties": False}
     validate_action(Action(name=name, description=description.strip(), input_schema=schema,
                            invoke=lambda port, arguments: None))
+    if destination.parent.is_symlink():
+        raise ValueError(f"refusing to write through a symlinked directory: {destination.parent}")
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest = (json.loads(manifest_path.read_text(encoding="utf-8"))
+                if manifest_path.exists() else {})
     source = ("from ra2yr_agent.actions.base import Action\n\n\n"
               "def invoke(port, arguments):\n"
               "    raise NotImplementedError('Implement this Action and add offline tests before enabling it')\n\n\n"
               f"ACTION = Action(name={name!r}, description={description.strip()!r},\n"
               f"                input_schema={schema!r}, invoke=invoke)\n")
-    manifest.setdefault("modules", []).append(destination.relative_to(root).as_posix())
+    manifest.setdefault("default", True)
     manifest.setdefault("tools", {})[name] = False
     destination.parent.mkdir(parents=True, exist_ok=True)
     with destination.open("x", encoding="utf-8") as stream:
         stream.write(source)
     created = destination.stat()
-    temporary = checked_path(root, f".actions-{uuid4().hex}.json")
+    temporary = manifest_path.parent / f".actions-{uuid4().hex}.json"
     try:
         with temporary.open("x", encoding="utf-8") as stream:
             json.dump(manifest, stream, ensure_ascii=False, indent=2)

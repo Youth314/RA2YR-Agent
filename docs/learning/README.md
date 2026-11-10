@@ -51,21 +51,26 @@ python3 -B dev/check_actions.py --learning-root "$PWD" --tests
 
 验证会导入并执行受信任 Python 模块，检查完整目录、名称、描述、schema 和部署配置；`--tests` 额外运行本地测试目录，退出码直接返回。测试应使用 fake port，不连接真实游戏。schema 支持范围以[校验器](../../src/ra2yr_agent/actions/validation.py)为准，未知关键字明确拒绝；校验不注入默认值、不自动转换类型，领域规则仍可使用 Action 自带 `validate`。
 
-## 目录配置与部署限制
+## Action 目录与部署限制
 
-学习仓库中的目录配置采用：
+扩展 Action 不再经过 `learning/actions.json` 的 `modules` 清单。用户动作放在：
 
-```json
-{
-  "modules": ["actions/count_own_units.py"],
-  "default": true,
-  "tools": {"count_own_units": false}
-}
+```text
+<home>/actions/
+├── default/       主仓默认动作，由 sync_actions 维护，不手工编辑
+├── extensions/    用户动作，递归扫描 *.py
+└── actions.json   按 id 的开关
 ```
 
-`modules` 为显式登记的相对 Python 文件路径；省略为空，不扫描所有文件。模块必须位于学习根目录内，路径穿越、绝对路径、符号链接及重复登记都会拒绝。`default` 缺省为 `true`，`tools` 缺省为空；开关名称必须属于已加载扩展。扩展不能覆盖内置 Action 或生命周期工具，导入错误、错误 schema 和重名会阻止新目录构建，不发布半套工具。已登记模块即使工具被禁用也会被导入以建立完整目录；禁用开关不是代码隔离，模块顶层不要执行游戏操作。
+- 每个 `.py` 导出 `ACTION` 或 `ACTIONS`，加载器递归扫描并按相对路径排序；
+- `actions.json` 只含 `default` 与 `tools`（id 到布尔值），未知 id 报错；
+- `id` 全局唯一（含禁用项）；工具名只在启用的工具之间唯一，禁用项允许重名；
+- 部署仍可用 `$RA2YR_AGENT_HOME/config/actions.local.json` 继续收窄，最终启用范围是两层开关的交集；
+- 未设置 HOME 时使用包内默认；设置 HOME 后只扫描 HOME，`actions/default` 缺失时用 `sync_actions` 播种；
+- 旧 `<home>/learning/actions` 不再被加载；扩展必须位于 `actions/extensions`；
+- 导入错误、错误 schema、重名会阻止目录构建，不发布半套工具；禁用开关不是代码隔离，模块顶层不要执行游戏操作。
 
-外层 `$RA2YR_AGENT_HOME/config/actions.local.json` 继续作为部署开关；它可引用已登记扩展名。最终启用范围为学习目录开关与部署开关的交集，任意一侧关闭均不出现在工具列表且不能调用；部署 `default:false` 不会被扩展的默认开启绕过。仅玩家预设接纳服务端标记的扩展工具，主持维持生命周期工具边界。更改这些配置或模块后需明确安排 MCP 重启和客户端重新发现，首版没有热加载。
+仅玩家预设接纳服务端标记的扩展工具，主持维持生命周期工具边界。更改动作文件或开关后需要明确重启 MCP 并让客户端重新发现；热更新尚未实现。受信任 Python 扩展运行在 MCP 进程中，不属于模型文件工具沙箱。
 
 ## DSH 工作空间与权限
 
