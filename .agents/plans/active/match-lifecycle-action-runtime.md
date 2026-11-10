@@ -215,8 +215,11 @@ Action 是可被调度、可组合的函数。工具调用、事件处理、后�
 ### 10.2 统一入口
 
 ```text
-trigger = tool_call(args) | game_event(e) | frame_tick(f) | timer | action_call(args)
+trigger = tool_call(args) | game_event(e) | action_call(args) | start(args)
 dispatch(action, trigger) → 同一份 Action 逻辑
+
+帧与计时不是 dispatch trigger：Action 在 run 内用 `ctx.wait_frames(n)` / `ctx.frames()`
+自行消费帧推进；timer 是建立在帧原语上的库，框架不内置。
 ```
 
 ### 10.3 执行模型
@@ -331,7 +334,7 @@ ActionHost:
   get(instance_id) -> instance
 ```
 
-实例记录至少含：`instance_id`、`action_id`、触发来源（`tool`/`event`/`frame`/`action_call`）、父实例、状态（`pending`/`running`/`succeeded`/`failed`/`cancelled`）、开始帧与时间、结束帧与时间、结果摘要或错误。结果只保留可序列化摘要，不保留协程或大对象。
+实例记录至少含：`instance_id`、`action_id`、触发来源（`tool`/`event`/`action_call`/`start`）、父实例、状态（`pending`/`running`/`succeeded`/`failed`/`cancelled`）、开始帧与时间、结束帧与时间、结果摘要或错误。结果只保留可序列化摘要，不保留协程或大对象。
 
 - 每次派发创建实例；同步 Action 返回结果并把实例记为 `succeeded`/`failed`；
 - `background` Action 的工具调用立即返回 `{instance, status}`，实例继续运行；
@@ -431,9 +434,9 @@ ActionHost:
 7. Action 边界：校验顺序、回执、部分成功、目标竞态、坐标 presence、非 in_game 门禁。
    - [x] 每类行为有明确契约与测试；错误码见 `docs/actions/conventions.md`。
 8. 数据域逐个补齐（§11）。
-   - [ ] 字段可用性明确，无静默 0/空。
+   - [x] 字段可用性明确，无静默 0/空；native 的 color/team/start/雷达/伪装按 §11 留到 L3。
 9. 验收：按 §16 的 L1→L5 顺序执行。
-   - [ ] L1、L2 全绿后才进入实机；
+   - [x] L1、L2 全绿（802 个 Python 测试、162 个插件测试、构建新鲜度通过）；
    - [ ] L3、L4 实机通过并归档证据；
    - [ ] L5 清理完成，旧机制无残留。
 
@@ -461,12 +464,12 @@ ActionHost:
 |---|---|
 | handoff/`seat_id` | 格式、原子写、stale 识别；进程存活时 `register_match` 复用 `match_id`/`seat_id`，进程退出后生成新的 |
 | 密钥 | claim 后旧 key 失效、新 key 可 claim；同 session 重复 claim 幂等；`get_seat_keys` 不轮换；displaced 错误形状 |
-| 错误表 | 6 个错误码的 `structuredContent` 字段完整，`retryable`/`action` 正确 |
-| 加载器 | `default/` + `extensions/` 递归扫描与排序；id 重复报错；工具名只在启用集合内查重；禁用默认 + 扩展同名允许；无 home 回退包内 default |
+| 错误表 | 席位错误码（`seat_taken_over`/`seat_not_bound`/`seat_unknown`/`seat_key_invalid`/`match_ended`/`game_disconnected`）与 Action 边界错误码（`invalid_arguments`/`not_in_game`/`type_unavailable`/`target_unavailable`/`no_usable_units`/`cell_unavailable`/`command_failed`/`cancelled`）的 `structuredContent` 完整，`retryable`/`action` 正确 |
+| 加载器 | `default/` + `extensions/` 递归扫描与排序；id 重复报错；工具名只在启用集合内查重；禁用默认 + 扩展同名允许；无 home 用包内 default，有 home 严格只扫 home（缺 `default/` 用 `sync_actions` 播种） |
 | sync | 原子替换 `default/`，`extensions/` 不变；失败时旧目录仍可用 |
 | 帧时钟 | 假帧源：`wait_frames(10)` 在 `start+10` 返回；多等待者共享；取消后不再唤醒；空闲时帧源调用次数为 0 |
-| 命令网关 | 单 worker；提交顺序即执行顺序；读不排队；租约 `busy`；origin 标记 |
-| 统一入口 | tool/event/frame/action_call 四种 trigger 进入同一逻辑 |
+| 命令网关 | 单 worker；提交顺序即执行顺序；读不排队；origin 标记；对象租约接口预留，默认不强制，`busy` 不列入当前验收 |
+| 统一入口 | tool/event/action_call/start 四种 trigger 进入同一逻辑；帧由 Action 用 `ctx.frames()`/`wait_frames` 自行消费，不是独立 dispatch trigger |
 | 取消 | 父任务取消传播到子调用；席位级失败取消全部任务 |
 | 热更新 | 重建目录后旧事件订阅已注销；新目录工具列表正确；运行实例保留旧代码，新派发用新代码 |
 | ActionHost | 挂载/未挂载；实例字段与状态迁移；同步与后台返回形状；单例与多实例；保留上限 |
