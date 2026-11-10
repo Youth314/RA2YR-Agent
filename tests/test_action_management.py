@@ -14,6 +14,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from ra2yr_agent.actions.loader import sync_defaults
+from ra2yr_agent.engine.ra2yrcpp.client import RA2YRCppError
 from ra2yr_agent.engine_port import EnginePort
 from ra2yr_agent.mcp.server import MCPServer
 from ra2yr_agent.paths import AgentHome
@@ -71,6 +72,11 @@ class HostAttachmentTests(unittest.TestCase):
             engine.attach_action_host(object())
 
 
+class DisconnectPort(Port):
+    def query_units(self, **kwargs):
+        raise RA2YRCppError("connection lost") from OSError("down")
+
+
 class ManagementToolTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="ra2yr-manage-")
@@ -123,6 +129,15 @@ class ManagementToolTests(unittest.TestCase):
     def test_stopping_an_unknown_instance_is_an_error(self):
         reply = self.call("stop_action", {"instance": "act-missing"})
         self.assertTrue(reply["result"]["isError"])
+
+    def test_a_disconnected_game_cancels_the_seat_runtime(self):
+        server = MCPServer(engine_port=DisconnectPort(), output=StringIO())
+        self.addCleanup(server.close)
+        reply = server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                               "params": {"name": "query_units", "arguments": {}}})
+        self.assertTrue(reply["result"]["isError"])
+        self.assertEqual(reply["result"]["structuredContent"]["code"], "game_disconnected")
+        self.assertEqual(server._runtimes, {})
 
     def test_reload_keeps_the_running_instance(self):
         instance = self.call("bg_probe")["result"]["structuredContent"]["instance"]

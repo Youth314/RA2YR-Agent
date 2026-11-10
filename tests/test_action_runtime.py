@@ -116,6 +116,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual([name for name, _ in order], ["first", "second"])
         self.assertEqual(len({ident for _, ident in order}), 1)
         self.assertNotEqual(order[0][1], threading.get_ident())
+        self.assertTrue(runtime.gateway.last_origin.startswith("serial#act-"))
 
     def test_background_action_is_cancelled_by_close(self):
         started = threading.Event()

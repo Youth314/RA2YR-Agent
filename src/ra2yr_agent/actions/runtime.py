@@ -48,13 +48,15 @@ class CommandGateway:
         self._thread = threading.Thread(target=self._run, name=f"ra2yr-{name}",
                                         daemon=True)
         self._closed = False
+        self.last_origin: str | None = None
         self._thread.start()
 
-    def submit(self, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> concurrent.futures.Future:
+    def submit(self, fn: Callable[..., Any], *args: Any, origin: str | None = None,
+               **kwargs: Any) -> concurrent.futures.Future:
         if self._closed:
             raise RuntimeError("command gateway is closed")
         future: concurrent.futures.Future = concurrent.futures.Future()
-        self._queue.put((fn, args, kwargs, future))
+        self._queue.put((fn, args, kwargs, future, origin))
         return future
 
     def _run(self) -> None:
@@ -62,9 +64,11 @@ class CommandGateway:
             item = self._queue.get()
             if item is None:
                 return
-            fn, args, kwargs, future = item
+            fn, args, kwargs, future, origin = item
             if not future.set_running_or_notify_cancel():
                 continue
+            self.last_origin = origin
+            LOG.debug("command origin=%s target=%r", origin, fn)
             try:
                 future.set_result(fn(*args, **kwargs))
             except BaseException as exc:  # noqa: BLE001 - handed to the caller
@@ -127,7 +131,8 @@ class ActionContext:
         return self.runtime.frames(timeout=timeout)
 
     async def command(self, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
-        future = self.runtime.gateway.submit(fn, *args, **kwargs)
+        origin = f"{_identity(self.action)}#{self.instance.id}"
+        future = self.runtime.gateway.submit(fn, *args, origin=origin, **kwargs)
         return await asyncio.wrap_future(future)
 
     async def call(self, action_id: str, payload: Any = None) -> Any:

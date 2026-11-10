@@ -300,6 +300,7 @@ class MCPServer:
                 logging.getLogger(__name__).exception("game process operation failed")
                 return self._tool_error(f"game process operation failed: {type(error).__name__}")
         else:
+            port = None
             try:
                 if action.validate is not None:
                     action.validate(arguments)
@@ -317,6 +318,8 @@ class MCPServer:
                 return self._tool_error(exc)
             except RA2YRCppError as exc:
                 if isinstance(exc.__cause__, OSError):
+                    if port is not None:
+                        self._cancel_runtime_for_port(port)
                     return self._tool_error(
                         game_disconnected(str(exc), **self._seat_context(client)))
                 return self._tool_error(str(exc))
@@ -342,6 +345,13 @@ class MCPServer:
                     attach(runtime)
                 self._runtimes[key] = runtime
             return runtime
+
+    def _cancel_runtime_for_port(self, port: Any) -> None:
+        """Stop this seat's loop after a transport failure; the next call recreates it."""
+        with self._runtime_lock:
+            runtime = self._runtimes.pop(id(port), None)
+        if runtime is not None:
+            runtime.close()
 
     def _close_runtime_for(self, seat: Any) -> None:
         """Stop the previous holder's loop before a takeover or after a match ends."""

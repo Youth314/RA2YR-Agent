@@ -388,10 +388,11 @@ ActionHost:
    - [x] 读取返回的 `frame` 与查询时点一致（含 `list_buildable`）。
    - native 没有帧事件，使用“有等待者才启动”的按需泵。
 6. Action 运行时与加载：调度线程、统一 dispatch、组合、取消与监督、命令网关、`home/actions` 目录与 sync。
-   - [ ] 后台 Action 由事件启动；组合调用可用；席位失效时全部取消。
+   - [x] 后台 Action 由事件启动；组合调用可用；席位失效时全部取消。
    - [x] 默认动作从家目录加载，`sync_actions` 更新后生效；`extensions/` 不受影响。
    - [x] 修改动作文件后调用 `reload_actions`，模型下一轮看到新工具，无需重启 MCP/DSH；运行实例保留旧代码。
-   - [ ] 并发写由网关排序，不依赖 ra2yrcpp 队列顺序；读不加锁；解析与下发之间的同步段不 `await`。
+   - [x] 并发写由网关排序，不依赖 ra2yrcpp 队列顺序；读不加锁；解析与下发之间的同步段不 `await`；命令带 origin。
+   - [x] `EnginePort.actions` 实例管理、单例/多实例、保留上限、`list_actions`/`stop_action` 薄封装。
 7. Action 边界：校验顺序、回执、部分成功、目标竞态、坐标 presence、非 in_game 门禁。
    - [ ] 每类行为有明确契约与测试。
 8. 数据域逐个补齐（§11）。
