@@ -63,6 +63,13 @@ class ReloadTests(unittest.TestCase):
         directory = self.home.root / "learning" / "actions"
         directory.mkdir(parents=True, exist_ok=True)
         (directory / f"{name}.py").write_text(source, encoding="utf-8")
+        manifest = self.home.root / "learning" / "actions.json"
+        data = json.loads(manifest.read_text()) if manifest.exists() else {
+            "default": True, "tools": {}}
+        data.setdefault("modules", [])
+        if f"{name}.py" not in data["modules"]:
+            data["modules"].append(f"{name}.py")
+        manifest.write_text(json.dumps(data), encoding="utf-8")
 
     def reload(self):
         return self.server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
@@ -89,6 +96,7 @@ class ReloadTests(unittest.TestCase):
         self.write_extension()
         config = self.home.root / "learning" / "actions.json"
         config.write_text(json.dumps({"default": True,
+                                      "modules": ["extra_probe.py"],
                                       "tools": {"extra_probe": False}}), encoding="utf-8")
         reply = self.reload()
         body = reply["result"]["structuredContent"]

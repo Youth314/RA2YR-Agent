@@ -99,6 +99,9 @@ class ManagementToolTests(unittest.TestCase):
         directory.mkdir(parents=True, exist_ok=True)
         (directory / "bg.py").write_text(BACKGROUND, encoding="utf-8")
         (directory / "slow.py").write_text(SLOW, encoding="utf-8")
+        (self.home.root / "learning" / "actions.json").write_text(
+            '{"default": true, "modules": ["bg.py", "slow.py"], "tools": {}}\n',
+            encoding="utf-8")
         self.environment = patch.dict(os.environ, {"RA2YR_AGENT_HOME": str(self.home.root)})
         self.environment.start()
         self.addCleanup(self.environment.stop)

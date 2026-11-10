@@ -295,21 +295,24 @@ async for f in timer.every(10):    # 每 10 帧一次
 
 ```text
 <home>/learning/
-├── actions.json
+├── actions.json    # modules 入口清单 + default/tools 开关
 └── actions/
-    ├── default/    # 主仓维护，sync 时整体替换，.gitignore 忽略
-    └── *.py        # 用户/agent 维护，递归扫描，不限子目录
+    ├── __init__.py
+    ├── default/    # 主仓维护，sync 时整体替换，自动扫描，.gitignore 忽略
+    └── ...         # 用户入口与 helper
 ```
 
 规则：
 
-- `default/` 与其余 `*.py` 都递归扫描，按相对路径排序加载；模块导出 `ACTION` 或 `ACTIONS`；
+- `default/` 自动递归扫描并加载；用户 Action 只加载 `learning/actions.json` 的 `modules` 清单，未登记文件不执行；
+- 用户入口按普通 Python 包 `actions.<name>` 导入，清单可写 `frontline.py`、`economy/income.py`；helper/子目录可用相对 import 共享；
 - 没有 home 时（测试、脚本）以包内 default 目录为根，使用同一加载器；
-- `learning/actions.json` 只放 `default` 与按 `id` 的开关，不再列模块；新增文件即被发现；
-- `sync_actions` 用临时目录原子替换 `learning/actions/default/`，不碰用户文件与开关；想改默认动作就复制到 `learning/actions/` 的其他位置；
+- `learning/actions.json` 含 `default`、`modules`、`tools`；清单缺文件、非法路径或导入失败直接报错；
+- `sync_actions` 用临时目录原子替换 `learning/actions/default/`，不碰用户文件与开关；想改默认动作就复制成新入口并登记；
 - `.gitignore` 忽略 `actions/default/`；默认代码的版本跟主仓/MCP 走，不进 learning 历史；
 - 唯一性只做必要限制：`id` 全局唯一（含禁用项）；工具名只需在**启用的工具**之间唯一，禁用项允许重名；
-- 迁移：旧 `<home>/actions/` 删除，扩展迁入 `learning/actions/`；旧 `learning/actions.json` 去掉 `modules`，旧学习加载器下线；
+- 游戏逻辑只调用 EnginePort 公开能力；标准库可用于算法，禁止下载/网络/越权文件/权限/子进程/系统设置/绕过 EnginePort；
+- 迁移：旧 `<home>/actions/` 删除，扩展迁入 `learning/actions/`；`learning/actions.json` 增加 `modules` 入口；
 - 模型可见文本写进 Action：`description` 是整体说明，`input_schema` 里每个参数写中文说明；生命周期工具的少量文案留在代码，不再需要“工具集与提示 JSON 严格 1:1”的校验；
 - 生命周期工具不属于 actions 目录，也不参与动作开关。
 
@@ -449,7 +452,7 @@ ActionHost:
 | `src/ra2yr_agent/mcp/` | `MatchRegistry`/`Seat` 去掉 host/epoch，加 `seat_id`、密钥语义 |
 | `src/ra2yr_agent/engine_port/` | 帧时钟、一致读取、错误码、事件补齐 |
 | `src/ra2yr_agent/actions/` | Action 抽象扩展（async、组合、后台、`id`）；默认动作目录 |
-| `src/ra2yr_agent/learning/` | 旧加载器下线，迁移到 `home/actions/extensions` |
+| `src/ra2yr_agent/learning/` | 旧加载器下线，迁移到 `learning/actions` + `modules` 清单 |
 | 启动脚本与 handoff | 统一启动、`seat_id`/`match_id` 生成 |
 | DSH 插件 | 队列清理、去掉 epoch/`release_host`、preset 可见性 |
 | `src/ra2yr_agent/prompts/`、插件 `role.ts` | 钥匙机制说明与工具文案 |
@@ -467,7 +470,7 @@ ActionHost:
 | handoff/`seat_id` | 格式、原子写、stale 识别；进程存活时 `register_match` 复用 `match_id`/`seat_id`，进程退出后生成新的 |
 | 密钥 | claim 后旧 key 失效、新 key 可 claim；同 session 重复 claim 幂等；`get_seat_keys` 不轮换；displaced 错误形状 |
 | 错误表 | 席位错误码（`seat_taken_over`/`seat_not_bound`/`seat_unknown`/`seat_key_invalid`/`match_ended`/`game_disconnected`）与 Action 边界错误码（`invalid_arguments`/`not_in_game`/`type_unavailable`/`target_unavailable`/`no_usable_units`/`cell_unavailable`/`command_failed`/`cancelled`）的 `structuredContent` 完整，`retryable`/`action` 正确 |
-| 加载器 | `learning/actions/default/` 与其余 `*.py` 递归扫描与排序；id 重复报错；工具名只在启用集合内查重；禁用默认 + 扩展同名允许；无 home 用包内 default，有 home 严格只扫 `learning/actions`（缺 `default/` 用 `sync_actions` 播种） |
+| 加载器 | `default/` 自动扫描；用户 Action 只加载 `learning/actions.json` 的 `modules`，按普通包 `actions.<name>` 导入，未登记文件不执行；清单缺文件/非法路径/重复/导入错误报错；id 重复报错；工具名只在启用集合内查重；无 home 用包内 default，有 home 严格只扫 `learning/actions`（缺 `default/` 用 `sync_actions` 播种） |
 | sync | 原子替换 `learning/actions/default/`，用户文件与 `actions.json` 不变；失败时旧目录仍可用 |
 | 帧时钟 | 假帧源：`wait_frames(10)` 在 `start+10` 返回；多等待者共享；取消后不再唤醒；空闲时帧源调用次数为 0 |
 | 命令网关 | 单 worker；提交顺序即执行顺序；读不排队；origin 标记；对象租约接口预留，默认不强制，`busy` 不列入当前验收 |

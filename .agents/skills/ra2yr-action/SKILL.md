@@ -34,6 +34,8 @@ CI_DIFF_BASE=main ./scripts/check-ci.sh
 
 接口文档没有的能力就是不存在。
 
+Action 的游戏逻辑只能调用 EnginePort 公开的方法和字段；标准库可用于计算、解析和数据结构。禁止下载或安装依赖、访问网络、读写工作目录外文件、修改文件权限、启动子进程或系统命令、修改系统或环境设置，以及绕过 EnginePort 直接访问引擎或游戏内存。需要新能力时报告缺口，不自行扩展。修改仓库前列出要改的文件并告知用户。
+
 ## Action 契约
 
 `src/ra2yr_agent/actions/base.py` 的 `Action` 字段：

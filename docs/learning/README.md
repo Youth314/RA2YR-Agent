@@ -30,7 +30,7 @@ learning/
     └── check_actions.py -> 主仓校验入口
 ```
 
-开发链接不随学习仓库提交；克隆学习仓库或移动主仓后应重新核对链接。重复初始化不会自动改指向不同位置的已有链接，应先确认原链接用途再手动处理。知识初始内容取自[主仓知识资料](../../game-knowledge/README.md)，仅补缺失文件，不覆盖本地整理；引用主仓的本地链接经开发入口保留可访问性。
+开发链接不随学习仓库提交；克隆学习仓库或移动主仓后应重新核对链接。重复初始化不会自动改指向不同位置的已有链接，应先确认原链接用途再手动处理。知识初始内容取自[主仓知识资料](../../game-knowledge/README.md)，仅补缺失文件，不覆盖本地整理；引用主仓的本地链接经开发入口保留可访问性。`knowledge/` 可自由新增、重组和修改，但结论要保留对局、源码或明确来源，重大改写说明依据。
 
 ## 创建和验证扩展
 
@@ -53,23 +53,25 @@ python3 -B dev/check_actions.py --learning-root "$PWD" --tests
 
 ## Action 目录与部署限制
 
-扩展 Action 不再经过 `learning/actions.json` 的 `modules` 清单。用户动作放在：
+用户 Action 通过 `learning/actions.json` 的 `modules` 清单主动注册：
 
 ```text
 <home>/learning/
-├── actions.json   按 id 的开关
+├── actions.json   modules 入口清单 + 按 id 的开关
 └── actions/
-    ├── default/   主仓默认动作，由 sync_actions 维护，.gitignore 忽略
-    └── *.py       用户动作，递归扫描，不要求 extensions/
+    ├── __init__.py
+    ├── default/   主仓默认动作，由 sync_actions 维护，自动扫描，.gitignore 忽略
+    └── ...        用户入口与 helper
 ```
 
-- 每个 `.py` 导出 `ACTION` 或 `ACTIONS`，加载器递归扫描并按相对路径排序；
-- `actions.json` 只含 `default` 与 `tools`（id 到布尔值），未知 id 报错；
+- 只有 `modules` 列出的 `.py` 会被执行和注册，例如 `"modules": ["frontline.py", "economy/income.py"]`；
+- 入口按普通 Python 包 `actions.<name>` 导入；helper、未登记文件和子目录不会自动执行，可用相对 import 共享；
+- `default/` 自动扫描，由 sync 维护；用户入口必须显式登记；
+- `actions.json` 同时含 `default`、`modules` 与 `tools`（id 到布尔值），未知 id 报错；
 - `id` 全局唯一（含禁用项）；工具名只在启用的工具之间唯一，禁用项允许重名；
 - 部署仍可用 `$RA2YR_AGENT_HOME/config/actions.local.json` 继续收窄，最终启用范围是两层开关的交集；
 - 未设置 HOME 时使用包内默认；设置 HOME 后只扫描 `<home>/learning/actions`，`default/` 缺失时用 `sync_actions` 播种；
-- 扩展放在 `<home>/learning/actions` 下除 `default/` 外的任意位置；旧 `<home>/actions` 不再被加载；
-- 导入错误、错误 schema、重名会阻止目录构建，不发布半套工具；禁用开关不是代码隔离，模块顶层不要执行游戏操作。
+- 清单缺文件、非法路径、导入错误、错误 schema、重名都会阻止目录构建，不发布半套工具；禁用开关不是代码隔离，模块顶层不要执行游戏操作。
 
 仅玩家预设接纳服务端标记的扩展工具，主持维持生命周期工具边界。更改动作文件或开关后由主持调用 `reload_actions` 刷新；服务端会发送工具列表变更通知，Python 代码变更仍需重启 MCP。受信任 Python 扩展运行在 MCP 进程中，不属于模型文件工具沙箱。
 

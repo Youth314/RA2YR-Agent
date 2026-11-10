@@ -53,13 +53,31 @@ class LoaderTests(unittest.TestCase):
         directory.mkdir(parents=True, exist_ok=True)
         path = directory / f"{name}.py"
         path.write_text(source, encoding="utf-8")
+        if where == "extensions":
+            self.register(f"{name}.py")
         return path
+
+    def manifest_data(self) -> dict:
+        if not self.manifest.exists():
+            return {"default": True, "tools": {}}
+        return json.loads(self.manifest.read_text())
+
+    def register(self, relative: str) -> None:
+        data = self.manifest_data()
+        modules = data.setdefault("modules", [])
+        if relative not in modules:
+            modules.append(relative)
+        self.manifest.parent.mkdir(parents=True, exist_ok=True)
+        self.manifest.write_text(json.dumps(data), encoding="utf-8")
 
     def tool(self, where: str = "extensions", name: str = "extra",
              identity: str | None = None) -> Path:
         return self.write(where, name, TOOL.format(name=name, identity=identity or name))
 
     def config(self, payload) -> None:
+        payload = dict(payload)
+        if "modules" not in payload and self.manifest.exists():
+            payload["modules"] = self.manifest_data().get("modules", [])
         self.manifest.parent.mkdir(parents=True, exist_ok=True)
         self.manifest.write_text(json.dumps(payload), encoding="utf-8")
 
@@ -79,6 +97,43 @@ class LoaderTests(unittest.TestCase):
         self.assertEqual([action.name for action in loaded.actions], ["base", "extra"])
         self.assertEqual(loaded.enabled, {"base", "extra"})
         self.assertEqual(loaded.extensions, {"extra"})
+
+    def test_unlisted_modules_and_helpers_are_not_executed(self):
+        self.actions.mkdir(parents=True, exist_ok=True)
+        (self.actions / "helpers.py").write_text("raise RuntimeError('must not run')\n")
+        (self.actions / "unlisted.py").write_text("raise RuntimeError('must not run')\n")
+        self.tool("extensions", name="visible", identity="visible")
+        loaded = load_actions(self.home)
+        self.assertEqual([action.name for action in loaded.actions], ["visible"])
+
+    def test_registered_module_can_import_a_helper_and_subpackage(self):
+        self.actions.mkdir(parents=True, exist_ok=True)
+        (self.actions / "helpers.py").write_text("VALUE = 7\n")
+        nested = self.actions / "economy" / "income.py"
+        nested.parent.mkdir(parents=True)
+        nested.write_text("""from ..helpers import VALUE
+from ra2yr_agent.actions.base import Action
+ACTION = Action(name="income_probe", description="收入探针。", input_schema={"type": "object", "properties": {}},
+    invoke=lambda port, arguments: {"value": VALUE})
+""")
+        self.register("economy/income.py")
+        loaded = load_actions(self.home)
+        by_name = {action.name: action for action in loaded.actions}
+        self.assertIn("income_probe", by_name)
+        self.assertEqual(by_name["income_probe"].invoke(object(), {}), {"value": 7})
+        self.assertEqual(loaded.extensions, {"income_probe"})
+
+    def test_a_registered_missing_module_is_rejected(self):
+        self.config({"default": True, "modules": ["missing.py"], "tools": {}})
+        with self.assertRaisesRegex(ValueError, "missing"):
+            load_actions(self.home)
+
+    def test_modules_must_be_relative_py_paths(self):
+        for value in ("../escape.py", "/tmp/abs.py", "plain", "bad-name.py"):
+            with self.subTest(value=value):
+                self.config({"default": True, "modules": [value], "tools": {}})
+                with self.assertRaises(ValueError):
+                    load_actions(self.home)
 
     def test_a_home_without_actions_tree_loads_no_actions(self):
         loaded = load_actions(self.home)
@@ -192,7 +247,7 @@ class LoaderTests(unittest.TestCase):
     def test_sync_replaces_default_and_keeps_extensions_and_config(self):
         self.tool("default", name="stale", identity="stale")
         self.tool("extensions", name="extra", identity="extra")
-        self.config({"default": True, "tools": {"extra": True}})
+        self.config({"default": True, "modules": ["extra.py"], "tools": {"extra": True}})
         sync_defaults(self.home)
         loaded = load_actions(self.home)
         names = {action.name for action in loaded.actions}
@@ -200,7 +255,7 @@ class LoaderTests(unittest.TestCase):
         self.assertIn("extra", names)
         self.assertIn("query_units", names)
         self.assertEqual(json.loads(self.manifest.read_text()),
-                         {"default": True, "tools": {"extra": True}})
+                         {"default": True, "modules": ["extra.py"], "tools": {"extra": True}})
 
 
 class PackagedCatalogTests(unittest.TestCase):

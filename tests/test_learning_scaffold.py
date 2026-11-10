@@ -152,7 +152,7 @@ class LearningScaffoldTests(unittest.TestCase):
         self.assertEqual(properties["mode"]["enum"], ["进攻", "防守"])
         self.assertNotIn("quoted_probe", loaded.enabled)
         self.assertIn("quoted_probe", loaded.disabled)
-        self.assertNotIn("modules", self.manifest())
+        self.assertIn("quoted_probe.py", self.manifest()["modules"])
         self.assertIs(self.manifest()["tools"]["quoted_probe"], False)
         with self.assertRaises(NotImplementedError):
             action.invoke(object(), {})
@@ -263,6 +263,9 @@ class LearningScaffoldTests(unittest.TestCase):
         module.write_text(original)
         broken = self.home.root / "learning/actions/missing.py"
         broken.write_text("ACTION = object()\n")
+        manifest = self.manifest()
+        manifest["modules"].append("missing.py")
+        self.save_manifest(manifest)
         self.assertNotEqual(self.check().returncode, 0)
 
     def test_checker_does_not_reenable_outer_deployment_disabled_tool(self):

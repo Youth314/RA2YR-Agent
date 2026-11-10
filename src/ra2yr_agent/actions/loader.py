@@ -7,6 +7,7 @@ directory is only the fallback when no home is given.
 
 from __future__ import annotations
 
+import importlib
 import inspect
 import json
 import re
@@ -107,6 +108,19 @@ def validate_action(action: Action) -> Action:
     return wrapped
 
 
+def _exported_actions(module: Any, label: str) -> tuple[Action, ...]:
+    has_action = hasattr(module, "ACTION")
+    has_actions = hasattr(module, "ACTIONS")
+    if not has_action and not has_actions:
+        raise ValueError(f"{label} must export ACTION or ACTIONS")
+    exported = module.ACTIONS if has_actions else (module.ACTION,)
+    if not isinstance(exported, (tuple, list)) or not exported:
+        raise ValueError(f"{label} ACTIONS must be a nonempty list or tuple")
+    if has_action and has_actions and not any(module.ACTION is item for item in exported):
+        raise ValueError(f"{label} ACTION must be included in ACTIONS")
+    return tuple(validate_action(action) for action in exported)
+
+
 def _load_module(path) -> tuple[Action, ...]:
     name = f"_ra2yr_action_{uuid.uuid4().hex}"
     module = types.ModuleType(name)
@@ -116,20 +130,58 @@ def _load_module(path) -> tuple[Action, ...]:
         # Compile source directly: never create bytecode in the actions tree and
         # never reuse an import cache after an edit.
         exec(compile(path.read_bytes(), str(path), "exec"), module.__dict__)
-        has_action = hasattr(module, "ACTION")
-        has_actions = hasattr(module, "ACTIONS")
-        if not has_action and not has_actions:
-            raise ValueError(f"{path} must export ACTION or ACTIONS")
-        exported = module.ACTIONS if has_actions else (module.ACTION,)
-        if not isinstance(exported, (tuple, list)) or not exported:
-            raise ValueError(f"{path} ACTIONS must be a nonempty list or tuple")
-        if has_action and has_actions and not any(module.ACTION is item for item in exported):
-            raise ValueError(f"{path} ACTION must be included in ACTIONS")
-        return tuple(validate_action(action) for action in exported)
+        return _exported_actions(module, str(path))
     except Exception as exc:
         raise ValueError(f"cannot load Action module {path}: {exc}") from exc
     finally:
         sys.modules.pop(name, None)
+
+
+def _manifest_path(base: Path, value: Any) -> tuple[Path, str]:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("Action modules must be nonempty relative paths")
+    relative = Path(value)
+    if relative.is_absolute() or ".." in relative.parts or relative.suffix != ".py":
+        raise ValueError(f"Action module must be a relative .py path: {value}")
+    parts = relative.with_suffix("").parts
+    if parts[0] == DEFAULT_DIR:
+        raise ValueError("default/ is scanned automatically and cannot be registered")
+    if any(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", part) is None for part in parts):
+        raise ValueError(f"Action module has an invalid Python module name: {value}")
+    path = base / relative
+    _no_symlinks(path)
+    if not path.is_file():
+        raise ValueError(f"registered Action module is missing: {path}")
+    return path, ".".join(parts)
+
+
+def _load_registered(base: Path, modules: list[str]) -> tuple[Action, ...]:
+    if not modules:
+        return ()
+    selected = [_manifest_path(base, value) for value in modules]
+    if len({module for _, module in selected}) != len(selected):
+        raise ValueError("Action modules must not contain duplicates")
+    package_root = str(base.parent)
+    sys.path.insert(0, package_root)
+    # Reload from disk: drop the user package and every submodule it imported.
+    for name in [name for name in sys.modules
+                 if name == "actions" or name.startswith("actions.")]:
+        del sys.modules[name]
+    importlib.invalidate_caches()
+    found: list[Action] = []
+    try:
+        for _path, module_name in selected:
+            try:
+                module = importlib.import_module(f"actions.{module_name}")
+            except Exception as exc:
+                raise ValueError(f"cannot import Action module actions.{module_name}: {exc}") from exc
+            found.extend(_exported_actions(module, f"actions.{module_name}"))
+    finally:
+        try:
+            sys.path.remove(package_root)
+        except ValueError:
+            pass
+    return tuple(found)
 
 
 def _split_home(home: AgentHome | Path | None) -> Path | None:
@@ -147,6 +199,8 @@ def _path_modules(root: Path, *, skip: tuple[str, ...] = ()) -> list[tuple[str, 
     selected = []
     for path in found:
         relative = path.relative_to(root)
+        if relative.name == "__init__.py":
+            continue
         if relative.parts and relative.parts[0] in skip:
             continue
         _no_symlinks(path)
@@ -170,9 +224,9 @@ def _package_modules() -> list[tuple[str, object]]:
     return sorted(found, key=lambda item: item[0])
 
 
-def _read_config(path: Path | None) -> tuple[bool, dict[str, bool], str | None]:
+def _read_config(path: Path | None) -> tuple[bool, dict[str, bool], list[str], str | None]:
     if path is None or not path.exists():
-        return True, {}, None
+        return True, {}, [], None
     _no_symlinks(path)
     if not path.is_file():
         raise ValueError(f"Action configuration is not a file: {path}")
@@ -182,7 +236,7 @@ def _read_config(path: Path | None) -> tuple[bool, dict[str, bool], str | None]:
         raise ValueError(f"cannot read Action configuration {path}: {exc}") from exc
     if not isinstance(data, dict):
         raise ValueError(f"{path} must contain a JSON object")
-    extra = set(data) - {"default", "tools"}
+    extra = set(data) - {"default", "tools", "modules"}
     if extra:
         raise ValueError(f"{path} has unsupported keys: {', '.join(sorted(extra))}")
     default = data.get("default", True)
@@ -192,40 +246,54 @@ def _read_config(path: Path | None) -> tuple[bool, dict[str, bool], str | None]:
     if not isinstance(switches, dict) or any(not isinstance(value, bool)
                                              for value in switches.values()):
         raise ValueError(f'"tools" in {path} must map ids to booleans')
-    return default, switches, str(path)
+    modules = data.get("modules", [])
+    if (not isinstance(modules, list)
+            or any(not isinstance(value, str) or not value.strip() for value in modules)):
+        raise ValueError(f'"modules" in {path} must be a list of relative .py paths')
+    if len(set(modules)) != len(modules):
+        raise ValueError(f'"modules" in {path} must not contain duplicates')
+    return default, switches, modules, str(path)
 
 
 def load_actions(home: AgentHome | Path | None = None) -> LoadedActions:
-    """Load the learning action tree, or packaged defaults without a home."""
+    """Load packaged defaults plus explicitly registered user Action modules.
+
+    Defaults are scanned because they ship with the runtime. User Actions are
+    imported only from ``actions.json``'s ``modules`` list, as members of the
+    ordinary ``actions`` package, so helpers need no separate whitelist.
+    """
     root = _split_home(home)
     if root is None:
-        roots = [(False, _package_modules())]
-        config_path = None
+        defaults = _package_modules()
+        user_actions: tuple[Action, ...] = ()
+        default, switches, source = True, {}, None
     else:
         learning = root / LEARNING_DIR
         base = learning / ACTIONS_DIR
-        # A home is authoritative: missing ``default`` means no packaged
-        # fallback; run ``sync_actions`` to seed or refresh it. Everything
-        # outside ``default/`` is a user Action, regardless of subdirectory.
-        roots = [(False, _path_modules(base / DEFAULT_DIR)),
-                 (True, _path_modules(base, skip=(DEFAULT_DIR,)))]
         config_path = learning / CONFIG_NAME if (learning / CONFIG_NAME).exists() else None
+        default, switches, modules, source = _read_config(config_path)
+        # A home is authoritative: missing ``default`` means no packaged
+        # fallback; run ``sync_actions`` to seed or refresh it.
+        defaults = _path_modules(base / DEFAULT_DIR)
+        user_actions = _load_registered(base, modules)
 
     actions: list[Action] = []
     extension_ids: set[str] = set()
     seen_ids: set[str] = set()
-    for is_extension, modules in roots:
-        for _relative, path in modules:
-            for action in _load_module(path):
-                identity = action_id(action)
-                if identity in seen_ids:
-                    raise ValueError(f"duplicate Action id: {identity}")
-                seen_ids.add(identity)
-                actions.append(action)
-                if is_extension:
-                    extension_ids.add(identity)
-
-    default, switches, source = _read_config(config_path)
+    for _relative, path in defaults:
+        for action in _load_module(path):
+            identity = action_id(action)
+            if identity in seen_ids:
+                raise ValueError(f"duplicate Action id: {identity}")
+            seen_ids.add(identity)
+            actions.append(action)
+    for action in user_actions:
+        identity = action_id(action)
+        if identity in seen_ids:
+            raise ValueError(f"duplicate Action id: {identity}")
+        seen_ids.add(identity)
+        actions.append(action)
+        extension_ids.add(identity)
     unknown = sorted(set(switches) - seen_ids)
     if unknown:
         raise ValueError("unknown Action id(s): " + ", ".join(unknown))

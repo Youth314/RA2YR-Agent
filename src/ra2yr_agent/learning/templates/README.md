@@ -8,7 +8,7 @@
 python3 -B dev/new_action.py --learning-root "$PWD" --name count_own_units --description "统计己方单位数量。"
 ```
 
-在生成的模块中实现 `invoke(port, arguments)`，只调用已提供的 EnginePort 接口；需要组合、等帧或持续运行时，可改成 `async def run(ctx, trigger)`，后台工具加 `background=True`。脚手架生成未实现函数并默认将新动作登记为禁用；完成实现和本地测试后，再把 `actions.json` 中对应 id 的开关设为 `true`。
+在生成的模块中实现 `invoke(port, arguments)`；游戏逻辑只能调用已提供的 EnginePort 接口，标准库可用于算法。需要组合、等帧或持续运行时，可改成 `async def run(ctx, trigger)`，后台工具加 `background=True`。脚手架会登记入口并默认将新动作设为禁用；完成实现和本地测试后，再把 `actions.json` 中对应 id 的开关设为 `true`。
 
 ## 校验与测试
 
@@ -17,7 +17,7 @@ python3 -B dev/check_actions.py --learning-root "$PWD"
 python3 -B dev/check_actions.py --learning-root "$PWD" --tests
 ```
 
-`actions.json` 只含 `default` 与按 `id` 的 `tools` 开关，不再有 `modules`；`actions/` 下除 `default/` 外的所有 `.py` 都会递归加载，不要求放在 `extensions/`。外层部署配置仍可进一步禁用。修改后由主持调用 `reload_actions` 刷新目录与工具列表，不需要重启 MCP；运行中的实例继续使用旧代码。
+`actions.json` 的 `modules` 是唯一入口清单；只有清单里的 `.py` 会被加载和注册，helper、实验文件和未登记子目录不会执行。入口按普通 Python 包 `actions.<name>` 导入，可拆文件、分子目录，也可用相对 import 共享 helper。`default` 与 `tools` 控制默认可见性和按 id 的开关；外层部署配置仍可进一步禁用。修改后由主持调用 `reload_actions` 刷新目录与工具列表，不需要重启 MCP；运行中的实例继续使用旧代码。
 
 ## 经验回流
 

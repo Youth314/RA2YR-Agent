@@ -7,7 +7,7 @@ description: 在共享 learning 工作区创建、修改和校验扩展 Action�
 
 ## 范围
 
-只修改 `<home>/learning/actions/`（`default/` 除外）、`<home>/learning/actions.json` 和本地测试；知识内容按当前维护任务整理。`dev/` 与主项目资料是只读链接，HOME 外层部署配置和主仓源码不在本任务范围内。编辑前与其他会话人工协调。
+只修改 `<home>/learning/actions/`（`default/` 除外）、`<home>/learning/actions.json` 和本地测试；Action 只有登记在 `actions.json` 的 `modules` 中才会被加载，未登记文件可作 helper；知识内容按当前维护任务整理。`dev/` 与主项目资料是只读链接，HOME 外层部署配置和主仓源码不在本任务范围内。编辑前与其他会话人工协调。
 
 ## 必须依据
 
@@ -19,7 +19,7 @@ description: 在共享 learning 工作区创建、修改和校验扩展 Action�
 python3 -B dev/new_action.py --learning-root "$PWD" --name count_own_units --description "统计己方单位数量。"
 ```
 
-脚手架在 `<home>/learning/actions/` 生成一个同步 `invoke` 模块，并把对应 id 写进 `<home>/learning/actions.json` 的 `tools`（默认禁用）。参数语法见 `--help`；已有文件或重名时先检查，不覆盖。
+脚手架在 `<home>/learning/actions/` 生成一个同步 `invoke` 模块，把入口写进 `<home>/learning/actions.json` 的 `modules`，并把对应 id 写进 `tools`（默认禁用）。参数语法见 `--help`；已有文件或重名时先检查，不覆盖。
 
 模块导出 `ACTION` 或 `ACTIONS`，使用 `ra2yr_agent.actions.base.Action`：
 
@@ -29,11 +29,11 @@ python3 -B dev/new_action.py --learning-root "$PWD" --name count_own_units --des
 - 后台工具：`background=True`，调用立即返回实例；默认单例，`multi_instance=True` 才允许并存；
 - 模型可见文本直接写在模块里：`description` 和每个顶层参数的 `description`，不需要主仓 prompt JSON。
 
-模块顶层只定义元数据和函数，不执行游戏操作。不要自行订阅事件、开线程或跨对局保存对象 ID；需要等帧用 `ctx.wait_frames()`/`ctx.frames()`，写命令用 `await ctx.command(...)`，Action 之间用 `ctx.actions`。Action 与知识都来自对战经验：先和对战 agent 讨论、核对证据，再把结论落盘；编写 Action 只依据工作目录内资料和 `dev/` 链接，不读取工作目录外的实现或文档。扩展是受信任 Python 代码，不是安全沙箱。
+模块顶层只定义元数据和函数，不执行游戏操作。不要自行订阅事件、开线程或跨对局保存对象 ID；需要等帧用 `ctx.wait_frames()`/`ctx.frames()`，写命令用 `await ctx.command(...)`，Action 之间用 `ctx.actions`。Action 的游戏逻辑只能调用 EnginePort 公开方法和字段；标准库可用于算法。禁止下载或安装依赖、访问网络、读写工作目录外文件、修改文件权限、启动子进程或系统命令、修改系统或环境设置，以及绕过 EnginePort 直接访问引擎或游戏内存。Action 与知识都来自对战经验：先和对战 agent 讨论、核对证据，再把结论落盘；编写 Action 只依据工作目录内资料和 `dev/` 链接，不读取工作目录外的实现或文档。任何仓库修改前先告知用户要改哪些文件，得到同意后再动手。扩展是受信任 Python 代码，不是安全沙箱。
 
 ## 启用与热更新
 
-`<home>/learning/actions.json` 只含 `default` 与按 `id` 的 `tools` 开关，不再有 `modules`。写完并测试后把对应 id 设为 `true`。由主持调用 `reload_actions` 刷新目录与 `tools/list`；不需要重启 MCP。运行中的实例继续使用旧代码。
+`<home>/learning/actions.json` 的 `modules` 是入口清单；只有清单里的 `.py` 会被加载。入口按普通包 `actions.<name>` 导入，helper 和未登记文件不会执行。写完并测试后把对应 id 设为 `true`。由主持调用 `reload_actions` 刷新目录与 `tools/list`；不需要重启 MCP。运行中的实例继续使用旧代码。
 
 ## 验证
 

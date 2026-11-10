@@ -91,8 +91,11 @@ def generate(root: Path, name: str, description: str, params: list[str], optiona
               "    raise NotImplementedError('Implement this Action and add offline tests before enabling it')\n\n\n"
               f"ACTION = Action(name={name!r}, description={description.strip()!r},\n"
               f"                input_schema={schema!r}, invoke=invoke)\n")
-    manifest.pop("modules", None)
     manifest.setdefault("default", True)
+    manifest.setdefault("modules", [])
+    relative = destination.relative_to(actions_root).as_posix()
+    if relative not in manifest["modules"]:
+        manifest["modules"].append(relative)
     manifest.setdefault("tools", {})[name] = False
     destination.parent.mkdir(parents=True, exist_ok=True)
     with destination.open("x", encoding="utf-8") as stream:
