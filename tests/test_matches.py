@@ -422,11 +422,60 @@ class KeyLifecycleTest(unittest.TestCase):
         match = registry.create([self.root / "a"])
         (self.root / "a" / "instance.json").write_text(json.dumps({
             "schema": 1, "seat": 0, "name": "Renamed", "port": 15000,
-            "udp_port": 1234, "seats": ["Renamed"], "player_count": 1,
+            "udp_port": 1234, "seats": ["a"], "player_count": 1,
         }))
         self.assertTrue(registry.refresh(match))
         self.assertEqual(match.seats[0].name, "Renamed")
         self.assertEqual(match.seats[0].port, 15000)
+
+    def test_reconcile_reports_a_configuration_change_without_mutating_keys(self):
+        manifest = self.root / "a" / "game-runtime-manifest.json"
+        manifest.write_text(json.dumps({
+            "files": [], "prepare_state": {"fingerprint": "old"}}))
+        registry = MatchRegistry(manager_factory=lambda target: None)
+        match = registry.create([self.root / "a"])
+        key = match.keys[0]
+        manifest.write_text(json.dumps({
+            "files": [], "prepare_state": {"fingerprint": "new"}}))
+        change = registry.reconcile(match)
+        self.assertTrue(change.changed)
+        self.assertTrue(change.configuration)
+        self.assertEqual(match.keys, [key])
+
+    def test_reconcile_keeps_keys_when_only_the_seat_port_moves(self):
+        registry = MatchRegistry(manager_factory=lambda target: None)
+        match = registry.create([self.root / "a"])
+        key = match.keys[0]
+        instance = self.root / "a" / "instance.json"
+        data = json.loads(instance.read_text())
+        data["port"] = 15000
+        instance.write_text(json.dumps(data))
+        change = registry.reconcile(match)
+        self.assertTrue(change.changed)
+        self.assertTrue(change.seats)
+        self.assertFalse(change.configuration)
+        self.assertEqual(match.seats[0].port, 15000)
+        self.assertEqual(match.keys, [key])
+
+    def test_a_modified_generated_file_is_refused_at_registration(self):
+        manifest = self.root / "a" / "game-runtime-manifest.json"
+        manifest.write_text(json.dumps({
+            "files": [{"file": "spawn.ini", "sha256": "0" * 64}]}))
+        registry = MatchRegistry(manager_factory=lambda target: None)
+        with self.assertRaisesRegex(MatchError, "modified after preparation"):
+            registry.create([self.root / "a"])
+
+    def test_reconcile_reports_a_player_list_change_as_configuration(self):
+        registry = MatchRegistry(manager_factory=lambda target: None)
+        match = registry.create([self.root / "a"])
+        instance = self.root / "a" / "instance.json"
+        data = json.loads(instance.read_text())
+        data["seats"] = ["a", "b"]
+        data["player_count"] = 2
+        instance.write_text(json.dumps(data))
+        change = registry.reconcile(match)
+        self.assertTrue(change.configuration)
+        self.assertEqual(len(match.seats), 1)
 
 
 class ConcurrentStartTest(unittest.TestCase):

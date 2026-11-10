@@ -6,9 +6,9 @@ MCP 注册 7 个生命周期工具：`register_match`、`connect_seat`、`get_se
 
 ## `register_match`
 
-读取配置里的目录池或实例列表，校验每个准备目录的席位、端口与共享参数，注册或刷新一场对局，返回 `match_id` 与每个席位的 `seat_id`、`seat_index`、目录、端口和持有状态。不返回钥匙。
+读取配置里的目录池或实例列表，校验每个准备目录的席位、端口与共享参数，注册或刷新一场对局，返回 `match_id`、`changed`、`keys_rotated` 与每个席位的 `seat_id`、`seat_index`、目录、端口和持有状态。不返回钥匙。
 
-同一配置重复调用返回同一场对局。目录仍被运行中的旧对局占用时拒绝复用；所有进程已退出后才允许新对局接管这些目录。
+准备配置未变时重复调用返回同一场对局；`prepare_state.fingerprint` 变化时重建对局并换发钥匙；仅席位名称/服务端口变化时原地更新并关闭旧连接；运行中拒绝任何变化。目录仍被运行中的旧对局占用时拒绝复用；所有进程已退出后才允许新对局接管这些目录。
 
 ## `connect_seat`
 
@@ -64,7 +64,7 @@ MCP 注册 7 个生命周期工具：`register_match`、`connect_seat`、`get_se
 
 配置按显式 `--config`、`RA2YR_GAME_CONFIG`、`RA2YR_AGENT_HOME/config/game-runtime.local.json`、仓库内 `config/game-runtime.local.json` 的顺序选择；字段定义见[准备游戏目录](build-and-prepare.md#准备游戏目录)。一份配置可以描述一个目录，也可以描述一场对局（目录池 `instances_root`）：后者由 `register_match` 注册席位，每个席位的目录与服务端口互不共享。目标目录必须存在、含 `game-runtime-manifest.json` 与启动器，否则拒绝操作。
 
-这里只做结构检查，不重新校验文件哈希；完整性校验由 `prepare_game.py --update` 负责。
+注册会读取 `game-runtime-manifest.json` 的 `prepare_state.fingerprint`，并校验 `spawn.ini`、`spawnmap.ini`、`instance.json`、`ra2yrcpp.json` 与引擎副本 `libra2yrcpp.dll`、`ra2yrcppcli.exe` 的实际哈希是否仍与清单一致；生成文件或引擎副本被改过会拒绝注册。完整目录的复制、替换和全量哈希保护仍由 `prepare_game.py --update` 负责。
 
 ## 限制
 

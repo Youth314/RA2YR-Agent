@@ -355,15 +355,93 @@ class SeatRoutingTest(unittest.TestCase):
         self.assertEqual([seat["port"] for seat in value["seats"]], [14521, 14522])
         self.assertNotIn("key", value["seats"][0])
         self.assertNotIn("prompt", value["seats"][0])
+        self.assertFalse(value["changed"])
+        self.assertFalse(value["keys_rotated"])
 
         # The same configuration resolves to the same match on a second call.
         again = self._call("register_match", {}, "another")
-        self.assertEqual(again["result"]["structuredContent"]["match_id"], value["match_id"])
+        repeated = again["result"]["structuredContent"]
+        self.assertEqual(repeated["match_id"], value["match_id"])
+        self.assertFalse(repeated["changed"])
+        self.assertFalse(repeated["keys_rotated"])
 
         keys = self._call("get_seat_keys", {}, "host")
         key_seats = keys["result"]["structuredContent"]["seats"]
         self.assertEqual([seat["seat_index"] for seat in key_seats], [0, 1])
         self.assertTrue(all(seat["key"] for seat in key_seats))
+
+    def test_register_match_updates_a_changed_seat_without_rotating_keys(self):
+        config = self.root / "match.json"
+        config.write_text(json.dumps({
+            "instances": [{"target_dir": str(self.root / "a")},
+                          {"target_dir": str(self.root / "b")}],
+            "spawn": {"players": [{"type": "agent", "name": "a"},
+                                  {"type": "agent", "name": "b"}]},
+        }))
+        self.server._config_path = config
+        first = self._call("register_match", {}, "host")["result"]["structuredContent"]
+        key = self._call("get_seat_keys", {}, "host")["result"]["structuredContent"]["seats"][0]["key"]
+        instance = self.root / "a" / "instance.json"
+        data = json.loads(instance.read_text())
+        data["port"] = 15021
+        instance.write_text(json.dumps(data))
+        (self.root / "a" / "ra2yrcpp.json").write_text(json.dumps({"port": 15021}))
+        config.write_text(json.dumps({
+            "instances": [{"target_dir": str(self.root / "a"), "port": 15021},
+                          {"target_dir": str(self.root / "b")}],
+            "spawn": {"players": [{"type": "agent", "name": "a"},
+                                  {"type": "agent", "name": "b"}]},
+        }))
+        changed = self._call("register_match", {}, "host")["result"]["structuredContent"]
+        self.assertTrue(changed["changed"])
+        self.assertFalse(changed["keys_rotated"])
+        self.assertEqual(changed["match_id"], first["match_id"])
+        self.assertEqual(changed["seats"][0]["port"], 15021)
+        keys = self._call("get_seat_keys", {}, "host")["result"]["structuredContent"]["seats"]
+        self.assertEqual(keys[0]["key"], key)
+
+    def test_register_match_refuses_changes_while_the_match_is_running(self):
+        config = self.root / "match.json"
+        config.write_text(json.dumps({
+            "instances": [{"target_dir": str(self.root / "a")},
+                          {"target_dir": str(self.root / "b")}],
+            "spawn": {"players": [{"type": "agent", "name": "a"},
+                                  {"type": "agent", "name": "b"}]},
+        }))
+        self.server._config_path = config
+        instance = self.root / "a" / "instance.json"
+        data = json.loads(instance.read_text())
+        data["port"] = 15021
+        instance.write_text(json.dumps(data))
+        (self.root / "a" / "ra2yrcpp.json").write_text(json.dumps({"port": 15021}))
+        config.write_text(json.dumps({
+            "instances": [{"target_dir": str(self.root / "a"), "port": 15021},
+                          {"target_dir": str(self.root / "b")}],
+            "spawn": {"players": [{"type": "agent", "name": "a"},
+                                  {"type": "agent", "name": "b"}]},
+        }))
+        with patch.object(self.registry, "has_running_instances", return_value=True):
+            result = self._call("register_match", {}, "host")
+        self.assertTrue(result["result"]["isError"])
+        self.assertIn("stop_match", result["result"]["content"][0]["text"])
+
+    def test_register_match_rotates_keys_for_a_new_configuration(self):
+        config = self.root / "match.json"
+        config.write_text(json.dumps({
+            "instances": [{"target_dir": str(self.root / "a")},
+                          {"target_dir": str(self.root / "b")}],
+            "spawn": {"players": [{"type": "agent", "name": "a"},
+                                  {"type": "agent", "name": "b"}]},
+        }))
+        self.server._config_path = config
+        first = self._call("register_match", {}, "host")["result"]["structuredContent"]
+        manifest = self.root / "a" / "game-runtime-manifest.json"
+        manifest.write_text(json.dumps({
+            "files": [], "prepare_state": {"fingerprint": "new-config"}}))
+        changed = self._call("register_match", {}, "host")["result"]["structuredContent"]
+        self.assertTrue(changed["changed"])
+        self.assertTrue(changed["keys_rotated"])
+        self.assertNotEqual(changed["match_id"], first["match_id"])
 
     def _pool(self, names):
         root = self.root / "pool"

@@ -486,12 +486,30 @@ class MCPServer:
                                  udp_port=udp_ports[seat] if seat < len(udp_ports) else None)
         directories = [item["target_dir"] for item in instances]
         match = self._registry.current(directories)
+        changed = False
+        keys_rotated = False
         if match is not None:
             was_running = match.running
             running = self._registry.has_running_instances(match)
-            if was_running and not running:
+            if running:
+                change = self._registry.reconcile(match, apply=False)
+                if change.changed:
+                    raise GameProcessError(
+                        "prepared directories changed while the match is running; "
+                        "stop_match first")
+            elif was_running:
+                # A stopped match is retired; re-registering starts a fresh one
+                # so keys cannot be reused across two match runs.
                 self._registry.retire(match)
                 match = None
+            else:
+                change = self._registry.reconcile(match)
+                if change.configuration:
+                    self._registry.retire(match)
+                    match = None
+                    changed = True
+                else:
+                    changed = change.changed
         if match is None:
             # Directories are reusable only after every process in the previous
             # match has stopped; a changed slot list must not detach live seats.
@@ -507,9 +525,8 @@ class MCPServer:
             except ValueError as error:
                 raise GameProcessError(
                     f"{error}；先准备这些目录再取对局配置") from error
-        else:
-            # The directories may have been prepared again since registration.
-            self._registry.refresh(match)
+            keys_rotated = True
+            changed = True
         seats = [{"seat_index": seat.index,
                   "seat_id": getattr(seat.manager, "seat_id", None),
                   "name": seat.name,
@@ -517,7 +534,8 @@ class MCPServer:
                   "port": seat.port,
                   "bound": seat.binding.holder is not None}
                  for seat in match.seats]
-        return {"match_id": match.id, "name": match.name, "seats": seats}
+        return {"match_id": match.id, "name": match.name,
+                "changed": changed, "keys_rotated": keys_rotated, "seats": seats}
 
     @staticmethod
     def _agent_names(config: Mapping[str, Any]) -> list[str]:

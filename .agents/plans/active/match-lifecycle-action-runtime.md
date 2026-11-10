@@ -313,6 +313,7 @@ async for f in timer.every(10):    # 每 10 帧一次
 - 唯一性只做必要限制：`id` 全局唯一（含禁用项）；工具名只需在**启用的工具**之间唯一，禁用项允许重名；
 - 游戏逻辑只调用 EnginePort 公开能力；标准库可用于算法，禁止下载/网络/越权文件/权限/子进程/系统设置/绕过 EnginePort；
 - 迁移：旧 `<home>/actions/` 删除，扩展迁入 `learning/actions/`；`learning/actions.json` 增加 `modules` 入口；
+- `register_match` 保存准备快照：`prepare_state.fingerprint` 变化重建 match/钥匙；仅席位名/端口变化原地更新；生成文件或引擎副本与 manifest 不符时拒绝；运行中拒绝变化。
 - 模型可见文本写进 Action：`description` 是整体说明，`input_schema` 里每个参数写中文说明；生命周期工具的少量文案留在代码，不再需要“工具集与提示 JSON 严格 1:1”的校验；
 - 生命周期工具不属于 actions 目录，也不参与动作开关。
 
