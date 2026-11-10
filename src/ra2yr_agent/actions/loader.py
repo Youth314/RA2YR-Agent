@@ -88,6 +88,8 @@ def validate_action(action: Action) -> Action:
         raise ValueError(f"Action {action.name} is background but is not a tool")
     if not isinstance(action.background, bool) or not isinstance(action.multi_instance, bool):
         raise ValueError(f"Action {action.name} background/multi_instance must be boolean")
+    if not isinstance(action.requires_game, bool):
+        raise ValueError(f"Action {action.name} requires_game must be boolean")
     if (not isinstance(action.provides, tuple) or not isinstance(action.requires, tuple)
             or any(not isinstance(value, str) for value in action.provides + action.requires)):
         raise ValueError(f"Action {action.name} provides/requires must be string tuples")

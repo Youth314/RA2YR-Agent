@@ -89,7 +89,10 @@ class MCPServer:
                 "seat_id": getattr(seat.manager, "seat_id", None),
                 "seat_index": seat.index}
 
-    def _seat_port(self, client: str | None) -> Any:
+    def _bound_seat(self, client: str | None) -> Any:
+        """Resolve a caller's bound seat without creating an engine connection."""
+        if self._registry is None:
+            return None
         seats = self._registry.seats()
         if not seats:
             raise seat_unknown(
@@ -114,6 +117,38 @@ class MCPServer:
                 "本席位所在对局已结束；等待主持或用户重开，可用 list_matches 查看状态",
                 match_id=match_id, seat_id=getattr(seat.manager, "seat_id", None),
                 seat_index=seat.index)
+        return seat
+
+    @staticmethod
+    def _seat_engine_ready(seat: Any) -> bool:
+        """Whether the MCP process record says the game reached its service port."""
+        try:
+            status = seat.manager.status()
+        except Exception:  # noqa: BLE001 - an unreadable process is simply not ready
+            return False
+        game = status.get("game") if isinstance(status, Mapping) else None
+        return (isinstance(status, Mapping) and status.get("state") == "running"
+                and isinstance(game, Mapping) and bool(game.get("engine_ready")))
+
+    def _require_game_for_action(self, client: str | None) -> None:
+        """Stop gameplay Actions before they touch a non-running engine."""
+        seat = self._bound_seat(client)
+        if seat is None or self._seat_engine_ready(seat):
+            return
+        # Keep the error on the same structured surface as ActionError: the
+        # model should wait/start the match, not treat a stopped game as a
+        # disconnected transport or retry the shortcut.
+        raise ToolError(
+            "not_in_game",
+            "this seat has no game in a match yet; start the match and wait for in_game "
+            "before calling gameplay Actions",
+            retryable=True, action="start_match", **self._seat_context(client))
+
+    def _seat_port(self, client: str | None) -> Any:
+        seat = self._bound_seat(client)
+        if seat is None:
+            raise seat_unknown(
+                "当前 MCP 还没有对局；先调用 register_match 注册配置，再用 connect_seat 接管")
         port = self._registry.engine(seat)
         port.set_notice_sink(lambda envelope, seat=seat: self._notify_seat(seat, envelope))
         self._runtime_for(port)
@@ -313,6 +348,8 @@ class MCPServer:
             try:
                 if action.validate is not None:
                     action.validate(arguments)
+                if getattr(action, "requires_game", True):
+                    self._require_game_for_action(client)
                 port = self._port(client)
                 runtime = self._runtime_for(port)
                 if getattr(action, "background", False):
@@ -667,6 +704,7 @@ class MCPServer:
 
     def _start_seat_stream(self, seat: Any) -> dict[str, Any] | None:
         """Start this seat's receiver once and report the identity the game has."""
+        ready = self._seat_engine_ready(seat)
         try:
             port = self._registry.engine(seat)
             port.set_notice_sink(lambda envelope, seat=seat: self._notify_seat(seat, envelope))
@@ -675,7 +713,7 @@ class MCPServer:
             if callable(start):
                 start()
             seat.stream_started = True
-            return self._seat_identity(port)
+            return self._seat_identity(port) if ready else None
         except Exception as exc:  # noqa: BLE001 - connecting must not depend on the game
             logging.getLogger(__name__).warning(
                 "could not start the seat event stream: %s", exc)

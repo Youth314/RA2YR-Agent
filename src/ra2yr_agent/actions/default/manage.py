@@ -45,6 +45,7 @@ ACTIONS = (
             "additionalProperties": False,
         },
         invoke=_list,
+        requires_game=False,
     ),
     Action(
         name="stop_action",
@@ -64,5 +65,6 @@ ACTIONS = (
             "additionalProperties": False,
         },
         invoke=_stop,
+        requires_game=False,
     ),
 )

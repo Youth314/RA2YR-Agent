@@ -312,6 +312,7 @@ async for f in timer.every(10):    # 每 10 帧一次
 - `.gitignore` 忽略 `actions/default/`；默认代码的版本跟主仓/MCP 走，不进 learning 历史；
 - 唯一性只做必要限制：`id` 全局唯一（含禁用项）；工具名只需在**启用的工具**之间唯一，禁用项允许重名；
 - 游戏逻辑只调用 EnginePort 公开能力；标准库可用于算法，禁止下载/网络/越权文件/权限/子进程/系统设置/绕过 EnginePort；
+- 游戏 Action 默认 `requires_game=true`，MCP 在未进对局/进程未 ready 时直接返回 `not_in_game`，不连接引擎等超时；管理 Action 标记 `false`；`connect_seat` 对局前跳过身份探测。
 - 迁移：旧 `<home>/actions/` 删除，扩展迁入 `learning/actions/`；`learning/actions.json` 增加 `modules` 入口；
 - `register_match` 保存准备快照：`prepare_state.fingerprint` 变化重建 match/钥匙；仅席位名/端口变化原地更新；生成文件或引擎副本与 manifest 不符时拒绝；运行中拒绝变化。
 - 模型可见文本写进 Action：`description` 是整体说明，`input_schema` 里每个参数写中文说明；生命周期工具的少量文案留在代码，不再需要“工具集与提示 JSON 严格 1:1”的校验；

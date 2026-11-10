@@ -165,7 +165,8 @@ class SeatRoutingTest(unittest.TestCase):
                 return {"state": "running", "game": None}
 
             def status(self):
-                return {"state": "stopped", "game": None, "directory": str(self.target), "port": 0}
+                return {"state": "running", "game": {"game_id": "fake", "engine_ready": True},
+                        "directory": str(self.target), "port": 0}
 
         class Engine:
             def __init__(self, seat):
@@ -260,6 +261,24 @@ class SeatRoutingTest(unittest.TestCase):
         value = again["result"]["structuredContent"]
         self.assertEqual((value["house_id"], value["country"]), (3, 2))
         self.assertIsNone(value["identity_note"])
+
+    def test_gameplay_action_fails_fast_before_the_game_starts(self):
+        for seat in self.match.seats:
+            seat.manager.status = lambda: {"state": "stopped", "game": None}
+        self._call("connect_seat", {"key": self.match.keys[0]}, "s1")
+        result = self._call("query_units", {}, "s1")["result"]
+        self.assertTrue(result["isError"])
+        self.assertEqual(result["structuredContent"]["code"], "not_in_game")
+        self.assertTrue(result["structuredContent"]["retryable"])
+        self.assertEqual(result["structuredContent"]["action"], "start_match")
+
+    def test_connect_seat_skips_the_identity_probe_before_start(self):
+        for seat in self.match.seats:
+            seat.manager.status = lambda: {"state": "stopped", "game": None}
+        result = self._call("connect_seat", {"key": self.match.keys[0]}, "s1")
+        value = result["result"]["structuredContent"]
+        self.assertIsNone(value["house_id"])
+        self.assertIn("not reached in_game", value["identity_note"])
 
     def test_unbound_tool_returns_structured_seat_not_bound(self):
         result = self._call("get_player_state", {}, "nobody")["result"]
@@ -379,7 +398,8 @@ class SeatRoutingTest(unittest.TestCase):
                                   {"type": "agent", "name": "b"}]},
         }))
         self.server._config_path = config
-        first = self._call("register_match", {}, "host")["result"]["structuredContent"]
+        with patch.object(self.registry, "has_running_instances", return_value=False):
+            first = self._call("register_match", {}, "host")["result"]["structuredContent"]
         key = self._call("get_seat_keys", {}, "host")["result"]["structuredContent"]["seats"][0]["key"]
         instance = self.root / "a" / "instance.json"
         data = json.loads(instance.read_text())
@@ -392,7 +412,8 @@ class SeatRoutingTest(unittest.TestCase):
             "spawn": {"players": [{"type": "agent", "name": "a"},
                                   {"type": "agent", "name": "b"}]},
         }))
-        changed = self._call("register_match", {}, "host")["result"]["structuredContent"]
+        with patch.object(self.registry, "has_running_instances", return_value=False):
+            changed = self._call("register_match", {}, "host")["result"]["structuredContent"]
         self.assertTrue(changed["changed"])
         self.assertFalse(changed["keys_rotated"])
         self.assertEqual(changed["match_id"], first["match_id"])
@@ -438,7 +459,8 @@ class SeatRoutingTest(unittest.TestCase):
         manifest = self.root / "a" / "game-runtime-manifest.json"
         manifest.write_text(json.dumps({
             "files": [], "prepare_state": {"fingerprint": "new-config"}}))
-        changed = self._call("register_match", {}, "host")["result"]["structuredContent"]
+        with patch.object(self.registry, "has_running_instances", return_value=False):
+            changed = self._call("register_match", {}, "host")["result"]["structuredContent"]
         self.assertTrue(changed["changed"])
         self.assertTrue(changed["keys_rotated"])
         self.assertNotEqual(changed["match_id"], first["match_id"])
@@ -616,7 +638,8 @@ class SeatRoutingTest(unittest.TestCase):
             "instances_root": str(root),
             "spawn": {"players": [{"type": "agent", "name": "Alpha"}]},
         }))
-        after = self._call("register_match", {}, "host")["result"]["structuredContent"]
+        with patch.object(self.registry, "has_running_instances", return_value=False):
+            after = self._call("register_match", {}, "host")["result"]["structuredContent"]
         self.assertEqual(len(after["seats"]), 1)
         self.assertNotEqual(after["match_id"], before["match_id"])
 
@@ -712,6 +735,8 @@ class SeatRoutingTest(unittest.TestCase):
         self._call("connect_seat", {"key": self.match.keys[1]}, "s2")
         active_keys = list(self.match.keys)
         self.match.running = True
+        for seat in self.match.seats:
+            seat.manager.status = lambda: {"state": "stopped", "game": None}
         self.server._output = __import__("io").StringIO()
 
         self.server._notify_seat(self.match.seats[0], {

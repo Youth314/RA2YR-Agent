@@ -40,6 +40,8 @@ class Action:
     background: bool = False
     #: Background Actions are singletons unless this is true.
     multi_instance: bool = False
+    #: Gameplay Actions require an in-game seat; management Actions do not.
+    requires_game: bool = True
     #: Names of services this Action offers or needs.
     provides: tuple[str, ...] = ()
     requires: tuple[str, ...] = ()

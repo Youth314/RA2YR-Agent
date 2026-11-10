@@ -53,6 +53,7 @@ Action 的游戏逻辑只能调用 EnginePort 公开的方法和字段；标准�
 | `on_event` | 同步事件处理器：`on_event(port, event)` |
 | `background` | 工具被调用时立即返回实例，不等待 `run` 结束 |
 | `multi_instance` | 允许同一后台 Action 并存多个实例；默认单例 |
+| `requires_game` | 默认 `true`；管理类 Action（如 `list_actions`/`stop_action`）设为 `false`，否则 MCP 在未进对局时直接返回 `not_in_game` |
 | `provides` / `requires` | Action 之间的服务声明（预留给组合使用） |
 
 - `input_schema` 与 `invoke`/`run` 同时存在才是工具；`events` 与 `on_event`/`run` 同时存在才是事件处理器。

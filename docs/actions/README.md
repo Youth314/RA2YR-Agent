@@ -1,6 +1,6 @@
 # Actions
 
-Action 是游戏操作工具的唯一入口：它自带名称、描述、参数 schema、校验和实现，MCP 服务据此发布游戏工具；只处理事件的 Action 不注册为工具，而是把游戏事实变成通知。`connect_seat` 等生命周期工具不由 Action 定义，见 [MCP catalog](../../src/ra2yr_agent/mcp/catalog.py) 与 [lifecycle.json](../../src/ra2yr_agent/prompts/tools/lifecycle.json)。
+Action 是游戏操作工具的唯一入口：它自带名称、描述、参数 schema、校验和实现，MCP 服务据此发布游戏工具；只处理事件的 Action 不注册为工具，而是把游戏事实变成通知。游戏 Action 默认 `requires_game=true`：MCP 在席位没有运行中的游戏、或进程尚未 ready 时直接返回 `not_in_game`，不会先连接引擎再等超时；`list_actions`、`stop_action` 这类管理 Action 标记为 false，可在对局前使用。`connect_seat` 等生命周期工具不由 Action 定义，见 [MCP catalog](../../src/ra2yr_agent/mcp/catalog.py) 与 [lifecycle.json](../../src/ra2yr_agent/prompts/tools/lifecycle.json)。
 
 ## 这组文档
 

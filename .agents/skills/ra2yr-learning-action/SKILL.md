@@ -29,7 +29,7 @@ python3 -B dev/new_action.py --learning-root "$PWD" --name count_own_units --des
 - 后台工具：`background=True`，调用立即返回实例；默认单例，`multi_instance=True` 才允许并存；
 - 模型可见文本直接写在模块里：`description` 和每个顶层参数的 `description`，不需要主仓 prompt JSON。
 
-模块顶层只定义元数据和函数，不执行游戏操作。不要自行订阅事件、开线程或跨对局保存对象 ID；需要等帧用 `ctx.wait_frames()`/`ctx.frames()`，写命令用 `await ctx.command(...)`，Action 之间用 `ctx.actions`。Action 的游戏逻辑只能调用 EnginePort 公开方法和字段；标准库可用于算法。禁止下载或安装依赖、访问网络、读写工作目录外文件、修改文件权限、启动子进程或系统命令、修改系统或环境设置，以及绕过 EnginePort 直接访问引擎或游戏内存。Action 与知识都来自对战经验：先和对战 agent 讨论、核对证据，再把结论落盘；编写 Action 只依据工作目录内资料和 `dev/` 链接，不读取工作目录外的实现或文档。任何仓库修改前先告知用户要改哪些文件，得到同意后再动手。扩展是受信任 Python 代码，不是安全沙箱。
+游戏 Action 默认 `requires_game=true`，由 MCP 在未进对局时直接返回 `not_in_game`；纯管理类 Action 才设为 `false`。模块顶层只定义元数据和函数，不执行游戏操作。不要自行订阅事件、开线程或跨对局保存对象 ID；需要等帧用 `ctx.wait_frames()`/`ctx.frames()`，写命令用 `await ctx.command(...)`，Action 之间用 `ctx.actions`。Action 的游戏逻辑只能调用 EnginePort 公开方法和字段；标准库可用于算法。禁止下载或安装依赖、访问网络、读写工作目录外文件、修改文件权限、启动子进程或系统命令、修改系统或环境设置，以及绕过 EnginePort 直接访问引擎或游戏内存。Action 与知识都来自对战经验：先和对战 agent 讨论、核对证据，再把结论落盘；编写 Action 只依据工作目录内资料和 `dev/` 链接，不读取工作目录外的实现或文档。任何仓库修改前先告知用户要改哪些文件，得到同意后再动手。扩展是受信任 Python 代码，不是安全沙箱。
 
 ## 启用与热更新
 
