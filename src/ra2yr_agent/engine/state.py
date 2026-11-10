@@ -155,11 +155,16 @@ def project_state(
         if obj.object_type == 6:
             visible = (visible or obj.pointer_self in visible_addresses
                        or bool(getattr(obj, "footprint_visible", False)))
+        # Own units and structures are always drawn for their owner.  The map
+        # visibility bitmap can lag or omit the cell under an own object; using
+        # it to filter own objects made a visible MCV disappear from queries.
+        owner = houses.get(obj.pointer_house)
+        if owner is not None and owner == player.array_index:
+            visible = True
         if not visible:
             continue
         key = "buildings" if obj.object_type == 6 else "units"
         type_info = types.get(obj.pointer_technotypeclass)
-        owner = houses.get(obj.pointer_house)
         name = type_name(type_info.name if type_info is not None else "", obj.object_type)
         row = {
             "type_name": name,

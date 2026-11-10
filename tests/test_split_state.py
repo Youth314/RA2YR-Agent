@@ -285,7 +285,7 @@ class SplitStateTests(unittest.TestCase):
 
     def test_building_envelope_projection_and_history(self):
         reader = Reader()
-        reader.state.objects = [unit(object_type=6)]
+        reader.state.objects = [unit(object_type=6, pointer_house=200)]
         engine = EnginePort(reader)
         result = engine.query_buildings()
         self.assertEqual(set(result), {"frame", "current_player_house_id", "buildings", "returned"})
@@ -297,8 +297,8 @@ class SplitStateTests(unittest.TestCase):
         self.assertEqual(set(full), {"id", "visible", "observed_frame", "type_id", "type_name",
                                      "owner_house_id", "is_mine", "health", "position", "garrison",
                                      "being_repaired", "is_primary_factory"})
-        self.assertEqual(engine.query_buildings(owner="self")["returned"], 1)
-        self.assertEqual(engine.query_buildings(owner=1)["returned"], 0)
+        self.assertEqual(engine.query_buildings(owner="self")["returned"], 0)
+        self.assertEqual(engine.query_buildings(owner=1)["returned"], 1)
         self.assertEqual(engine.query_buildings(type_name="GI")["returned"], 1)
         selected = engine.query_buildings(id=original["id"], fields=["garrison"])["buildings"][0]
         self.assertEqual(set(selected), {"id", "visible", "observed_frame", "garrison"})

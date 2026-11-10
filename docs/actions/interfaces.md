@@ -27,7 +27,7 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 - `id` 是本实例分配的不透明观测 ID，单位与建筑共用同一编号空间。
 - `type_id` 是规则 ID（如 `GAPOWR`），与 `list_buildable` 返回的 `type_id` 同名可比对；`type_name` 是显示名。
 - `type_name_zh` 只对单位提供；建筑不返回该字段，请求它会报错。
-- `visible=false` 的行是曾观测、当前不可见的最后状态，可能已被摧毁，不能当作实时数据。
+- `visible=false` 的行是曾观测、当前不可见的最后状态，可能已被摧毁，不能当作实时数据。己方单位和建筑不受地图可见性过滤，始终返回并标记 `visible=true`；地图位图滞后时也不会漏掉己方 MCV 等单位。
 - `visible` 是当前能否看到（地图格的绘制状态），不等于“已探索”：未探索但仍在视野内的对象会以 `visible=true` 返回。建筑按任一实际占地格判断，`position` 仍是中心格，可能仍在未探索区。
 - 建筑多 `garrison` 字段，单位多 `mission`、`veterancy`、`deployed`、`deploying`；投影不适用的字段会报错。
 - 敌方内部状态不返回：`mission`、`veterancy`、`passengers`、`garrison`、`being_repaired`、`is_primary_factory` 对非本机对象为 `null`；`health`、`weapon`、`position` 等外形可见信息保留。`deployed`/`deploying` 来自 `UnitClass`，步兵恒为 `false`；`undeploying` 引擎未导出。

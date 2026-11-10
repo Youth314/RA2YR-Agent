@@ -82,8 +82,8 @@ class ObjectPoolTests(unittest.TestCase):
 
     def test_never_seen_hidden_objects_are_not_revealed(self):
         reader, engine = self.make_engine([
-            unit(pointer_self=900),
-            unit(pointer_self=901, coordinates=NS(x=513, y=257, z=0)),
+            unit(pointer_self=900, pointer_house=200),
+            unit(pointer_self=901, pointer_house=200, coordinates=NS(x=513, y=257, z=0)),
         ])
         reader.map.cells[6].shrouded = True
         self.assertEqual(engine.query_units(visible=None)["returned"], 1)
@@ -134,7 +134,7 @@ class ObjectPoolTests(unittest.TestCase):
             engine._pool.resolve_address(first["id"])
 
     def test_occluded_cell_drops_the_object_into_history(self):
-        reader, engine = self.make_engine()
+        reader, engine = self.make_engine([unit(pointer_house=200)])
         original = engine.query_units(fields=["*"])["units"][0]
         reader.map.cells[5].visibility = 0
         reader.state.current_frame = 43
