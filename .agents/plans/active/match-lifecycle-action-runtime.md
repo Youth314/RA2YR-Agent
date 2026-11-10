@@ -350,18 +350,52 @@ ActionHost:
 
 ## 11. 数据域
 
-读路径确定后逐项补，先记录已知缺口：
+审计结论（2026-11，只读核对 proto/parser/Python）：
 
-- **meta**：地图名、模式、颜色、队伍、起始位置；多数目前 unavailable；
-- **units/buildings**：字段集、敌方字段裁剪（血量、mission、garrison、主工厂）；
-- **own**：生产队列/能力、雷达、经济、电力；雷达当前缺失，记 `NOT_EXPORTED`；
-- **map**：当前可见 / 已探索 / 未知的语义，cell 字段与地形暴露范围；
-- **可见性细节**：运输内单位、伪装/潜伏、建筑驻军是否出现在列表中。
+**已支持，勿再列为缺口**
+
+- units：`weapon`、`target`（仅本机）、`passengers`、`passenger_types`（仅本机）、`inside_transport`、`mission`、`veterancy`、`deployed`、`deploying`；
+- buildings：`garrison`、`being_repaired`、`is_primary_factory`；
+- 运输内单位不进入列表但保留 ID；建筑驻军不进入单位列表；建筑任一实际占地格可见即整栋可见；
+- meta：`match_scores`/`color_scheme` 仅赛后存在；`superweapons` 本机含充能、他方只给类型。
+
+**本轮决策**
+
+- 敌方内部状态置 `null`：`mission`、`veterancy`、`passengers`、`garrison`、`being_repaired`、`is_primary_factory`；`health`、`weapon`、`position`、`type_*`、`owner` 等外形可见信息保留；
+- 暴露 `start_credits`、`is_human_player`（对局前即公开的玩家信息）；本机与 `players` 名单都返回；
+- 暴露 `deployed`/`deploying`：来自 `UnitClass` 的 `Deployed`/`IsDeploying`，步兵恒 `false`；`undeploying` proto 有字段但 parser 未赋值，不导出；
+- `destination`、`selected` 暂不导出，按需再加。
+
+**Python 未暴露（低风险候选）**
+
+- `destination`（FootClass 目的地）、`selected`；`tech_level` 字段存在但 parser 从未赋值，不能当模式用。
+
+**native 未导出（留到 L3 评估）**
+
+- 对局中 color/team/start_position/start_cell、地图名、模式、雷达状态、伪装/潜伏/探测标志；
+- `PrerequisiteGroups.radar` 只是前置条件，不是玩家雷达状态；
+- 颜色只有赛后 `MatchScore.color_scheme`，对局中 `House` 没有颜色字段；
+- 伪装/潜伏只能用地图格 `visibility` 近似，无法区分“看不见”和“伪装”。
+
+**地图语义**
+
+- `visible` 表示当前绘制可见；`shrouded` 表示已探索，两者独立；未探索格只返回坐标与标志，其余 `null`；
+- `visible=None` 只表示 proto 缺字段；对象可见性在缺字段时回退 `not shrouded`；
+- `shroud_state` 是引擎遮蔽计数（负数已探索、`1` 遮蔽），不是三态枚举。
+
+**L3 必验**
+
+- 敌方裁剪、`health`/`weapon` 保留；
+- 运输装车/卸车、驻军进入/撤离、建筑占地可见；
+- `deployed`/`deploying` 在 MCV/基地车上的变化；
+- `start_credits`/`is_human_player` 与对局前信息一致；
+- 地图 `shrouded=true, visible=true`、未知格、`shroud_state` 边界；
+- 若后续补 native：颜色/起始位置/雷达/伪装。
 
 ## 12. 隐私
 
 - 读取是当前玩家视角，不是全知视图；不可见对象/格不进入列表；
-- 字段按所属方/可见性裁剪；
+- 敌方内部状态按 §11 置 `null`；外形可见信息保留；
 - native raw proto 不直接暴露给上层。
 
 ## 13. 兼容与迁移

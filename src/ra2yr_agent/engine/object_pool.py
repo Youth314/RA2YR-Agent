@@ -14,10 +14,11 @@ UNIT_FIELDS = frozenset({
     "id", "type_id", "type_name", "type_name_zh", "owner_house_id", "is_mine",
     "health", "position", "mission", "veterancy", "passengers",
     "passenger_types", "inside_transport", "weapon", "target", "visible",
-    "observed_frame",
+    "observed_frame", "deployed", "deploying",
 })
 BUILDING_FIELDS = ((UNIT_FIELDS - {"mission", "veterancy", "passengers", "passenger_types",
-                                   "inside_transport", "target", "weapon", "type_name_zh"})
+                                   "inside_transport", "target", "weapon", "type_name_zh",
+                                   "deployed", "deploying"})
                    | {"garrison", "being_repaired", "is_primary_factory"})
 #: Always returned when the caller names fields, so a row can be referenced later.
 IDENTITY_FIELDS = ("id", "visible", "observed_frame")

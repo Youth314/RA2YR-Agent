@@ -109,6 +109,9 @@ def project_state(
         "alive": not house.defeated,
         "defeated": house.defeated,
         "current_player": house.current_player,
+        "start_credits": (getattr(house, "start_credits", -1)
+                          if getattr(house, "start_credits", -1) >= 0 else None),
+        "is_human_player": bool(getattr(house, "is_human_player", False)),
         # Public: the game shows every house's superweapon charge.
         "superweapons": _superweapons(house),
         "start_position": None, "start_cell": None, "color": None, "team": None,
@@ -125,6 +128,9 @@ def project_state(
         "country_id": player.faction or None,
         "money": player.money,
         "power": {"output": player.power_output, "drain": player.power_drain},
+        "start_credits": (getattr(player, "start_credits", -1)
+                          if getattr(player, "start_credits", -1) >= 0 else None),
+        "is_human_player": bool(getattr(player, "is_human_player", False)),
         "defeated": player.defeated,
     }
     houses = {house.self: house.array_index for house in state.houses if house.self}
@@ -184,6 +190,12 @@ def project_state(
             row["passenger_types"] = _passenger_types(obj, row["is_mine"])
             row["weapon"] = current_weapon(obj, type_info)
             row["target"] = target_of(obj)
+            row["deployed"] = bool(getattr(obj, "deployed", False))
+            row["deploying"] = bool(getattr(obj, "deploying", False))
+            if row["is_mine"] is not True:
+                row["mission"] = None
+                row["veterancy"] = None
+                row["passengers"] = {"current": None, "maximum": None}
         else:
             row["garrison"] = {
                 "current": obj.occupants if obj.occupants >= 0 else None,
@@ -191,6 +203,10 @@ def project_state(
             }
             row["being_repaired"] = bool(obj.being_repaired)
             row["is_primary_factory"] = bool(obj.is_primary_factory)
+            if row["is_mine"] is not True:
+                row["garrison"] = {"current": None, "maximum": None}
+                row["being_repaired"] = None
+                row["is_primary_factory"] = None
         observed.append((obj.pointer_self, key, row))
     game_info["match_scores"] = _match_scores(state)
     return game_info, player_state, observed

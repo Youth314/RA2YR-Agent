@@ -261,7 +261,8 @@ class SplitStateTests(unittest.TestCase):
                                      "match_scores"})
         self.assertIs(info["stage"], GameStage.IN_GAME)
         keys = {"house_id", "name", "country_id", "alive", "defeated", "current_player",
-                "start_position", "start_cell", "color", "team", "superweapons"}
+                "start_credits", "is_human_player", "start_position", "start_cell",
+                "color", "team", "superweapons"}
         self.assertEqual(len(info["players"]), 2)
         for index, player in enumerate(info["players"]):
             self.assertEqual(set(player), keys)
