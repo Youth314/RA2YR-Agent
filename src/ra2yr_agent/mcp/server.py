@@ -583,9 +583,7 @@ class MCPServer:
         if self._registry is None:
             raise GameProcessError("no match registry is available in this process")
         if name == "list_matches":
-            return {"matches": [{"match": match.id, "name": match.name,
-                                 "seats": [seat.to_dict() for seat in match.seats]}
-                                for match in self._registry.matches()]}
+            return {"matches": self._registry.list_status()}
         if name == "register_match":
             return self._register_match()
         if name == "get_seat_keys":

@@ -26,7 +26,7 @@ MCP 注册 7 个生命周期工具：`register_match`、`connect_seat`、`get_se
 
 ## `start_match`
 
-必填 `match`。要求每个席位都已被 `connect_seat` 接管且事件接收已启动，否则拒绝并指出未就绪的席位；启动前还核对各席目录的地图、引擎与共享对局参数。各席进程并行启动，逐席返回结果，单个席位失败不影响其余席位。
+必填 `match`。启动配置中所有游戏进程，**不要求席位已被 `connect_seat`**：席位可以在启动后连接，模型掉线不会因此关闭游戏。启动前核对各席目录的地图、引擎与共享对局参数；各席并行启动，逐席返回 `process` 状态（`running`/`starting`/`stopped`/`error`），单个失败不影响其余。结果另含 match 级 `state`（`running`/`starting`/`partial`/`stopped`/`empty`）与 `running`。
 
 启动游戏不等于开始对局：`engine_ready` 只表示观测端口已监听。
 
@@ -46,7 +46,7 @@ MCP 注册 7 个生命周期工具：`register_match`、`connect_seat`、`get_se
 
 ## `list_matches`
 
-列出当前进程登记的对局、席位、服务端口、`seat_id` 与持有状态。只读。
+列出对局及其实时进程状态：match 级 `state`、各席 `process`（状态、`game_id`、`pid`、`engine_ready`、端口）、`seat_id` 与持有状态。只读；进程死亡后显示为 `stopped`，整场显示 `partial` 或 `stopped`。
 
 ## `stop_match`
 

@@ -228,7 +228,7 @@ class MatchLifecycleTest(unittest.TestCase):
         _instance(self.root, "a", 0, 14521, match=("a", "b"))
         _instance(self.root, "b", 1, 14522, match=("a", "b"))
 
-    def test_start_requires_every_agent_to_connect(self):
+    def test_start_does_not_require_connected_agents(self):
         class Manager:
             def __init__(self, target):
                 self.target = target
@@ -241,16 +241,30 @@ class MatchLifecycleTest(unittest.TestCase):
 
         registry = MatchRegistry(manager_factory=Manager)
         match = registry.create([self.root / "a", self.root / "b"])
-        with self.assertRaisesRegex(MatchError, "no connected agent"):
-            registry.start(match.id)
-        for seat in match.seats:
-            seat.binding.holder = "agent"
-        with self.assertRaisesRegex(MatchError, "no event stream"):
-            registry.start(match.id)
-        for seat in match.seats:
-            seat.stream_started = True
-        self.assertEqual([seat["state"] for seat in registry.start(match.id)["seats"]],
+        result = registry.start(match.id)
+        self.assertEqual(result["state"], "running")
+        self.assertTrue(result["running"])
+        self.assertEqual([seat["state"] for seat in result["seats"]],
                          ["running", "running"])
+        self.assertEqual([seat["process"]["state"] for seat in result["seats"]],
+                         ["running", "running"])
+
+    def test_status_reports_processes_not_bindings(self):
+        class Manager:
+            def __init__(self, target):
+                self.running = Path(target).name == "a"
+
+            def status(self):
+                return ({"state": "running", "game": {"game_id": "g"}}
+                        if self.running else {"state": "stopped", "game": None})
+
+        registry = MatchRegistry(manager_factory=Manager)
+        match = registry.create([self.root / "a", self.root / "b"])
+        status = registry.status(match.id)["matches"][0]
+        self.assertEqual(status["state"], "partial")
+        self.assertEqual([seat["process"]["state"] for seat in status["seats"]],
+                         ["running", "stopped"])
+        self.assertEqual(status["seats"][0]["bound"], False)
 
     def test_start_reports_each_seat_and_survives_one_failure(self):
         class Manager:

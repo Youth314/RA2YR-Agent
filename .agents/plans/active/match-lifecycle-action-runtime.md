@@ -66,6 +66,7 @@ frame           游戏帧
 - `start_game`、`stop_game`、`get_game_status`：单实例进程工具，由 `start_match`/`stop_match`/`list_matches` 取代；
 - `get_current_match`：改名 `register_match`，只注册席位，不再返回钥匙；
 - host 的 claim/release/独占校验：host 由 preset 决定。
+- `start_match` 只启动配置中的游戏进程，不要求席位已连接（席位可稍后 `connect_seat`）；`list_matches` 实时报告各席进程状态与 match 级聚合（running/starting/partial/stopped/empty），用于发现掉线进程。
 
 ## 4. 启动脚本与交接文件
 

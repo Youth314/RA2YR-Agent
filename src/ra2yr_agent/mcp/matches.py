@@ -203,16 +203,10 @@ class MatchRegistry:
         """
         match = self.get(match_id)
         if not match.seats:
-            return {"match": match.id, "seats": []}
-        unbound = [seat.index for seat in match.seats if seat.binding.holder is None]
-        if unbound:
-            raise MatchError("seats " + ", ".join(map(str, unbound))
-                             + " have no connected agent; every agent must call "
-                               "connect_seat before start_match")
-        unstarted = [seat.index for seat in match.seats if not seat.stream_started]
-        if unstarted:
-            raise MatchError("seats " + ", ".join(map(str, unstarted))
-                             + " have no event stream; reconnect them with connect_seat")
+            return {"match": match.id, "state": "empty", "running": False, "seats": []}
+        # Starting a game is independent of whether a model has claimed its
+        # seat: a broken agent can reconnect later without restarting the match.
+        # The event stream starts on connect_seat, not here.
         # The seats were registered earlier; prove the directories still agree
         # before the game would load two different configurations or maps.
         problems = check_match([seat.target for seat in match.seats])
@@ -221,10 +215,27 @@ class MatchRegistry:
                              + "; ".join(problems))
         with ThreadPoolExecutor(max_workers=len(match.seats)) as pool:
             outcomes = list(pool.map(self._start_seat, match.seats))
-        match.running = any(outcome.get("state") == "running" for outcome in outcomes)
-        return {"match": match.id,
-                "seats": [{"seat": seat.index, **outcome}
+        states = [outcome.get("state", "error") for outcome in outcomes]
+        match.running = any(state in ("running", "starting") for state in states)
+        aggregate = self._aggregate(states)
+        return {"match": match.id, "state": aggregate, "running": match.running,
+                "seats": [{"seat": seat.index, "process": outcome,
+                          **outcome}
                           for seat, outcome in zip(match.seats, outcomes)]}
+
+    @staticmethod
+    def _aggregate(states):
+        if not states:
+            return "empty"
+        if all(state == "stopped" for state in states):
+            return "stopped"
+        if all(state == "running" for state in states):
+            return "running"
+        if all(state in ("running", "starting") for state in states):
+            return "starting"
+        if any(state in ("error", "failed") for state in states):
+            return "partial"
+        return "partial"
 
     @staticmethod
     def _start_seat(seat: Seat) -> dict:
@@ -255,6 +266,23 @@ class MatchRegistry:
         return {"match": match.id,
                 "seats": [{"seat": seat.index, **outcome}
                           for seat, outcome in zip(match.seats, outcomes)]}
+
+    def _inspect(self, match: Match) -> dict:
+        """Report the configured game processes, not seat bindings."""
+        seats = []
+        states = []
+        for seat in match.seats:
+            try:
+                process = seat.manager.status()
+            except Exception as error:  # noqa: BLE001 - one dead seat must not hide the rest
+                process = {"state": "error", "game": None,
+                           "message": f"{type(error).__name__}: {error}"}
+            states.append(process.get("state", "error"))
+            seats.append({"seat": seat.index, "process": process, **seat.to_dict()})
+        return {"match": match.id, "name": match.name,
+                "state": self._aggregate(states),
+                "running": any(state in ("running", "starting") for state in states),
+                "seats": seats}
 
     @staticmethod
     def _stop_seat(seat: Seat, *, force: bool) -> dict:
@@ -482,16 +510,10 @@ class MatchRegistry:
 
     def status(self, match_id=None) -> dict:
         matches = [self.get(match_id)] if match_id is not None else self.matches()
-        report = []
-        for match in matches:
-            seats = []
-            for seat in match.seats:
-                try:
-                    seats.append({**seat.to_dict(), **seat.manager.status()})
-                except (GameProcessError, OSError) as error:
-                    seats.append({**seat.to_dict(), "state": "error", "message": str(error)})
-            report.append({"match": match.id, "name": match.name, "seats": seats})
-        return {"matches": report}
+        return {"matches": [self._inspect(match) for match in matches]}
+
+    def list_status(self) -> list[dict]:
+        return [self._inspect(match) for match in self.matches()]
 
     def close(self) -> None:
         for match in list(self._matches.values()):

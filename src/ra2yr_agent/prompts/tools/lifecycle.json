@@ -16,11 +16,11 @@
     }
   },
   "list_matches": {
-    "description": "列出当前进程登记的对局、席位、服务端口、seat_id 与持有状态。只读。",
+    "description": "列出对局及其配置的游戏进程状态：match 级 state、各席 process（running/starting/stopped/error、game_id、pid、engine_ready、port）、seat_id 与持有状态。实时查询进程，只读。",
     "parameters": {}
   },
   "start_match": {
-    "description": "启动一场对局的所有实例并逐个报告结果。每个席位都必须已被 connect_seat 接管且事件接收已启动；启动前会核对各席目录的地图、引擎与共享对局参数。不返回钥匙。",
+    "description": "启动配置中所有游戏进程，不要求席位已被 connect_seat；席位可以在启动后连接。启动前会核对各席目录的地图、引擎与共享对局参数。各席并行启动并逐席报告进程状态（running/starting/stopped/error），单个失败不影响其余；返回 match 级 state（running/starting/partial/stopped/empty）与各席 process。不返回钥匙。",
     "parameters": {
       "match": "对局标识，来自 register_match 或 list_matches。"
     }
