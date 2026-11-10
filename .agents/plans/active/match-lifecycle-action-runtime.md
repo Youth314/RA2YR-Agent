@@ -238,7 +238,7 @@ ctx.command(...)     经命令网关下发（串行、带 origin、返回回执�
 ctx.on(event, fn)    订阅游戏事件
 ctx.publish(name, x) 席位内广播
 ctx.require(name)    取已启动的 Action 服务
-ctx.start / ctx.stop 启动/停止后台任务
+ctx.actions          实例管理：start/stop/list/get（同 EnginePort.actions）
 ctx.notify(...)      通知模型（走现有 notice 通道）
 ctx.log(...)         结构化日志
 ```
@@ -316,6 +316,37 @@ async for f in timer.every(10):    # 每 10 帧一次
 - 插件订阅该通知，重新拉取 `tools/list`，各 preset 重新注册并 dispose 旧注册；
 - 运行中的后台实例保持旧代码，只有新启动的实例使用新代码；
 - 核心 Python 代码改动仍需重启 MCP。
+
+### 10.11 Action 管理与 `EnginePort.actions`
+
+Action 的生命周期是每席位的一等能力。`EnginePort` 持有可选的 `ActionHost`，只做委托，不 import `actions`；server 在创建席位运行时后挂载，Action 通过 `ctx.actions` 或 `ctx.port.actions` 使用同一对象。
+
+```text
+EnginePort.actions: ActionHost | None
+ActionHost:
+  start(action_id, payload=None, parent=None) -> instance
+  stop(instance_id) -> instance
+  list(include_finished=False) -> list[instance]
+  get(instance_id) -> instance
+```
+
+实例记录至少含：`instance_id`、`action_id`、触发来源（`tool`/`event`/`frame`/`action_call`）、父实例、状态（`pending`/`running`/`succeeded`/`failed`/`cancelled`）、开始帧与时间、结束帧与时间、结果摘要或错误。结果只保留可序列化摘要，不保留协程或大对象。
+
+- 每次派发创建实例；同步 Action 返回结果并把实例记为 `succeeded`/`failed`；
+- `background` Action 的工具调用立即返回 `{instance, status}`，实例继续运行；
+- 调用 Action 本身就是启动，不另设通用 `start_action` 工具；
+- 后台 Action 默认单例：同一 `action_id` 已有运行实例时返回 `already_running` 与现有实例；声明 `multi_instance` 才允许并存；
+- `stop` 幂等；停父实例级联取消子实例；席位级失败取消该席位全部实例；
+- 每席位隔离；运行实例始终可见，已结束实例保留最近 32 个（可配置）；
+- 未挂载 host 时 `EnginePort.actions` 为 `None`，Action 直接使用时由调用方报明确错误，不静默降级；
+- 模型侧只提供两个薄封装 Action：`list_actions`、`stop_action`；二者调用 `port.actions`，作为演示与最小控制面；
+- 热更新只替换目录与新派发的实例，运行中的后台实例继续用旧代码；`reload_actions` 不再关闭运行时。
+
+验收方法：
+
+- L1：实例状态迁移、同步/后台返回形状、`stop` 级联、单例/多实例、保留上限、席位隔离、未挂载 host 的错误、两个薄封装的 schema 与转发；
+- L2：假 EnginePort 下 `tools/list` 含两个封装；后台调用立即返回并出现在 `list`；`stop` 后状态为 `cancelled`；`reload_actions` 时运行实例存活，新派发使用新动作；
+- L3：真机后台 Action 启动后模型可 `list_actions` 查看、`stop_action` 停止，命令不再下发。
 
 ## 11. 数据域
 
@@ -401,7 +432,10 @@ async for f in timer.every(10):    # 每 10 帧一次
 | 命令网关 | 单 worker；提交顺序即执行顺序；读不排队；租约 `busy`；origin 标记 |
 | 统一入口 | tool/event/frame/action_call 四种 trigger 进入同一逻辑 |
 | 取消 | 父任务取消传播到子调用；席位级失败取消全部任务 |
-| 热更新 | 重建目录后旧事件订阅已注销；新目录工具列表正确 |
+| 热更新 | 重建目录后旧事件订阅已注销；新目录工具列表正确；运行实例保留旧代码，新派发用新代码 |
+| ActionHost | 挂载/未挂载；实例字段与状态迁移；同步与后台返回形状；单例与多实例；保留上限 |
+| 实例取消 | `stop` 幂等；父实例取消子实例；席位失败取消全部实例；已结束实例不能再停止 |
+| 管理封装 | `list_actions`/`stop_action` 的 schema、转发与 preset 可见性；调用 Action 即启动 |
 | 提示词 | `connect_seat` 描述和 role context 含钥匙机制文本 |
 
 ### 16.2 L2 集成（真实 MCP stdio + 假 EnginePort/reader）
@@ -409,6 +443,8 @@ async for f in timer.every(10):    # 每 10 帧一次
 - `initialize` 返回 `tools.listChanged: true`；
 - `reload_actions` 后收到 `notifications/tools/list_changed`；
 - 插件测试：收到通知后重新 `tools/list`、按 preset 重新注册、dispose 旧注册；allowlist 里被删的工具跳过并告警；
+- 后台 Action：工具调用立即返回实例；`list_actions` 可见；`stop_action` 后实例为 `cancelled` 且子任务不再下发命令；
+- `reload_actions` 时后台实例继续运行，新派发使用新文件；旧实例完成后仍可 `get` 到结果；
 - `connect_seat` 成功后该会话通道队列清空；
 - MCP 重启模拟：注册 → claim → 停 server（保留 handoff）→ 新 server `register_match` → 同一 `match_id`/`seat_id`；旧 key 失效，新 key 可 claim；
 - 断线模拟：reader 抛连接错误 → `game_disconnected`，恢复后继续；
