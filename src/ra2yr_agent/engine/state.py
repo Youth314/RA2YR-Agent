@@ -151,8 +151,7 @@ def project_state(
             continue
         visible = _shroud_visible(map_data, cell[0], cell[1])
         if obj.object_type == 6:
-            visible = (visible or obj.pointer_self in visible_addresses
-                       or bool(getattr(obj, "footprint_visible", False)))
+            visible = visible or obj.pointer_self in visible_addresses
         owner = houses.get(obj.pointer_house)
         if not visible:
             continue

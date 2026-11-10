@@ -93,18 +93,6 @@ class ObjectPoolTests(unittest.TestCase):
         engine.query_units()
         self.assertEqual(engine.query_units()["returned"], 2)
 
-    def test_mapped_flag_beats_the_drawing_visibility(self):
-        reader, engine = self.make_engine([
-            unit(pointer_self=900),
-            unit(pointer_self=901, coordinates=NS(x=513, y=257, z=0)),
-        ])
-        # Mapped is the knowledge boundary; the drawing visibility may still
-        # be mid-animation or occluded on an already explored cell.
-        reader.map.cells[6].shrouded = False
-        reader.map.cells[6].visibility = -2
-        self.assertEqual(engine.query_units()["returned"], 2)
-        self.assertEqual(engine.query_units(visible=False)["units"], [])
-
     def test_partial_footprint_keeps_identity_and_history(self):
         reader, engine = self.make_engine([
             unit(object_type=6, pointer_house=200),
@@ -115,8 +103,9 @@ class ObjectPoolTests(unittest.TestCase):
         self.assertTrue(first["visible"])
 
         reader.state.current_frame = 43
-        reader.state.objects[0].footprint_visible = True
-        reader.map.cells[center].shrouded = True
+        address = reader.state.objects[0].pointer_self
+        reader.map.cells[center] = NS(shrouded=True)
+        reader.map.cells[left] = NS(shrouded=False, objects=[NS(pointer_self=address)])
         row = engine.query_buildings(fields=["*"])["buildings"][0]
         self.assertEqual(row["id"], first["id"])
         self.assertTrue(row["visible"])
@@ -124,8 +113,7 @@ class ObjectPoolTests(unittest.TestCase):
         self.assertIsNotNone(engine._pool.resolve_address(first["id"]))
 
         reader.state.current_frame = 44
-        reader.state.objects[0].footprint_visible = False
-        reader.map.cells[left].shrouded = True
+        reader.map.cells[left] = NS(shrouded=True)
         self.assertEqual(engine.query_buildings()["returned"], 0)
         hidden = engine.query_buildings(visible=False, fields=["*"])["buildings"][0]
         self.assertEqual(hidden["id"], first["id"])

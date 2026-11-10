@@ -16,7 +16,7 @@ def cell(land_type=0, shrouded=False, **kwargs):
     values = dict(land_type=land_type, height=4, level=0, passability=0,
                   overlay_data=0, overlay_type_index=-1, tiberium_value=0,
                   radiation_level=0.0, wall_owner_index=-1, shrouded=shrouded,
-                  visibility=-1, shroud_state=0)
+                  shroud_state=0)
     values.update(kwargs)
     return NS(**values)
 

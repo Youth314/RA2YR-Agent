@@ -108,26 +108,30 @@ class CurrentStateTests(unittest.TestCase):
 
     def test_building_footprint_visibility_uses_any_cell(self):
         reader = Reader()
-        reader.state.objects = [
-            unit(object_type=6, pointer_house=200, footprint_visible=True),
-        ]
+        building = unit(object_type=6, pointer_house=200)
+        reader.state.objects = [building]
         # Center cell (1, 1) is unexplored; only the left edge (0, 1) is visible.
-        reader.map.cells[1 * 4 + 1].shrouded = True
+        reader.map.cells[1 * 4 + 1] = NS(shrouded=True)
+        reader.map.cells[1 * 4 + 0] = NS(
+            shrouded=False, objects=[NS(pointer_self=building.pointer_self)])
         engine = EnginePort(reader)
-        building = engine.query_buildings(fields=["*"])["buildings"][0]
-        self.assertTrue(building["visible"])
-        self.assertEqual(building["position"]["cell_x"], 1)
-        self.assertEqual(building["position"]["cell_y"], 1)
-        self.assertEqual(building["observed_frame"], 42)
+        row = engine.query_buildings(fields=["*"])["buildings"][0]
+        self.assertTrue(row["visible"])
+        self.assertEqual(row["position"]["cell_x"], 1)
+        self.assertEqual(row["position"]["cell_y"], 1)
+        self.assertEqual(row["observed_frame"], 42)
 
     def test_footprint_visibility_does_not_reveal_hidden_units(self):
         reader = Reader()
-        reader.state.objects = [unit(pointer_house=200, footprint_visible=True)]
-        reader.map.cells[1 * 4 + 1].shrouded = True
+        tracked = unit(pointer_house=200)
+        reader.state.objects = [tracked]
+        reader.map.cells[1 * 4 + 1] = NS(shrouded=True)
+        reader.map.cells[1 * 4 + 0] = NS(
+            shrouded=False, objects=[NS(pointer_self=tracked.pointer_self)])
         engine = EnginePort(reader)
         self.assertEqual(engine.query_units()["returned"], 0)
 
-    def test_building_without_footprint_flag_falls_back_to_center_cell(self):
+    def test_building_without_a_visible_occupied_cell_stays_hidden(self):
         reader = Reader()
         reader.state.objects = [unit(object_type=6, pointer_house=200)]
         reader.map.cells[1 * 4 + 1].shrouded = True
@@ -144,10 +148,9 @@ class CurrentStateTests(unittest.TestCase):
         reader.state.objects = [building]
         center = 1 * 4 + 1
         left = 1 * 4 + 0
-        reader.map.cells[center] = NS(shrouded=False, visibility=-2)
+        reader.map.cells[center] = NS(shrouded=True)
         reader.map.cells[left] = NS(
-            shrouded=False, visibility=-1,
-            objects=[NS(pointer_self=building.pointer_self)])
+            shrouded=False, objects=[NS(pointer_self=building.pointer_self)])
         engine = EnginePort(reader)
         row = engine.query_buildings(fields=["*"])["buildings"][0]
         self.assertTrue(row["visible"])
@@ -160,10 +163,9 @@ class CurrentStateTests(unittest.TestCase):
         reader.state.objects = [tracked]
         center = 1 * 4 + 1
         left = 1 * 4 + 0
-        reader.map.cells[center] = NS(shrouded=True, visibility=-2)
+        reader.map.cells[center] = NS(shrouded=True)
         reader.map.cells[left] = NS(
-            shrouded=False, visibility=-1,
-            objects=[NS(pointer_self=tracked.pointer_self)])
+            shrouded=False, objects=[NS(pointer_self=tracked.pointer_self)])
         engine = EnginePort(reader)
         self.assertEqual(engine.query_units()["returned"], 0)
 
@@ -181,11 +183,11 @@ class CurrentStateTests(unittest.TestCase):
         engine = EnginePort(reader)
         self.assertEqual(engine.query_units()["returned"], 1)
 
-    def test_own_units_are_observed_even_when_the_cell_is_not_visible(self):
+    def test_own_unit_is_visible_while_its_cell_is_explored(self):
         reader = Reader()
         own = unit(pointer_house=100)
         reader.state.objects = [own]
-        reader.map.cells[1 * 4 + 1] = NS(shrouded=False, visibility=-2)
+        reader.map.cells[1 * 4 + 1] = NS(shrouded=False)
         engine = EnginePort(reader)
         rows = engine.query_units(fields=["visible", "is_mine"])["units"]
         self.assertEqual(len(rows), 1)
@@ -198,10 +200,9 @@ class CurrentStateTests(unittest.TestCase):
         reader.state.objects = [building]
         center = 1 * 4 + 1
         left = 1 * 4 + 0
-        reader.map.cells[center] = NS(shrouded=True, visibility=-2)
+        reader.map.cells[center] = NS(shrouded=True)
         reader.map.cells[left] = NS(
-            shrouded=True, visibility=-2,
-            objects=[NS(pointer_self=building.pointer_self)])
+            shrouded=True, objects=[NS(pointer_self=building.pointer_self)])
         engine = EnginePort(reader)
         self.assertEqual(engine.query_buildings()["returned"], 0)
 
