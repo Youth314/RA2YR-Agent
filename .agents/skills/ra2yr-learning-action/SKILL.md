@@ -29,7 +29,7 @@ python3 -B dev/new_action.py --learning-root "$PWD" --name count_own_units --des
 - 后台工具：`background=True`，调用立即返回实例；默认单例，`multi_instance=True` 才允许并存；
 - 模型可见文本直接写在模块里：`description` 和每个顶层参数的 `description`，不需要主仓 prompt JSON。
 
-模块顶层只定义元数据和函数，不执行游戏操作。不要自行订阅事件、开线程或跨对局保存对象 ID；需要等帧用 `ctx.wait_frames()`/`ctx.frames()`，写命令用 `await ctx.command(...)`，Action 之间用 `ctx.actions`。扩展是受信任 Python 代码，不是安全沙箱。
+模块顶层只定义元数据和函数，不执行游戏操作。不要自行订阅事件、开线程或跨对局保存对象 ID；需要等帧用 `ctx.wait_frames()`/`ctx.frames()`，写命令用 `await ctx.command(...)`，Action 之间用 `ctx.actions`。Action 与知识都来自对战经验：先和对战 agent 讨论、核对证据，再把结论落盘；编写 Action 只依据工作目录内资料和 `dev/` 链接，不读取工作目录外的实现或文档。扩展是受信任 Python 代码，不是安全沙箱。
 
 ## 启用与热更新
 
