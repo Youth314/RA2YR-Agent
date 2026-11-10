@@ -244,10 +244,9 @@ class MatchLifecycleTest(unittest.TestCase):
         result = registry.start(match.id)
         self.assertEqual(result["state"], "running")
         self.assertTrue(result["running"])
-        self.assertEqual([seat["state"] for seat in result["seats"]],
-                         ["running", "running"])
         self.assertEqual([seat["process"]["state"] for seat in result["seats"]],
                          ["running", "running"])
+        self.assertTrue(all(set(seat) == {"seat", "process"} for seat in result["seats"]))
 
     def test_status_reports_processes_not_bindings(self):
         class Manager:
@@ -284,9 +283,9 @@ class MatchLifecycleTest(unittest.TestCase):
         match = registry.create([self.root / "a", self.root / "b"])
         _ready(match)
         result = registry.start(match.id)
-        states = [seat["state"] for seat in result["seats"]]
+        states = [seat["process"]["state"] for seat in result["seats"]]
         self.assertEqual(states, ["running", "error"])
-        self.assertIn("boom", result["seats"][1]["message"])
+        self.assertIn("boom", result["seats"][1]["process"]["message"])
 
     def test_stop_reports_each_seat_and_survives_one_failure(self):
         class Manager:
@@ -458,7 +457,7 @@ class ConcurrentStartTest(unittest.TestCase):
         match = registry.create([self.root / "a", self.root / "b", self.root / "c"])
         _ready(match)
         result = registry.start(match.id)
-        self.assertEqual([seat["state"] for seat in result["seats"]],
+        self.assertEqual([seat["process"]["state"] for seat in result["seats"]],
                          ["running", "running", "running"])
 
     def test_one_failed_launch_does_not_cancel_the_others(self):
@@ -478,5 +477,5 @@ class ConcurrentStartTest(unittest.TestCase):
         match = registry.create([self.root / "a", self.root / "b", self.root / "c"])
         _ready(match)
         result = registry.start(match.id)
-        self.assertEqual([seat["state"] for seat in result["seats"]],
+        self.assertEqual([seat["process"]["state"] for seat in result["seats"]],
                          ["running", "error", "running"])

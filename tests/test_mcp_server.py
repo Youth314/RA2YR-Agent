@@ -161,6 +161,9 @@ class SeatRoutingTest(unittest.TestCase):
             def __init__(self, target):
                 self.target = target
 
+            def start(self):
+                return {"state": "running", "game": None}
+
             def status(self):
                 return {"state": "stopped", "game": None, "directory": str(self.target), "port": 0}
 
@@ -300,15 +303,11 @@ class SeatRoutingTest(unittest.TestCase):
         self.assertEqual(structured["action"], "reconnect")
         self.assertEqual(structured["seat_index"], 0)
 
-    def test_start_match_refuses_seats_that_did_not_connect(self):
+    def test_start_match_does_not_need_connected_seats(self):
         match = self.server._registry.matches()[0]
-        blocked = self._call("start_match", {"match": match.id}, "host")
-        self.assertTrue(blocked["result"]["isError"])
-        self.assertIn("no connected agent", blocked["result"]["content"][0]["text"])
-        self._call("connect_seat", {"key": self.match.keys[0]}, "s1")
-        self._call("connect_seat", {"key": self.match.keys[1]}, "s2")
         started = self._call("start_match", {"match": match.id}, "host")
         self.assertFalse(started["result"].get("isError", False), started)
+        self.assertEqual(started["result"]["structuredContent"]["state"], "running")
 
     def test_a_player_is_not_told_to_call_host_only_tools(self):
         self._call("connect_seat", {"key": self.match.keys[0]}, "s1")
@@ -319,7 +318,7 @@ class SeatRoutingTest(unittest.TestCase):
         self.assertIn("list_matches", ended["result"]["content"][0]["text"])
         self.assertIn("已结束", ended["result"]["content"][0]["text"])
 
-    def test_start_match_refuses_seats_that_did_not_connect(self):
+    def test_connect_seat_needs_caller_identity(self):
         result = self._call("connect_seat", {"key": self.match.keys[0]})
         self.assertTrue(result["result"]["isError"])
         self.assertIn("caller identity", result["result"]["content"][0]["text"])

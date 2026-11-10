@@ -219,8 +219,7 @@ class MatchRegistry:
         match.running = any(state in ("running", "starting") for state in states)
         aggregate = self._aggregate(states)
         return {"match": match.id, "state": aggregate, "running": match.running,
-                "seats": [{"seat": seat.index, "process": outcome,
-                          **outcome}
+                "seats": [{"seat": seat.index, "process": outcome}
                           for seat, outcome in zip(match.seats, outcomes)]}
 
     @staticmethod
