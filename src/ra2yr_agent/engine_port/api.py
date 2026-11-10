@@ -25,6 +25,7 @@ from ..engine.ra2yrcpp.client import RA2YRCppClient, RA2YRCppError
 from ..engine.ra2yrcpp.commands import RA2YRCppGameCommands
 from ..engine.ra2yrcpp.observations import RA2YRCppObservationReader
 from .link import GameLink
+from .errors import ActionError
 from .groups import GroupRegistry, validate_group_name
 
 LOG = logging.getLogger(__name__)
@@ -392,8 +393,12 @@ class EnginePort:
                                   house_pointer=self._house_pointer)
 
     def _require_in_game(self) -> None:
-        if self._house_pointer == 0:
-            raise ValueError("no local player; start a match first")
+        if (self._game_info.get("stage") is not GameStage.IN_GAME
+                or self._house_pointer == 0):
+            raise ActionError(
+                "not_in_game",
+                "no active match; wait for in_game before issuing commands",
+                retryable=True)
 
     def _resolve_type(self, requested: str) -> dict[str, Any]:
         """Look the type up in the engine's own buildable list."""
@@ -416,9 +421,11 @@ class EnginePort:
         self._require_in_game()
         item = self._resolve_type(type)
         if not item["available"]:
-            raise ValueError(
+            raise ActionError(
+                "type_unavailable",
                 f'"{item["type_id"]}" is temporarily unavailable to the engine '
-                "(prerequisites, build limit, or funds)")
+                "(prerequisites, build limit, or funds)",
+                retryable=True)
         if item["kind"] == "building":
             if count != 1:
                 raise ValueError("buildings are produced one at a time; count must be 1")
@@ -428,10 +435,13 @@ class EnginePort:
                     f'{item["line"]} line is busy with "{current["type_name"]}" '
                     f'({current["progress"]}/{current["total"]}); '
                     "place or cancel it first")
-        response = self._game_commands().production_control(
-            action="produce", pointer=item["pointer_self"],
-            array_index=item["array_index"], abstract_type=item["abstract_type"],
-            count=count, queue=item["kind"] != "building")
+        try:
+            response = self._game_commands().production_control(
+                action="produce", pointer=item["pointer_self"],
+                array_index=item["array_index"], abstract_type=item["abstract_type"],
+                count=count, queue=item["kind"] != "building")
+        except RA2YRCppError as exc:
+            raise ActionError("command_failed", str(exc), retryable=False) from exc
         return {
             "line": item["line"],
             "type_id": item["type_id"],
@@ -485,8 +495,10 @@ class EnginePort:
             raise ValueError(f'"{item["type_id"]}" is not a building and cannot be placed')
         factory = self._ready_factory(item)
         if factory is None:
-            raise ValueError(
-                f'no completed "{item["type_id"]}" is waiting to be placed')
+            raise ActionError(
+                "command_failed",
+                f'no completed "{item["type_id"]}" is waiting to be placed',
+                retryable=True)
         building = self._objects.get(factory.object)
         if building is None:
             raise ValueError("the completed building is missing from the observation")
@@ -501,8 +513,10 @@ class EnginePort:
                 f' (proximity={verdict["proximity"]}, '
                 f'proximity_extra={verdict["proximity_extra"]}, '
                 f'can_place={verdict["can_place"]})')
-            raise ValueError(
-                f'cell ({x}, {y}) does not accept "{item["type_id"]}"{detail}')
+            raise ActionError(
+                "cell_unavailable",
+                f'cell ({x}, {y}) does not accept "{item["type_id"]}"{detail}',
+                retryable=True)
         commands.place_building(building=building, pointer=factory.object, cell=(x, y))
         placed = self._wait_for_release(item, factory.object)
         return {
@@ -625,8 +639,8 @@ class EnginePort:
         # Commands revalidate even in the same frame; cached historical rows
         # must never authorize an order or supply a hidden target's position.
         self.refresh_state(force=True)
-        if self._game_info["stage"] != GameStage.IN_GAME:
-            raise ValueError("no active match")
+        if self._game_info["stage"] is not GameStage.IN_GAME:
+            raise ActionError("not_in_game", "no active match", retryable=True)
         self._require_in_game()
         skipped: list[dict[str, Any]] = []
         requested = len(ids)
@@ -645,7 +659,8 @@ class EnginePort:
                     continue
                 usable.append(object_id)
             if not usable:
-                raise ValueError(self._no_usable_units(skipped))
+                raise ActionError("no_usable_units", self._no_usable_units(skipped),
+                                  retryable=True)
             ids = usable
         else:
             members = self._groups.members(name)
@@ -663,17 +678,30 @@ class EnginePort:
                     continue
                 ids.append(member)
             if not ids:
-                raise ValueError(
+                raise ActionError(
+                    "no_usable_units",
                     f"group '{name}' has no unit that can take an order now; "
-                    f"check query_groups")
-        target = (self._pool.resolve_address(target_id)
-                  if target_id is not None else None)
+                    f"check query_groups",
+                    retryable=True)
+        if target_id is not None:
+            try:
+                target = self._pool.resolve_address(target_id)
+            except QueryValidationError as exc:
+                raise ActionError(
+                    "target_unavailable",
+                    f"target {target_id} is not currently observed; query it again",
+                    retryable=True) from exc
+        else:
+            target = None
         if cell is not None and not (cell[0] < self._map_size[0] and cell[1] < self._map_size[1]):
-            raise ValueError("destination cell is outside the map")
+            raise ActionError("cell_unavailable", "destination cell is outside the map",
+                              retryable=True)
         try:
             self._game_commands().unit_order(pointers=pointers, action=action,
                                              target_pointer=target,
                                              cell=None if action == "enter" else cell)
+        except RA2YRCppError as exc:
+            raise ActionError("command_failed", str(exc), retryable=False) from exc
         finally:
             # Dispatch may change state even when its acknowledgement is lost.
             self._pool_ready = False
@@ -705,8 +733,8 @@ class EnginePort:
         ids = _id_batch(unit_ids, "unit_ids", "unit")
         key = validate_group_name(name)
         self.refresh_state(force=True)
-        if self._game_info["stage"] != GameStage.IN_GAME:
-            raise ValueError("no active match")
+        if self._game_info["stage"] is not GameStage.IN_GAME:
+            raise ActionError("not_in_game", "no active match", retryable=True)
         self._require_in_game()
         for id in ids:
             self._pool.resolve_address(id, kind="units", owned=True)
@@ -740,8 +768,8 @@ class EnginePort:
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise ValueError(f"{name} must be a nonnegative integer cell index")
         self.refresh_state(force=True)
-        if self._game_info["stage"] != GameStage.IN_GAME:
-            raise ValueError("no active match")
+        if self._game_info["stage"] is not GameStage.IN_GAME:
+            raise ActionError("not_in_game", "no active match", retryable=True)
         self._require_in_game()
         if not (x < self._map_size[0] and y < self._map_size[1]):
             raise ValueError("destination cell is outside the map")
@@ -759,8 +787,8 @@ class EnginePort:
         ids = _id_batch(building_ids, "building_ids", "building")
         # A cached row never authorizes a sale; resolve against a fresh snapshot.
         self.refresh_state(force=True)
-        if self._game_info["stage"] != GameStage.IN_GAME:
-            raise ValueError("no active match")
+        if self._game_info["stage"] is not GameStage.IN_GAME:
+            raise ActionError("not_in_game", "no active match", retryable=True)
         self._require_in_game()
         pointers = [self._pool.resolve_address(id, kind="buildings", owned=True)
                     for id in ids]
@@ -778,8 +806,8 @@ class EnginePort:
             raise ValueError("on must be a boolean")
         ids = _id_batch(building_ids, "building_ids", "building")
         self.refresh_state(force=True)
-        if self._game_info["stage"] != GameStage.IN_GAME:
-            raise ValueError("no active match")
+        if self._game_info["stage"] is not GameStage.IN_GAME:
+            raise ActionError("not_in_game", "no active match", retryable=True)
         self._require_in_game()
         pointers = [self._pool.resolve_address(id, kind="buildings", owned=True)
                     for id in ids]
@@ -795,8 +823,8 @@ class EnginePort:
         if isinstance(building_id, bool) or not isinstance(building_id, int) or building_id < 0:
             raise ValueError("building_id must be a nonnegative integer")
         self.refresh_state(force=True)
-        if self._game_info["stage"] != GameStage.IN_GAME:
-            raise ValueError("no active match")
+        if self._game_info["stage"] is not GameStage.IN_GAME:
+            raise ActionError("not_in_game", "no active match", retryable=True)
         self._require_in_game()
         pointer = self._pool.resolve_address(building_id, kind="buildings", owned=True)
         try:
@@ -814,8 +842,8 @@ class EnginePort:
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise ValueError(f"{name} must be a nonnegative integer cell index")
         self.refresh_state(force=True)
-        if self._game_info["stage"] != GameStage.IN_GAME:
-            raise ValueError("no active match")
+        if self._game_info["stage"] is not GameStage.IN_GAME:
+            raise ActionError("not_in_game", "no active match", retryable=True)
         self._require_in_game()
         if not (x < self._map_size[0] and y < self._map_size[1]):
             raise ValueError("rally cell is outside the map")
@@ -832,8 +860,8 @@ class EnginePort:
         if isinstance(building_id, bool) or not isinstance(building_id, int) or building_id < 0:
             raise ValueError("building_id must be a nonnegative integer")
         self.refresh_state(force=True)
-        if self._game_info["stage"] != GameStage.IN_GAME:
-            raise ValueError("no active match")
+        if self._game_info["stage"] is not GameStage.IN_GAME:
+            raise ActionError("not_in_game", "no active match", retryable=True)
         self._require_in_game()
         pointer = self._pool.resolve_address(building_id, kind="buildings", owned=True)
         try:
@@ -855,8 +883,8 @@ class EnginePort:
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise ValueError(f"{name} must be a nonnegative integer cell index")
         self.refresh_state(force=True)
-        if self._game_info["stage"] != GameStage.IN_GAME:
-            raise ValueError("no active match")
+        if self._game_info["stage"] is not GameStage.IN_GAME:
+            raise ActionError("not_in_game", "no active match", retryable=True)
         self._require_in_game()
         if not (x < self._map_size[0] and y < self._map_size[1]):
             raise ValueError("target cell is outside the map")
@@ -884,8 +912,8 @@ class EnginePort:
                     or not 0 <= value <= 32767:
                 raise ValueError(f"{name} must be a cell index from 0 to 32767")
         self.refresh_state(force=True)
-        if self._game_info["stage"] != GameStage.IN_GAME:
-            raise ValueError("no active match")
+        if self._game_info["stage"] is not GameStage.IN_GAME:
+            raise ActionError("not_in_game", "no active match", retryable=True)
         self._require_in_game()
         for label, x, y in (("source", source_x, source_y),
                             ("target", target_x, target_y)):
@@ -919,8 +947,8 @@ class EnginePort:
         x, y, width, height = validate_map_area(x, y, width, height)
         names = validate_map_fields(fields)
         self.refresh_state()
-        if self._game_info["stage"] != GameStage.IN_GAME:
-            raise ValueError("no active match")
+        if self._game_info["stage"] is not GameStage.IN_GAME:
+            raise ActionError("not_in_game", "no active match", retryable=True)
         if self._map_data is None:
             raise QueryValidationError("map snapshot is not available yet")
         return {"frame": self._frame,

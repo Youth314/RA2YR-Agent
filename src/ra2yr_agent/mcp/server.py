@@ -15,6 +15,7 @@ from typing import Any, TextIO
 
 from ra2yr_agent.actions.runtime import ActionRuntime, Trigger
 from ra2yr_agent.engine.ra2yrcpp.client import RA2YRCppError
+from ra2yr_agent.engine_port.errors import ActionError
 from ra2yr_agent.mcp.catalog import ToolCatalog, build_catalog
 from ra2yr_agent.mcp.errors import (ToolError, game_disconnected, match_ended,
                                    seat_key_invalid, seat_not_bound, seat_taken_over,
@@ -322,7 +323,13 @@ class MCPServer:
                         self._cancel_runtime_for_port(port)
                     return self._tool_error(
                         game_disconnected(str(exc), **self._seat_context(client)))
-                return self._tool_error(str(exc))
+                return self._tool_error(ToolError(
+                    "command_failed", str(exc), retryable=False, action="stop",
+                    **self._seat_context(client)))
+            except ActionError as exc:
+                return self._tool_error(ToolError(
+                    exc.code, str(exc), retryable=exc.retryable, action=exc.action,
+                    **self._seat_context(client)))
             except (ValueError, GameProcessError) as exc:
                 return self._tool_error(str(exc))
             except Exception:

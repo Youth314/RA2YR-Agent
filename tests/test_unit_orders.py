@@ -9,7 +9,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from test_current_state import Reader, unit
-from ra2yr_agent.engine_port import EnginePort
+from ra2yr_agent.engine_port import ActionError, EnginePort
 from ra2yr_agent.engine.ra2yrcpp.client import RA2YRCppError
 from ra2yr_agent.engine.ra2yrcpp.commands import RA2YRCppGameCommands
 from ra2yr_agent.mcp.catalog import build_catalog
@@ -181,8 +181,9 @@ class UnitOrderTests(unittest.TestCase):
 
     def test_transport_uncertainty_is_propagated_without_retry(self):
         self.commands.error = RA2YRCppError("submission unknown")
-        with self.assertRaisesRegex(RA2YRCppError, "unknown"):
+        with self.assertRaisesRegex(ActionError, "unknown") as caught:
             self.port.order_units(unit_ids=[self.own], action="stop")
+        self.assertEqual(caught.exception.code, "command_failed")
         self.assertEqual(len(self.commands.calls), 1)
 
     def _own_building(self) -> int:
@@ -294,8 +295,9 @@ class UnitOrderTests(unittest.TestCase):
                          unit_ids=[self.own], action="capture", target_id=self.building),
                      lambda: self.port.order_units(
                          unit_ids=[self.own], action="scatter")):
-            with self.subTest(call=call), self.assertRaisesRegex(RA2YRCppError, "refused"):
+            with self.subTest(call=call), self.assertRaisesRegex(ActionError, "refused") as caught:
                 call()
+            self.assertEqual(caught.exception.code, "command_failed")
 
 
     def test_unload_building_uses_a_building_as_the_source(self):

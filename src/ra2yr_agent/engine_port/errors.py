@@ -1,0 +1,42 @@
+"""Stable boundary errors raised by EnginePort write paths.
+
+Codes describe what the caller can do next; they are mapped to MCP ``ToolError``
+at the transport edge so Actions stay independent of the MCP package.
+"""
+
+from __future__ import annotations
+
+CODES = frozenset({
+    "invalid_arguments",
+    "not_in_game",
+    "type_unavailable",
+    "target_unavailable",
+    "no_usable_units",
+    "cell_unavailable",
+    "command_failed",
+})
+
+NEXT_ACTION = {
+    "invalid_arguments": "fix_arguments",
+    "not_in_game": "start_match",
+    "type_unavailable": "query_buildable",
+    "target_unavailable": "query_target",
+    "no_usable_units": "query_units",
+    "cell_unavailable": "place_query",
+    "command_failed": "stop",
+}
+
+
+class ActionError(ValueError):
+    """A write-path rejection with a stable code and retryability."""
+
+    def __init__(self, code: str, message: str, *, retryable: bool = False) -> None:
+        if code not in CODES:
+            raise ValueError(f"unknown action error code: {code}")
+        super().__init__(message)
+        self.code = code
+        self.retryable = retryable
+
+    @property
+    def action(self) -> str:
+        return NEXT_ACTION[self.code]

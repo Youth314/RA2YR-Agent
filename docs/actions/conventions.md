@@ -26,15 +26,24 @@ Action 的入参校验、返回值与错误类型统一按本页处理，避免�
 
 ## 错误
 
-| 情况 | 异常 |
-| --- | --- |
-| 参数类型、范围或组合非法 | `ValueError` |
-| 未进入对局、对象不存在或不可操作 | `ValueError` |
-| 引擎拒绝、连接问题、回执缺失 | `RA2YRCppError` |
+写入路径的边界错误使用 `ActionError`（`ValueError` 子类），带稳定 `code` 与 `retryable`；MCP 会把它映射成结构化 `ToolError`，模型可从 `structuredContent` 读取。
 
-- `validate` 在触达游戏前抛 `ValueError`，错误信息要说明期望形状，不要只写「参数错误」。
-- 不要把异常吞成空结果：失败必须让调用方看到。
-- 连接类错误可能表示「提交结果未知」，不要自动重试同一条命令。
+| code | 含义 | retryable | 下一步 |
+| --- | --- | --- | --- |
+| `invalid_arguments` | 参数类型、范围或组合非法 | false | 修正参数 |
+| `not_in_game` | 尚未进入对局或本地玩家不存在 | true | 等待 `in_game` |
+| `type_unavailable` | 类型当前不可生产（前置、上限、资金） | true | 查询可建造列表 |
+| `target_unavailable` | 目标解析时已消失/不可见 | true | 重新观测目标 |
+| `no_usable_units` | 批次内没有可接受命令的单位 | true | 重新查询单位 |
+| `cell_unavailable` | 目标格在地图外或引擎拒绝放置 | true | 用 `place_query` 重选 |
+| `command_failed` | 引擎拒绝或提交结果未知 | false | 不要盲目重试整批 |
+
+- 校验顺序：MCP schema → Action `validate` → 引擎刷新 → in_game 门禁 → 对象/坐标解析 → 下发命令；
+- 所有写命令统一要求 `stage == IN_GAME`；查询在 loading/ended 仍可读取；
+- `validate` 在触达游戏前抛普通 `ValueError`（MCP 映射为 `invalid_arguments`），错误信息要说明期望形状；
+- 回执只表示“已提交”：`requested`/`confirmed` 表示接受数量，`skipped` 列出批次内逐项原因；不要整批重发；
+- 目标在刷新后解析，若已消失返回 `target_unavailable`；native 调用失败返回 `command_failed`，二者不能混为一谈；
+- 连接类错误仍可能表示提交结果未知，不自动重试同一条命令。
 
 ## 事件处理器
 

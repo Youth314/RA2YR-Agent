@@ -394,7 +394,7 @@ ActionHost:
    - [x] 并发写由网关排序，不依赖 ra2yrcpp 队列顺序；读不加锁；解析与下发之间的同步段不 `await`；命令带 origin。
    - [x] `EnginePort.actions` 实例管理、单例/多实例、保留上限、`list_actions`/`stop_action` 薄封装。
 7. Action 边界：校验顺序、回执、部分成功、目标竞态、坐标 presence、非 in_game 门禁。
-   - [ ] 每类行为有明确契约与测试。
+   - [x] 每类行为有明确契约与测试；错误码见 `docs/actions/conventions.md`。
 8. 数据域逐个补齐（§11）。
    - [ ] 字段可用性明确，无静默 0/空。
 9. 验收：按 §16 的 L1→L5 顺序执行。
