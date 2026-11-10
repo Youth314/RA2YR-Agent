@@ -42,7 +42,7 @@ python3 -B dev/new_action.py --learning-root "$PWD" --name count_own_units --des
 
 脚手架沿用紧凑参数语法，例如 `--param 'kind:string=单位英文类型名。'`；`--optional kind` 将其改为可选。脚手架只写显式指定的 HOME/learning，生成独立模块并登记为禁用，不修改主仓。生成的 `invoke` 会明确抛出未实现错误；完成实现、补本地测试后，才在目录配置中启用。
 
-模块使用[Action 契约](../../src/ra2yr_agent/actions/base.py)，导出 `ACTION` 或 `ACTIONS`，调用[现有 EnginePort 接口](../actions/interfaces.md)。扩展工具的中文说明与参数说明直接放在模块的 `description` 和 schema 属性 `description` 中，不修改主仓工具文本资源。工具与事件处理器沿用同一契约，事件订阅由服务管理。`invoke`、`validate` 和 `on_event` 必须同步执行，不能使用异步函数或生成器；并行能力不能通过返回未执行的 coroutine 来实现。
+模块使用[Action 契约](../../src/ra2yr_agent/actions/base.py)，导出 `ACTION` 或 `ACTIONS`，调用[现有 EnginePort 接口](../actions/interfaces.md)。扩展工具的中文说明与参数说明直接放在模块的 `description` 和 schema 属性 `description` 中，不修改主仓工具文本资源。同步工具用 `invoke`，组合/等帧/后台循环用 `async def run(ctx, trigger)`；`validate` 和 `on_event` 仍必须同步。后台工具用 `background=True`，默认单例；Action 之间用 `ctx.actions` 管理实例。事件订阅由服务管理。
 
 ```bash
 python3 -B dev/check_actions.py --learning-root "$PWD"
@@ -90,6 +90,6 @@ bundle 将原生根行 `sandbox-policy` 禁用，并挂载本包的 `ra2yr-learn
 
 ## 执行和接口变化
 
-Action 应快速提交操作并返回派发回执，不循环等待单位抵达、生产完成或其他游戏目标。当前 MCP stdio 请求处理仍是串行的，EnginePort 的连接和观测缓存不提供同实例线程安全；不要为扩展自行启动共享 port 的并发线程。回执语义与并行边界见[引擎接入](../engine/README.md#使用方式)。不将底层协议的异步提交等同于同一连接支持多请求并行。
+Action 应快速提交操作并返回派发回执；需要持续运行时用后台 Action，在 `run` 里 `await ctx.wait_frames()`，不要自己起线程或循环阻塞 MCP 请求。写命令必须走 `await ctx.command(...)` 进入每席位命令网关；不要绕过网关并发写共享 EnginePort。回执语义与并行边界见[引擎接入](../engine/README.md#使用方式)。
 
 修改主仓 EnginePort 方法、参数、返回或错误约定时，需要同步检查本机学习仓库的扩展并执行上述验证及本地测试。学习仓库独立于主仓 Git 历史，主仓 CI 不能替代这些本地检查；接口文档变更也不会自动改写学习成果。
