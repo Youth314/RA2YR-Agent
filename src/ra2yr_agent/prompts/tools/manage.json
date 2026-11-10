@@ -1,0 +1,14 @@
+{
+  "list_actions": {
+    "description": "列出本席位当前运行中的 Action 实例，以及最近结束的实例（可选）。每项含 instance、action_id、触发来源、父实例、状态、开始/结束帧、结果或错误。调用某个 Action 本身就是启动它；用 stop_action 停止。",
+    "parameters": {
+      "include_finished": "是否同时返回最近结束的实例（默认只看运行中）。"
+    }
+  },
+  "stop_action": {
+    "description": "停止一个正在运行的 Action 实例，并级联取消它启动的子实例。实例已结束或已取消时是幂等的，直接返回当前状态；停止不存在的实例会报错。",
+    "parameters": {
+      "instance": "list_actions 返回的实例 ID。"
+    }
+  }
+}

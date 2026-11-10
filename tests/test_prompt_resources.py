@@ -26,8 +26,8 @@ from ra2yr_agent.mcp.server import MCPServer
 
 
 # Expected published payloads; intentional text/schema edits update these fingerprints.
-TOOLS_SHA256 = "f81af41e4b78b4565141ac899bad47731696210a7b6913591dbb759ddb50819f"
-SCHEMA_SHA256 = "32e2ccf7d78581b7e3591831971e8d709f6c5146cb22b9a94c9ab444b0228721"
+TOOLS_SHA256 = "39c4608dddd2fccbc4954b9cd38c18e7e9b08520d1e321c5daa4ceb3ee8d0686"
+SCHEMA_SHA256 = "b231eb3e305f66be515526879cdfc23feca5450fc4820f3fe770c71fce624e73"
 INSTRUCTIONS_SHA256 = "490e4a2820b850687152d737c19660a5a08ecc374d92658a8e19bc624451b644"
 RESOURCE_NAMES = (
     "mcp-instructions.md",
@@ -35,6 +35,7 @@ RESOURCE_NAMES = (
     "tools/build.json",
     "tools/orders.json",
     "tools/lifecycle.json",
+    "tools/manage.json",
 )
 
 
@@ -92,7 +93,7 @@ class PromptPayloadTests(unittest.TestCase):
 
     def test_all_enabled_wire_payload_matches_expected_fingerprints(self):
         catalog = build_catalog(all_enabled())
-        self.assertEqual(len(catalog.tools), 32)
+        self.assertEqual(len(catalog.tools), 34)
         payload = json.dumps(list(catalog.tools), ensure_ascii=False, sort_keys=True,
                              separators=(",", ":")).encode("utf-8")
         self.assertEqual(hashlib.sha256(payload).hexdigest(), TOOLS_SHA256)
@@ -139,7 +140,7 @@ class PromptPayloadTests(unittest.TestCase):
 
     def test_all_published_tool_and_parameter_descriptions_use_chinese(self):
         tools = build_catalog(all_enabled()).tools
-        self.assertEqual(len(tools), 32)
+        self.assertEqual(len(tools), 34)
         count = 0
         for tool in tools:
             with self.subTest(tool=tool["name"]):
@@ -148,7 +149,7 @@ class PromptPayloadTests(unittest.TestCase):
                 with self.subTest(tool=tool["name"], parameter=name):
                     self.assertRegex(schema["description"], r"[\u4e00-\u9fff]")
                 count += 1
-        self.assertEqual(count, 67)
+        self.assertEqual(count, 69)
 
     def test_wildcard_parameter_help_matches_exclusive_selection(self):
         from ra2yr_agent.engine.map import validate_map_fields

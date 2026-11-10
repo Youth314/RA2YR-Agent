@@ -85,12 +85,14 @@ def validate_action(action: Action) -> Action:
         raise ValueError(f"Action {action.name} must pair input_schema with invoke or run")
     if action.background and not action.exposes_tool:
         raise ValueError(f"Action {action.name} is background but is not a tool")
+    if not isinstance(action.background, bool) or not isinstance(action.multi_instance, bool):
+        raise ValueError(f"Action {action.name} background/multi_instance must be boolean")
     if (not isinstance(action.provides, tuple) or not isinstance(action.requires, tuple)
             or any(not isinstance(value, str) for value in action.provides + action.requires)):
         raise ValueError(f"Action {action.name} provides/requires must be string tuples")
     if (not isinstance(action.events, tuple)
             or any(not isinstance(event, str) or not event.strip() for event in action.events)
-            or bool(action.events) != (action.on_event is not None or action.run is not None)
+            or (action.events and action.on_event is None and action.run is None)
             or (action.on_event is not None and action.run is not None)
             or (action.on_event is not None and not callable(action.on_event))):
         raise ValueError(f"Action {action.name} must pair events with callable on_event or async run")

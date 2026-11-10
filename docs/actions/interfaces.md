@@ -175,3 +175,14 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 ## 由宿主管理的接口
 
 以下方法不需要 Action 调用，列出只为避免误用：`attach_game()`、`start_events()`、`close()`、`set_notice_sink()`。连接、事件接收和通知出口由 MCP 服务或独立调用方负责；Action 拿到的实例已经接好。
+
+## Action 管理
+
+`EnginePort.actions` 是每席位 Action 宿主，可能为 `None`。宿主接口：
+
+- `list(*, include_finished=False)`：实例列表；
+- `get(instance)`：单个实例；
+- `stop(instance)`：取消实例并级联子实例，幂等；
+- `start(action_id, payload=None)`：启动实例并立即返回。
+
+Action 内使用 `ctx.actions`，其 `start` 会自动把当前实例记为父实例。实例结果只保留可序列化摘要；运行中实例始终可见，已结束实例有保留上限。

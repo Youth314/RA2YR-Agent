@@ -97,6 +97,7 @@
                 - get_production_state
                 - launch_chronosphere
                 - launch_superweapon
+                - list_actions
                 - list_buildable
                 - order_units
                 - order_units_to_cell
@@ -112,6 +113,7 @@
                 - set_group
                 - set_primary_factory
                 - set_rally_point
+                - stop_action
                 - unload_building
 
     - id: preset-ra2yr-host

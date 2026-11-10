@@ -304,8 +304,11 @@ class MCPServer:
                     action.validate(arguments)
                 port = self._port(client)
                 runtime = self._runtime_for(port)
-                future = runtime.invoke(action, Trigger("tool", dict(arguments)))
-                value = readable_value(future.result(timeout=self.action_timeout))
+                if getattr(action, "background", False):
+                    value = runtime.start(action.identity, dict(arguments), trigger="tool")
+                else:
+                    future = runtime.invoke(action, Trigger("tool", dict(arguments)))
+                    value = readable_value(future.result(timeout=self.action_timeout))
             except TimeoutError:
                 return self._tool_error(f"action {name} did not finish within "
                                         f"{self.action_timeout:g}s")
@@ -332,7 +335,10 @@ class MCPServer:
             runtime = self._runtimes.get(key)
             if runtime is None:
                 runtime = ActionRuntime(port, self._catalog.actions.values())
-                runtime.start()
+                runtime.launch()
+                attach = getattr(port, "attach_action_host", None)
+                if callable(attach):
+                    attach(runtime)
                 self._runtimes[key] = runtime
             return runtime
 
@@ -348,13 +354,17 @@ class MCPServer:
         self._catalog.close()
 
     def _reload_actions(self) -> dict[str, Any]:
-        """Rebuild the catalog from the action tree and notify the client."""
-        self._close_runtimes()
-        self._catalog = build_catalog()
+        """Rebuild the catalog; running instances keep their old code."""
+        catalog = build_catalog()
+        with self._runtime_lock:
+            runtimes = list(self._runtimes.values())
+        for runtime in runtimes:
+            runtime.replace_actions(catalog.actions.values())
+        self._catalog = catalog
         self._write({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
-        return {"reloaded": True, "source": self._catalog.source,
-                "tools": [tool["name"] for tool in self._catalog.tools],
-                "disabled": sorted(self._catalog.disabled)}
+        return {"reloaded": True, "source": catalog.source,
+                "tools": [tool["name"] for tool in catalog.tools],
+                "disabled": sorted(catalog.disabled)}
 
     def _lifecycle(self, name: str, arguments: Mapping[str, Any],
                    client: str | None = None) -> dict[str, Any]:

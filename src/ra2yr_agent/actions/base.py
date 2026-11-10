@@ -38,6 +38,8 @@ class Action:
     run: Callable[[Any, Any], Any] | None = None
     #: A tool call starts this Action and returns an instance instead of waiting.
     background: bool = False
+    #: Background Actions are singletons unless this is true.
+    multi_instance: bool = False
     #: Names of services this Action offers or needs.
     provides: tuple[str, ...] = ()
     requires: tuple[str, ...] = ()

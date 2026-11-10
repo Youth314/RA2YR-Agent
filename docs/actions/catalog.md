@@ -1,7 +1,7 @@
 # Action 目录
 
 > 本文件由 `scripts/gen_action_docs.py` 从 `src/ra2yr_agent/actions/` 生成，请勿手工编辑。
-> 当前共 37 个 Action：25 个工具、12 个事件处理器。
+> 当前共 39 个 Action：27 个工具、12 个事件处理器。
 
 ## 工具
 
@@ -14,6 +14,8 @@
 | `place_query` | 只读查询：让引擎判断这些格能否放下指定建筑，不实际放置。返回合法格 legal 与每格的 proximity、proximity_extra、can_place 判定，并附 frame（查询前最近一次观测帧）。 | `type`（string, 必填）：待放置建筑的类型标识或名称。<br>`cells`（array, 必填）：候选格列表，每项是 [x, y] 地图格坐标，不是引擎坐标；一次最多 1024 格。 |
 | `place_building` | 在指定地图格放置 get_production_state 中已完工、等待放置的建筑。整块占地由引擎判定；坐标必填，不自动选址。该格不可放时返回 proximity、proximity_extra、can_place 三项逐格原因。 | `type`（string, 必填）：待放置建筑的类型标识或名称。<br>`x`（integer, 必填）：放置位置的地图格横坐标，不是引擎坐标。<br>`y`（integer, 必填）：放置位置的地图格纵坐标，不是引擎坐标。 |
 | `control_production` | 控制当前玩家的一条产线，并返回更新后的产线状态。cancel_current 要求存在在产物品；remove_queued 必须指定 type，只作用于队列。 | `action`（enum, 必填）：产线操作：suspend 暂停在产物品，resume 恢复生产，cancel_current 取消在产物品，remove_queued 移除排队物品。<br>`line`（enum, 必填）：要操作的生产线。<br>`type`（string \| null）：要从队列移除的类型标识或名称，仅供 remove_queued 使用。<br>`count`（integer, 默认 1）：从队列移除指定类型的数量，仅供 remove_queued 使用。 |
+| `list_actions` | 列出本席位当前运行中的 Action 实例，以及最近结束的实例（可选）。每项含 instance、action_id、触发来源、父实例、状态、开始/结束帧、结果或错误。调用某个 Action 本身就是启动它；用 stop_action 停止。 | `include_finished`（boolean, 默认 False）：是否同时返回最近结束的实例（默认只看运行中）。 |
+| `stop_action` | 停止一个正在运行的 Action 实例，并级联取消它启动的子实例。实例已结束或已取消时是幂等的，直接返回当前状态；停止不存在的实例会报错。 | `instance`（string, 必填）：list_actions 返回的实例 ID。 |
 | `get_game_info` | 读取对局阶段、帧号及公开的玩家名单、国家和败北状态。未知出生位置返回 null。 | 无 |
 | `get_player_state` | 只读取当前玩家的身份、资金和电力；未进入对局时 player=null。 | 无 |
 | `query_units` | 检查当前帧并查询已观测单位，各筛选条件取交集。不可见记录只保留最后可见状态，对象可能已被摧毁，不能当作隐藏对象的实时数据。 | `id`（integer \| null）：按 query_units 返回的观测 ID 筛选；省略或为 null 时不限制 ID。不要自行构造或跨会话沿用 ID。<br>`type_name`（string \| null）：按精确英文类型名筛选；省略或为 null 时不限制类型。<br>`owner`（oneOf）：按归属筛选：self 表示本机玩家，玩家编号来自 get_game_info 的 house_id；整数写成数字，不要写成字符串。省略或为 null 时不限制归属。<br>`visible`（boolean \| null, 默认 True）：按当前可见性筛选：true 只返回当前可见记录，false 只返回最后可见的历史记录，null 不限制可见性。<br>`fields`（array \| null）：选择返回字段；省略或为 null 时返回精简字段，使用 fields=["*"] 时返回全部字段，不能与其他字段混用。显式指定字段时自动补上 id、visible、observed_frame。 |

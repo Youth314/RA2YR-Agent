@@ -112,6 +112,7 @@ class EnginePort:
         self._groups = GroupRegistry()
         self._closed = False
         self._connection = "unknown"
+        self._action_host: Any | None = None
         self._reader_lock = RLock()
         self._frame_lock = Condition()
         self._frame_waiters = 0
@@ -128,6 +129,20 @@ class EnginePort:
     def frame(self) -> int:
         """The latest frame any read has observed for this seat."""
         return self._frame
+
+    @property
+    def actions(self) -> Any | None:
+        """The seat's Action host, when a runtime is attached."""
+        return self._action_host
+
+    def attach_action_host(self, host: Any | None) -> None:
+        """Attach or detach the per-seat Action manager."""
+        if host is not None:
+            missing = [name for name in ("start", "stop", "list", "get")
+                       if not callable(getattr(host, name, None))]
+            if missing:
+                raise ValueError(f"action host is missing: {', '.join(missing)}")
+        self._action_host = host
 
     def wait_frames(self, count: int, *, timeout: float | None = None,
                     cancel: Any | None = None) -> int:
@@ -995,6 +1010,7 @@ class EnginePort:
             client, self._event_client = self._event_client, None
         with self._frame_lock:
             self._frame_lock.notify_all()
+        self._action_host = None
         if client is not None:
             client.close()
 

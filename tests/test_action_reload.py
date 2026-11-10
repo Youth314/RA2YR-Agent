@@ -29,6 +29,10 @@ ACTION = Action(name="extra_probe", id="extra_probe",
 class Port:
     def __init__(self):
         self.handlers = []
+        self.actions = None
+
+    def attach_action_host(self, host):
+        self.actions = host
 
     def set_notice_sink(self, sink):
         self.sink = sink
@@ -92,11 +96,13 @@ class ReloadTests(unittest.TestCase):
         self.assertIn("extra_probe", body["disabled"])
         self.assertNotIn("extra_probe", self.tool_names())
 
-    def test_reload_stops_existing_runtimes(self):
-        self.server._port()
-        self.assertEqual(len(self.server._runtimes), 1)
+    def test_reload_keeps_the_runtime_and_attaches_the_host(self):
+        port = self.server._port()
+        runtime = self.server._runtimes[next(iter(self.server._runtimes))]
+        self.assertIs(port.actions, runtime)
         self.reload()
-        self.assertEqual(self.server._runtimes, {})
+        self.assertEqual(len(self.server._runtimes), 1)
+        self.assertIs(self.server._runtimes[next(iter(self.server._runtimes))], runtime)
 
 
 if __name__ == "__main__":

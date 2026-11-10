@@ -53,7 +53,7 @@ class RuntimeTests(unittest.TestCase):
 
     def make(self, *actions):
         self.runtime = ActionRuntime(self.port, actions)
-        self.runtime.start()
+        self.runtime.launch()
         self.addCleanup(self.runtime.close)
         return self.runtime
 
@@ -125,12 +125,12 @@ class RuntimeTests(unittest.TestCase):
             await asyncio.sleep(60)
 
         self.runtime = ActionRuntime(self.port, [action("loop", run=run)])
-        self.runtime.start()
-        future = self.runtime.start_action("loop")
+        self.runtime.launch()
+        info = self.runtime.start("loop", trigger="start")
         self.assertTrue(started.wait(timeout=2))
         self.runtime.close()
-        with self.assertRaises(Exception):
-            future.result(timeout=2)
+        done = self.runtime.get(info["instance"])
+        self.assertEqual(done["state"], "cancelled")
 
     def test_frames_iterator_stops_on_timeout(self):
         async def collect():
@@ -143,6 +143,41 @@ class RuntimeTests(unittest.TestCase):
 
         runtime = self.make(action("unused", run=lambda ctx, trigger: None))
         self.assertEqual(len(asyncio.run(collect())), 2)
+
+    def test_stopping_a_parent_cancels_its_children(self):
+        child_started = threading.Event()
+
+        async def child(ctx, trigger):
+            child_started.set()
+            await asyncio.sleep(60)
+
+        async def parent(ctx, trigger):
+            ctx.actions.start("child")
+            await asyncio.sleep(60)
+
+        runtime = self.make(action("child", run=child), action("parent", run=parent))
+        parent_info = runtime.start("parent")
+        self.assertTrue(child_started.wait(timeout=2))
+        runtime.stop(parent_info["instance"])
+        deadline = time.monotonic() + 2
+        child = None
+        while time.monotonic() < deadline:
+            finished = runtime.list(include_finished=True)
+            child = next((item for item in finished if item["action_id"] == "child"), None)
+            if child is not None and child["state"] == "cancelled":
+                break
+            time.sleep(0.01)
+        self.assertIsNotNone(child)
+        self.assertEqual(child["state"], "cancelled")
+
+    def test_finished_instances_are_capped(self):
+        runtime = ActionRuntime(self.port, [action("quick", run=lambda ctx, trigger: 1)],
+                                keep_finished=2)
+        runtime.launch()
+        self.addCleanup(runtime.close)
+        for _ in range(4):
+            runtime.invoke(runtime.action("quick"), Trigger("tool")).result(timeout=2)
+        self.assertEqual(len(runtime.list(include_finished=True)), 2)
 
     def test_unknown_action_is_rejected(self):
         runtime = self.make()

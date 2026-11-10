@@ -1,8 +1,8 @@
 """Per-seat action runtime: one event loop, one command writer, many actions.
 
-The runtime is deliberately small: it schedules action functions, serialises
-writes through a command gateway, and turns game events into triggers. Policy
-(timers, tactics, retries) belongs to the actions themselves.
+The runtime owns the instance registry exposed through ``EnginePort.actions``:
+every dispatch becomes an :class:`ActionInstance`, background actions return it
+immediately, and Actions can start or stop other Actions from their context.
 """
 
 from __future__ import annotations
@@ -13,10 +13,22 @@ import inspect
 import logging
 import queue
 import threading
+import time
 from dataclasses import dataclass
 from typing import Any, Callable
 
+from .host import (DEFAULT_KEEP_FINISHED, TERMINAL, ActionHostUnavailable,
+                   ActionInstance, summarize)
+
 LOG = logging.getLogger(__name__)
+
+
+def _identity(action: Any) -> str:
+    value = getattr(action, "identity", None)
+    if isinstance(value, str) and value:
+        return value
+    value = getattr(action, "id", None)
+    return value if isinstance(value, str) and value else action.name
 
 
 @dataclass(frozen=True)
@@ -25,6 +37,7 @@ class Trigger:
 
     kind: str
     payload: Any = None
+    parent: str | None = None
 
 
 class CommandGateway:
@@ -65,12 +78,34 @@ class CommandGateway:
         self._thread.join(timeout=5.0)
 
 
+class _ActionsView:
+    """``ctx.actions``: same host API, with the current instance as parent."""
+
+    def __init__(self, runtime: "ActionRuntime", parent: str) -> None:
+        self._runtime = runtime
+        self._parent = parent
+
+    def start(self, action_id: str, payload: Any = None) -> dict[str, Any]:
+        return self._runtime.start(action_id, payload, parent=self._parent)
+
+    def stop(self, instance_id: str) -> dict[str, Any]:
+        return self._runtime.stop(instance_id)
+
+    def list(self, *, include_finished: bool = False) -> list[dict[str, Any]]:
+        return self._runtime.list(include_finished=include_finished)
+
+    def get(self, instance_id: str) -> dict[str, Any]:
+        return self._runtime.get(instance_id)
+
+
 class ActionContext:
     """The narrow surface actions may use."""
 
-    def __init__(self, runtime: ActionRuntime, action: Any) -> None:
+    def __init__(self, runtime: "ActionRuntime", action: Any,
+                 instance: ActionInstance) -> None:
         self.runtime = runtime
         self.action = action
+        self.instance = instance
 
     @property
     def port(self) -> Any:
@@ -79,6 +114,10 @@ class ActionContext:
     @property
     def world(self) -> Any:
         return self.runtime.port
+
+    @property
+    def actions(self) -> _ActionsView:
+        return _ActionsView(self.runtime, self.instance.id)
 
     async def wait_frames(self, count: int, *, timeout: float | None = None) -> int:
         return await asyncio.to_thread(self.runtime.port.wait_frames, count,
@@ -93,7 +132,9 @@ class ActionContext:
 
     async def call(self, action_id: str, payload: Any = None) -> Any:
         action = self.runtime.action(action_id)
-        return await self.runtime.invoke(action, Trigger("call", payload))
+        trigger = Trigger("action_call", payload, self.instance.id)
+        child = self.runtime._new_instance(_identity(action), trigger)
+        return await self.runtime._run_instance(child, action, trigger)
 
     def require(self, action_id: str) -> Any:
         return self.runtime.action(action_id)
@@ -108,10 +149,11 @@ class ActionContext:
 
 
 class ActionRuntime:
-    """Owns one seat's loop, tasks and command gateway."""
+    """Owns one seat's loop, instances, tasks and command gateway."""
 
     def __init__(self, port: Any, actions: Any = (),
-                 gateway: CommandGateway | None = None) -> None:
+                 gateway: CommandGateway | None = None,
+                 *, keep_finished: int = DEFAULT_KEEP_FINISHED) -> None:
         self.port = port
         self.gateway = gateway or CommandGateway()
         self._actions = {getattr(action, "id", "") or action.name: action
@@ -121,14 +163,19 @@ class ActionRuntime:
                                         daemon=True)
         self._ready = threading.Event()
         self._closed = False
-        self._tasks: set[asyncio.Task] = set()
+        self._tasks: dict[str, asyncio.Task] = {}
+        self._futures: dict[str, concurrent.futures.Future] = {}
+        self._instances: dict[str, ActionInstance] = {}
+        self._instances_lock = threading.RLock()
+        self._keep_finished = keep_finished
         self._unsubscribe: Callable[[], None] | None = None
         self._started = False
         self._state_lock = threading.RLock()
 
     # -- lifecycle ---------------------------------------------------------
 
-    def start(self) -> None:
+    def launch(self) -> None:
+        """Start the loop and subscribe to game events."""
         with self._state_lock:
             if self._started:
                 return
@@ -147,10 +194,19 @@ class ActionRuntime:
         unsubscribe, self._unsubscribe = self._unsubscribe, None
         if callable(unsubscribe):
             unsubscribe()
-        for task in list(self._tasks):
-            self._loop.call_soon_threadsafe(task.cancel)
+        with self._instances_lock:
+            now, frame = time.time(), getattr(self.port, "frame", None)
+            for instance in self._instances.values():
+                if instance.state not in TERMINAL:
+                    instance.state = "cancelled"
+                    instance.ended_at = now
+                    instance.ended_frame = frame
+            futures = list(self._futures.values())
+        for future in futures:
+            future.cancel()
         self._loop.call_soon_threadsafe(self._loop.stop)
-        self._thread.join(timeout=5.0)
+        if self._thread.is_alive():
+            self._thread.join(timeout=5.0)
         self.gateway.close()
 
     def _run(self) -> None:
@@ -164,7 +220,7 @@ class ActionRuntime:
             self._loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
         self._loop.close()
 
-    # -- dispatch ----------------------------------------------------------
+    # -- catalogue ---------------------------------------------------------
 
     def action(self, action_id: str) -> Any:
         action = self._actions.get(action_id)
@@ -175,16 +231,150 @@ class ActionRuntime:
     def actions(self) -> dict[str, Any]:
         return dict(self._actions)
 
-    def invoke(self, action: Any, trigger: Trigger) -> Any:
-        """Schedule one action and return a concurrent future."""
+    def replace_actions(self, actions: Any) -> None:
+        """Swap the catalogue for new dispatches; running instances keep theirs."""
+        with self._instances_lock:
+            self._actions = {getattr(action, "id", "") or action.name: action
+                             for action in actions}
+
+    # -- instances ---------------------------------------------------------
+
+    def _new_instance(self, action_id: str, trigger: Trigger) -> ActionInstance:
+        instance = ActionInstance.new(action_id, trigger.kind, trigger.parent)
+        with self._instances_lock:
+            self._instances[instance.id] = instance
+            self._prune_locked()
+        return instance
+
+    def _prune_locked(self) -> None:
+        finished = [item for item in self._instances.values()
+                    if item.state in TERMINAL]
+        if len(finished) <= self._keep_finished:
+            return
+        finished.sort(key=lambda item: item.ended_at or 0.0)
+        for item in finished[:len(finished) - self._keep_finished]:
+            self._instances.pop(item.id, None)
+
+    def get(self, instance_id: str) -> dict[str, Any]:
+        with self._instances_lock:
+            instance = self._instances.get(instance_id)
+            if instance is None:
+                raise KeyError(f"unknown action instance: {instance_id}")
+            return instance.to_dict()
+
+    def list(self, *, include_finished: bool = False) -> list[dict[str, Any]]:
+        with self._instances_lock:
+            items = list(self._instances.values())
+        if not include_finished:
+            items = [item for item in items if item.state not in TERMINAL]
+        items.sort(key=lambda item: item.started_at)
+        return [item.to_dict() for item in items]
+
+    def start(self, action_id: str, payload: Any = None, *,
+              parent: str | None = None, trigger: str = "action_call") -> dict[str, Any]:
+        """Start an instance and return immediately; used by tools and Actions."""
+        action = self.action(action_id)
+        if getattr(action, "background", False) and not getattr(action, "multi_instance", False):
+            with self._instances_lock:
+                running = [item for item in self._instances.values()
+                           if item.action_id == action_id and item.state not in TERMINAL]
+            if running:
+                info = running[-1].to_dict()
+                info["already_running"] = True
+                return info
+        instance = self._new_instance(action_id, Trigger(trigger, payload, parent))
+        future = asyncio.run_coroutine_threadsafe(
+            self._run_instance(instance, action, Trigger(trigger, payload, parent)),
+            self._loop)
+        with self._instances_lock:
+            self._futures[instance.id] = future
+        return instance.to_dict()
+
+    def stop(self, instance_id: str) -> dict[str, Any]:
+        """Cancel an instance and its children; idempotent for terminal ones."""
+        with self._instances_lock:
+            instance = self._instances.get(instance_id)
+            if instance is None:
+                raise KeyError(f"unknown action instance: {instance_id}")
+            if instance.state in TERMINAL:
+                return instance.to_dict()
+            children = [item.id for item in self._instances.values()
+                        if item.parent == instance_id and item.state not in TERMINAL]
+        for child in children:
+            try:
+                self.stop(child)
+            except KeyError:
+                pass
+        with self._instances_lock:
+            instance.state = "cancelled"
+            instance.ended_at = time.time()
+            instance.ended_frame = getattr(self.port, "frame", None)
+            future = self._futures.get(instance_id)
+        if future is not None:
+            future.cancel()
+        task = self._tasks.get(instance_id)
+        if task is not None:
+            self._loop.call_soon_threadsafe(task.cancel)
+        return instance.to_dict()
+
+    def invoke(self, action: Any, trigger: Trigger) -> concurrent.futures.Future:
+        """Run one action and return a future for its result; records an instance."""
         if self._closed:
             raise RuntimeError("action runtime is closed")
-        return asyncio.run_coroutine_threadsafe(self._invoke(action, trigger),
-                                                self._loop)
+        instance = self._new_instance(_identity(action), trigger)
+        future = asyncio.run_coroutine_threadsafe(
+            self._run_instance(instance, action, trigger), self._loop)
+        with self._instances_lock:
+            self._futures[instance.id] = future
+        return future
 
-    async def _invoke(self, action: Any, trigger: Trigger) -> Any:
+    async def _run_instance(self, instance: ActionInstance, action: Any,
+                            trigger: Trigger) -> Any:
+        with self._instances_lock:
+            if instance.state == "cancelled":
+                return None
+            instance.state = "running"
+            instance.started_frame = getattr(self.port, "frame", None)
+        task = asyncio.current_task()
+        if task is not None:
+            with self._instances_lock:
+                self._tasks[instance.id] = task
+        try:
+            value = await self._invoke(action, trigger, instance)
+            with self._instances_lock:
+                instance.state = "succeeded"
+                instance.ended_at = time.time()
+                instance.ended_frame = getattr(self.port, "frame", None)
+                instance.result = summarize(value)
+                self._finish_locked(instance)
+            return value
+        except asyncio.CancelledError:
+            with self._instances_lock:
+                instance.state = "cancelled"
+                instance.ended_at = time.time()
+                instance.ended_frame = getattr(self.port, "frame", None)
+                self._finish_locked(instance)
+            raise
+        except Exception as exc:  # noqa: BLE001 - recorded for list/get
+            with self._instances_lock:
+                instance.state = "failed"
+                instance.ended_at = time.time()
+                instance.ended_frame = getattr(self.port, "frame", None)
+                instance.error = f"{type(exc).__name__}: {exc}"[:500]
+                self._finish_locked(instance)
+            raise
+        finally:
+            with self._instances_lock:
+                self._tasks.pop(instance.id, None)
+                self._futures.pop(instance.id, None)
+
+    def _finish_locked(self, instance: ActionInstance) -> None:
+        self._prune_locked()
+
+    async def _invoke(self, action: Any, trigger: Trigger,
+                      instance: ActionInstance) -> Any:
         runner = getattr(action, "run", None)
-        context = ActionContext(self, action)
+        context = ActionContext(self, action, instance)
         if runner is not None:
             value = runner(context, trigger)
             if inspect.isawaitable(value):
@@ -193,7 +383,12 @@ class ActionRuntime:
         invoke = getattr(action, "invoke", None)
         if invoke is not None:
             return await asyncio.to_thread(invoke, self.port, trigger.payload or {})
+        handler = getattr(action, "on_event", None)
+        if handler is not None and trigger.kind == "event":
+            return await asyncio.to_thread(handler, self.port, trigger.payload or {})
         raise TypeError(f"action {action.name} has no run or invoke")
+
+    # -- events ------------------------------------------------------------
 
     def dispatch_event(self, event: dict[str, Any]) -> None:
         """Send one game event to every action that subscribes to its name."""
@@ -206,32 +401,15 @@ class ActionRuntime:
         for action in self._actions.values():
             if name not in tuple(getattr(action, "events", ()) or ()):
                 continue
-            handler = getattr(action, "on_event", None)
-            if callable(handler):
-                await asyncio.to_thread(handler, self.port, event)
+            trigger = Trigger("event", event)
+            if getattr(action, "background", False):
+                self.start(_identity(action), event, trigger="event")
                 continue
-            runner = getattr(action, "run", None)
-            if runner is not None:
-                await self._supervise(self._invoke(action, Trigger("event", event)))
-
-    def start_action(self, action_id: str, payload: Any = None) -> concurrent.futures.Future:
-        """Run a background action instance; the caller may cancel it later."""
-        action = self.action(action_id)
-        return asyncio.run_coroutine_threadsafe(
-            self._supervise(self._invoke(action, Trigger("start", payload))),
-            self._loop)
-
-    async def _supervise(self, awaitable: Any) -> Any:
-        task = asyncio.ensure_future(awaitable)
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
-        try:
-            return await task
-        except asyncio.CancelledError:
-            raise
-        except Exception:  # noqa: BLE001 - one action must not stop the loop
-            LOG.exception("action failed")
-            raise
+            instance = self._new_instance(_identity(action), trigger)
+            try:
+                await self._run_instance(instance, action, trigger)
+            except Exception:  # noqa: BLE001 - one handler must not stop the rest
+                LOG.exception("event action failed")
 
     def frames(self, *, timeout: float | None = None) -> Any:
         """Async iterator over observed frame advances."""
@@ -252,3 +430,7 @@ class _Frames:
                                            timeout=self._timeout)
         except TimeoutError as exc:
             raise StopAsyncIteration from exc
+
+
+__all__ = ["ActionContext", "ActionHostUnavailable", "ActionRuntime", "CommandGateway",
+           "Trigger"]

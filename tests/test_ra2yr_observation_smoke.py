@@ -146,7 +146,7 @@ class ObservationSmokeTest(unittest.TestCase):
                          {"tools": {"listChanged": True}, "logging": {}})
         self.assertEqual([tool["name"] for tool in responses[1]["result"]["tools"]],
                          ["list_buildable", "produce", "place_query", "place_building", "control_production",
-                          "get_game_info", "get_player_state", "query_units", "query_buildings",
+                          "list_actions", "stop_action", "get_game_info", "get_player_state", "query_units", "query_buildings",
                           "get_map_cells", "get_production_state",
                           "order_units_to_cell", "order_units_to_target", "order_units",
                           "sell_buildings", "redeploy_building", "set_building_repair",
@@ -237,7 +237,7 @@ class ObservationSmokeTest(unittest.TestCase):
         tools = server.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         self.assertEqual([tool["name"] for tool in tools["result"]["tools"]],
                          ["list_buildable", "produce", "place_query", "place_building", "control_production",
-                          "get_game_info", "get_player_state", "query_units", "query_buildings",
+                          "list_actions", "stop_action", "get_game_info", "get_player_state", "query_units", "query_buildings",
                           "get_map_cells", "get_production_state",
                           "order_units_to_cell", "order_units_to_target", "order_units",
                           "sell_buildings", "redeploy_building", "set_building_repair",
