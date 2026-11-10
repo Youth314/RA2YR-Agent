@@ -45,7 +45,7 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 
 - `width`、`height` 各为 1–64，且一次最多 1024 格；越界或超限直接报错，不截断。
 - `shrouded=true` 是玩家还没探索过的地形，这类格子只返回坐标和标志，其他字段一律 `null`，不会猜地形。
-- `shrouded` 是地面格的原始 `Mapped` 位（已探索为 `false`），`visible` 是经过地形高度投影后的当前可见性；两者不是同一个坐标口径。`shroud_state` 是引擎原始遮蔽计数，仅作诊断，不能替代 `Mapped`。
+- `shrouded` 与 `visible` 都是地面格的原始 `Mapped` 位，互为反值：`visible` 表示该格已探索。这是格子自身的数据，不按地形高度投影；单位、建筑是否登记另按绘制位置判断，见[引擎说明](../engine/README.md#对象池与可见性)。`shroud_state` 是引擎原始遮蔽计数，仅作诊断，不能替代 `Mapped`。
 - `land_type` 用引擎枚举渲染成 `{"value", "name"}`；`passability` 是引擎原始值，不是「单位能否进入」的判定，默认不返回。
 - 地图快照与 `frame` 分别读取，不保证同一帧；需要严格同帧时以 `frame` 和后续复核为准。
 

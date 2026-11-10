@@ -101,7 +101,7 @@ ACTIONS = (
     ),
     Action(
         name="get_map_cells",
-        description='读取本机玩家所见的一块矩形地图区域，一次最多读取 1024 格。shrouded 格子尚未探索，只提供坐标和未探索标志，不猜测地形。passability 不是单位能否进入的判定。',
+        description='读取本机玩家所见的一块矩形地图区域，一次最多读取 1024 格。shrouded 格子尚未探索，只提供坐标和未探索标志，不猜测地形；visible 与 shrouded 都是该格的原始探索位，互为反值。passability 不是单位能否进入的判定。',
         input_schema=_described({
             "type": "object",
             "required": ["x", "y"],
@@ -120,7 +120,7 @@ ACTIONS = (
  'y': '矩形起点的地图格纵坐标，不是引擎坐标。',
  'width': '矩形沿横坐标方向覆盖的格数。',
  'height': '矩形沿纵坐标方向覆盖的格数。',
- 'fields': '选择返回字段；省略或为 null 时返回 land_type 和 shrouded，使用 fields=["*"] 时返回全部字段，不能与其他字段混用。每格始终带有 '
+ 'fields': '选择返回字段；省略或为 null 时返回 land_type、shrouded 和 visible，使用 fields=["*"] 时返回全部字段，不能与其他字段混用。每格始终带有 '
            'x、y、shrouded。'}),
         validate=_validate_map_query,
         invoke=lambda port, arguments: port.get_map_cells(**dict(arguments)),

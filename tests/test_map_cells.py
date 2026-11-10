@@ -53,6 +53,20 @@ class MapCellTests(TestCase):
         row = self.call(x=0, y=0, fields=["visible"])["cells"][0]
         self.assertFalse(row["visible"])
 
+    def test_visibility_ignores_the_height_projection_used_for_objects(self):
+        # Height projection belongs to where a raised object is drawn; the
+        # cell's own exploration bit must not depend on the ground underneath
+        # that drawing position.
+        self.reader.map.cells[4 * 8 + 4] = cell(level=4, shrouded=False)
+        self.reader.map.cells[2 * 8 + 2] = cell(level=0, shrouded=True)
+        row = self.call(x=4, y=4, fields=["visible"])["cells"][0]
+        self.assertTrue(row["visible"])
+
+        self.reader.map.cells[4 * 8 + 4] = cell(level=4, shrouded=True)
+        self.reader.map.cells[2 * 8 + 2] = cell(level=0, shrouded=False)
+        row = self.call(x=4, y=4, fields=["visible"])["cells"][0]
+        self.assertFalse(row["visible"])
+
     def test_the_rectangle_keeps_row_major_order(self):
         rows = self.call(x=1, y=1, width=2, height=2)["cells"]
         self.assertEqual([(row["x"], row["y"]) for row in rows],
