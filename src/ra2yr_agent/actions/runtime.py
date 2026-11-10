@@ -15,12 +15,20 @@ import queue
 import threading
 import time
 from dataclasses import dataclass
+from collections.abc import Mapping
 from typing import Any, Callable
 
 from .host import (DEFAULT_KEEP_FINISHED, TERMINAL, ActionHostUnavailable,
                    ActionInstance, summarize)
 
 LOG = logging.getLogger(__name__)
+
+
+def _validate_payload(action: Any, payload: Any) -> None:
+    """Run the same schema/domain validation before composed dispatches."""
+    validator = getattr(action, "validate", None)
+    if callable(validator) and isinstance(payload, Mapping):
+        validator(payload)
 
 
 def _identity(action: Any) -> str:
@@ -49,15 +57,17 @@ class CommandGateway:
                                         daemon=True)
         self._closed = False
         self.last_origin: str | None = None
+        self._lock = threading.Lock()
         self._thread.start()
 
     def submit(self, fn: Callable[..., Any], *args: Any, origin: str | None = None,
                **kwargs: Any) -> concurrent.futures.Future:
-        if self._closed:
-            raise RuntimeError("command gateway is closed")
-        future: concurrent.futures.Future = concurrent.futures.Future()
-        self._queue.put((fn, args, kwargs, future, origin))
-        return future
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("command gateway is closed")
+            future: concurrent.futures.Future = concurrent.futures.Future()
+            self._queue.put((fn, args, kwargs, future, origin))
+            return future
 
     def _run(self) -> None:
         while True:
@@ -75,10 +85,11 @@ class CommandGateway:
                 future.set_exception(exc)
 
     def close(self) -> None:
-        if self._closed:
-            return
-        self._closed = True
-        self._queue.put(None)
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            self._queue.put(None)
         self._thread.join(timeout=5.0)
 
 
@@ -137,9 +148,11 @@ class ActionContext:
 
     async def call(self, action_id: str, payload: Any = None) -> Any:
         action = self.runtime.action(action_id)
+        _validate_payload(action, payload)
         trigger = Trigger("action_call", payload, self.instance.id)
         child = self.runtime._new_instance(_identity(action), trigger)
-        return await self.runtime._run_instance(child, action, trigger)
+        task = asyncio.ensure_future(self.runtime._run_instance(child, action, trigger))
+        return await task
 
     def require(self, action_id: str) -> Any:
         return self.runtime.action(action_id)
@@ -209,7 +222,13 @@ class ActionRuntime:
             futures = list(self._futures.values())
         for future in futures:
             future.cancel()
-        self._loop.call_soon_threadsafe(self._loop.stop)
+        with self._instances_lock:
+            self._futures.clear()
+        if not self._loop.is_closed():
+            try:
+                self._loop.call_soon_threadsafe(self._loop.stop)
+            except RuntimeError:
+                pass
         if self._thread.is_alive():
             self._thread.join(timeout=5.0)
         self.gateway.close()
@@ -244,8 +263,9 @@ class ActionRuntime:
 
     # -- instances ---------------------------------------------------------
 
-    def _new_instance(self, action_id: str, trigger: Trigger) -> ActionInstance:
-        instance = ActionInstance.new(action_id, trigger.kind, trigger.parent)
+    def _new_instance(self, action_id: str, trigger: Trigger,
+                      mode: str = "async") -> ActionInstance:
+        instance = ActionInstance.new(action_id, trigger.kind, trigger.parent, mode)
         with self._instances_lock:
             self._instances[instance.id] = instance
             self._prune_locked()
@@ -278,21 +298,33 @@ class ActionRuntime:
     def start(self, action_id: str, payload: Any = None, *,
               parent: str | None = None, trigger: str = "action_call") -> dict[str, Any]:
         """Start an instance and return immediately; used by tools and Actions."""
+        if self._closed:
+            raise RuntimeError("action runtime is closed")
         action = self.action(action_id)
-        if getattr(action, "background", False) and not getattr(action, "multi_instance", False):
-            with self._instances_lock:
+        _validate_payload(action, payload)
+        mode = "async" if getattr(action, "run", None) is not None else "sync"
+        trig = Trigger(trigger, payload, parent)
+        with self._instances_lock:
+            if parent is not None:
+                parent_instance = self._instances.get(parent)
+                if parent_instance is not None and parent_instance.state in (
+                        *TERMINAL, "cancelling"):
+                    raise RuntimeError(f"parent instance {parent} is stopping")
+            if getattr(action, "background", False) and not getattr(action, "multi_instance", False):
                 running = [item for item in self._instances.values()
                            if item.action_id == action_id and item.state not in TERMINAL]
-            if running:
-                info = running[-1].to_dict()
-                info["already_running"] = True
-                return info
-        instance = self._new_instance(action_id, Trigger(trigger, payload, parent))
+                if running:
+                    info = running[-1].to_dict()
+                    info["already_running"] = True
+                    return info
+            instance = self._new_instance(action_id, trig, mode)
         future = asyncio.run_coroutine_threadsafe(
-            self._run_instance(instance, action, Trigger(trigger, payload, parent)),
-            self._loop)
+            self._run_instance(instance, action, trig), self._loop)
         with self._instances_lock:
             self._futures[instance.id] = future
+        future.instance_id = instance.id
+        future.add_done_callback(
+            lambda _f, iid=instance.id: self._forget_future(iid))
         return instance.to_dict()
 
     def stop(self, instance_id: str) -> dict[str, Any]:
@@ -305,33 +337,47 @@ class ActionRuntime:
                 return instance.to_dict()
             children = [item.id for item in self._instances.values()
                         if item.parent == instance_id and item.state not in TERMINAL]
+        with self._instances_lock:
+            if instance.mode == "sync" and instance.state == "running":
+                instance.state = "cancelling"
+                return instance.to_dict()
+            instance.state = "cancelled"
+            instance.ended_at = time.time()
+            instance.ended_frame = getattr(self.port, "frame", None)
         for child in children:
             try:
                 self.stop(child)
             except KeyError:
                 pass
-        with self._instances_lock:
-            instance.state = "cancelled"
-            instance.ended_at = time.time()
-            instance.ended_frame = getattr(self.port, "frame", None)
-            future = self._futures.get(instance_id)
+        future = self._futures.get(instance_id)
         if future is not None:
             future.cancel()
         task = self._tasks.get(instance_id)
         if task is not None:
-            self._loop.call_soon_threadsafe(task.cancel)
+            try:
+                self._loop.call_soon_threadsafe(task.cancel)
+            except RuntimeError:
+                pass
         return instance.to_dict()
 
     def invoke(self, action: Any, trigger: Trigger) -> concurrent.futures.Future:
         """Run one action and return a future for its result; records an instance."""
         if self._closed:
             raise RuntimeError("action runtime is closed")
-        instance = self._new_instance(_identity(action), trigger)
+        mode = "async" if getattr(action, "run", None) is not None else "sync"
+        instance = self._new_instance(_identity(action), trigger, mode)
         future = asyncio.run_coroutine_threadsafe(
             self._run_instance(instance, action, trigger), self._loop)
         with self._instances_lock:
             self._futures[instance.id] = future
+        future.instance_id = instance.id
+        future.add_done_callback(
+            lambda _f, iid=instance.id: self._forget_future(iid))
         return future
+
+    def _forget_future(self, instance_id: str) -> None:
+        with self._instances_lock:
+            self._futures.pop(instance_id, None)
 
     async def _run_instance(self, instance: ActionInstance, action: Any,
                             trigger: Trigger) -> Any:
@@ -347,6 +393,11 @@ class ActionRuntime:
         try:
             value = await self._invoke(action, trigger, instance)
             with self._instances_lock:
+                if instance.state in ("cancelled", "cancelling"):
+                    instance.state = "cancelled"
+                    instance.ended_at = time.time()
+                    instance.ended_frame = getattr(self.port, "frame", None)
+                    return None
                 instance.state = "succeeded"
                 instance.ended_at = time.time()
                 instance.ended_frame = getattr(self.port, "frame", None)
@@ -362,6 +413,11 @@ class ActionRuntime:
             raise
         except Exception as exc:  # noqa: BLE001 - recorded for list/get
             with self._instances_lock:
+                if instance.state in ("cancelled", "cancelling"):
+                    instance.state = "cancelled"
+                    instance.ended_at = time.time()
+                    instance.ended_frame = getattr(self.port, "frame", None)
+                    return None
                 instance.state = "failed"
                 instance.ended_at = time.time()
                 instance.ended_frame = getattr(self.port, "frame", None)
@@ -398,9 +454,12 @@ class ActionRuntime:
     def dispatch_event(self, event: dict[str, Any]) -> None:
         """Send one game event to every action that subscribes to its name."""
         name = event.get("event")
-        if not self._closed:
-            asyncio.run_coroutine_threadsafe(self._dispatch_event(event, name),
-                                             self._loop)
+        if not self._closed and not self._loop.is_closed():
+            try:
+                asyncio.run_coroutine_threadsafe(self._dispatch_event(event, name),
+                                                 self._loop)
+            except RuntimeError:
+                return
 
     async def _dispatch_event(self, event: dict[str, Any], name: Any) -> None:
         for action in self._actions.values():

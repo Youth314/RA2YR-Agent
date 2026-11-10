@@ -42,7 +42,7 @@ ctx.actions.stop(info["instance"])                      # 级联取消子实例
 ctx.actions.get(info["instance"])
 ```
 
-实例含 `instance`、`action_id`、触发来源、父实例、状态（`pending`/`running`/`succeeded`/`failed`/`cancelled`）、开始/结束帧、结果摘要或错误。每次派发都会创建实例；同步 Action 返回结果，`background` Action 的工具调用立即返回 `{instance, state}`。后台 Action 默认单例，`multi_instance=true` 才允许并存；已结束实例每席位保留最近 32 个。
+实例含 `instance`、`action_id`、触发来源、父实例、状态（`pending`/`running`/`cancelling`/`succeeded`/`failed`/`cancelled`）、开始/结束帧、结果摘要或错误。每次派发都会创建实例；同步 Action 返回结果，`background` Action 的工具调用立即返回 `{instance, state}`。后台 Action 默认单例，`multi_instance=true` 才允许并存；已结束实例每席位保留最近 32 个。
 
 模型侧只有两个薄封装：`list_actions` 与 `stop_action`。启动不需要额外工具——调用某个 Action 本身即启动。热更新只替换目录与新派发，运行中的实例继续用旧代码。
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import json
 import logging
 import sys
@@ -272,14 +273,21 @@ class MCPServer:
         definition = next(tool for tool in self._catalog.tools if tool["name"] == name)
         arguments = params.get("arguments", {})
         if not isinstance(arguments, Mapping):
-            return self._tool_error("arguments must be an object")
+            return self._tool_error(ToolError(
+                "invalid_arguments", "arguments must be an object",
+                retryable=False, action="fix_arguments"))
         schema = definition["inputSchema"]
         unknown = set(arguments) - schema.get("properties", {}).keys()
         if unknown and schema.get("additionalProperties", True) is False:
-            return self._tool_error("unsupported argument(s): " + ", ".join(sorted(unknown)))
+            return self._tool_error(ToolError(
+                "invalid_arguments",
+                "unsupported argument(s): " + ", ".join(sorted(unknown)),
+                retryable=False, action="fix_arguments"))
         missing = set(definition["inputSchema"].get("required", ())) - arguments.keys()
         if missing:
-            return self._tool_error("missing argument(s): " + ", ".join(sorted(missing)))
+            return self._tool_error(ToolError(
+                "invalid_arguments", "missing argument(s): " + ", ".join(sorted(missing)),
+                retryable=False, action="fix_arguments"))
         client = self._client(params)
         if action is None:
             try:
@@ -301,7 +309,7 @@ class MCPServer:
                 logging.getLogger(__name__).exception("game process operation failed")
                 return self._tool_error(f"game process operation failed: {type(error).__name__}")
         else:
-            port = None
+            port = runtime = future = None
             try:
                 if action.validate is not None:
                     action.validate(arguments)
@@ -313,8 +321,14 @@ class MCPServer:
                     future = runtime.invoke(action, Trigger("tool", dict(arguments)))
                     value = readable_value(future.result(timeout=self.action_timeout))
             except TimeoutError:
+                if future is not None and getattr(future, "instance_id", None) and runtime is not None:
+                    runtime.stop(future.instance_id)
                 return self._tool_error(f"action {name} did not finish within "
                                         f"{self.action_timeout:g}s")
+            except concurrent.futures.CancelledError:
+                return self._tool_error(ToolError(
+                    "cancelled", "the action instance was stopped", retryable=False,
+                    action="stop", **self._seat_context(client)))
             except ToolError as exc:
                 return self._tool_error(exc)
             except RA2YRCppError as exc:
@@ -330,8 +344,12 @@ class MCPServer:
                 return self._tool_error(ToolError(
                     exc.code, str(exc), retryable=exc.retryable, action=exc.action,
                     **self._seat_context(client)))
-            except (ValueError, GameProcessError) as exc:
+            except GameProcessError as exc:
                 return self._tool_error(str(exc))
+            except ValueError as exc:
+                return self._tool_error(ToolError(
+                    "invalid_arguments", str(exc), retryable=False,
+                    action="fix_arguments", **self._seat_context(client)))
             except Exception:
                 return self._tool_error("game operation failed")
         return {
@@ -341,40 +359,62 @@ class MCPServer:
         }
 
     def _runtime_for(self, port: Any) -> ActionRuntime:
+        runtime = getattr(port, "action_runtime", None)
+        if runtime is not None and not runtime._closed:
+            return runtime
         key = id(port)
         with self._runtime_lock:
-            runtime = self._runtimes.get(key)
-            if runtime is None:
-                runtime = ActionRuntime(port, self._catalog.actions.values())
-                runtime.launch()
-                attach = getattr(port, "attach_action_host", None)
-                if callable(attach):
-                    attach(runtime)
-                self._runtimes[key] = runtime
+            runtime = getattr(port, "action_runtime", None)
+            if runtime is not None and not runtime._closed:
+                return runtime
+            runtime = ActionRuntime(port, self._catalog.actions.values())
+            runtime.launch()
+            attach = getattr(port, "attach_action_host", None)
+            if callable(attach):
+                attach(runtime)
+            try:
+                port.action_runtime = runtime
+            except (AttributeError, TypeError):
+                pass
+            self._runtimes[key] = runtime
             return runtime
+
+    def _drop_runtime(self, port: Any) -> None:
+        """Detach and stop one port's loop; id(port) reuse cannot revive it."""
+        with self._runtime_lock:
+            runtime = getattr(port, "action_runtime", None)
+            if runtime is None:
+                runtime = self._runtimes.pop(id(port), None)
+            else:
+                self._runtimes.pop(id(port), None)
+            try:
+                port.action_runtime = None
+            except (AttributeError, TypeError):
+                pass
+        detach = getattr(port, "attach_action_host", None)
+        if callable(detach):
+            detach(None)
+        if runtime is not None:
+            runtime.close()
 
     def _cancel_runtime_for_port(self, port: Any) -> None:
         """Stop this seat's loop after a transport failure; the next call recreates it."""
-        with self._runtime_lock:
-            runtime = self._runtimes.pop(id(port), None)
-        if runtime is not None:
-            runtime.close()
+        self._drop_runtime(port)
 
     def _close_runtime_for(self, seat: Any) -> None:
         """Stop the previous holder's loop before a takeover or after a match ends."""
-        try:
-            port = self._registry.engine(seat)
-        except Exception:  # noqa: BLE001 - a dead process has no loop to stop
-            return
-        with self._runtime_lock:
-            runtime = self._runtimes.pop(id(port), None)
-        if runtime is not None:
-            runtime.close()
+        port = getattr(seat, "engine", None)
+        if port is not None:
+            self._drop_runtime(port)
 
     def _close_runtimes(self) -> None:
         with self._runtime_lock:
             runtimes, self._runtimes = list(self._runtimes.values()), {}
         for runtime in runtimes:
+            port = getattr(runtime, "port", None)
+            detach = getattr(port, "attach_action_host", None)
+            if callable(detach):
+                detach(None)
             runtime.close()
 
     def close(self) -> None:
@@ -562,6 +602,8 @@ class MCPServer:
             force = arguments.get("force", False)
             if not isinstance(force, bool):
                 raise ValueError("force must be a boolean")
+            for seat in self._registry.get(match_id).seats:
+                self._close_runtime_for(seat)
             return self._registry.stop(match_id, force=force)
         raise GameProcessError(f"unknown lifecycle tool: {name}")
 

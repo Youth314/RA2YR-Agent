@@ -119,6 +119,8 @@ class EnginePort:
         self._frame_waiters = 0
         self._frame_pump: Thread | None = None
         self._frame_pumps = 0
+        self._frame_generation = 0
+        self._frame_probe_error: str | None = None
         self.frame_poll_interval = FRAME_POLL_INTERVAL
 
     @property
@@ -162,6 +164,7 @@ class EnginePort:
             raise ValueError("cancel must expose is_set()")
         with self._frame_lock:
             target = self._frame + count
+            generation = self._frame_generation
             self._frame_waiters += 1
             self._start_frame_pump()
         deadline = None if timeout is None else time.monotonic() + timeout
@@ -170,6 +173,10 @@ class EnginePort:
                 with self._frame_lock:
                     if self._closed:
                         raise RuntimeError("frame clock is closed")
+                    if generation != self._frame_generation:
+                        raise FrameWaitCancelled("frame clock reset for a new match")
+                    if self._frame_probe_error is not None:
+                        raise RuntimeError(self._frame_probe_error)
                     if cancel is not None and cancel.is_set():
                         raise FrameWaitCancelled("frame wait cancelled")
                     if self._frame >= target:
@@ -215,16 +222,24 @@ class EnginePort:
         try:
             with self._reader_lock:
                 state = self._reader.read_value("game_state").data.game_state
-        except Exception:  # noqa: BLE001 - the pump must survive one bad probe
+        except Exception as error:  # noqa: BLE001 - the pump must survive one bad probe
             self._connection = "disconnected"
             with self._frame_lock:
+                self._frame_probe_error = f"frame probe failed: {error}"
                 self._frame_lock.notify_all()
             return
         self._connection = "connected"
-        frame = int(state.current_frame)
+        self._set_frame(int(state.current_frame))
         with self._frame_lock:
-            if frame > self._frame:
-                self._frame = frame
+            self._frame_probe_error = None
+            self._frame_lock.notify_all()
+
+    def _set_frame(self, frame: int) -> None:
+        """Record a frame; a lower frame starts a new clock generation."""
+        with self._frame_lock:
+            if frame < self._frame:
+                self._frame_generation += 1
+            self._frame = frame
             self._frame_lock.notify_all()
 
     def _game_commands(self) -> RA2YRCppGameCommands:
@@ -265,7 +280,7 @@ class EnginePort:
 
     def _keep_state(self, state: Any, type_catalog: Any) -> None:
         """Retain what later queries need; addresses stay inside this object."""
-        self._frame = int(state.current_frame)
+        self._set_frame(int(state.current_frame))
         self._objects = {obj.pointer_self: obj
                          for obj in getattr(state, "objects", ()) if obj.pointer_self}
         self._factories = getattr(state, "factories", ())
@@ -1038,9 +1053,13 @@ class EnginePort:
             client, self._event_client = self._event_client, None
         with self._frame_lock:
             self._frame_lock.notify_all()
-        self._action_host = None
+        host, self._action_host = self._action_host, None
         if client is not None:
             client.close()
+        if host is not None:
+            close_host = getattr(host, "close", None)
+            if callable(close_host):
+                close_host()
 
     def notify_agent(self, *, notice: str, data: dict[str, Any] | None = None,
                      urgent: bool = False, frame: int | None = None) -> dict[str, Any]:

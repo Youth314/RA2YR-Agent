@@ -60,6 +60,20 @@ class BoundaryTests(unittest.TestCase):
             self.port.order_units(unit_ids=[self.enemy], action="stop")
         self.assertEqual(caught.exception.code, "no_usable_units")
 
+    def test_schema_rejections_use_invalid_arguments(self):
+        server = MCPServer(engine_port=self.port)
+        missing = server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                 "params": {"name": "order_units",
+                                            "arguments": {"unit_ids": [self.own]}}})["result"]
+        self.assertTrue(missing["isError"])
+        self.assertEqual(missing["structuredContent"]["code"], "invalid_arguments")
+        extra = server.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                               "params": {"name": "order_units",
+                                          "arguments": {"unit_ids": [self.own],
+                                                        "action": "stop", "extra": 1}}})["result"]
+        self.assertTrue(extra["isError"])
+        self.assertEqual(extra["structuredContent"]["code"], "invalid_arguments")
+
     def test_the_server_maps_boundary_errors_to_structured_content(self):
         self.reader.state.stage = 0
         result = self.server_call("order_units", unit_ids=[self.own], action="stop")

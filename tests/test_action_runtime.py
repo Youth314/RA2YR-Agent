@@ -171,6 +171,62 @@ class RuntimeTests(unittest.TestCase):
         self.assertIsNotNone(child)
         self.assertEqual(child["state"], "cancelled")
 
+    def test_stopping_a_child_does_not_cancel_the_parent(self):
+        child_started = threading.Event()
+
+        async def child(ctx, trigger):
+            child_started.set()
+            await asyncio.sleep(60)
+
+        async def parent(ctx, trigger):
+            try:
+                await ctx.call("child")
+            except asyncio.CancelledError:
+                return "child_cancelled"
+
+        runtime = self.make(action("child", run=child), action("parent", run=parent))
+        future = runtime.invoke(runtime.action("parent"), Trigger("tool"))
+        self.assertTrue(child_started.wait(timeout=2))
+        deadline = time.monotonic() + 2
+        child = None
+        while time.monotonic() < deadline:
+            child = next((item for item in runtime.list()
+                          if item["action_id"] == "child"), None)
+            if child is not None:
+                break
+            time.sleep(0.01)
+        self.assertIsNotNone(child)
+        runtime.stop(child["instance"])
+        self.assertEqual(future.result(timeout=2), "child_cancelled")
+        parent_info = next(item for item in runtime.list(include_finished=True)
+                           if item["action_id"] == "parent")
+        self.assertEqual(parent_info["state"], "succeeded")
+
+    def test_sync_stop_is_reported_as_cancelling(self):
+        started, release = threading.Event(), threading.Event()
+
+        def invoke(port, arguments):
+            started.set()
+            release.wait(2)
+            return "late"
+
+        runtime = self.make(action("sync", invoke=invoke))
+        future = runtime.invoke(runtime.action("sync"), Trigger("tool"))
+        self.assertTrue(started.wait(timeout=2))
+        instance = next(item for item in runtime.list()
+                        if item["action_id"] == "sync")
+        stopped = runtime.stop(instance["instance"])
+        self.assertEqual(stopped["state"], "cancelling")
+        release.set()
+        future.result(timeout=2)
+        self.assertEqual(runtime.get(instance["instance"])["state"], "cancelled")
+
+    def test_futures_are_removed_after_completion(self):
+        runtime = self.make(action("quick", run=lambda ctx, trigger: 1))
+        for _ in range(3):
+            runtime.invoke(runtime.action("quick"), Trigger("tool")).result(timeout=2)
+        self.assertEqual(runtime._futures, {})
+
     def test_finished_instances_are_capped(self):
         runtime = ActionRuntime(self.port, [action("quick", run=lambda ctx, trigger: 1)],
                                 keep_finished=2)

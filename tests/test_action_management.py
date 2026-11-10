@@ -33,6 +33,18 @@ ACTION = Action(name="bg_probe", id="bg_probe",
     run=run, background=True)
 '''
 
+SLOW = '''import asyncio
+from ra2yr_agent.actions.base import Action
+
+async def run(ctx, trigger):
+    await asyncio.sleep(60)
+
+ACTION = Action(name="slow_probe", id="slow_probe",
+    description="慢速测试动作，用于超时取消。",
+    input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+    run=run)
+'''
+
 
 class Port:
     def __init__(self):
@@ -86,6 +98,7 @@ class ManagementToolTests(unittest.TestCase):
         directory = self.home.root / "actions" / "extensions"
         directory.mkdir(parents=True)
         (directory / "bg.py").write_text(BACKGROUND, encoding="utf-8")
+        (directory / "slow.py").write_text(SLOW, encoding="utf-8")
         self.environment = patch.dict(os.environ, {"RA2YR_AGENT_HOME": str(self.home.root)})
         self.environment.start()
         self.addCleanup(self.environment.stop)
@@ -125,6 +138,15 @@ class ManagementToolTests(unittest.TestCase):
         self.assertEqual(second["instance"], first)
         self.assertTrue(second["already_running"])
         self.call("stop_action", {"instance": first})
+
+    def test_a_timed_out_tool_stops_its_instance(self):
+        self.server.action_timeout = 0.05
+        reply = self.call("slow_probe")
+        self.assertTrue(reply["result"]["isError"])
+        finished = self.call("list_actions", {"include_finished": True})
+        states = {item["action_id"]: item["state"]
+                  for item in finished["result"]["structuredContent"]}
+        self.assertEqual(states.get("slow_probe"), "cancelled")
 
     def test_stopping_an_unknown_instance_is_an_error(self):
         reply = self.call("stop_action", {"instance": "act-missing"})

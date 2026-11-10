@@ -168,6 +168,7 @@ def _package_modules() -> list[tuple[str, object]]:
 def _read_config(path: Path | None) -> tuple[bool, dict[str, bool], str | None]:
     if path is None or not path.exists():
         return True, {}, None
+    _no_symlinks(path)
     if not path.is_file():
         raise ValueError(f"Action configuration is not a file: {path}")
     try:
@@ -252,12 +253,12 @@ def _copy_defaults(destination: Path) -> None:
 
 
 def seed_defaults(home: AgentHome | Path) -> Path | None:
-    """Copy packaged defaults on first initialization; never overwrite."""
+    """Copy packaged defaults when ``default`` is missing; never overwrite it."""
     root = Path(home.root if isinstance(home, AgentHome) else home) / ACTIONS_DIR
     destination = root / DEFAULT_DIR
-    if root.exists():
+    if destination.exists():
         return None
-    root.mkdir(parents=True)
+    root.mkdir(parents=True, exist_ok=True)
     _copy_defaults(destination)
     return destination
 
@@ -270,16 +271,21 @@ def sync_defaults(home: AgentHome | Path) -> Path:
     if destination.is_symlink():
         raise ValueError(f"refusing to replace a symlinked default directory: {destination}")
     temporary = root / f".default-{uuid.uuid4().hex}"
+    backup = root / f".default-backup-{uuid.uuid4().hex}"
     try:
         _copy_defaults(temporary)
-        if destination.is_dir():
-            shutil.rmtree(destination)
-        elif destination.exists():
-            destination.unlink()
+        if destination.exists():
+            destination.replace(backup)
         temporary.replace(destination)
+    except Exception:
+        if not destination.exists() and backup.exists():
+            backup.replace(destination)
+        raise
     finally:
         if temporary.exists():
             shutil.rmtree(temporary, ignore_errors=True)
+        if backup.exists():
+            shutil.rmtree(backup, ignore_errors=True)
     return destination
 
 

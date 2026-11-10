@@ -10,7 +10,7 @@ from typing import Any
 #: Default number of terminal instances kept per seat for ``list``/``get``.
 DEFAULT_KEEP_FINISHED = 32
 
-STATES = ("pending", "running", "succeeded", "failed", "cancelled")
+STATES = ("pending", "running", "cancelling", "succeeded", "failed", "cancelled")
 TERMINAL = frozenset({"succeeded", "failed", "cancelled"})
 
 
@@ -26,6 +26,7 @@ class ActionInstance:
     action_id: str
     trigger: str
     parent: str | None = None
+    mode: str = "async"
     state: str = "pending"
     started_frame: int | None = None
     started_at: float = field(default_factory=time.time)
@@ -35,10 +36,10 @@ class ActionInstance:
     error: str | None = None
 
     @classmethod
-    def new(cls, action_id: str, trigger: str,
-            parent: str | None = None) -> "ActionInstance":
+    def new(cls, action_id: str, trigger: str, parent: str | None = None,
+            mode: str = "async") -> "ActionInstance":
         return cls(id=f"act-{uuid.uuid4().hex[:12]}", action_id=action_id,
-                   trigger=trigger, parent=parent)
+                   trigger=trigger, parent=parent, mode=mode)
 
     def to_dict(self) -> dict[str, Any]:
         return {

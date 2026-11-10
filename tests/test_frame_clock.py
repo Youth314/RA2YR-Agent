@@ -105,6 +105,22 @@ class FrameClockTest(unittest.TestCase):
         self.assertEqual(len(seen), 2)
         self.assertLess(seen[0], seen[1])
 
+    def test_a_frame_reset_cancels_the_waiter(self):
+        class Resetting:
+            def __init__(self):
+                self.values = [1, 2, 1, 2, 3]
+                self.lock = threading.Lock()
+
+            def read_value(self, name):
+                with self.lock:
+                    value = self.values.pop(0) if self.values else 3
+                return NS(data=NS(game_state=NS(current_frame=value)))
+
+        engine = port(Resetting())
+        engine._frame = 10
+        with self.assertRaises(FrameWaitCancelled):
+            engine.wait_frames(1, timeout=2)
+
     def test_rejects_invalid_arguments(self):
         engine = port(FrameReader())
         with self.assertRaises(ValueError):

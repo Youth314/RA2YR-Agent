@@ -159,11 +159,19 @@ class LoaderTests(unittest.TestCase):
         self.assertIn("query_buildings", names)
         self.assertIn("query_units", catalog.disabled)
 
-    def test_seed_does_not_overwrite_an_existing_actions_tree(self):
-        self.actions.mkdir(parents=True)
-        (self.actions / "marker").write_text("keep")
+    def test_seed_does_not_overwrite_existing_defaults(self):
+        defaults = self.actions / "default"
+        defaults.mkdir(parents=True)
+        (defaults / "marker").write_text("keep")
         self.assertIsNone(seed_defaults(self.home))
-        self.assertEqual((self.actions / "marker").read_text(), "keep")
+        self.assertEqual((defaults / "marker").read_text(), "keep")
+
+    def test_seed_adds_defaults_beside_existing_extensions(self):
+        self.tool("extensions", name="extra", identity="extra")
+        created = seed_defaults(self.home)
+        self.assertIsNotNone(created)
+        self.assertTrue((created / "build.py").is_file())
+        self.assertTrue((self.actions / "extensions" / "extra.py").is_file())
 
     def test_seed_copies_packaged_defaults_once(self):
         created = seed_defaults(self.home)
