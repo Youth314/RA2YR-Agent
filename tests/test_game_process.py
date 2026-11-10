@@ -68,6 +68,23 @@ class ParsingTests(unittest.TestCase):
         self.assertTrue(process.WORKDIR.is_dir())
         self.assertFalse(str(process.WORKDIR).startswith("/tmp"))
 
+    def test_helpers_never_inherit_the_callers_stdin(self):
+        """The MCP server's stdin is the JSON-RPC pipe; a child must not read it.
+
+        A pipelined request was lost when PowerShell inherited that pipe, so
+        every helper that spawns a process pins stdin to the null device.
+        """
+        import subprocess as sp
+        completed = sp.CompletedProcess([], 0, "", "")
+        with patch.object(process.subprocess, "run", return_value=completed) as run:
+            process.powershell("Get-Date")
+            process.terminate(1234)
+        for call in run.call_args_list:
+            self.assertIs(call.kwargs.get("stdin"), sp.DEVNULL)
+        with patch.object(process.subprocess, "check_output", return_value="") as output:
+            process.windows_path("/mnt/d/Games")
+        self.assertIs(output.call_args.kwargs.get("stdin"), sp.DEVNULL)
+
     def test_normalize_ignores_separators_trailing_slashes_and_case(self):
         self.assertEqual(process.normalize("/mnt/d/Games/x.EXE"), "\\mnt\\d\\games\\x.exe")
         self.assertEqual(process.normalize("D:\\Games\\x.EXE\\"),

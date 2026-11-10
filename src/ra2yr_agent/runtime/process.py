@@ -32,18 +32,25 @@ POLL_INTERVAL = 2.0
 STOP_GRACE = 5.0
 
 
+#: Children must never inherit the caller's stdin. The MCP server speaks
+#: JSON-RPC over stdin, so an inherited pipe lets a helper read and discard a
+#: request that arrived while another call was in flight.
+NO_STDIN = subprocess.DEVNULL
+
+
 def powershell(command, timeout=60):
     encoded = base64.b64encode(command.encode("utf-16le")).decode()
     # Windows tools answer in the console encoding; decoding must not fail the run.
     return subprocess.run(
         [POWERSHELL, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
         capture_output=True, text=True, encoding="utf-8", errors="replace",
-        timeout=timeout, check=True, cwd=WORKDIR,
+        timeout=timeout, check=True, cwd=WORKDIR, stdin=NO_STDIN,
         env=subprocess_environment(windows=True))
 
 
 def windows_path(path):
-    return subprocess.check_output(["wslpath", "-w", str(path)], text=True).strip()
+    return subprocess.check_output(["wslpath", "-w", str(path)], text=True,
+                                   stdin=NO_STDIN).strip()
 
 
 def normalize(path):
@@ -320,4 +327,4 @@ def terminate(pid):
     # taskkill reports in the Windows console encoding, not UTF-8.
     subprocess.run([TASKKILL, "/PID", str(pid), "/F"], capture_output=True, text=True,
                    encoding="utf-8", errors="replace", timeout=60, cwd=WORKDIR,
-                   env=subprocess_environment(windows=True))
+                   stdin=NO_STDIN, env=subprocess_environment(windows=True))

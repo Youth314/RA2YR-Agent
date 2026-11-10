@@ -131,6 +131,7 @@ def load_protocol() -> ProtocolModules:
                     capture_output=True,
                     text=True,
                     check=False,
+                    stdin=subprocess.DEVNULL,
                     timeout=30,
                     env=subprocess_environment(),
                 )
