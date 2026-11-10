@@ -95,8 +95,8 @@ class ManagementToolTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.home = AgentHome(Path(self.temporary.name) / "home")
         sync_defaults(self.home)
-        directory = self.home.root / "actions" / "extensions"
-        directory.mkdir(parents=True)
+        directory = self.home.root / "learning" / "actions"
+        directory.mkdir(parents=True, exist_ok=True)
         (directory / "bg.py").write_text(BACKGROUND, encoding="utf-8")
         (directory / "slow.py").write_text(SLOW, encoding="utf-8")
         self.environment = patch.dict(os.environ, {"RA2YR_AGENT_HOME": str(self.home.root)})

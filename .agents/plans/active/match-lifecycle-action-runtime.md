@@ -294,20 +294,22 @@ async for f in timer.every(10):    # 每 10 帧一次
 内置 Action 不再特殊：与用户 Action 走同一个加载器，默认动作以“可同步的配置目录”形式存在。
 
 ```text
-<home>/actions/
+<home>/learning/
 ├── actions.json
-├── default/        # 主仓维护，sync 时整体替换
-└── extensions/     # 用户/agent 维护，sync 不碰
+└── actions/
+    ├── default/    # 主仓维护，sync 时整体替换，.gitignore 忽略
+    └── *.py        # 用户/agent 维护，递归扫描，不限子目录
 ```
 
 规则：
 
-- 两个目录都递归扫描 `*.py`，按相对路径排序加载；模块导出 `ACTION` 或 `ACTIONS`；
+- `default/` 与其余 `*.py` 都递归扫描，按相对路径排序加载；模块导出 `ACTION` 或 `ACTIONS`；
 - 没有 home 时（测试、脚本）以包内 default 目录为根，使用同一加载器；
-- `actions.json` 只放 `default` 与按 `id` 的开关，不再列模块；新增文件即被发现；
-- `sync_actions` 用临时目录原子替换 `default/`；想改默认动作就复制到 `extensions/`；
+- `learning/actions.json` 只放 `default` 与按 `id` 的开关，不再列模块；新增文件即被发现；
+- `sync_actions` 用临时目录原子替换 `learning/actions/default/`，不碰用户文件与开关；想改默认动作就复制到 `learning/actions/` 的其他位置；
+- `.gitignore` 忽略 `actions/default/`；默认代码的版本跟主仓/MCP 走，不进 learning 历史；
 - 唯一性只做必要限制：`id` 全局唯一（含禁用项）；工具名只需在**启用的工具**之间唯一，禁用项允许重名；
-- 迁移：`learning/` 里的模块复制到 `extensions/`，开关迁到 `actions.json`，旧学习加载器下线；
+- 迁移：旧 `<home>/actions/` 删除，扩展迁入 `learning/actions/`；旧 `learning/actions.json` 去掉 `modules`，旧学习加载器下线；
 - 模型可见文本写进 Action：`description` 是整体说明，`input_schema` 里每个参数写中文说明；生命周期工具的少量文案留在代码，不再需要“工具集与提示 JSON 严格 1:1”的校验；
 - 生命周期工具不属于 actions 目录，也不参与动作开关。
 
@@ -316,8 +318,8 @@ async for f in timer.every(10):    # 每 10 帧一次
 工具目录热更新（针对 Action 文件，不是对局中替换运行实例）：
 
 - 服务端声明 `tools.listChanged`，提供显式 `reload_actions`；
-- 重建目录时先 `close()` 旧目录注销事件订阅，再整体替换并发送 `notifications/tools/list_changed`；
-- 插件订阅该通知，重新拉取 `tools/list`，各 preset 重新注册并 dispose 旧注册；
+- 构建新目录，替换每个运行时对新派发使用的 Action 映射；不关闭运行时、不取消运行实例；
+- 发送 `notifications/tools/list_changed`；插件重新拉取 `tools/list`，各 preset 重新注册并 dispose 旧注册；
 - 运行中的后台实例保持旧代码，只有新启动的实例使用新代码；
 - 核心 Python 代码改动仍需重启 MCP。
 
@@ -427,7 +429,7 @@ ActionHost:
    - native 没有帧事件，使用“有等待者才启动”的按需泵。
 6. Action 运行时与加载：调度线程、统一 dispatch、组合、取消与监督、命令网关、`home/actions` 目录与 sync。
    - [x] 后台 Action 由事件启动；组合调用可用；席位失效时全部取消。
-   - [x] 默认动作从家目录加载，`sync_actions` 更新后生效；`extensions/` 不受影响。
+   - [x] 默认动作从 `learning/actions` 加载，`sync_actions` 只更新 `default/`，用户文件与开关不受影响。
    - [x] 修改动作文件后调用 `reload_actions`，模型下一轮看到新工具，无需重启 MCP/DSH；运行实例保留旧代码。
    - [x] 并发写由网关排序，不依赖 ra2yrcpp 队列顺序；读不加锁；解析与下发之间的同步段不 `await`；命令带 origin。
    - [x] `EnginePort.actions` 实例管理、单例/多实例、保留上限、`list_actions`/`stop_action` 薄封装。
@@ -465,13 +467,13 @@ ActionHost:
 | handoff/`seat_id` | 格式、原子写、stale 识别；进程存活时 `register_match` 复用 `match_id`/`seat_id`，进程退出后生成新的 |
 | 密钥 | claim 后旧 key 失效、新 key 可 claim；同 session 重复 claim 幂等；`get_seat_keys` 不轮换；displaced 错误形状 |
 | 错误表 | 席位错误码（`seat_taken_over`/`seat_not_bound`/`seat_unknown`/`seat_key_invalid`/`match_ended`/`game_disconnected`）与 Action 边界错误码（`invalid_arguments`/`not_in_game`/`type_unavailable`/`target_unavailable`/`no_usable_units`/`cell_unavailable`/`command_failed`/`cancelled`）的 `structuredContent` 完整，`retryable`/`action` 正确 |
-| 加载器 | `default/` + `extensions/` 递归扫描与排序；id 重复报错；工具名只在启用集合内查重；禁用默认 + 扩展同名允许；无 home 用包内 default，有 home 严格只扫 home（缺 `default/` 用 `sync_actions` 播种） |
-| sync | 原子替换 `default/`，`extensions/` 不变；失败时旧目录仍可用 |
+| 加载器 | `learning/actions/default/` 与其余 `*.py` 递归扫描与排序；id 重复报错；工具名只在启用集合内查重；禁用默认 + 扩展同名允许；无 home 用包内 default，有 home 严格只扫 `learning/actions`（缺 `default/` 用 `sync_actions` 播种） |
+| sync | 原子替换 `learning/actions/default/`，用户文件与 `actions.json` 不变；失败时旧目录仍可用 |
 | 帧时钟 | 假帧源：`wait_frames(10)` 在 `start+10` 返回；多等待者共享；取消后不再唤醒；空闲时帧源调用次数为 0 |
 | 命令网关 | 单 worker；提交顺序即执行顺序；读不排队；origin 标记；对象租约接口预留，默认不强制，`busy` 不列入当前验收 |
 | 统一入口 | tool/event/action_call/start 四种 trigger 进入同一逻辑；帧由 Action 用 `ctx.frames()`/`wait_frames` 自行消费，不是独立 dispatch trigger |
 | 取消 | 父任务取消传播到子调用；席位级失败取消全部任务 |
-| 热更新 | 重建目录后旧事件订阅已注销；新目录工具列表正确；运行实例保留旧代码，新派发用新代码 |
+| 热更新 | 新目录工具列表正确；运行实例保留旧代码，新派发用新代码 |
 | ActionHost | 挂载/未挂载；实例字段与状态迁移；同步与后台返回形状；单例与多实例；保留上限 |
 | 实例取消 | `stop` 幂等；父实例取消子实例；席位失败取消全部实例；已结束实例不能再停止 |
 | 管理封装 | `list_actions`/`stop_action` 的 schema、转发与 preset 可见性；调用 Action 即启动 |
@@ -495,7 +497,7 @@ ActionHost:
 2. `query_*`、事件投递、`wait_frames` 正常；
 3. 一个后台 Action（例如 `match_started` 后展开基地）自动执行并下发命令；
 4. 命令网关在真实游戏下有序，后台 Action 与工具调用不互相覆盖；
-5. 修改 `extensions/` 中的动作文件 → `reload_actions` → 下一轮模型看到新工具，MCP 进程不变；
+5. 修改 `learning/actions/` 中的动作文件 → `reload_actions` → 下一轮模型看到新工具，MCP 进程不变；
 6. `stop_match` 后进程/端口/handoff 清理干净。
 
 ### 16.4 L4 实机双席位
@@ -505,7 +507,7 @@ ActionHost:
 3. 接管：第二会话 claim seat 1 → 旧会话得到 `seat_taken_over`，旧后台任务全部停止，新 key 可用；
 4. 停掉一个游戏进程 → 该席位 `game_disconnected`，另一席位不受影响；
 5. 对局结束 → `match_ended`、任务取消、可重新注册；
-6. `sync_actions` 只更新 `default/`，`extensions/` 保留。
+6. `sync_actions` 只更新 `learning/actions/default/`，用户文件与开关保留。
 
 ### 16.5 L5 收尾门禁
 

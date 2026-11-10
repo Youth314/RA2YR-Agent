@@ -60,7 +60,7 @@ class ReloadTests(unittest.TestCase):
         self.addCleanup(self.server.close)
 
     def write_extension(self, name="extra_probe", source=TOOL):
-        directory = self.home.root / "actions" / "extensions"
+        directory = self.home.root / "learning" / "actions"
         directory.mkdir(parents=True, exist_ok=True)
         (directory / f"{name}.py").write_text(source, encoding="utf-8")
 
@@ -87,7 +87,7 @@ class ReloadTests(unittest.TestCase):
 
     def test_reload_respects_the_action_switch(self):
         self.write_extension()
-        config = self.home.root / "actions" / "actions.json"
+        config = self.home.root / "learning" / "actions.json"
         config.write_text(json.dumps({"default": True,
                                       "tools": {"extra_probe": False}}), encoding="utf-8")
         reply = self.reload()

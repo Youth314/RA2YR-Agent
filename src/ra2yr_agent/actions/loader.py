@@ -23,12 +23,12 @@ from ra2yr_agent.actions.base import Action
 from ra2yr_agent.actions.validation import with_schema_validation
 from ra2yr_agent.paths import AgentHome, _no_symlinks
 
-#: Packaged defaults; the same files are seeded into ``<home>/actions/default``.
+#: Packaged defaults; the same files are seeded into the learning action tree.
 DEFAULT_ROOT = Path(__file__).resolve().parent / "default"
-#: Application-home layout.
+#: Application-home layout: the learning repository owns the action tree.
+LEARNING_DIR = "learning"
 ACTIONS_DIR = "actions"
 DEFAULT_DIR = "default"
-EXTENSIONS_DIR = "extensions"
 CONFIG_NAME = "actions.json"
 
 
@@ -39,7 +39,7 @@ class LoadedActions:
     enabled: frozenset[str] = frozenset()
     disabled: frozenset[str] = frozenset()
     source: str | None = None
-    #: Ids loaded from the user's ``extensions`` directory.
+    #: Ids loaded from user files outside ``default/``.
     extensions: frozenset[str] = frozenset()
 
 
@@ -140,13 +140,18 @@ def _split_home(home: AgentHome | Path | None) -> Path | None:
     return Path(home)
 
 
-def _path_modules(root: Path) -> list[tuple[str, Path]]:
+def _path_modules(root: Path, *, skip: tuple[str, ...] = ()) -> list[tuple[str, Path]]:
     if not root.is_dir():
         return []
     found = sorted(root.rglob("*.py"), key=lambda item: item.relative_to(root).as_posix())
+    selected = []
     for path in found:
+        relative = path.relative_to(root)
+        if relative.parts and relative.parts[0] in skip:
+            continue
         _no_symlinks(path)
-    return [(path.relative_to(root).as_posix(), path) for path in found]
+        selected.append((relative.as_posix(), path))
+    return selected
 
 
 def _package_modules() -> list[tuple[str, object]]:
@@ -191,18 +196,20 @@ def _read_config(path: Path | None) -> tuple[bool, dict[str, bool], str | None]:
 
 
 def load_actions(home: AgentHome | Path | None = None) -> LoadedActions:
-    """Load one snapshot from ``default`` + ``extensions``, or packaged defaults."""
+    """Load the learning action tree, or packaged defaults without a home."""
     root = _split_home(home)
     if root is None:
         roots = [(False, _package_modules())]
         config_path = None
     else:
-        base = root / ACTIONS_DIR
+        learning = root / LEARNING_DIR
+        base = learning / ACTIONS_DIR
         # A home is authoritative: missing ``default`` means no packaged
-        # fallback; run ``sync_actions`` to seed or refresh it.
+        # fallback; run ``sync_actions`` to seed or refresh it. Everything
+        # outside ``default/`` is a user Action, regardless of subdirectory.
         roots = [(False, _path_modules(base / DEFAULT_DIR)),
-                 (True, _path_modules(base / EXTENSIONS_DIR))]
-        config_path = base / CONFIG_NAME if base.exists() else None
+                 (True, _path_modules(base, skip=(DEFAULT_DIR,)))]
+        config_path = learning / CONFIG_NAME if (learning / CONFIG_NAME).exists() else None
 
     actions: list[Action] = []
     extension_ids: set[str] = set()
@@ -253,8 +260,9 @@ def _copy_defaults(destination: Path) -> None:
 
 
 def seed_defaults(home: AgentHome | Path) -> Path | None:
-    """Copy packaged defaults when ``default`` is missing; never overwrite it."""
-    root = Path(home.root if isinstance(home, AgentHome) else home) / ACTIONS_DIR
+    """Copy packaged defaults into the learning tree; never overwrite them."""
+    root = (Path(home.root if isinstance(home, AgentHome) else home)
+            / LEARNING_DIR / ACTIONS_DIR)
     destination = root / DEFAULT_DIR
     if destination.exists():
         return None
@@ -264,8 +272,9 @@ def seed_defaults(home: AgentHome | Path) -> Path | None:
 
 
 def sync_defaults(home: AgentHome | Path) -> Path:
-    """Replace only ``default``; ``extensions`` and ``actions.json`` stay."""
-    root = Path(home.root if isinstance(home, AgentHome) else home) / ACTIONS_DIR
+    """Replace only the learning tree's ``default/``; user Actions stay."""
+    root = (Path(home.root if isinstance(home, AgentHome) else home)
+            / LEARNING_DIR / ACTIONS_DIR)
     root.mkdir(parents=True, exist_ok=True)
     destination = root / DEFAULT_DIR
     if destination.is_symlink():

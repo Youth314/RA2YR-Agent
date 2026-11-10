@@ -18,7 +18,7 @@ MCP 注册 7 个生命周期工具：`register_match`、`connect_seat`、`get_se
 
 ## `reload_actions`
 
-重新读取 `<home>/actions` 下的默认与扩展 Action 文件以及 `actions.json`，刷新 `tools/list` 并发送 `notifications/tools/list_changed`；不必重启 MCP。运行中的实例继续使用旧代码，新派发使用新目录。仅主持预设可见。Python 模块之外的代码变更仍需重启服务。
+重新读取 `<home>/learning/actions` 下的默认与扩展 Action 文件以及 `<home>/learning/actions.json`，刷新 `tools/list` 并发送 `notifications/tools/list_changed`；不必重启 MCP。运行中的实例继续使用旧代码，新派发使用新目录。仅主持预设可见。Python 模块之外的代码变更仍需重启服务。
 
 ## `get_seat_keys`
 

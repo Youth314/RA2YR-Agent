@@ -13,7 +13,7 @@ description: 在主仓 src/ra2yr_agent/actions/default/ 编写或修改 Action�
 | `tests/` | 补充或调整测试 |
 | `docs/actions/catalog.md` | 由 `scripts/gen_action_docs.py` 生成，不手工编辑 |
 
-扩展不要写进主仓：用户 Action 放在 `<home>/actions/extensions/`。`base.py`、加载器、MCP server 与 EnginePort 不在白名单内；确实需要改时先说明。
+扩展不要写进主仓：用户 Action 放在 `<home>/learning/actions/`（`default/` 除外）。`base.py`、加载器、MCP server 与 EnginePort 不在白名单内；确实需要改时先说明。
 
 允许执行：
 
@@ -123,8 +123,8 @@ ACTION = Action(
 ## 文本与加载
 
 - 模型可见文本直接写在 Action 文件：`description` 和每个顶层参数的 `description`；不要新增 `prompts/tools/*.json`（生命周期工具除外）。
-- 文件放在 `actions/default/` 下递归扫描，按相对路径排序；导出 `ACTION` 或 `ACTIONS`。
-- 开关在 `<home>/actions/actions.json`，按 `id`；部署 `config/actions.local.json` 只能继续收窄。
+- 主仓内置文件放在 `src/ra2yr_agent/actions/default/`；HOME 内置副本在 `<home>/learning/actions/default/`，由 `sync_actions` 维护。
+- 开关在 `<home>/learning/actions.json`，按 `id`；部署 `config/actions.local.json` 只能继续收窄。
 - 修改文件后由主持调用 `reload_actions`；运行中的实例保留旧代码，新派发使用新目录。核心 Python 变更仍需重启 MCP。
 - `sync_actions` 只替换 `default/`，`extensions/` 与 `actions.json` 保留。
 

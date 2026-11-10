@@ -8,7 +8,7 @@
 python3 -B dev/new_action.py --learning-root "$PWD" --name count_own_units --description "统计己方单位数量。"
 ```
 
-在生成的模块中实现 `invoke(port, arguments)`，只调用已提供的 EnginePort 接口。脚手架生成未实现函数并默认将新动作登记为禁用；完成实现和本地测试后，再将目录配置中的对应开关设为 `true`。
+在生成的模块中实现 `invoke(port, arguments)`，只调用已提供的 EnginePort 接口；需要组合、等帧或持续运行时，可改成 `async def run(ctx, trigger)`，后台工具加 `background=True`。脚手架生成未实现函数并默认将新动作登记为禁用；完成实现和本地测试后，再把 `actions.json` 中对应 id 的开关设为 `true`。
 
 ## 校验与测试
 
@@ -17,7 +17,7 @@ python3 -B dev/check_actions.py --learning-root "$PWD"
 python3 -B dev/check_actions.py --learning-root "$PWD" --tests
 ```
 
-`actions.json` 的 `modules` 显式列出模块相对路径；每个模块导出 `ACTION` 或 `ACTIONS`。`default` 和 `tools` 控制扩展默认可见性，外层部署配置仍可进一步禁用。修改后需明确安排 MCP 重启及客户端重新发现，不会自动热加载。
+`actions.json` 只含 `default` 与按 `id` 的 `tools` 开关，不再有 `modules`；`actions/` 下除 `default/` 外的所有 `.py` 都会递归加载，不要求放在 `extensions/`。外层部署配置仍可进一步禁用。修改后由主持调用 `reload_actions` 刷新目录与工具列表，不需要重启 MCP；运行中的实例继续使用旧代码。
 
 ## Git
 

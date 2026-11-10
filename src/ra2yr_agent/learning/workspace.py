@@ -71,8 +71,8 @@ def initialize_learning(home: AgentHome, *, repo: Path = REPO_ROOT) -> list[str]
     templates = repo / "src/ra2yr_agent/learning/templates"
     payloads = {
         MARKER: b'{"schema": 1}\n',
-        "actions.json": b'{"modules": [], "default": true, "tools": {}}\n',
-        ".gitignore": b"__pycache__/\n*.py[cod]\ndev/\n.agents/skills/\n",
+        "actions.json": b'{"default": true, "tools": {}}\n',
+        ".gitignore": b"__pycache__/\n*.py[cod]\nactions/default/\ndev/\n.agents/skills/\n",
         "actions/.gitkeep": b"",
         "tests/.gitkeep": b"",
         "AGENTS.md": (templates / "workspace-instructions.md").read_bytes(),

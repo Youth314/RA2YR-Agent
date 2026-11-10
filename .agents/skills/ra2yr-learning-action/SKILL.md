@@ -1,13 +1,13 @@
 ---
 name: ra2yr-learning-action
-description: 在共享 learning 工作区创建、修改和校验扩展 Action；只写 HOME 的 actions/extensions，不修改主项目。
+description: 在共享 learning 工作区创建、修改和校验扩展 Action；只写 HOME 的 learning/actions，不修改主项目。
 ---
 
 # 开发学习扩展 Action
 
 ## 范围
 
-只修改 `<home>/actions/extensions/`、`<home>/actions/actions.json` 和本地测试；知识内容按当前维护任务整理。`dev/` 与主项目资料是只读链接，HOME 外层部署配置和主仓源码不在本任务范围内。编辑前与其他会话人工协调。
+只修改 `<home>/learning/actions/`（`default/` 除外）、`<home>/learning/actions.json` 和本地测试；知识内容按当前维护任务整理。`dev/` 与主项目资料是只读链接，HOME 外层部署配置和主仓源码不在本任务范围内。编辑前与其他会话人工协调。
 
 ## 必须依据
 
@@ -19,7 +19,7 @@ description: 在共享 learning 工作区创建、修改和校验扩展 Action�
 python3 -B dev/new_action.py --learning-root "$PWD" --name count_own_units --description "统计己方单位数量。"
 ```
 
-脚手架在 `<home>/actions/extensions/` 生成一个同步 `invoke` 模块，并把对应 id 写进 `actions.json` 的 `tools`（默认禁用）。参数语法见 `--help`；已有文件或重名时先检查，不覆盖。
+脚手架在 `<home>/learning/actions/` 生成一个同步 `invoke` 模块，并把对应 id 写进 `<home>/learning/actions.json` 的 `tools`（默认禁用）。参数语法见 `--help`；已有文件或重名时先检查，不覆盖。
 
 模块导出 `ACTION` 或 `ACTIONS`，使用 `ra2yr_agent.actions.base.Action`：
 
@@ -33,7 +33,7 @@ python3 -B dev/new_action.py --learning-root "$PWD" --name count_own_units --des
 
 ## 启用与热更新
 
-`actions.json` 只含 `default` 与按 `id` 的 `tools` 开关，不再有 `modules`。写完并测试后把对应 id 设为 `true`。由主持调用 `reload_actions` 刷新目录与 `tools/list`；不需要重启 MCP。运行中的实例继续使用旧代码。
+`<home>/learning/actions.json` 只含 `default` 与按 `id` 的 `tools` 开关，不再有 `modules`。写完并测试后把对应 id 设为 `true`。由主持调用 `reload_actions` 刷新目录与 `tools/list`；不需要重启 MCP。运行中的实例继续使用旧代码。
 
 ## 验证
 

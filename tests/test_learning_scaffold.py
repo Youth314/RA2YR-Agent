@@ -84,32 +84,32 @@ class LearningScaffoldTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def manifest(self):
-        return json.loads((self.home.root / "actions" / "actions.json").read_text())
+        return json.loads((self.home.root / "learning" / "actions.json").read_text())
 
     def save_manifest(self, manifest):
-        target = self.home.root / "actions" / "actions.json"
+        target = self.home.root / "learning" / "actions.json"
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
 
     def test_failed_manifest_update_rolls_back_only_unchanged_new_module(self):
         from scripts import new_action
         self.assert_success(self.generate("seed_probe", "种子动作。"))
-        before = (self.home.root / "actions" / "actions.json").read_bytes()
+        before = (self.home.root / "learning" / "actions.json").read_bytes()
         with patch.object(new_action.os, "replace", side_effect=OSError("simulated manifest failure")):
             with self.assertRaisesRegex(OSError, "manifest failure"):
                 new_action.generate(self.root, "retry_probe", "重试测试动作。", [], [])
-        self.assertFalse((self.home.root / "actions/extensions/retry_probe.py").exists())
-        self.assertEqual((self.home.root / "actions" / "actions.json").read_bytes(), before)
+        self.assertFalse((self.home.root / "learning/actions/retry_probe.py").exists())
+        self.assertEqual((self.home.root / "learning" / "actions.json").read_bytes(), before)
         self.assertFalse(list(self.root.glob(".actions-*.json")))
         target = new_action.generate(self.root, "retry_probe", "重试测试动作。", [], [])
         self.assertTrue(target.is_file())
         def edited_module_then_fail(*_):
-            (self.home.root / "actions/extensions/edited_probe.py").write_text("# externally edited\n")
+            (self.home.root / "learning/actions/edited_probe.py").write_text("# externally edited\n")
             raise OSError("simulated manifest failure")
         with patch.object(new_action.os, "replace", side_effect=edited_module_then_fail):
             with self.assertRaises(OSError):
                 new_action.generate(self.root, "edited_probe", "保留外部修改。", [], [])
-        self.assertEqual((self.home.root / "actions/extensions/edited_probe.py").read_text(), "# externally edited\n")
+        self.assertEqual((self.home.root / "learning/actions/edited_probe.py").read_text(), "# externally edited\n")
 
     def test_explicit_absolute_root_required_without_any_writes(self):
         before = tree_bytes(self.home.root)
@@ -219,11 +219,11 @@ class LearningScaffoldTests(unittest.TestCase):
         self.assertEqual(tree_bytes(self.base), before)
 
     def test_symlink_manifest_action_directory_and_existing_module_rejected(self):
-        actions = self.home.root / "actions"
+        actions = self.home.root / "learning" / "actions"
         actions.mkdir(parents=True, exist_ok=True)
         outside = self.base / "outside.py"
         outside.write_text("# outside\n")
-        manifest = actions / "actions.json"
+        manifest = self.home.root / "learning" / "actions.json"
         if manifest.exists():
             manifest.unlink()
         manifest.symlink_to(outside)
@@ -232,9 +232,7 @@ class LearningScaffoldTests(unittest.TestCase):
         self.assertEqual(tree_bytes(self.base), before)
         manifest.unlink()
         manifest.write_text('{"default": true, "tools": {}}\n')
-        extensions = actions / "extensions"
-        extensions.mkdir(parents=True, exist_ok=True)
-        action_path = extensions / "offline_probe.py"
+        action_path = actions / "offline_probe.py"
         action_path.symlink_to(outside)
         before = tree_bytes(self.base)
         self.assertNotEqual(self.generate().returncode, 0)
@@ -253,7 +251,7 @@ class LearningScaffoldTests(unittest.TestCase):
 
     def test_checker_validates_disabled_modules_and_schema_not_just_enabled_tools(self):
         self.assert_success(self.generate())
-        module = self.home.root / "actions/extensions/offline_probe.py"
+        module = self.home.root / "learning/actions/offline_probe.py"
         original = module.read_text()
         for source in ("ACTION = object()\n", "this is not Python!\n",
                        original.replace("'type': 'object'", "'type': 'invented'"),
@@ -263,7 +261,7 @@ class LearningScaffoldTests(unittest.TestCase):
                 result = self.check()
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
         module.write_text(original)
-        broken = self.home.root / "actions/extensions/missing.py"
+        broken = self.home.root / "learning/actions/missing.py"
         broken.write_text("ACTION = object()\n")
         self.assertNotEqual(self.check().returncode, 0)
 
@@ -290,7 +288,7 @@ class LearningScaffoldTests(unittest.TestCase):
 
     def test_checker_runs_workspace_fake_port_tests_and_propagates_failure(self):
         self.assert_success(self.generate("fake_probe", "离线假端口动作", "--param", "value:int=数值"))
-        module = self.home.root / "actions/extensions/fake_probe.py"
+        module = self.home.root / "learning/actions/fake_probe.py"
         source = module.read_text()
         module.write_text(source.replace(
             "raise NotImplementedError('Implement this Action and add offline tests before enabling it')",

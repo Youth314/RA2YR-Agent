@@ -77,4 +77,7 @@ def _known_names() -> frozenset[str]:
     from ra2yr_agent.paths import AgentHome
 
     loaded = load_actions(AgentHome.from_env(required=False))
-    return frozenset(action_id(action) for action in loaded.actions)
+    # Deployment config may name built-ins before the learning tree is seeded.
+    from ra2yr_agent.actions import ACTION_NAMES
+
+    return frozenset(action_id(action) for action in loaded.actions) | ACTION_NAMES

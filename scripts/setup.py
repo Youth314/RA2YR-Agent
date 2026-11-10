@@ -90,9 +90,6 @@ def initialize(home: AgentHome, *, import_config: Path | None = None,
             messages.append(f"created {path}")
         else:
             messages.append(f"preserved {path}")
-    seeded = seed_defaults(home)
-    if seeded is not None:
-        messages.append(f"created {seeded}")
     return messages
 
 
@@ -226,7 +223,11 @@ def main(argv: list[str] | None = None) -> int:
         require_initialized(home)
         if args.stage == "init-learning":
             from ra2yr_agent.learning.workspace import initialize_learning
-            for message in initialize_learning(home):
+            messages = initialize_learning(home)
+            seeded = seed_defaults(home)
+            if seeded is not None:
+                messages.append(f"created {seeded}")
+            for message in messages:
                 print(message)
             return 0
         if args.stage == "env":

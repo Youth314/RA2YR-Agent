@@ -16,7 +16,7 @@ from ra2yr_agent.paths import AgentHome  # noqa: E402
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Atomically replace <home>/actions/default; extensions are kept.")
+        description="Atomically replace <home>/learning/actions/default; user Actions are kept.")
     parser.add_argument("--home", help="application home (defaults to RA2YR_AGENT_HOME)")
     args = parser.parse_args(argv)
     home = AgentHome(Path(args.home)) if args.home else AgentHome.from_env()

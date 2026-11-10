@@ -56,18 +56,19 @@ python3 -B dev/check_actions.py --learning-root "$PWD" --tests
 扩展 Action 不再经过 `learning/actions.json` 的 `modules` 清单。用户动作放在：
 
 ```text
-<home>/actions/
-├── default/       主仓默认动作，由 sync_actions 维护，不手工编辑
-├── extensions/    用户动作，递归扫描 *.py
-└── actions.json   按 id 的开关
+<home>/learning/
+├── actions.json   按 id 的开关
+└── actions/
+    ├── default/   主仓默认动作，由 sync_actions 维护，.gitignore 忽略
+    └── *.py       用户动作，递归扫描，不要求 extensions/
 ```
 
 - 每个 `.py` 导出 `ACTION` 或 `ACTIONS`，加载器递归扫描并按相对路径排序；
 - `actions.json` 只含 `default` 与 `tools`（id 到布尔值），未知 id 报错；
 - `id` 全局唯一（含禁用项）；工具名只在启用的工具之间唯一，禁用项允许重名；
 - 部署仍可用 `$RA2YR_AGENT_HOME/config/actions.local.json` 继续收窄，最终启用范围是两层开关的交集；
-- 未设置 HOME 时使用包内默认；设置 HOME 后只扫描 HOME，`actions/default` 缺失时用 `sync_actions` 播种；
-- 旧 `<home>/learning/actions` 不再被加载；扩展必须位于 `actions/extensions`；
+- 未设置 HOME 时使用包内默认；设置 HOME 后只扫描 `<home>/learning/actions`，`default/` 缺失时用 `sync_actions` 播种；
+- 扩展放在 `<home>/learning/actions` 下除 `default/` 外的任意位置；旧 `<home>/actions` 不再被加载；
 - 导入错误、错误 schema、重名会阻止目录构建，不发布半套工具；禁用开关不是代码隔离，模块顶层不要执行游戏操作。
 
 仅玩家预设接纳服务端标记的扩展工具，主持维持生命周期工具边界。更改动作文件或开关后由主持调用 `reload_actions` 刷新；服务端会发送工具列表变更通知，Python 代码变更仍需重启 MCP。受信任 Python 扩展运行在 MCP 进程中，不属于模型文件工具沙箱。

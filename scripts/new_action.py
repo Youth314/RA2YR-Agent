@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "src"))
 from ra2yr_agent.learning.actions import load_learning_actions, validate_action  # noqa: E402
+from ra2yr_agent.actions.loader import ACTIONS_DIR, CONFIG_NAME, LEARNING_DIR  # noqa: E402
 from ra2yr_agent.learning.workspace import MARKER, checked_path  # noqa: E402
 from ra2yr_agent.paths import AgentHome  # noqa: E402
 from ra2yr_agent.actions import ACTION_NAMES, Action  # noqa: E402
@@ -67,13 +68,13 @@ def generate(root: Path, name: str, description: str, params: list[str], optiona
     existing = load_learning_actions(home)
     if name in ACTION_NAMES | LIFECYCLE_NAMES | {item.name for item in existing.actions}:
         raise ValueError(f"Action name already exists: {name}")
-    actions_root = home.root / "actions"
+    actions_root = home.root / LEARNING_DIR / ACTIONS_DIR
     if actions_root.is_symlink():
         raise ValueError(f"refusing to write through a symlinked Action root: {actions_root}")
-    manifest_path = actions_root / "actions.json"
+    manifest_path = home.root / LEARNING_DIR / CONFIG_NAME
     if manifest_path.is_symlink():
         raise ValueError(f"refusing to replace a symlinked manifest: {manifest_path}")
-    destination = actions_root / "extensions" / f"{name}.py"
+    destination = actions_root / f"{name}.py"
     if destination.exists() or destination.is_symlink():
         raise ValueError(f"refusing to overwrite: {destination}")
     schema = {"type": "object", "properties": dict(entries),
@@ -90,6 +91,7 @@ def generate(root: Path, name: str, description: str, params: list[str], optiona
               "    raise NotImplementedError('Implement this Action and add offline tests before enabling it')\n\n\n"
               f"ACTION = Action(name={name!r}, description={description.strip()!r},\n"
               f"                input_schema={schema!r}, invoke=invoke)\n")
+    manifest.pop("modules", None)
     manifest.setdefault("default", True)
     manifest.setdefault("tools", {})[name] = False
     destination.parent.mkdir(parents=True, exist_ok=True)

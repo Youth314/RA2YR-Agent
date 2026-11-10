@@ -13,7 +13,7 @@ Action 是游戏操作工具的唯一入口：它自带名称、描述、参数 
 内置 Action 与扩展 Action 走同一个文件加载器：
 
 - 包内默认：`src/ra2yr_agent/actions/default/`；
-- 应用 HOME：`<home>/actions/default/**/*.py`（框架管理，`sync_actions` 整体替换）与 `<home>/actions/extensions/**/*.py`（用户维护）；
+- 应用 HOME：`<home>/learning/actions/default/**/*.py`（框架管理，`sync_actions` 整体替换）与 `<home>/learning/actions/` 下其余 `*.py`（用户维护，递归扫描，不要求 `extensions/`）；
 - 未设置 `RA2YR_AGENT_HOME` 时只加载包内默认；设置后 HOME 是唯一来源，`default` 缺失时用 `sync_actions` 播种，不回退包内副本；
 - 每个 `.py` 导出 `ACTION` 或 `ACTIONS`，递归扫描、按相对路径排序，不写 pyc；
 - `id` 全局唯一（含禁用项）；工具名只在启用的工具之间唯一，禁用项允许重名。
@@ -24,7 +24,7 @@ Action 是游戏操作工具的唯一入口：它自带名称、描述、参数 
 {"default": true, "tools": {"order_units": false}}
 ```
 
-- `<home>/actions/actions.json` 按 `id` 控制已加载的 Action，缺省启用；写错 id 会让加载失败；
+- `<home>/learning/actions.json` 按 `id` 控制已加载的 Action，缺省启用；写错 id 会让加载失败；
 - `$RA2YR_AGENT_HOME/config/actions.local.json`（或 `RA2YR_ACTIONS_CONFIG`）继续作为部署开关，只能在上面的结果上继续收窄；
 - 被关闭的工具不出现在 `tools/list`，直接调用返回「已被配置禁用」；事件处理器关闭后不再产生通知；
 - 7 个生命周期工具不是 Action，始终注册。

@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def _seed_actions(home):
-    target = Path(home) / "actions"
+    target = Path(home) / "learning" / "actions"
     target.mkdir(parents=True, exist_ok=True)
     shutil.copytree(ROOT / "src/ra2yr_agent/actions/default", target / "default")
 

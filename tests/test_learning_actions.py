@@ -45,10 +45,11 @@ class LoaderTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory(prefix="ra2yr-actions-")
         self.addCleanup(self.temporary.cleanup)
         self.home = AgentHome(Path(self.temporary.name) / "home")
-        self.actions = self.home.root / "actions"
+        self.actions = self.home.root / "learning" / "actions"
+        self.manifest = self.home.root / "learning" / "actions.json"
 
     def write(self, where: str, name: str, source: str) -> Path:
-        directory = self.actions / where
+        directory = self.actions if where == "extensions" else self.actions / where
         directory.mkdir(parents=True, exist_ok=True)
         path = directory / f"{name}.py"
         path.write_text(source, encoding="utf-8")
@@ -59,8 +60,8 @@ class LoaderTests(unittest.TestCase):
         return self.write(where, name, TOOL.format(name=name, identity=identity or name))
 
     def config(self, payload) -> None:
-        self.actions.mkdir(parents=True, exist_ok=True)
-        (self.actions / "actions.json").write_text(json.dumps(payload), encoding="utf-8")
+        self.manifest.parent.mkdir(parents=True, exist_ok=True)
+        self.manifest.write_text(json.dumps(payload), encoding="utf-8")
 
     def test_without_home_the_packaged_defaults_are_used(self):
         loaded = load_actions()
@@ -126,7 +127,7 @@ class LoaderTests(unittest.TestCase):
                 self.write("extensions", "broken", source)
                 with self.assertRaises(ValueError):
                     load_actions(self.home)
-                (self.actions / "extensions" / "broken.py").unlink()
+                (self.actions / "broken.py").unlink()
 
     def test_extension_event_handler_loads(self):
         self.write("extensions", "notice", EVENT)
@@ -171,7 +172,7 @@ class LoaderTests(unittest.TestCase):
         created = seed_defaults(self.home)
         self.assertIsNotNone(created)
         self.assertTrue((created / "build.py").is_file())
-        self.assertTrue((self.actions / "extensions" / "extra.py").is_file())
+        self.assertTrue((self.actions / "extra.py").is_file())
 
     def test_seed_copies_packaged_defaults_once(self):
         created = seed_defaults(self.home)
@@ -198,7 +199,7 @@ class LoaderTests(unittest.TestCase):
         self.assertNotIn("stale", names)
         self.assertIn("extra", names)
         self.assertIn("query_units", names)
-        self.assertEqual(json.loads((self.actions / "actions.json").read_text()),
+        self.assertEqual(json.loads(self.manifest.read_text()),
                          {"default": True, "tools": {"extra": True}})
 
 
