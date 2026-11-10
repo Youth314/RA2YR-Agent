@@ -143,7 +143,7 @@ class ObservationSmokeTest(unittest.TestCase):
         self.assertEqual([response["id"] for response in responses], [1, 2, 3, 4])
         self.assertEqual(responses[0]["result"]["protocolVersion"], "2025-11-25")
         self.assertEqual(responses[0]["result"]["capabilities"],
-                         {"tools": {"listChanged": False}, "logging": {}})
+                         {"tools": {"listChanged": True}, "logging": {}})
         self.assertEqual([tool["name"] for tool in responses[1]["result"]["tools"]],
                          ["list_buildable", "produce", "place_query", "place_building", "control_production",
                           "get_game_info", "get_player_state", "query_units", "query_buildings",
@@ -154,7 +154,7 @@ class ObservationSmokeTest(unittest.TestCase):
                           "launch_superweapon", "launch_chronosphere",
                           "set_group", "query_groups", "clear_group",
                           "register_match", "get_seat_keys", "list_matches", "start_match",
-                          "stop_match", "connect_seat"])
+                          "stop_match", "reload_actions", "connect_seat"])
         self.assertEqual(responses[2]["result"], {})
         self.assertTrue(responses[3]["result"]["isError"])
         self.assertIn("unsupported", responses[3]["result"]["content"][0]["text"])
@@ -233,7 +233,7 @@ class ObservationSmokeTest(unittest.TestCase):
             }
         )
         self.assertEqual(initialized["result"]["capabilities"],
-                         {"tools": {"listChanged": False}, "logging": {}})
+                         {"tools": {"listChanged": True}, "logging": {}})
         tools = server.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         self.assertEqual([tool["name"] for tool in tools["result"]["tools"]],
                          ["list_buildable", "produce", "place_query", "place_building", "control_production",
@@ -245,7 +245,7 @@ class ObservationSmokeTest(unittest.TestCase):
                           "launch_superweapon", "launch_chronosphere",
                           "set_group", "query_groups", "clear_group",
                           "register_match", "get_seat_keys", "list_matches", "start_match",
-                          "stop_match", "connect_seat"])
+                          "stop_match", "reload_actions", "connect_seat"])
         query_tool = next(tool for tool in tools["result"]["tools"]
                           if tool["name"] == "query_units")
         self.assertEqual(set(query_tool["inputSchema"]["properties"]),

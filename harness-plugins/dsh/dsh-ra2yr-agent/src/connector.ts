@@ -69,8 +69,12 @@ function createStderrTail(): {
 export interface OpenedConnection {
   /** Instructions the server published, already framed for the system prompt. */
   readonly instructions: string
-  /** Tools the server listed at connect time. */
-  readonly tools: readonly Tool[]
+  /** Latest tool list; replaced in place when the server announces a change. */
+  tools: Tool[]
+  /** Observe tool-list refreshes; returns a stop function. */
+  onToolsChanged(listener: (tools: readonly Tool[]) => void): () => void
+  /** Ask the server for its current list and notify listeners. */
+  refreshTools(): Promise<void>
   /** Call one tool on behalf of a session. */
   call(name: string, args: unknown, agent: Agent | undefined,
        signal: AbortSignal | undefined): Promise<CallToolResult>
@@ -155,8 +159,24 @@ export async function open(
   const instructions = serverText === ''
     ? ''
     : `### MCP server: ${config.serverName}\n\n${serverText}`
-  const tools = (await client.listTools(undefined, { cacheMode: 'refresh' })).tools
+  let tools = (await client.listTools(undefined, { cacheMode: 'refresh' })).tools
   let closed = false
+  const toolListeners = new Set<(tools: readonly Tool[]) => void>()
+  const refreshTools = async (): Promise<void> => {
+    try {
+      tools = (await client.listTools(undefined, { cacheMode: 'refresh' })).tools
+      for (const listener of [...toolListeners]) {
+        try { listener(tools) } catch { /* one preset must not break the rest */ }
+      }
+    } catch (error) {
+      logger.emit({ component: 'mcp', phase: 'connection.error', trace_id: connectionTrace,
+        instance_id: instanceId, result: 'error', error_code: 'tool_failed' })
+      ctx.logger.warn(`dsh-ra2yr-agent(${config.serverName}): tool refresh failed: ${String(error)}`)
+    }
+  }
+  client.fallbackNotificationHandler = async (notification) => {
+    if (notification.method === 'notifications/tools/list_changed') await refreshTools()
+  }
 
   const invoke = async (caller: string, agent: Agent | undefined, name: string,
                        args: unknown, signal: AbortSignal | undefined): Promise<CallToolResult> => {
@@ -199,7 +219,12 @@ export async function open(
 
   return {
     instructions,
-    tools,
+    get tools() { return tools },
+    onToolsChanged(listener) {
+      toolListeners.add(listener)
+      return () => { toolListeners.delete(listener) }
+    },
+    refreshTools,
     diagnose: () => ({ stderrTail: tail.snapshot() }),
     async call(name, args, agent, signal): Promise<CallToolResult> {
       // The server routes by caller, so the session identity travels out of
@@ -213,6 +238,7 @@ export async function open(
     async dispose(): Promise<void> {
       if (closed) return
       closed = true
+      toolListeners.clear()
       await client.close()
     },
   }

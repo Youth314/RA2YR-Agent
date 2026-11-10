@@ -2,7 +2,7 @@
 
 本页说明 MCP 的对局、席位与进程生命周期工具。它们不经过 RA2YRCpp 协议、不发送游戏指令；观测与操作由 [EnginePort 游戏接口](../engine/README.md)提供。
 
-MCP 注册 6 个生命周期工具：`register_match`、`connect_seat`、`get_seat_keys`、`list_matches`、`start_match`、`stop_match`。
+MCP 注册 7 个生命周期工具：`register_match`、`connect_seat`、`get_seat_keys`、`list_matches`、`start_match`、`stop_match`、`reload_actions`。
 
 ## `register_match`
 
@@ -15,6 +15,10 @@ MCP 注册 6 个生命周期工具：`register_match`、`connect_seat`、`get_se
 必填 `key`。钥匙是接管席位的能力：成功后被接管的席位记录到当前会话，工具调用与事件都路由到该席位；旧钥匙立即失效并换发新钥匙，旧持有者无法再用旧钥匙接管。
 
 返回 `match_id`、`seat_id`、`seat_index`；游戏已进入 `in_game` 时附带本地玩家的 `house_id` 与 `country`，否则为 null 并附说明。一个会话同一时间只控制一个席位，接管新席位会释放原席位。被接管的旧持有者不会收到广播，下一次工具调用返回 `seat_taken_over`。
+
+## `reload_actions`
+
+重新读取 `<home>/actions` 下的默认与扩展 Action 文件以及 `actions.json`，刷新 `tools/list` 并发送 `notifications/tools/list_changed`；不必重启 MCP。正在运行的后台实例会被停止，下一次调用使用新目录。仅主持预设可见。Python 模块之外的代码变更仍需重启服务。
 
 ## `get_seat_keys`
 

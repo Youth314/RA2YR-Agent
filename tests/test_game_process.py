@@ -410,9 +410,9 @@ class ServerLifecycleTests(unittest.TestCase):
         server = MCPServer(engine_port=object())
         listed = server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
         names = [tool["name"] for tool in listed["result"]["tools"]]
-        self.assertEqual(names[-6:],
+        self.assertEqual(names[-7:],
                          ["register_match", "get_seat_keys", "list_matches",
-                          "start_match", "stop_match", "connect_seat"])
+                          "start_match", "stop_match", "reload_actions", "connect_seat"])
         for removed in ("start_game", "stop_game", "get_game_status",
                         "connect_game", "rotate_seat", "release_host",
                         "get_current_match"):

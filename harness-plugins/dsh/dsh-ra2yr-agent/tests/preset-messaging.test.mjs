@@ -69,5 +69,6 @@ test('player preset MCP list is limited to seat claim and gameplay tools', () =>
 test('host preset MCP list contains lifecycle tools only', () => {
   assert.deepEqual(toolNames('preset-ra2yr-host'), [
     'register_match', 'get_seat_keys', 'list_matches', 'start_match', 'stop_match',
+    'reload_actions',
   ])
 })

@@ -41,34 +41,56 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     return
   }
 
-  const available = connection.tools()
-  // The connection preserves listTools metadata verbatim, including _meta.
-  const wanted = selectTools(available, config.tools, config.includeExtensions)
-  for (const missing of config.tools.filter(name => !available.some(tool => tool.name === name))) {
-    ctx.logger.warn(`dsh-ra2yr-agent(${config.serverName}): no such tool ${missing}`)
+  const disposers: (() => void)[] = []
+  let stopped = false
+
+  const disposeTools = (): void => {
+    while (disposers.length > 0) disposers.pop()?.()
   }
 
-  const disposers: (() => void)[] = []
-  try {
-    for (const tool of wanted) {
-      disposers.push(ctx.tools.register(createMcpToolDefinition(ctx, {
-        name: publicName(config.serverName, tool.name),
-        rawName: tool.name,
-        description: tool.description ?? '',
-        inputSchema: tool.inputSchema,
-        outputSchema: tool.outputSchema,
-        taskRequired: tool.execution?.taskSupport === 'required',
-        call: (args, execution) =>
-          connection.call(tool.name, args, execution.agent, execution.signal),
-      })))
+  /** Publish the current list; called once at start and on every refresh. */
+  const publish = (): void => {
+    if (stopped) return
+    const available = connection.tools()
+    const wanted = selectTools(available, config.tools, config.includeExtensions)
+    const next: (() => void)[] = []
+    try {
+      for (const tool of wanted) {
+        next.push(ctx.tools.register(createMcpToolDefinition(ctx, {
+          name: publicName(config.serverName, tool.name),
+          rawName: tool.name,
+          description: tool.description ?? '',
+          inputSchema: tool.inputSchema,
+          outputSchema: tool.outputSchema,
+          taskRequired: tool.execution?.taskSupport === 'required',
+          call: (args, execution) =>
+            connection.call(tool.name, args, execution.agent, execution.signal),
+        })))
+      }
+    } catch (error: unknown) {
+      for (const dispose of next) dispose()
+      ctx.logger.error(`dsh-ra2yr-agent(${config.serverName}): tool registration failed: ${String(error)}`)
+      return
     }
+    disposeTools()
+    disposers.push(...next)
+  }
+
+  for (const missing of config.tools.filter(name => !connection.tools().some(tool => tool.name === name))) {
+    ctx.logger.warn(`dsh-ra2yr-agent(${config.serverName}): no such tool ${missing}`)
+  }
+  publish()
+
+  let stopListening: () => void = () => {}
+  try {
+    stopListening = connection.onToolsChanged(() => { publish() })
   } catch (error: unknown) {
-    while (disposers.length > 0) disposers.pop()?.()
-    ctx.logger.error(`dsh-ra2yr-agent(${config.serverName}): tool registration failed: ${String(error)}`)
-    throw error
+    ctx.logger.warn(`dsh-ra2yr-agent(${config.serverName}): tool refresh unavailable: ${String(error)}`)
   }
   ctx.effect(() => () => {
-    while (disposers.length > 0) disposers.pop()?.()
+    stopped = true
+    stopListening()
+    disposeTools()
   }, 'ra2yr-tools.registry')
 
   // Server instructions belong in the system prompt, as the stock bridge does.

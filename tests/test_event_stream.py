@@ -229,11 +229,9 @@ class EventPortTests(unittest.TestCase):
         server.handle({"jsonrpc": "2.0", "method": "notifications/initialized"})
         self.assertNotIn("start", calls)
         server._port()
-        event_actions = sum(action.handles_events for action in server._catalog.actions.values())
-        self.assertEqual(calls, ["subscribe"] * event_actions + ["start"])
+        self.assertEqual(calls, ["subscribe", "start"])
         server.run(StringIO(""), StringIO())
-        self.assertEqual(calls, ["subscribe"] * event_actions + ["start", "close"]
-                         + ["unsubscribe"] * event_actions)
+        self.assertEqual(calls, ["subscribe", "start", "close", "unsubscribe"])
         self.assertIsNone(server._output)
 
     def test_notifications_and_responses_share_one_writer(self):

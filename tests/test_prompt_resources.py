@@ -5,6 +5,7 @@ from copy import deepcopy
 import hashlib
 from importlib.resources import files
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -25,8 +26,8 @@ from ra2yr_agent.mcp.server import MCPServer
 
 
 # Expected published payloads; intentional text/schema edits update these fingerprints.
-TOOLS_SHA256 = "bbbcc083c87e3382a72ad4f0d53a662d98f983a45630672151e0b4cc545b6eb0"
-SCHEMA_SHA256 = "dd47b5803c279e2aeccf6672ecd4d33e663b442cb9baf3f5363127d0b998cd03"
+TOOLS_SHA256 = "f81af41e4b78b4565141ac899bad47731696210a7b6913591dbb759ddb50819f"
+SCHEMA_SHA256 = "32e2ccf7d78581b7e3591831971e8d709f6c5146cb22b9a94c9ab444b0228721"
 INSTRUCTIONS_SHA256 = "490e4a2820b850687152d737c19660a5a08ecc374d92658a8e19bc624451b644"
 RESOURCE_NAMES = (
     "mcp-instructions.md",
@@ -91,7 +92,7 @@ class PromptPayloadTests(unittest.TestCase):
 
     def test_all_enabled_wire_payload_matches_expected_fingerprints(self):
         catalog = build_catalog(all_enabled())
-        self.assertEqual(len(catalog.tools), 31)
+        self.assertEqual(len(catalog.tools), 32)
         payload = json.dumps(list(catalog.tools), ensure_ascii=False, sort_keys=True,
                              separators=(",", ":")).encode("utf-8")
         self.assertEqual(hashlib.sha256(payload).hexdigest(), TOOLS_SHA256)
@@ -138,7 +139,7 @@ class PromptPayloadTests(unittest.TestCase):
 
     def test_all_published_tool_and_parameter_descriptions_use_chinese(self):
         tools = build_catalog(all_enabled()).tools
-        self.assertEqual(len(tools), 31)
+        self.assertEqual(len(tools), 32)
         count = 0
         for tool in tools:
             with self.subTest(tool=tool["name"]):
@@ -406,9 +407,11 @@ print(json.dumps([hashlib.sha256(payload).hexdigest(),
                   hashlib.sha256(prompts.mcp_instructions().encode('utf-8')).hexdigest(),
                   prompts.__file__]))
 '''
+        env = {key: value for key, value in os.environ.items()
+               if key not in ("RA2YR_AGENT_HOME", "RA2YR_ACTIONS_CONFIG")}
         result = subprocess.run(
             [sys.executable, "-I", "-c", script, str(import_path)], cwd=cwd,
-            capture_output=True, text=True, timeout=30, check=False)
+            env=env, capture_output=True, text=True, timeout=30, check=False)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         tools_hash, instructions_hash, module_path = json.loads(result.stdout)
         self.assertEqual(tools_hash, TOOLS_SHA256)

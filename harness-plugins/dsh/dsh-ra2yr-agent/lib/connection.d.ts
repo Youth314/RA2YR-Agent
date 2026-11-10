@@ -58,8 +58,12 @@ export declare class Ra2yrConnection extends Service {
     whenReady(): Promise<void>;
     /** Server instructions, empty until the connection is ready. */
     instructions(): string;
-    /** Tools the server listed at connect time. */
+    /** Latest tool list; refreshed when the server announces a change. */
     tools(): readonly Tool[];
+    /** Observe tool-list refreshes from the live server. */
+    onToolsChanged(listener: (tools: readonly Tool[]) => void): () => void;
+    /** Ask the server for its current tool list and notify listeners. */
+    refreshTools(): Promise<void>;
     /** Start-up failure, if any, so the tools row can report it instead of hanging. */
     get startupFailure(): unknown;
     /** Call one tool on behalf of a session. */

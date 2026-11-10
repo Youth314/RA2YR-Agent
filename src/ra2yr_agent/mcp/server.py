@@ -13,6 +13,7 @@ from threading import RLock
 from collections.abc import Mapping
 from typing import Any, TextIO
 
+from ra2yr_agent.actions.runtime import ActionRuntime, Trigger
 from ra2yr_agent.engine.ra2yrcpp.client import RA2YRCppError
 from ra2yr_agent.mcp.catalog import ToolCatalog, build_catalog
 from ra2yr_agent.mcp.errors import (ToolError, game_disconnected, match_ended,
@@ -48,6 +49,9 @@ class MCPServer:
         self._instructions = mcp_instructions()
         self._events_attached = False
         self._output_lock = RLock()
+        self._runtimes: dict[int, ActionRuntime] = {}
+        self._runtime_lock = RLock()
+        self.action_timeout = 300.0
 
     @staticmethod
     def _client(params: Mapping[str, Any]) -> str | None:
@@ -109,7 +113,7 @@ class MCPServer:
                 seat_index=seat.index)
         port = self._registry.engine(seat)
         port.set_notice_sink(lambda envelope, seat=seat: self._notify_seat(seat, envelope))
-        self._catalog.install(port)
+        self._runtime_for(port)
         start = getattr(port, "start_events", None)
         if callable(start):
             start()
@@ -136,8 +140,8 @@ class MCPServer:
         else:
             self._engine_port.set_notice_sink(self._notify)
         if not self._events_attached:
-            # Actions own the decision to notify; the catalog only wires them.
-            self._catalog.install(self._engine_port)
+            # Actions own the decision to notify; the runtime wires them.
+            self._runtime_for(self._engine_port)
             self._events_attached = True
             start = getattr(self._engine_port, "start_events", None)
             if callable(start):
@@ -212,7 +216,7 @@ class MCPServer:
                     return self._error(request_id, -32602, "unsupported MCP protocol version")
                 result = {
                     "protocolVersion": version,
-                    "capabilities": {"tools": {"listChanged": False}, "logging": {}},
+                    "capabilities": {"tools": {"listChanged": True}, "logging": {}},
                     "serverInfo": {"name": "ra2yr-observation", "version": "0.1.0"},
                     "instructions": self._instructions,
                 }
@@ -298,7 +302,13 @@ class MCPServer:
             try:
                 if action.validate is not None:
                     action.validate(arguments)
-                value = readable_value(action.invoke(self._port(client), arguments))
+                port = self._port(client)
+                runtime = self._runtime_for(port)
+                future = runtime.invoke(action, Trigger("tool", dict(arguments)))
+                value = readable_value(future.result(timeout=self.action_timeout))
+            except TimeoutError:
+                return self._tool_error(f"action {name} did not finish within "
+                                        f"{self.action_timeout:g}s")
             except ToolError as exc:
                 return self._tool_error(exc)
             except RA2YRCppError as exc:
@@ -316,8 +326,40 @@ class MCPServer:
             "isError": False,
         }
 
+    def _runtime_for(self, port: Any) -> ActionRuntime:
+        key = id(port)
+        with self._runtime_lock:
+            runtime = self._runtimes.get(key)
+            if runtime is None:
+                runtime = ActionRuntime(port, self._catalog.actions.values())
+                runtime.start()
+                self._runtimes[key] = runtime
+            return runtime
+
+    def _close_runtimes(self) -> None:
+        with self._runtime_lock:
+            runtimes, self._runtimes = list(self._runtimes.values()), {}
+        for runtime in runtimes:
+            runtime.close()
+
+    def close(self) -> None:
+        """Stop action loops and event subscriptions; safe to call twice."""
+        self._close_runtimes()
+        self._catalog.close()
+
+    def _reload_actions(self) -> dict[str, Any]:
+        """Rebuild the catalog from the action tree and notify the client."""
+        self._close_runtimes()
+        self._catalog = build_catalog()
+        self._write({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
+        return {"reloaded": True, "source": self._catalog.source,
+                "tools": [tool["name"] for tool in self._catalog.tools],
+                "disabled": sorted(self._catalog.disabled)}
+
     def _lifecycle(self, name: str, arguments: Mapping[str, Any],
                    client: str | None = None) -> dict[str, Any]:
+        if name == "reload_actions":
+            return self._reload_actions()
         if name == "connect_seat":
             return self._connect_seat(arguments, client)
         return self._match_lifecycle(name, arguments, client)
@@ -529,7 +571,7 @@ class MCPServer:
         try:
             port = self._registry.engine(seat)
             port.set_notice_sink(lambda envelope, seat=seat: self._notify_seat(seat, envelope))
-            self._catalog.install(port)
+            self._runtime_for(port)
             start = getattr(port, "start_events", None)
             if callable(start):
                 start()
@@ -585,7 +627,7 @@ class MCPServer:
                 if callable(close):
                     close()
             finally:
-                self._catalog.close()
+                self.close()
                 close_registry = getattr(self._registry, "close", None)
                 if callable(close_registry):
                     close_registry()

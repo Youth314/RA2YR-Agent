@@ -19,8 +19,12 @@ export declare const CLIENT_META = "ra2yr/client";
 export interface OpenedConnection {
     /** Instructions the server published, already framed for the system prompt. */
     readonly instructions: string;
-    /** Tools the server listed at connect time. */
-    readonly tools: readonly Tool[];
+    /** Latest tool list; replaced in place when the server announces a change. */
+    tools: Tool[];
+    /** Observe tool-list refreshes; returns a stop function. */
+    onToolsChanged(listener: (tools: readonly Tool[]) => void): () => void;
+    /** Ask the server for its current list and notify listeners. */
+    refreshTools(): Promise<void>;
     /** Call one tool on behalf of a session. */
     call(name: string, args: unknown, agent: Agent | undefined, signal: AbortSignal | undefined): Promise<CallToolResult>;
     /** Call one tool on behalf of a session id that no longer has an Agent. */

@@ -23,6 +23,8 @@ class Action:
 
     name: str
     description: str = ""
+    #: Stable identity for switches and instance handles; defaults to ``name``.
+    id: str = ""
     input_schema: dict[str, Any] | None = None
     #: Runs against the EnginePort instance that the host provides.
     invoke: Callable[[Any, Mapping[str, Any]], Any] | None = None
@@ -32,15 +34,28 @@ class Action:
     events: tuple[str, ...] = ()
     #: Called as on_event(port, event) when one of `events` arrives.
     on_event: Callable[[Any, Mapping[str, Any]], None] | None = None
+    #: Async implementation: ``await run(ctx, trigger)`` for long or composed work.
+    run: Callable[[Any, Any], Any] | None = None
+    #: A tool call starts this Action and returns an instance instead of waiting.
+    background: bool = False
+    #: Names of services this Action offers or needs.
+    provides: tuple[str, ...] = ()
+    requires: tuple[str, ...] = ()
+
+    @property
+    def identity(self) -> str:
+        return self.id or self.name
 
     @property
     def exposes_tool(self) -> bool:
         """Only Actions with a schema and an implementation become tools."""
-        return self.input_schema is not None and self.invoke is not None
+        return self.input_schema is not None and (self.invoke is not None
+                                                  or self.run is not None)
 
     @property
     def handles_events(self) -> bool:
-        return self.on_event is not None and bool(self.events)
+        return bool(self.events) and (self.on_event is not None
+                                      or self.run is not None)
 
     def tool_definition(self) -> dict[str, Any]:
         """Describe this Action the way MCP `tools/list` expects."""

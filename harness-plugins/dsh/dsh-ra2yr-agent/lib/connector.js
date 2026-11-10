@@ -117,8 +117,29 @@ export async function open(ctx, config, onEvent, onSeatBound = () => { }, onClos
     const instructions = serverText === ''
         ? ''
         : `### MCP server: ${config.serverName}\n\n${serverText}`;
-    const tools = (await client.listTools(undefined, { cacheMode: 'refresh' })).tools;
+    let tools = (await client.listTools(undefined, { cacheMode: 'refresh' })).tools;
     let closed = false;
+    const toolListeners = new Set();
+    const refreshTools = async () => {
+        try {
+            tools = (await client.listTools(undefined, { cacheMode: 'refresh' })).tools;
+            for (const listener of [...toolListeners]) {
+                try {
+                    listener(tools);
+                }
+                catch { /* one preset must not break the rest */ }
+            }
+        }
+        catch (error) {
+            logger.emit({ component: 'mcp', phase: 'connection.error', trace_id: connectionTrace,
+                instance_id: instanceId, result: 'error', error_code: 'tool_failed' });
+            ctx.logger.warn(`dsh-ra2yr-agent(${config.serverName}): tool refresh failed: ${String(error)}`);
+        }
+    };
+    client.fallbackNotificationHandler = async (notification) => {
+        if (notification.method === 'notifications/tools/list_changed')
+            await refreshTools();
+    };
     const invoke = async (caller, agent, name, args, signal) => {
         const traceId = newTraceId();
         const started = performance.now();
@@ -158,7 +179,12 @@ export async function open(ctx, config, onEvent, onSeatBound = () => { }, onClos
     };
     return {
         instructions,
-        tools,
+        get tools() { return tools; },
+        onToolsChanged(listener) {
+            toolListeners.add(listener);
+            return () => { toolListeners.delete(listener); };
+        },
+        refreshTools,
         diagnose: () => ({ stderrTail: tail.snapshot() }),
         async call(name, args, agent, signal) {
             // The server routes by caller, so the session identity travels out of
@@ -173,6 +199,7 @@ export async function open(ctx, config, onEvent, onSeatBound = () => { }, onClos
             if (closed)
                 return;
             closed = true;
+            toolListeners.clear();
             await client.close();
         },
     };

@@ -66,6 +66,13 @@ LIFECYCLE_TOOLS: tuple[dict[str, Any], ...] = (
         }),
     },
     {
+        "name": "reload_actions",
+        "description": tool_description("reload_actions"),
+        "inputSchema": tool_input_schema("reload_actions", {
+            "type": "object", "properties": {}, "additionalProperties": False,
+        }),
+    },
+    {
         "name": "connect_seat",
         "description": tool_description("connect_seat"),
         "inputSchema": tool_input_schema("connect_seat", {

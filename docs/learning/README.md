@@ -70,7 +70,7 @@ python3 -B dev/check_actions.py --learning-root "$PWD" --tests
 - 旧 `<home>/learning/actions` 不再被加载；扩展必须位于 `actions/extensions`；
 - 导入错误、错误 schema、重名会阻止目录构建，不发布半套工具；禁用开关不是代码隔离，模块顶层不要执行游戏操作。
 
-仅玩家预设接纳服务端标记的扩展工具，主持维持生命周期工具边界。更改动作文件或开关后需要明确重启 MCP 并让客户端重新发现；热更新尚未实现。受信任 Python 扩展运行在 MCP 进程中，不属于模型文件工具沙箱。
+仅玩家预设接纳服务端标记的扩展工具，主持维持生命周期工具边界。更改动作文件或开关后由主持调用 `reload_actions` 刷新；服务端会发送工具列表变更通知，Python 代码变更仍需重启 MCP。受信任 Python 扩展运行在 MCP 进程中，不属于模型文件工具沙箱。
 
 ## DSH 工作空间与权限
 

@@ -138,9 +138,23 @@ export class Ra2yrConnection extends Service {
     return this.state.opened?.instructions ?? ''
   }
 
-  /** Tools the server listed at connect time. */
+  /** Latest tool list; refreshed when the server announces a change. */
   tools(): readonly Tool[] {
     return this.state.opened?.tools ?? []
+  }
+
+  /** Observe tool-list refreshes from the live server. */
+  onToolsChanged(listener: (tools: readonly Tool[]) => void): () => void {
+    const connection = this.state.opened
+    if (connection === undefined) throw new Error('RA2YR connection is not ready')
+    return connection.onToolsChanged(listener)
+  }
+
+  /** Ask the server for its current tool list and notify listeners. */
+  async refreshTools(): Promise<void> {
+    const connection = this.state.opened
+    if (connection === undefined) throw new Error('RA2YR connection is not ready')
+    await connection.refreshTools()
   }
 
   /** Start-up failure, if any, so the tools row can report it instead of hanging. */

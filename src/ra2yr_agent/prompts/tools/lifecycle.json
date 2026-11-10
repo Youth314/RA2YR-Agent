@@ -31,5 +31,9 @@
       "match": "对局标识，来自 register_match 或 list_matches。",
       "force": "true 直接强制终止，false 先请求正常关闭再终止。"
     }
+  },
+  "reload_actions": {
+    "description": "重新读取 <home>/actions 下的默认与扩展 Action 文件及其开关，刷新 tools/list；不必重启 MCP。正在运行的后台实例会被停止。仅主持可使用。",
+    "parameters": {}
   }
 }

@@ -27,9 +27,9 @@ Action 是游戏操作工具的唯一入口：它自带名称、描述、参数 
 - `<home>/actions/actions.json` 按 `id` 控制已加载的 Action，缺省启用；写错 id 会让加载失败；
 - `$RA2YR_AGENT_HOME/config/actions.local.json`（或 `RA2YR_ACTIONS_CONFIG`）继续作为部署开关，只能在上面的结果上继续收窄；
 - 被关闭的工具不出现在 `tools/list`，直接调用返回「已被配置禁用」；事件处理器关闭后不再产生通知；
-- 6 个生命周期工具不是 Action，始终注册。
+- 7 个生命周期工具不是 Action，始终注册。
 
-模块路径、导入错误、schema 或重名问题会在构建目录时失败，不发布半套工具。修改后需明确重启 MCP 并让客户端重新发现；热更新尚未实现。
+模块路径、导入错误、schema 或重名问题会在构建目录时失败，不发布半套工具。修改后由主持调用 `reload_actions` 刷新目录，服务端发送 `notifications/tools/list_changed`；Python 代码变更仍需重启 MCP。
 
 ## 模型文本的维护
 

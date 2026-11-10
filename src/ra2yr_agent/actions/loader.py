@@ -65,6 +65,9 @@ def validate_action(action: Action) -> Action:
         _chinese_text(action.description, f"Action {action.name}")
     elif not isinstance(action.description, str):
         raise ValueError(f"Action {action.name} description must be a string")
+    if not isinstance(action.id, str) or (action.id and re.fullmatch(
+            r"[a-z][a-z0-9_.-]*", action.id) is None):
+        raise ValueError(f"Action {action.name} id must be a lowercase identifier")
     for name in ("validate", "invoke", "on_event"):
         callback = getattr(action, name)
         candidates = (callback, getattr(callback, "__call__", None))
@@ -73,14 +76,24 @@ def validate_action(action: Action) -> Action:
             raise ValueError(f"Action {action.name} {name} must be a synchronous callback")
     if action.validate is not None and not callable(action.validate):
         raise ValueError(f"Action {action.name} validate must be callable")
-    if ((action.input_schema is None) != (action.invoke is None)
+    if action.run is not None and not inspect.iscoroutinefunction(action.run):
+        raise ValueError(f"Action {action.name} run must be an async function")
+    if action.invoke is not None and action.run is not None:
+        raise ValueError(f"Action {action.name} must use either invoke or run, not both")
+    if ((action.input_schema is None) != (action.invoke is None and action.run is None)
             or (action.invoke is not None and not callable(action.invoke))):
-        raise ValueError(f"Action {action.name} must pair input_schema with callable invoke")
+        raise ValueError(f"Action {action.name} must pair input_schema with invoke or run")
+    if action.background and not action.exposes_tool:
+        raise ValueError(f"Action {action.name} is background but is not a tool")
+    if (not isinstance(action.provides, tuple) or not isinstance(action.requires, tuple)
+            or any(not isinstance(value, str) for value in action.provides + action.requires)):
+        raise ValueError(f"Action {action.name} provides/requires must be string tuples")
     if (not isinstance(action.events, tuple)
             or any(not isinstance(event, str) or not event.strip() for event in action.events)
-            or bool(action.events) != (action.on_event is not None)
+            or bool(action.events) != (action.on_event is not None or action.run is not None)
+            or (action.on_event is not None and action.run is not None)
             or (action.on_event is not None and not callable(action.on_event))):
-        raise ValueError(f"Action {action.name} must pair events with callable on_event")
+        raise ValueError(f"Action {action.name} must pair events with callable on_event or async run")
     if not action.exposes_tool and not action.handles_events:
         raise ValueError(f"Action {action.name} is neither a tool nor an event handler")
     wrapped = with_schema_validation(action)
