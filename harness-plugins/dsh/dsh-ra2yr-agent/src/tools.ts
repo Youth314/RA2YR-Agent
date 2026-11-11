@@ -53,26 +53,28 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (stopped) return
     const available = connection.tools()
     const wanted = selectTools(available, config.tools, config.includeExtensions)
+    const definitions = wanted.map(tool => createMcpToolDefinition(ctx, {
+      name: publicName(config.serverName, tool.name),
+      rawName: tool.name,
+      description: tool.description ?? '',
+      inputSchema: tool.inputSchema,
+      outputSchema: tool.outputSchema,
+      taskRequired: tool.execution?.taskSupport === 'required',
+      call: (args, execution) =>
+        connection.call(tool.name, args, execution.agent, execution.signal),
+    }))
+    // The registry rejects a duplicate name, so the previous generation must be
+    // gone before the replacement is inserted: a refresh republishes the whole
+    // face, and keeping the old tools would make the first insert throw.
+    disposeTools()
     const next: (() => void)[] = []
     try {
-      for (const tool of wanted) {
-        next.push(ctx.tools.register(createMcpToolDefinition(ctx, {
-          name: publicName(config.serverName, tool.name),
-          rawName: tool.name,
-          description: tool.description ?? '',
-          inputSchema: tool.inputSchema,
-          outputSchema: tool.outputSchema,
-          taskRequired: tool.execution?.taskSupport === 'required',
-          call: (args, execution) =>
-            connection.call(tool.name, args, execution.agent, execution.signal),
-        })))
-      }
+      for (const definition of definitions) next.push(ctx.tools.register(definition))
     } catch (error: unknown) {
       for (const dispose of next) dispose()
       ctx.logger.error(`dsh-ra2yr-agent(${config.serverName}): tool registration failed: ${String(error)}`)
       return
     }
-    disposeTools()
     disposers.push(...next)
   }
 
