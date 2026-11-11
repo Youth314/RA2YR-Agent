@@ -141,7 +141,7 @@ ACTIONS = (
     ),
     Action(
         name="set_rally_point",
-        description='设置一座当前观测到且属于本机玩家的工厂的集结点。无法直接查询集结点状态，需要观察下一个出厂单位的去向来确认。',
+        description='设置一座当前观测到且属于本机玩家的工厂的集结点；可用 query_buildings 的 rally_point 回读（可能滞后一帧；null 表示未知，不等于没有集结点）。',
         input_schema=_described({
             "type": "object",
             "required": ["building_id", "x", "y"],

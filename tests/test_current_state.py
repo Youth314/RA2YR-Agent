@@ -36,7 +36,7 @@ def unit(**kwargs):
                   object_type=15, on_map=True, in_limbo=False, health=75,
                   coordinates=NS(x=257, y=257, z=12), current_mission=2,
                   veterancy=-1, occupants=-1, max_occupants=-1, being_repaired=False,
-                  is_primary_factory=False,
+                  is_primary_factory=False, rally_x=-1, rally_y=-1,
                   passengers=0, max_passengers=0, in_transport=False,
                   HasField=lambda field: field == "coordinates")
     values.update(kwargs)
@@ -309,6 +309,35 @@ class CurrentStateTests(unittest.TestCase):
         self.assertEqual(enemy_b["garrison"], {"current": None, "maximum": None})
         self.assertIsNone(enemy_b["being_repaired"])
         self.assertIsNone(enemy_b["is_primary_factory"])
+
+    def test_rally_point_is_opt_in_and_player_scoped(self):
+        reader = Reader()
+        reader.state.objects = [
+            unit(object_type=6, rally_x=2, rally_y=3),
+            unit(pointer_house=200, object_type=6, rally_x=4, rally_y=5),
+            unit(object_type=6),
+        ]
+        engine = EnginePort(reader)
+        self.assertNotIn("rally_point", engine.query_buildings()["buildings"][0])
+        rows = engine.query_buildings(fields=["*"])["buildings"]
+        own_rows = [row for row in rows if row["is_mine"]]
+        enemy = next(row for row in rows if row["is_mine"] is False)
+        points = [row["rally_point"] for row in own_rows]
+        self.assertIn({"x": 2, "y": 3}, points)
+        self.assertIn(None, points)
+        self.assertIsNone(enemy["rally_point"])
+        selected = engine.query_buildings(fields=["rally_point"])["buildings"][0]
+        self.assertEqual(set(selected),
+                         {"id", "visible", "observed_frame", "rally_point"})
+
+    def test_rally_point_is_null_when_bindings_lack_the_field(self):
+        reader = Reader()
+        building = unit(object_type=6)
+        del building.rally_x
+        del building.rally_y
+        reader.state.objects = [building]
+        row = EnginePort(reader).query_buildings(fields=["rally_point"])["buildings"][0]
+        self.assertIsNone(row["rally_point"])
 
     def test_veterancy_rank_comes_from_the_engine_value(self):
         for raw, expected in ((0, Veterancy.RECRUIT), (1, Veterancy.VETERAN),

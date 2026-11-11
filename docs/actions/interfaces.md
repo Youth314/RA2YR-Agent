@@ -34,6 +34,7 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 - 敌方内部状态不返回：`mission`、`veterancy`、`passengers`、`garrison`、`being_repaired`、`is_primary_factory` 对非本机对象为 `null`；`health`、`weapon`、`position` 等外形可见信息保留。`deployed`/`deploying` 来自 `UnitClass`，步兵恒为 `false`；`undeploying` 引擎未导出。
 - 建筑另可点名 `being_repaired`，表示引擎当前的维修状态；它不在默认字段集里，需要 `fields=["being_repaired"]` 或 `fields=["*"]` 才会返回。它表示「正在修」，不是玩家把开关拨到了开：建筑满血后引擎会自行清除这个标记。
 - 建筑还可点名 `is_primary_factory`，表示这栋建筑当前是否是所在产线的主工厂；同样不在默认字段集里。
+- 建筑可点名 `rally_point`：本机建筑的集结点 `{"x", "y"}`，非本机或引擎没有 Cell focus 时为 `null`；集结点通过异步事件写入，回读可能滞后一帧，`null` 也不等于没有集结点。
 - 单位可点名 `passengers`（`current` 载员数与 `maximum` 容量）和 `inside_transport`。载具用它判断还能不能装人；`inside_transport` 说明这个单位自己正待在别的载具里。已经上车的单位不再出现在可见列表里，但它的编号仍然保留，会话分组里标记为 `unobserved`；要看装了几个人读载具的 `passengers.current`。
 - 单位还可点名 `passenger_types`：载具里载员的类型列表，按装车顺序。只对本机载具返回；敌方一律 `null`。列表长度必须与 `passengers.current` 一致，否则也返回 `null` 而不是截断列表；空载具返回 `[]`。
 - 单位可点名 `weapon`：引擎当前武器槽 `{"index", "id", "name"}`。只有带炮塔（`turret_count>0`）或盖特机炮的单位才有稳定的当前槽；普通单位按目标临时切换武器，返回 `null`。精英单位优先取精英武器表。这是外形可见的信息，敌方单位同样返回。
@@ -47,6 +48,7 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 - `shrouded=true` 是玩家还没探索过的地形，这类格子只返回坐标和标志，其他字段一律 `null`，不会猜地形。
 - `shrouded` 与 `visible` 都是地面格的原始 `Mapped` 位，互为反值：`visible` 表示该格已探索。这是格子自身的数据，不按地形高度投影；单位、建筑是否登记另按绘制位置判断，见[引擎说明](../engine/README.md#对象池与可见性)。`shroud_state` 是引擎原始遮蔽计数，仅作诊断，不能替代 `Mapped`。
 - `land_type` 用引擎枚举渲染成 `{"value", "name"}`；`passability` 是引擎原始值，不是「单位能否进入」的判定，默认不返回。
+- `overlay_type` 用运行时 overlay 目录把原始 `overlay_type_index` 渲染成 `{"id", "name"}`（如 `TROCK02` / `Clear Rock #2`）；目录缺失、索引为负或未知时为 `null`。它只描述 overlay 名称，不能单独判断高架桥面/桥墩（那需要格子的 `CellFlags`）或维修小屋（那是 `CABHUT` 建筑）。
 - 地图快照与 `frame` 分别读取，不保证同一帧；需要严格同帧时以 `frame` 和后续复核为准。
 
 ## 生产
@@ -137,7 +139,7 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 
 移动一座本机工厂的集结点，返回 `building_id`、`cell`、`submitted`。`x`、`y` 是地图格索引；发起方必须是当前可见、在地图上、属于本机的建筑，且地图格在范围内。
 
-引擎把集结点当作**游戏事件**保存，而不是建筑属性，所以**没有可回读的状态**：设完之后无法通过查询确认，只能观察下一个出厂单位实际往哪走。同一座建筑可以反复设置，后一次覆盖前一次。
+引擎把集结点写进 `TechnoClass::Focus`（通过异步 ARCHIVE 事件），`query_buildings` 的 `rally_point` 可以回读：本机建筑返回 `{"x", "y"}`，非本机或没有 Cell focus 时为 `null`。回读可能滞后一帧；`null` 表示未知，不等于没有集结点（工厂会自动补默认集结点）。同一座建筑可以反复设置，后一次覆盖前一次。
 
 ### `unload_building(*, building_id)`
 

@@ -288,6 +288,23 @@ void ClassParser::Building() {
   T->set_occupants(static_cast<i32>(P->Occupants.Count));
   T->set_being_repaired(P->IsBeingRepaired);
   T->set_is_primary_factory(P->IsPrimaryFactory);
+  // TechnoClass::Focus (+0x218) is the engine's rally/focus pointer. For a
+  // factory it is the destination of newly produced units; the engine applies a
+  // rally point by queueing an asynchronous ARCHIVE event that eventually calls
+  // SetFocus, so this value can lag the command by a frame. Focus is generic
+  // (units also use it as a guard focus), so only a cell target is reported.
+  // -1 means "no cell focus", not "no rally point": a factory may create a
+  // default rally point, and units otherwise fall back to the exit cell.
+  T->set_rally_x(-1);
+  T->set_rally_y(-1);
+  auto* focus = P->Focus;
+  if (focus != nullptr &&
+      ra2::abi::AbstractClass_WhatAmI::call(c.abi, focus) ==
+          AbstractType::Cell) {
+    const auto& cell = reinterpret_cast<CellClass*>(focus)->MapCoords;
+    T->set_rally_x(static_cast<i32>(cell.X));
+    T->set_rally_y(static_cast<i32>(cell.Y));
+  }
   // Native MapClass/GetBuilding lookups are unsafe while a scenario is still
   // loading. The Python projection derives a building's footprint visibility
   // from the already-parsed map cells instead.

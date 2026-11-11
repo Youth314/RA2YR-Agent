@@ -71,7 +71,7 @@ class RA2YRCppGameCommands:
                 "do not automatically retry")
 
     def set_rally_point(self, *, pointer: int, cell: tuple[int, int]) -> None:
-        """Ask the engine to move one factory's rally point; nothing reads it back."""
+        """Ask the engine to move one factory's rally point; the building's Focus is projected back as rally_point."""
         request = self.proto.commands_game.SetRallyPoint()
         request.object_address = pointer
         request.coordinates.x = cell[0] * CELL_SIZE + CELL_SIZE // 2

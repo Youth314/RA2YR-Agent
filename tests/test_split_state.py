@@ -296,7 +296,8 @@ class SplitStateTests(unittest.TestCase):
         full = engine.query_buildings(fields=["*"])["buildings"][0]
         self.assertEqual(set(full), {"id", "visible", "observed_frame", "type_id", "type_name",
                                      "owner_house_id", "is_mine", "health", "position", "garrison",
-                                     "being_repaired", "is_primary_factory"})
+                                     "being_repaired", "is_primary_factory", "rally_point"})
+        self.assertIsNone(full["rally_point"])
         self.assertEqual(engine.query_buildings(owner="self")["returned"], 0)
         self.assertEqual(engine.query_buildings(owner=1)["returned"], 1)
         self.assertEqual(engine.query_buildings(type_name="GI")["returned"], 1)
@@ -313,6 +314,20 @@ class SplitStateTests(unittest.TestCase):
         self.assertEqual(hidden["health"]["current"], 75)
         self.assertEqual(hidden["garrison"], {"current": None, "maximum": None})
         self.assertEqual(hidden["observed_frame"], 42)
+
+    def test_rally_point_projection_is_opt_in_and_player_scoped(self):
+        reader = Reader()
+        reader.state.objects = [
+            unit(object_type=6, rally_x=2, rally_y=3),
+            unit(pointer_house=200, object_type=6, rally_x=4, rally_y=5),
+        ]
+        engine = EnginePort(reader)
+        self.assertNotIn("rally_point", engine.query_buildings()["buildings"][0])
+        rows = engine.query_buildings(fields=["rally_point", "is_mine"])["buildings"]
+        own = next(row for row in rows if row["is_mine"])
+        enemy = next(row for row in rows if row["is_mine"] is False)
+        self.assertEqual(own["rally_point"], {"x": 2, "y": 3})
+        self.assertIsNone(enemy["rally_point"])
 
     def test_invalid_arguments_do_not_read_raw_state(self):
         reader = Reader()

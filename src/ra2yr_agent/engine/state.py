@@ -200,10 +200,20 @@ def project_state(
             }
             row["being_repaired"] = bool(obj.being_repaired)
             row["is_primary_factory"] = bool(obj.is_primary_factory)
+            # The engine keeps a building's rally point in TechnoClass::Focus
+            # and applies it through an asynchronous ARCHIVE event, so this read
+            # can lag the command by a frame. -1 means no cell focus, not "no
+            # rally point": a factory may create a default one on its own.
+            rally_x = getattr(obj, "rally_x", -1)
+            rally_y = getattr(obj, "rally_y", -1)
+            row["rally_point"] = (
+                {"x": rally_x, "y": rally_y}
+                if rally_x >= 0 and rally_y >= 0 else None)
             if row["is_mine"] is not True:
                 row["garrison"] = {"current": None, "maximum": None}
                 row["being_repaired"] = None
                 row["is_primary_factory"] = None
+                row["rally_point"] = None
         observed.append((obj.pointer_self, key, row))
     game_info["match_scores"] = _match_scores(state)
     return game_info, player_state, observed

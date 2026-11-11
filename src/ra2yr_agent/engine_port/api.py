@@ -104,6 +104,7 @@ class EnginePort:
         self._house_index = -1
         self._objects: dict[int, Any] = {}
         self._catalog: dict[int, dict[str, Any]] = {}
+        self._overlay_types: dict[int, Any] = {}
         self._factories: Any = ()
         self._map_data: Any = None
         self._map_size = (0, 0)
@@ -273,6 +274,7 @@ class EnginePort:
         self._player_state = {}
         self._objects = {}
         self._factories = ()
+        self._overlay_types = {}
         self._house_pointer = 0
         self._house_index = -1
         self._map_data = None
@@ -294,6 +296,17 @@ class EnginePort:
                                     "type_name": item.name}
                 for item in type_catalog if item.pointer_self
             }
+        overlay_types: dict[int, Any] = {}
+        for catalog in (getattr(state, "object_types", ()), type_catalog):
+            for item in catalog or ():
+                if getattr(item, "type", None) != 21:  # AbstractType::OVERLAYTYPE
+                    continue
+                array_index = getattr(item, "array_index", None)
+                if array_index is None:
+                    continue
+                overlay_types[int(array_index)] = item
+        if overlay_types:
+            self._overlay_types = overlay_types
 
     def refresh_state(self, *, force: bool = False) -> dict[str, Any]:
         with self._reader_lock:
@@ -850,7 +863,7 @@ class EnginePort:
         return {"building_id": building_id, "submitted": True}
 
     def set_rally_point(self, *, building_id: int, x: int, y: int) -> dict[str, Any]:
-        """Move one factory's rally point; the engine exposes no way to read it back."""
+        """Move one factory's rally point; query_buildings exposes the applied cell as rally_point."""
         if isinstance(building_id, bool) or not isinstance(building_id, int) or building_id < 0:
             raise ValueError("building_id must be a nonnegative integer")
         for value, name in ((x, "x"), (y, "y")):
@@ -969,7 +982,8 @@ class EnginePort:
             raise QueryValidationError("map snapshot is not available yet")
         return {"frame": self._frame,
                 **project_map_cells(self._map_data, x=x, y=y, width=width,
-                                    height=height, fields=names)}
+                                    height=height, fields=names,
+                                    overlay_types=self._overlay_types)}
 
     def query_units(
         self, *, id: int | None = None, type_name: str | None = None,

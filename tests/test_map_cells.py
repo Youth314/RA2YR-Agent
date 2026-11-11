@@ -21,6 +21,11 @@ def cell(land_type=0, shrouded=False, **kwargs):
     return NS(**values)
 
 
+def overlay(type_id, name, array_index, type_value=21):
+    return NS(pointer_self=array_index + 1000, id=type_id, name=name,
+              array_index=array_index, type=type_value)
+
+
 class MapCellTests(TestCase):
     def setUp(self):
         self.reader = Reader()
@@ -84,6 +89,52 @@ class MapCellTests(TestCase):
         full = self.call(x=3, y=3, fields=["*"])["cells"][0]
         self.assertIn("tiberium_value", full)
         self.assertIn("overlay_type_index", full)
+        self.assertIn("overlay_type", full)
+
+    def test_overlay_type_names_a_known_overlay(self):
+        self.reader.state.object_types = [overlay("TROCK02", "Clear Rock #2", 174)]
+        self.reader.map.cells[1] = cell(land_type=3, overlay_type_index=174)
+        row = self.call(x=1, y=0,
+                        fields=["overlay_type", "overlay_type_index"])["cells"][0]
+        self.assertEqual(row["overlay_type"], {"id": "TROCK02", "name": "Clear Rock #2"})
+        self.assertEqual(row["overlay_type_index"], 174)
+
+    def test_overlay_type_uses_the_initial_catalog_when_the_snapshot_has_none(self):
+        self.reader.state.object_types = []
+        self.reader.initial.object_types = [overlay("BRIDGEB1", "Wood Bridge 1", 237)]
+        self.reader.map.cells[1] = cell(overlay_type_index=237)
+        row = self.call(x=1, y=0, fields=["overlay_type"])["cells"][0]
+        self.assertEqual(row["overlay_type"], {"id": "BRIDGEB1", "name": "Wood Bridge 1"})
+
+    def test_overlay_type_is_null_without_a_catalog(self):
+        self.reader.state.object_types = []
+        self.reader.initial.object_types = []
+        self.reader.map.cells[1] = cell(overlay_type_index=174)
+        row = self.call(x=1, y=0, fields=["overlay_type"])["cells"][0]
+        self.assertIsNone(row["overlay_type"])
+
+    def test_overlay_type_is_null_for_negative_or_unknown_index(self):
+        self.reader.state.object_types = [overlay("TROCK02", "Clear Rock #2", 174)]
+        self.reader.map.cells[1] = cell(overlay_type_index=-1)
+        row = self.call(x=1, y=0, fields=["overlay_type"])["cells"][0]
+        self.assertIsNone(row["overlay_type"])
+        self.reader.map.cells[1] = cell(overlay_type_index=175)
+        row = self.call(x=1, y=0, fields=["overlay_type"])["cells"][0]
+        self.assertIsNone(row["overlay_type"])
+
+    def test_overlay_type_ignores_non_overlay_catalog_entries(self):
+        self.reader.state.object_types = [
+            overlay("CABHUT", "Bridge repair hut", 174, type_value=7)]
+        self.reader.map.cells[1] = cell(overlay_type_index=174)
+        row = self.call(x=1, y=0, fields=["overlay_type"])["cells"][0]
+        self.assertIsNone(row["overlay_type"])
+
+    def test_overlay_type_is_absent_from_the_default_fields(self):
+        self.reader.map.cells[1] = cell(overlay_type_index=174)
+        row = self.call(x=1, y=0)["cells"][0]
+        self.assertNotIn("overlay_type", row)
+        full = self.call(x=1, y=0, fields=["*"])["cells"][0]
+        self.assertIsNone(full["overlay_type"])
 
     def test_unknown_fields_are_rejected(self):
         for fields in (["nope"], ["*", "height"], [7], []):
