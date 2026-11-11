@@ -15,6 +15,15 @@ import type { Config } from './config.ts';
 import { type HostLogger } from './host-log.ts';
 /** Metadata key the server reads the calling session from. */
 export declare const CLIENT_META = "ra2yr/client";
+/**
+ * Readable message for an aborted MCP call.
+ *
+ * The SDK rejects with `String(reason)`, so an object reason such as the
+ * bridge's `{ kind: 'user' }` would otherwise surface as `[object Object]`.
+ * @param signal - the aborted call's signal, when there is one.
+ * @returns the message the model should see instead.
+ */
+export declare function cancelledMessage(signal: AbortSignal | undefined): string;
 /** A connected server: its description, its tools and the call path. */
 export interface OpenedConnection {
     /** Instructions the server published, already framed for the system prompt. */

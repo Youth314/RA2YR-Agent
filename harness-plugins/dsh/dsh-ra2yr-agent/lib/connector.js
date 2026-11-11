@@ -16,6 +16,18 @@ import { runtimeLocationEnv } from "./config-surface.js";
 import { hostLogger, newTraceId } from "./host-log.js";
 /** Metadata key the server reads the calling session from. */
 export const CLIENT_META = 'ra2yr/client';
+/**
+ * Readable message for an aborted MCP call.
+ *
+ * The SDK rejects with `String(reason)`, so an object reason such as the
+ * bridge's `{ kind: 'user' }` would otherwise surface as `[object Object]`.
+ * @param signal - the aborted call's signal, when there is one.
+ * @returns the message the model should see instead.
+ */
+export function cancelledMessage(signal) {
+    const kind = signal?.reason?.kind;
+    return typeof kind === 'string' ? `MCP tool call cancelled (${kind})` : 'MCP tool call cancelled';
+}
 /** Build the transport selected by config. */
 function createTransport(config, logger, traceId, instanceId, onStarted) {
     if (config.transport === 'streamable-http') {
@@ -171,9 +183,14 @@ export async function open(ctx, config, onEvent, onSeatBound = () => { }, onClos
             return result;
         }
         catch (error) {
+            const cancelled = signal?.aborted === true;
             logger.emit({ ...context, phase: 'command.end', duration_ms: performance.now() - started,
-                result: signal?.aborted ? 'cancelled' : 'error',
-                error_code: signal?.aborted ? 'cancelled' : 'tool_failed' });
+                result: cancelled ? 'cancelled' : 'error',
+                error_code: cancelled ? 'cancelled' : 'tool_failed' });
+            // An urgent event cancels the turn mid-call; report that plainly instead
+            // of rethrowing the SDK's stringified object reason.
+            if (cancelled)
+                throw new Error(cancelledMessage(signal));
             throw error;
         }
     };
