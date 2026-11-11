@@ -134,6 +134,19 @@ test('role masks show editing and web tools to the host but not to the player', 
   assert.ok(h.names(standard.agent).includes('bash'))
 })
 
+test('a tool registered after the mask becomes visible without a restart', options, async t => {
+  const h = await mount(t)
+  const player = await h.agent('refresh-player', 'ra2yr')
+  h.policy.reconcileAll()
+  const fresh = `${prefix}neutral_building_scan`
+  assert.equal(h.names(player.agent).includes(fresh), false)
+
+  // `reload_actions` re-publishes the server list into the preset scope; the
+  // registry's tools/change must recompute the mask snapshot.
+  h.register(h.presets.get('ra2yr').scope.ctx, fresh)
+  assert.equal(h.names(player.agent).includes(fresh), true)
+})
+
 test('the host executes write and web tools; the player is refused by the guard', options, async t => {
   const h = await mount(t)
   const host = await h.agent('exec-host', 'ra2yr-host')
