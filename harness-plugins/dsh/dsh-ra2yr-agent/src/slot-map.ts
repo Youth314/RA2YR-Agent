@@ -1,14 +1,15 @@
 /** The player fields needed when a selected map changes its available seats. */
 interface SlotPosition {
   type: string
-  start: number
+  /** Null is the settings page's transient "not chosen yet" state. */
+  start: number | null
 }
 
 /** Unknown maps leave the draft usable; known maps must fit every active row. */
 export function slotsMatchMap(slots: readonly SlotPosition[], waypoints: readonly number[]): boolean {
   if (waypoints.length === 0) return true
   return slots.every((slot, index) => slot.type === 'empty'
-    || (index < waypoints.length && waypoints.includes(slot.start)))
+    || (index < waypoints.length && slot.start !== null && waypoints.includes(slot.start)))
 }
 
 /** Explicit user action: clear overflow seats and assign the remaining map starts. */

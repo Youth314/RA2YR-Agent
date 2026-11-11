@@ -100,14 +100,18 @@ interface PlayerColor {
 /** One row of the slot table. */
 interface PlayerSlot {
   type: 'agent' | 'computer' | 'empty'
-  country: number
-  color: number
+  /** Null is a transient edit state; saving rejects it for active rows. */
+  country: number | null
+  color: number | null
   team: number
-  start: number
+  start: number | null
   difficulty: number
   /** In-game name; empty means the preparation step derives one. */
   name?: string
 }
+
+/** Picker id for "not chosen yet". */
+const EMPTY_OPTION = 'empty'
 
 /** Text input matching the pickers, used inside table cells. */
 const cellInput: React.CSSProperties = {
@@ -155,9 +159,34 @@ function slotsOf(spawn: Record<string, unknown>, count: number): PlayerSlot[] {
       return { ...emptySlot(index), color: colors[index - 1] ?? index }
     })
   }
-  return Array.from({ length: count }, (_unused, index) => ({
-    ...emptySlot(index), ...(stored[index] ?? {}),
-  }))
+  return Array.from({ length: count }, (_unused, index) => {
+    const row = { ...emptySlot(index), ...(stored[index] ?? {}) }
+    return {
+      ...row,
+      country: typeof row.country === 'number' ? row.country : null,
+      color: typeof row.color === 'number' ? row.color : null,
+      start: typeof row.start === 'number' ? row.start : null,
+    }
+  })
+}
+
+/** Slot fields left empty that the host validator would reject on save. */
+function missingSlotFields(config: Record<string, unknown>): string[] {
+  const spawn = config.spawn
+  if (typeof spawn !== 'object' || spawn === null || Array.isArray(spawn)) return []
+  const rows = (spawn as Record<string, unknown>).players
+  if (!Array.isArray(rows)) return []
+  const fields: Array<[string, string]> = [['country', '国家'], ['color', '颜色'], ['start', '起始点']]
+  const missing: string[] = []
+  rows.forEach((row, index) => {
+    if (typeof row !== 'object' || row === null || Array.isArray(row)) return
+    const slot = row as Record<string, unknown>
+    if (slot.type === 'empty') return
+    for (const [key, label] of fields) {
+      if (slot[key] === null || slot[key] === undefined) missing.push(`第 ${index + 1} 行${label}`)
+    }
+  })
+  return missing
 }
 
 /** The kind id a stored slot currently reads as. */
@@ -223,12 +252,46 @@ function PlayerSlotsEditor({
   const cell = { padding: '4px 6px', textAlign: 'left' as const, verticalAlign: 'middle' as const }
   const head = { ...cell, fontWeight: 500, opacity: 0.7 }
 
+  /** Fill this column's empty active cells; country has no uniqueness rule. */
+  const randomize = (field: 'country' | 'color' | 'start'): void => {
+    const next = slots.map(slot => ({ ...slot }))
+    const active = next.filter((slot, index) => index < usable && slot.type !== 'empty')
+    for (const slot of active) {
+      if (slot[field] !== null) continue
+      const used = new Set(active
+        .filter(other => other !== slot && other[field] !== null)
+        .map(other => other[field] as number))
+      const pool = field === 'country'
+        ? COUNTRY_NAMES.map((_label, value) => value)
+        : field === 'color'
+          ? COLOR_NAMES.map((_label, value) => value).filter(value => !used.has(value))
+          : positions.filter(value => !used.has(value))
+      if (pool.length === 0) continue
+      slot[field] = pool[Math.floor(Math.random() * pool.length)]!
+    }
+    onChange(next)
+  }
+  const headers: Array<{ label: string; field?: 'country' | 'color' | 'start' }> = [
+    { label: '位置' }, { label: '类型' }, { label: '名字' },
+    { label: '国家', field: 'country' }, { label: '颜色', field: 'color' },
+    { label: '队伍' }, { label: '起始点', field: 'start' },
+  ]
+
   return (
     <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
       <thead>
         <tr>
-          {['位置', '类型', '名字', '国家', '颜色', '队伍', '起始点'].map(label => (
-            <th key={label} style={head}>{label}</th>
+          {headers.map(({ label, field }) => (
+            <th key={label} style={head}>
+              {field === undefined
+                ? label
+                : (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                      {label}
+                      <Button variant="ghost" size="sm" onClick={() => { randomize(field) }}>随机</Button>
+                    </span>
+                  )}
+            </th>
           ))}
         </tr>
       </thead>
@@ -239,17 +302,23 @@ function PlayerSlotsEditor({
           const idle = kind === 'empty'
           const blocked = idle || !enabled
           const takenColors = new Set(slots
-            .filter((other, position) => position !== index && other.type !== 'empty')
-            .map(other => other.color))
+            .filter((other, position) => position !== index && other.type !== 'empty'
+              && other.color !== null)
+            .map(other => other.color as number))
           const takenStarts = new Set(slots
-            .filter((other, position) => position !== index && other.type !== 'empty')
-            .map(other => other.start))
-          const colorOptions = COLOR_NAMES
-            .map((label, value) => ({ id: String(value), label }))
-            .filter(option => !takenColors.has(Number(option.id)) || Number(option.id) === slot.color)
-          const startOptions = positions
-            .map(position => ({ id: String(position), label: `${position + 1} 号位` }))
-            .filter(option => !takenStarts.has(Number(option.id)) || Number(option.id) === slot.start)
+            .filter((other, position) => position !== index && other.type !== 'empty'
+              && other.start !== null)
+            .map(other => other.start as number))
+          const colorOptions = [
+            { id: EMPTY_OPTION, label: '空' },
+            ...COLOR_NAMES.map((label, value) => ({ id: String(value), label }))
+              .filter(option => !takenColors.has(Number(option.id)) || Number(option.id) === slot.color),
+          ]
+          const startOptions = [
+            { id: EMPTY_OPTION, label: '空' },
+            ...positions.map(position => ({ id: String(position), label: `${position + 1} 号位` }))
+              .filter(option => !takenStarts.has(Number(option.id)) || Number(option.id) === slot.start),
+          ]
           return (
             <tr key={index} style={{ opacity: enabled ? 1 : 0.4 }}>
               <td style={cell}>{index + 1}</td>
@@ -280,20 +349,25 @@ function PlayerSlotsEditor({
               </td>
               <td style={cell}>
                 <Picker
-                  value={String(slot.country)}
-                  label={COUNTRY_NAMES[slot.country] ?? '—'}
-                  options={COUNTRY_NAMES.map((label, value) => ({ id: String(value), label }))}
+                  value={slot.country === null ? EMPTY_OPTION : String(slot.country)}
+                  label={slot.country === null ? '空' : COUNTRY_NAMES[slot.country] ?? '—'}
+                  options={[{ id: EMPTY_OPTION, label: '空' },
+                    ...COUNTRY_NAMES.map((label, value) => ({ id: String(value), label }))]}
                   disabled={blocked}
-                  onChange={value => { update(index, { country: Number(value) }) }}
+                  onChange={value => {
+                    update(index, { country: value === EMPTY_OPTION ? null : Number(value) })
+                  }}
                 />
               </td>
               <td style={cell}>
                 <Picker
-                  value={String(slot.color)}
-                  label={COLOR_NAMES[slot.color] ?? '—'}
+                  value={slot.color === null ? EMPTY_OPTION : String(slot.color)}
+                  label={slot.color === null ? '空' : COLOR_NAMES[slot.color] ?? '—'}
                   options={colorOptions}
                   disabled={blocked}
-                  onChange={value => { update(index, { color: Number(value) }) }}
+                  onChange={value => {
+                    update(index, { color: value === EMPTY_OPTION ? null : Number(value) })
+                  }}
                 />
               </td>
               <td style={cell}>
@@ -307,11 +381,13 @@ function PlayerSlotsEditor({
               </td>
               <td style={cell}>
                 <Picker
-                  value={String(slot.start)}
-                  label={`${slot.start + 1} 号位`}
+                  value={slot.start === null ? EMPTY_OPTION : String(slot.start)}
+                  label={slot.start === null ? '空' : `${slot.start + 1} 号位`}
                   options={startOptions}
                   disabled={blocked}
-                  onChange={value => { update(index, { start: Number(value) }) }}
+                  onChange={value => {
+                    update(index, { start: value === EMPTY_OPTION ? null : Number(value) })
+                  }}
                 />
               </td>
             </tr>
@@ -728,6 +804,11 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
           setError(`草稿不是合法 JSON：${cause instanceof Error ? cause.message : String(cause)}`)
           return
         }
+      }
+      const missing = missingSlotFields(payload)
+      if (missing.length > 0) {
+        setError(`请先补全或点列头“随机”：${missing.join('、')}`)
+        return
       }
       const result = await rpc.call('/api', SAVE_METHOD, { content: payload, baseRevision: status.revision })
       if (!result?.ok) {
