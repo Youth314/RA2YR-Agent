@@ -172,11 +172,30 @@ class ChronosphereCommandContractTests(unittest.TestCase):
                             "args.has_source()", "args.has_destination()",
                             "chronosphere_cell(args.source())",
                             "chronosphere_cell(args.destination())",
-                            "{source, destination}", "CoordinatesLegal::call("]:
+                            "{source, destination}", "CoordinatesLegal::call(",
+                            "ra2yrcpp::chronosphere::resolve("]:
             self.assertIn(requirement, before)
         for field in ["submitted", "source_activated", "destination_dispatched"]:
-            self.assertIn(f"result.set_{field}(true)", after)
+            self.assertIn(f"result.set_{field}(true)", body)
         self.assertIn("launch_chronosphere()", source.split("get_commands()", 1)[1])
+
+    def test_multiplayer_queues_two_ordered_special_place_events(self):
+        source = (NATIVE / "commands_game.cpp").read_text()
+        body = source.split("auto launch_chronosphere() {", 1)[1].split(
+            "auto launch_superweapon() {", 1)[0]
+        self.assertNotIn("SessionClass::IsMultiplayer() ||", body)
+        self.assertIn("const bool multiplayer = SessionClass::IsMultiplayer();", body)
+        self.assertIn("(!multiplayer && human_count != 1)", body)
+        self.assertEqual(body.count("NETWORK_EVENT_SpecialPlace"), 1)
+        self.assertEqual(body.count("ctx->add_event(event, 0U, false, false)"), 2)
+        self.assertIn("place->set_id(pair.source_index)", body)
+        self.assertIn("place->set_id(pair.warp_index)", body)
+        self.assertIn("Chronosphere vector index does not match its type array index",
+                      body)
+        self.assertIn("out_list.count > out_list.length - 2", body)
+        # The direct native pair stays on the single-player side only.
+        self.assertLess(body.index("if (multiplayer) {"),
+                        body.index("HouseClass_Fire_SW::call"))
 
     def test_proto_field_numbers_and_generic_two_stage_refusal(self):
         proto = (NATIVE / "protocol/ra2yrproto/ra2yrproto/commands_game.proto").read_text()

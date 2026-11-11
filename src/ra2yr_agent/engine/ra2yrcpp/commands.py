@@ -83,7 +83,7 @@ class RA2YRCppGameCommands:
                 "do not automatically retry")
 
     def launch_superweapon(self, *, superweapon: int, cell: tuple[int, int]) -> bool:
-        """Dispatch a power at a cell; the native return is not effect confirmation."""
+        """Dispatch a power at a cell; multiplayer only enqueues the event."""
         request = self.proto.commands_game.LaunchSuperweapon()
         request.superweapon = superweapon
         request.coordinates.x = cell[0] * CELL_SIZE + CELL_SIZE // 2

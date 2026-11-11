@@ -908,7 +908,8 @@ class EnginePort:
         if entry is None:
             raise ValueError(f"the player does not hold superweapon {superweapon}")
         # Readiness may change after observation; the native command revalidates
-        # the live state. Fire_SW's fixed-true result only acknowledges dispatch.
+        # the live state. Single-player acknowledges the native call, multiplayer
+        # only acknowledges the queued event.
         try:
             dispatched = self._game_commands().launch_superweapon(
                 superweapon=superweapon, cell=(x, y))

@@ -606,10 +606,15 @@ auto launch_chronosphere() {
       auto* ctx = cb->get_state_context();
       auto* abi = cb->abi();
       const auto* player = ctx->current_player();
-      if (player == nullptr || SessionClass::IsMultiplayer() ||
-          !ra2::is_local(cb->game_state()->houses())) {
+      if (player == nullptr) {
+        throw std::runtime_error("no local player house");
+      }
+      // Multiplayer sends the two stages as the engine's SPECIAL_PLACE events
+      // so every seat executes them; single-player keeps the direct sequence.
+      const bool multiplayer = SessionClass::IsMultiplayer();
+      if (!multiplayer && !ra2::is_local(cb->game_state()->houses())) {
         throw std::runtime_error(
-            "Chronosphere direct dispatch requires a local single-human game");
+            "Chronosphere dispatch requires a single-human session");
       }
       // The pooled roster is not sufficient authorization for native mutation.
       // Recheck the live roster and current player inside this same closure.
@@ -625,7 +630,8 @@ auto launch_chronosphere() {
           local_present = local_present || candidate == house;
         }
       }
-      if (house == nullptr || !local_present || human_count != 1 ||
+      if (house == nullptr || !local_present ||
+          (!multiplayer && human_count != 1) ||
           reinterpret_cast<std::uintptr_t>(house) != player->self() ||
           !house->IsHumanPlayer || house->Defeated || house->IsObserver()) {
         throw std::runtime_error(
@@ -655,21 +661,62 @@ auto launch_chronosphere() {
           throw std::runtime_error("Chronosphere cell is outside the legal map");
         }
       }
-      // Both Fire_SW calls use HOUSE vector indexes, never the type enum.
-      // This bypasses the network event queue: multiplayer is not supported.
-      ra2yrcpp::chronosphere::launch(
-          house, *SuperWeaponTypeClass::Array.get(), source, destination,
+      // The roster checks above never mutate; resolve only validates and names
+      // the two positions inside HouseClass::Supers.
+      const auto pair = ra2yrcpp::chronosphere::resolve(
+          house, *SuperWeaponTypeClass::Array.get(),
           [abi](auto* super) {
             return ra2::abi::SuperClass_CanFire::call(abi, super) != 0;
-          },
-          [abi, house](int index, const auto& cell) {
-            (void)ra2::abi::HouseClass_Fire_SW::call(abi, house, index, &cell);
           });
       auto result = args;
       result.set_submitted(true);
-      result.set_source_activated(true);
-      result.set_destination_dispatched(true);
-      command->command_data()->M.PackFrom(result);
+      if (multiplayer) {
+        // Event ids are house-vector positions on every seat. The pair came
+        // from that same vector, so the type array index must agree.
+        if (house->Supers.Items[pair.source_index]->Type->ArrayIndex !=
+                pair.source_index ||
+            house->Supers.Items[pair.warp_index]->Type->ArrayIndex !=
+                pair.warp_index) {
+          throw std::runtime_error(
+              "Chronosphere vector index does not match its type array index");
+        }
+        auto out_list = ra2::EventListCtx::out_list();
+        if (out_list.count > out_list.length - 2) {
+          throw std::runtime_error("Chronosphere events exceed OutList capacity");
+        }
+        try {
+          ra2yrproto::ra2yr::Event event;
+          event.set_event_type(ra2yrproto::ra2yr::NETWORK_EVENT_SpecialPlace);
+          auto* place = event.mutable_special_place();
+          place->set_id(pair.source_index);
+          place->mutable_location()->CopyFrom(args.source());
+          (void)ctx->add_event(event, 0U, false, false);
+          place->set_id(pair.warp_index);
+          place->mutable_location()->CopyFrom(args.destination());
+          (void)ctx->add_event(event, 0U, false, false);
+        } catch (const std::exception& error) {
+          throw std::runtime_error(
+              std::string("Chronosphere submission may be partial/unknown; no "
+                          "rollback; do not automatically retry: ") + error.what());
+        }
+        // Both stages are only queued; the effect runs on the scheduled frame.
+        result.set_source_activated(true);
+        result.set_destination_dispatched(true);
+        command->command_data()->M.PackFrom(result);
+      } else {
+        // Both Fire_SW calls use HOUSE vector indexes, never the type enum.
+        ra2yrcpp::chronosphere::launch(
+            house, *SuperWeaponTypeClass::Array.get(), source, destination,
+            [abi](auto* super) {
+              return ra2::abi::SuperClass_CanFire::call(abi, super) != 0;
+            },
+            [abi, house](int index, const auto& cell) {
+              (void)ra2::abi::HouseClass_Fire_SW::call(abi, house, index, &cell);
+            });
+        result.set_source_activated(true);
+        result.set_destination_dispatched(true);
+        command->command_data()->M.PackFrom(result);
+      }
     });
   });
 }
@@ -684,13 +731,22 @@ auto launch_superweapon() {
         throw std::runtime_error(
             "Chronosphere requires the two-stage LaunchChronosphere command");
       }
+      if (!args.has_coordinates()) {
+        throw std::runtime_error("superweapon needs a target cell");
+      }
       auto* ctx = cb->get_state_context();
       auto* abi = cb->abi();
       const auto* player = ctx->current_player();
-      if (player == nullptr || SessionClass::IsMultiplayer() ||
-          !ra2::is_local(cb->game_state()->houses())) {
+      if (player == nullptr) {
+        throw std::runtime_error("no local player house");
+      }
+      // Fire_SW only mutates the calling process. Multiplayer therefore goes
+      // through the engine's own SPECIAL_PLACE event, which every seat
+      // executes; single-player keeps the direct native call.
+      const bool multiplayer = SessionClass::IsMultiplayer();
+      if (!multiplayer && !ra2::is_local(cb->game_state()->houses())) {
         throw std::runtime_error(
-            "direct superweapon dispatch requires a local single-human game");
+            "superweapon dispatch requires a single-human session");
       }
       auto* houses = HouseClass::Array.get();
       ra2yrcpp::chronosphere::validate_vector(*houses);
@@ -704,7 +760,8 @@ auto launch_superweapon() {
           local_present = local_present || candidate == house;
         }
       }
-      if (house == nullptr || !local_present || human_count != 1 ||
+      if (house == nullptr || !local_present ||
+          (!multiplayer && human_count != 1) ||
           reinterpret_cast<std::uintptr_t>(house) != player->self() ||
           !house->IsHumanPlayer || house->Defeated || house->IsObserver()) {
         throw std::runtime_error(
@@ -737,14 +794,37 @@ auto launch_superweapon() {
       if (cell == nullptr) {
         throw std::runtime_error("invalid target cell");
       }
-      const bool launched = ra2::abi::HouseClass_Fire_SW::call(
-          abi, house, index, &cell->MapCoords);
       auto result = args;
       result.set_submitted(true);
-      result.set_launched(launched);
-      command->command_data()->M.PackFrom(result);
-      if (!launched) {
-        throw std::runtime_error("the engine refused to launch this superweapon");
+      if (multiplayer) {
+        // The executor indexes HouseClass::Supers on every seat, so the
+        // borrowed identifier must agree with the type's own array index.
+        if (found->Type->ArrayIndex != index) {
+          throw std::runtime_error(
+              "superweapon vector index does not match its type array index");
+        }
+        auto out_list = ra2::EventListCtx::out_list();
+        if (out_list.count >= out_list.length) {
+          throw std::runtime_error("superweapon event exceeds OutList capacity");
+        }
+        ra2yrproto::ra2yr::Event event;
+        event.set_event_type(ra2yrproto::ra2yr::NETWORK_EVENT_SpecialPlace);
+        auto* place = event.mutable_special_place();
+        place->set_id(index);
+        place->mutable_location()->CopyFrom(args.coordinates());
+        (void)ctx->add_event(event, 0U, false, false);
+        // Enqueue-only receipt: the effect runs on the scheduled frame.
+        result.set_launched(true);
+        command->command_data()->M.PackFrom(result);
+      } else {
+        const bool launched = ra2::abi::HouseClass_Fire_SW::call(
+            abi, house, index, &cell->MapCoords);
+        result.set_launched(launched);
+        command->command_data()->M.PackFrom(result);
+        if (!launched) {
+          throw std::runtime_error(
+              "the engine refused to launch this superweapon");
+        }
       }
     });
   });

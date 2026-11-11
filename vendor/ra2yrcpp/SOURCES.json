@@ -37542,12 +37542,12 @@
       "reason": "Declare the production control commands"
     },
     "src/commands_game.cpp": {
-      "sha256": "266ab9680c738e67e66026d13313edf2177da96bf1f66d5ab9889b96385719a4",
-      "reason": "Pass target objects through for attack/capture/repair, dispatch guard as Area_Guard, stop as the idle event, attack_ground on a cell, protect a friendly target, repack a building through its cell-click slot, validate local Chronosphere dispatch, enqueue multiplayer repair as a standard REPAIR OutList event using verified UniqueID/Abstract RTTI, preserve explicit single-player repair, reject direct superweapon dispatch in multiplayer, and name the out-of-map destination error"
+      "sha256": "7c586197cc847850808fc81096712447f764dc0c5fa5d07e61fe1c10d0fcc9a9",
+      "reason": "Pass target objects through for attack/capture/repair, dispatch guard as Area_Guard, stop as the idle event, attack_ground on a cell, protect a friendly target, repack a building through its cell-click slot, enqueue multiplayer repair as a standard REPAIR OutList event using verified UniqueID/Abstract RTTI, preserve explicit single-player repair, enqueue multiplayer superweapon launch as a standard SPECIAL_PLACE OutList event while keeping direct single-player dispatch, queue the two Chronosphere stages as ordered SPECIAL_PLACE events in multiplayer, and name the out-of-map destination error"
     },
     "src/ra2/state_context.cpp": {
-      "sha256": "9523ebb36e4cafbe2a4ff6f19aa79bcb06a624a298ab3c079b3e3b80adb80418",
-      "reason": "Serialize generic target data into standard multiplayer OutList events"
+      "sha256": "d5baa47a1354d1e4c2b2e961f64db5410248d1cb6fb337298bbf58644cc2fef2",
+      "reason": "Serialize generic target data and special-place superweapon events into standard multiplayer OutList events"
     },
     "src/ra2/repair_toggle.hpp": {
       "sha256": "e8d1fe8cd9b8f83a6a078a21f4adfaef92515d92abde9ea17233d94c4c880e0d",
@@ -37555,8 +37555,8 @@
       "reason": "Define repair toggle parity and object target identity for offline regression"
     },
     "src/protocol/ra2yrproto/ra2yrproto/commands_game.proto": {
-      "sha256": "6e809d3ceaad7c3e6739c2dbc6d0fa62a5810ac5c370c07e6edabc20c0615edb",
-      "reason": "Add two-cell Chronosphere command with explicit stage receipts"
+      "sha256": "f32c8fd0ee1a1324c4b4b7f1653d0a9f368e046d39acfccd8670c0a5a903bac9",
+      "reason": "Add two-cell Chronosphere command with explicit stage receipts and record the single-player direct or multiplayer enqueue semantics for both superweapon and Chronosphere receipts"
     },
     "src/command/command_manager.hpp": {
       "sha256": "7e05975372becd88ebabc59df33db996e92c18441397bf2521550c2ed03fa2b7",
@@ -37638,8 +37638,8 @@
       "reason": "Forward the native repair and rally calls"
     },
     "src/chronosphere.hpp": {
-      "sha256": "74aa45d4efb026971e77192b232ce05973cf0ed8242a08f846c0610c0bc6bcd3",
-      "reason": "Validate native Chronosphere pair and stage ordering without interpreting dispatch as effect success"
+      "sha256": "43d0217c360574427b7994b6c2ca95486d07f333538960473f01606fbd7a1568",
+      "reason": "Resolve and validate the native Chronosphere pair once for both entry points; the direct single-player sequence keeps stage-transition gating and multiplayer queues the same two positions as SPECIAL_PLACE events"
     },
     "src/ra2/state_parser.hpp": {
       "sha256": "7dfa455d1bf4b5a741683fc8b270d468242eebb348adaf77af4342758da461a8",

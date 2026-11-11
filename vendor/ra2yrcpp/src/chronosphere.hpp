@@ -18,17 +18,24 @@ void validate_vector(const Vector& vector) {
   }
 }
 
-template <typename House, typename Types, typename Cell, typename CanFire,
-          typename Fire>
-void launch(House* house, const Types& types, const Cell& source_cell,
-            const Cell& destination_cell, CanFire can_fire, Fire fire) {
+//: Positions of the two stages inside HouseClass::Supers, which is also the
+//: identifier the engine's SPECIAL_PLACE event carries.
+struct Pair {
+  int source_index = -1;
+  int warp_index = -1;
+};
+
+// Validate the pair without dispatching anything. Both the direct single-player
+// calls and the multiplayer events use the same indexes, so the checks live
+// here instead of being duplicated at each entry point.
+template <typename House, typename Types, typename CanFire>
+Pair resolve(House* house, const Types& types, CanFire can_fire) {
   validate_vector(house->Supers);
   validate_vector(types);
   using SuperPointer = std::remove_reference_t<decltype(house->Supers.Items[0])>;
   SuperPointer source = nullptr;
   SuperPointer warp = nullptr;
-  int source_index = -1;
-  int warp_index = -1;
+  Pair pair;
   for (int i = 0; i < house->Supers.Count; ++i) {
     auto* super = house->Supers.Items[i];
     if (super == nullptr || super->Type == nullptr) {
@@ -53,13 +60,13 @@ void launch(House* house, const Types& types, const Cell& source_cell,
         throw std::runtime_error("ambiguous Chronosphere source");
       }
       source = super;
-      source_index = i;
+      pair.source_index = i;
     } else if (kind == 4 && warp_id && !source_id) {
       if (warp != nullptr) {
         throw std::runtime_error("ambiguous Chronosphere destination");
       }
       warp = super;
-      warp_index = i;
+      pair.warp_index = i;
     } else {
       throw std::runtime_error("unsupported Chronosphere type or rules ID");
     }
@@ -74,23 +81,33 @@ void launch(House* house, const Types& types, const Cell& source_cell,
   }
   const int dependent = warp->Type->PreDependent;
   if (dependent < 0 || dependent >= house->Supers.Count ||
-      house->Supers.Items[dependent] != source || dependent != source_index) {
+      house->Supers.Items[dependent] != source ||
+      dependent != pair.source_index) {
     throw std::runtime_error("Chronosphere destination has the wrong predecessor");
   }
   if (!source->Granted || source->IsOnHold || !can_fire(source)) {
     throw std::runtime_error("Chronosphere source is not granted and ready");
   }
+  return pair;
+}
+
+template <typename House, typename Types, typename Cell, typename CanFire,
+          typename Fire>
+void launch(House* house, const Types& types, const Cell& source_cell,
+            const Cell& destination_cell, CanFire can_fire, Fire fire) {
+  const Pair pair = resolve(house, types, can_fire);
+  auto* source = house->Supers.Items[pair.source_index];
   // The destination is a hidden post-click action: Granted/IsCharged/CanFire
   // are deliberately NOT prerequisites. Fire_SW's bool is always true and is
   // deliberately ignored; only the observed source transition gates stage two.
   try {
-    fire(source_index, source_cell);
+    fire(pair.source_index, source_cell);
     if (source->ChronoMapCoords.X != source_cell.X ||
         source->ChronoMapCoords.Y != source_cell.Y || source->IsCharged) {
       throw std::runtime_error(
           "source activation transition not observed; destination not dispatched");
     }
-    fire(warp_index, destination_cell);
+    fire(pair.warp_index, destination_cell);
   } catch (const std::exception& error) {
     throw std::runtime_error(
         std::string("Chronosphere submission may be partial/unknown; no rollback; "
