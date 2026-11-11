@@ -37509,17 +37509,17 @@
       "reason": "Declarations for the read-only query commands"
     },
     "src/protocol/ra2yrproto/ra2yrproto/ra2yr.proto": {
-      "sha256": "1ef7f336327558fb0f22c06adfc8e78f7eec945616a04f9378069cd38de43358",
-      "reason": "Add unit attack target, passenger details, weapon data, extra unit actions, match score rows, and building footprint visibility; reserve the object footprint flag for a future safe native implementation"
+      "sha256": "e3c20f9fc08bb027d162cce2a4a4939109b3e9e1163cf7653cd9bcd7c7e3217f",
+      "reason": "Add unit attack target, passenger details, weapon data, extra unit actions, match score rows, and building footprint visibility; reserve the object footprint flag for a future safe native implementation, and add the building rally point fields"
     },
     "src/protocol/ra2yrproto/ra2yrproto/commands_yr.proto": {
       "sha256": "822a6bbf6334358dca5ea88d9e874ee9ca3ea48ed63816cfef62f6048bff5680",
       "reason": "Report a per-cell placement verdict with each place query"
     },
     "src/ra2/state_parser.cpp": {
-      "sha256": "e2c2daae4a79fcbeebc60016377ae1b235bce4b024385b9d7b18286252e833df",
+      "sha256": "917f7df4da5e6b920d794731d54d88eeb1c13753c7dcaae1e548b71b425d79e6",
       "mode": "100644",
-      "reason": "Parse the local player unit attack target, passenger composition, weapon slot index, and the score screen totals; clear reused messages every frame; derive the explored bit from CopyFlags and export the current visibility and shroud counter; reset the map parse cache when a scenario changes; keep the native building footprint flag off because MapClass/GetBuilding is unsafe during scenario loading"
+      "reason": "Parse the local player unit attack target, passenger composition, weapon slot index, and the score screen totals; clear reused messages every frame; derive the explored bit from CopyFlags and export the current visibility and shroud counter; reset the map parse cache when a scenario changes; keep the native building footprint flag off because MapClass/GetBuilding is unsafe during scenario loading, and project TechnoClass::Focus as a building rally point"
     },
     "src/protocol/ra2yrproto/ra2yrproto/production.proto": {
       "sha256": "e3c8711dd07b957a7a2bdb0ef0b533e8f26ca1c6b405d3e9952a44666289579a",
@@ -37594,19 +37594,19 @@
       "reason": "Report a stable service instance id so clients can rebind after a game restart, and carry an optional command trace id"
     },
     "src/hooks_yr.cpp": {
-      "sha256": "679c76a0b529ca01db8f985216348cc302faffb7ab288f435f8e444fff5b1172",
+      "sha256": "cadb8fe6c20865aa3358cf9b56b82cf412bc5d9c126c83a4755cd9905ab163ea",
       "mode": "100644",
-      "reason": "Latch the match outcome every frame so match_ended can report won/lost, expose the score screen totals with the state snapshot, carry the loss cell in unit_lost, reset the map parse cache when a scenario changes"
+      "reason": "Latch the match outcome every frame so match_ended can report won/lost, expose the score screen totals with the state snapshot, carry the loss cell in unit_lost, reset the map parse cache when a scenario changes, and publish radar_event from RadarEventClass::Create for the notifications without a dedicated event"
     },
     "src/hooks_yr.hpp": {
-      "sha256": "d7505cfc87e7806e335f48946811d9eead1f38ca02a58e79fbeb52733f24f490",
+      "sha256": "32f0acfed508e0c7e379b08a0a131fb2d1cef2c9fa2e3335a79c20a03b12d460",
       "mode": "100644",
-      "reason": "Declare event hooks and per-match transition state, and pass the game frame into gameloop callbacks for stage logging"
+      "reason": "Declare event hooks and per-match transition state, and pass the game frame into gameloop callbacks for stage logging, and declare the radar-event hook callback"
     },
     "src/ra2yrcpp.cpp": {
-      "sha256": "02a47db088504a555a02a2c5d12912dab7babd6f97bc9f8b7a96cd2a9ee5418c",
+      "sha256": "a02d509bb22640ba6362bddcaf3cc3de95344df81aa7ebacac883e236a447978",
       "mode": "100644",
-      "reason": "Keep the hook list in step with the hooks that exist"
+      "reason": "Keep the hook list in step with the hooks that exist, and install the radar-event hook"
     },
     "src/ra2yrcpp.hpp": {
       "sha256": "da2cdfc62aa735a0207065b88aa1856adb684da75fa258f29bae3b69c62cc784",

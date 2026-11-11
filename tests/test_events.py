@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from test_current_state import Reader
 from ra2yr_agent.actions import ACTION_NAMES
 from ra2yr_agent.actions.default.events import ACTIONS as EVENT_ACTIONS, BUILDING_READY
+from ra2yr_agent.engine.ra2yrcpp.events import RADAR_EVENT_NAMES, RadarEventFilter
 from ra2yr_agent.mcp.config import ToolSettings
 from ra2yr_agent.engine_port import EnginePort
 from ra2yr_agent.mcp.catalog import build_catalog
@@ -275,6 +276,90 @@ class EventActionTests(unittest.TestCase):
             for name in action.events:
                 self.deliver(port, name, {})
         self.assertEqual(self.sent, [])
+
+
+class RadarEventTests(unittest.TestCase):
+    """The native hook fires before the engine suppresses repeats, so the decode
+    layer names each type and collapses the burst the player never saw."""
+
+    def decode(self, data, frame=100, **kwargs):
+        return RadarEventFilter(**kwargs).decode(data, frame)
+
+    def test_every_published_type_gets_its_readable_name(self):
+        expected = {
+            5: "enemy_sensed", 8: "unit_repaired", 9: "building_infiltrated",
+            10: "building_captured", 11: "beacon_placed",
+            12: "superweapon_detected", 13: "superweapon_activated",
+            14: "bridge_repaired", 15: "garrison_abandoned",
+            16: "ally_base_attacked",
+        }
+        self.assertEqual(RADAR_EVENT_NAMES, expected)
+        for kind, name in expected.items():
+            with self.subTest(type=kind):
+                payload = RadarEventFilter().decode(
+                    {"type": float(kind), "cell_x": 12.0, "cell_y": 30.0}, 100)
+                self.assertEqual(payload, {"type": kind, "cell_x": 12,
+                                           "cell_y": 30, "name": name})
+
+    def test_struct_doubles_become_integers(self):
+        payload = RadarEventFilter().decode(
+            {"type": 13.0, "cell_x": 41.0, "cell_y": 7.0}, 100)
+        self.assertIsInstance(payload["type"], int)
+        self.assertIsInstance(payload["cell_x"], int)
+        self.assertIsInstance(payload["cell_y"], int)
+
+    def test_a_repeat_around_the_same_cell_is_dropped(self):
+        radar = RadarEventFilter()
+        first = {"type": 10.0, "cell_x": 12.0, "cell_y": 30.0}
+        self.assertIsNotNone(radar.decode(first, 100))
+        self.assertIsNone(radar.decode(first, 101))
+        self.assertIsNone(radar.decode(first, 108))
+
+    def test_a_distant_cell_or_another_type_still_arrives(self):
+        radar = RadarEventFilter()
+        first = {"type": 10.0, "cell_x": 12.0, "cell_y": 30.0}
+        self.assertIsNotNone(radar.decode(first, 100))
+        far = {"type": 10.0, "cell_x": 20.0, "cell_y": 30.0}
+        self.assertIsNotNone(radar.decode(far, 101))
+        other = {"type": 9.0, "cell_x": 12.0, "cell_y": 30.0}
+        self.assertIsNotNone(radar.decode(other, 102))
+
+    def test_a_burst_that_stops_is_reported_again_after_the_window(self):
+        radar = RadarEventFilter()
+        payload = {"type": 13.0, "cell_x": 40.0, "cell_y": 60.0}
+        self.assertIsNotNone(radar.decode(payload, 100))
+        self.assertIsNone(radar.decode(payload, 103))
+        self.assertIsNone(radar.decode(payload, 108))
+        self.assertIsNotNone(radar.decode(payload, 117))
+
+    def test_the_quiet_window_is_configurable(self):
+        radar = RadarEventFilter(quiet_frames=0, quiet_cells=0)
+        payload = {"type": 13.0, "cell_x": 4.0, "cell_y": 4.0}
+        self.assertIsNotNone(radar.decode(payload, 100))
+        self.assertIsNone(radar.decode(payload, 100))
+        neighbour = {"type": 13.0, "cell_x": 5.0, "cell_y": 4.0}
+        self.assertIsNotNone(radar.decode(neighbour, 100))
+
+    def test_reset_forgets_the_previous_stream(self):
+        radar = RadarEventFilter()
+        payload = {"type": 10.0, "cell_x": 12.0, "cell_y": 30.0}
+        self.assertIsNotNone(radar.decode(payload, 100))
+        radar.reset()
+        self.assertIsNotNone(radar.decode(payload, 100))
+
+    def test_an_unusable_record_is_dropped_instead_of_guessed(self):
+        radar = RadarEventFilter()
+        for payload in ({"cell_x": 1.0, "cell_y": 2.0},
+                        {"type": 10.0, "cell_y": 2.0},
+                        {"type": "10", "cell_x": 1.0, "cell_y": 2.0},
+                        {"type": 10.5, "cell_x": 1.0, "cell_y": 2.0},
+                        {"type": True, "cell_x": 1.0, "cell_y": 2.0}):
+            with self.subTest(payload=payload):
+                self.assertIsNone(radar.decode(payload, 100))
+
+    def test_an_unknown_type_is_kept_without_a_name(self):
+        payload = self.decode({"type": 3.0, "cell_x": 1.0, "cell_y": 2.0})
+        self.assertEqual(payload, {"type": 3, "cell_x": 1, "cell_y": 2})
 
 
 class McpNoticeTests(unittest.TestCase):

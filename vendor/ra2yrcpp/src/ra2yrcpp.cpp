@@ -150,6 +150,32 @@ static void install_attack_hooks(Main* main) {
           hooks_yr::superweapon_launched, launch_bytes);
 }
 
+static void install_radar_event_hook(Main* main) {
+  // 0x65FA70 RadarEventClass::Create: push ebp; mov ebp,esp; and esp,-8;
+  // sub esp,0xc; push ebx; push esi; push edi. All twelve bytes are whole
+  // instructions without absolute operands, which is what Hook copies. The
+  // callback reads the type from ECX and the cell from [EBP+8]; ESP cannot be
+  // used because the same prologue aligns it.
+  constexpr unsigned char expected[]{0x55, 0x8B, 0xEC, 0x83, 0xE4, 0xF8,
+                                     0x83, 0xEC, 0x0C, 0x53, 0x56, 0x57};
+  constexpr hook::HookEntry entry{0x65FA70, sizeof(expected), "RadarEventCreate"};
+  unsigned char original[sizeof(expected)]{};
+  if (windows_utils::read_memory(process::get_current_process_handle(), original,
+                                 reinterpret_cast<const void*>(entry.address),
+                                 sizeof(original)) == 0 ||
+      std::memcmp(original, expected, sizeof(expected)) != 0) {
+    eprintf("Skipping {} at {:#x}: original signature unreadable or mismatched; "
+            "radar events are disabled", entry.name, entry.address);
+    return;
+  }
+  if (!IsProcessorFeaturePresent(PF_XMMI_INSTRUCTIONS_AVAILABLE)) {
+    eprintf("Skipping {}: SSE/FXSAVE unavailable; radar events are disabled",
+            entry.name);
+    return;
+  }
+  main->create_hook(entry, hooks_yr::radar_event_created, true);
+}
+
 void Main::create_all_hooks() {
   auto P = process::get_current_process();
   void* dll = windows_utils::find_dll(cfg::DLL_NAME);
@@ -167,6 +193,7 @@ void Main::create_all_hooks() {
   install_product_completed_hook(this);
   install_loss_hooks(this);
   install_attack_hooks(this);
+  install_radar_event_hook(this);
 }
 
 Main* Main::get() {

@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import socket
 from threading import Event, Lock, Thread, current_thread
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 from .client import RA2YRCppClient
 from .protocol import ProtocolBootstrapError, load_protocol
@@ -13,6 +13,89 @@ from .websocket import WebSocketConnection, WebSocketError
 
 LOG = logging.getLogger(__name__)
 MAX_EVENT_BYTES = 64 * 1024
+
+#: Game event published for the radar notifications the native hook observes.
+RADAR_EVENT = "radar_event"
+
+#: Native hook publications, keyed by the engine's RadarEventType value. Types
+#: 0-2 are map-trigger only and 3/4/6/7 have dedicated events, so they never
+#: arrive here. The names match the enum so a reader can trace them back.
+RADAR_EVENT_NAMES = {
+    5: "enemy_sensed",
+    8: "unit_repaired",
+    9: "building_infiltrated",
+    10: "building_captured",
+    11: "beacon_placed",
+    12: "superweapon_detected",
+    13: "superweapon_activated",
+    14: "bridge_repaired",
+    15: "garrison_abandoned",
+    16: "ally_base_attacked",
+}
+
+#: RadarEventClass::Create suppresses a repeat after the hook has already fired,
+#: so a burst of same-type records around one cell is collapsed here. The engine
+#: itself keeps a ping alive for 100-600 frames; this window only removes the
+#: immediate duplicates and leaves the rest to the consumers.
+RADAR_EVENT_QUIET_FRAMES = 8
+RADAR_EVENT_QUIET_CELLS = 3
+
+
+def _event_int(value: Any) -> int | None:
+    """Struct stores every number as a double; reject anything not integral."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return None
+
+
+class RadarEventFilter:
+    """Name and de-duplicate `radar_event` payloads from the native hook.
+
+    The native hook runs before the engine's own suppression, so it can report a
+    ping the player never received. Dropping same-type records that stay within a
+    few cells and frames restores the one-notification-per-burst behaviour without
+    reading any extra game memory. The window is anchored on the last record seen,
+    so a burst keeps collapsing until it has been quiet for `quiet_frames`.
+    """
+
+    def __init__(self, *, quiet_frames: int = RADAR_EVENT_QUIET_FRAMES,
+                 quiet_cells: int = RADAR_EVENT_QUIET_CELLS) -> None:
+        self._quiet_frames = quiet_frames
+        self._quiet_cells = quiet_cells
+        self._last: dict[int, tuple[int, int, int]] = {}
+
+    def reset(self) -> None:
+        """First event of a new stream, so frames from the old one cannot match."""
+        self._last.clear()
+
+    def decode(self, data: Mapping[str, Any], frame: int) -> dict[str, Any] | None:
+        """Return the payload to deliver, or None for a repeat or a bad record."""
+        payload = dict(data)
+        kind = _event_int(payload.get("type"))
+        x = _event_int(payload.get("cell_x"))
+        y = _event_int(payload.get("cell_y"))
+        if kind is None or x is None or y is None:
+            # A record without a type or place cannot be interpreted; dropping it
+            # keeps a protocol mismatch visible as missing events, not wrong ones.
+            return None
+        payload["type"], payload["cell_x"], payload["cell_y"] = kind, x, y
+        name = RADAR_EVENT_NAMES.get(kind)
+        if name is not None:
+            payload["name"] = name
+        previous = self._last.get(kind)
+        self._last[kind] = (frame, x, y)
+        if previous is None:
+            return payload
+        last_frame, last_x, last_y = previous
+        if (0 <= frame - last_frame <= self._quiet_frames
+                and abs(x - last_x) <= self._quiet_cells
+                and abs(y - last_y) <= self._quiet_cells):
+            return None
+        return payload
 
 
 def port_open(host: str, port: int, *, timeout: float = 0.2) -> bool:
@@ -48,6 +131,7 @@ class EventStreamClient:
         self._thread: Thread | None = None
         self._previous_stream: str | None = None
         self._previous_sequence = 0
+        self._radar = RadarEventFilter()
 
     def start(self) -> None:
         """Start once; a stopped receiver is not reusable."""
@@ -110,6 +194,8 @@ class EventStreamClient:
                 "interrupt": False,
             })
         self._previous_stream, self._previous_sequence = stream, sequence
+        # Radar de-duplication keys on frames, so a new stream starts empty.
+        self._radar.reset()
         # Bound the hello wait, but let an established stream remain silent.
         # Shutdown uses abort(), so no polling timeout can lose a partial frame.
         connection.set_read_timeout(None)
@@ -151,6 +237,10 @@ class EventStreamClient:
             data = MessageToDict(event.data, preserving_proto_field_name=True)
             sequence = incoming
             self._previous_sequence = sequence
+            if event.event == RADAR_EVENT:
+                data = self._radar.decode(data, int(event.frame))
+                if data is None:
+                    continue
             self._deliver({"event": event.event, "frame": int(event.frame),
                            "data": data, "interrupt": bool(event.interrupt)})
 

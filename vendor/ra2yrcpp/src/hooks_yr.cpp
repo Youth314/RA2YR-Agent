@@ -713,6 +713,30 @@ bool publishable(GameDataYR* data, const HouseClass* house) {
          data->match_events.stage == MatchEvents::Stage::ingame;
 }
 
+/// Radar notifications worth exposing on top of the dedicated events.
+///
+/// RadarEventType 0-2 (Combat, Noncombat, DropZone) only come from map
+/// triggers, and 3, 4, 6 and 7 already have building_under_attack,
+/// harvester_under_attack, unit_ready and unit_lost, so the rest is published
+/// as `radar_event`.
+bool publishable_radar_event(int type) {
+  switch (static_cast<RadarEventType>(type)) {
+    case RadarEventType::EnemySensed:
+    case RadarEventType::UnitRepaired:
+    case RadarEventType::BuildingInfiltrated:
+    case RadarEventType::BuildingCaptured:
+    case RadarEventType::BeaconPlaced:
+    case RadarEventType::SuperweaponDetected:
+    case RadarEventType::SuperweaponActivated:
+    case RadarEventType::BridgeRepaired:
+    case RadarEventType::GarrisonAbandoned:
+    case RadarEventType::AllyBaseAttacked:
+      return true;
+    default:
+      return false;
+  }
+}
+
 }  // namespace
 
 u32 __cdecl ra2yrcpp::hooks_yr::building_under_attack(X86Regs* regs) noexcept {
@@ -907,6 +931,39 @@ u32 __cdecl ra2yrcpp::hooks_yr::building_destroyed(X86Regs* regs) noexcept {
     publish_game_event(event);
   } catch (...) {
     OutputDebugStringA("ra2yrcpp: building_destroyed callback failed\n");
+  }
+  return 0U;
+}
+
+u32 __cdecl ra2yrcpp::hooks_yr::radar_event_created(X86Regs* regs) noexcept {
+  // 0x65FA70 is RadarEventClass::Create(RadarEventType, CellStruct), the only
+  // funnel every radar notification the player sees goes through. The trampoline
+  // already ran the prologue, so ECX still holds the type and EBP is the frame
+  // base: the cell argument lives at [EBP+8]. ESP is unusable here because that
+  // same prologue aligns it. Create suppresses repeats only after this point, so
+  // consumers still see the attempts it will drop.
+  try {
+    if (regs == nullptr) {
+      return 0U;
+    }
+    auto* data = MainData::get().data();
+    const int type = static_cast<int>(regs->ecx);
+    if (data == nullptr || Unsorted::CurrentFrame < 0 ||
+        data->match_events.stage != MatchEvents::Stage::ingame ||
+        !publishable_radar_event(type)) {
+      return 0U;
+    }
+    const auto* cell = reinterpret_cast<const CellStruct*>(regs->ebp + 8);
+    ra2yrproto::GameEvent event;
+    event.set_event("radar_event");
+    event.set_frame(Unsorted::CurrentFrame);
+    auto* fields = event.mutable_data()->mutable_fields();
+    (*fields)["type"].set_number_value(type);
+    (*fields)["cell_x"].set_number_value(cell->X);
+    (*fields)["cell_y"].set_number_value(cell->Y);
+    publish_game_event(event);
+  } catch (...) {
+    OutputDebugStringA("ra2yrcpp: radar_event callback failed\n");
   }
   return 0U;
 }
