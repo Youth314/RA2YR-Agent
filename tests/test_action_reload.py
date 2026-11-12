@@ -112,6 +112,46 @@ class ReloadTests(unittest.TestCase):
         self.assertEqual(len(self.server._runtimes), 1)
         self.assertIs(self.server._runtimes[next(iter(self.server._runtimes))], runtime)
 
+    def sync(self):
+        return self.server.handle({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                                   "params": {"name": "sync_actions", "arguments": {}}})
+
+    def test_sync_actions_replaces_defaults_and_keeps_extensions(self):
+        self.write_extension()
+        defaults = self.home.root / "learning" / "actions" / "default"
+        (defaults / "stale.py").write_text("raise RuntimeError('stale')\n",
+                                           encoding="utf-8")
+        reply = self.sync()
+        self.assertFalse(reply["result"]["isError"])
+        body = reply["result"]["structuredContent"]
+        self.assertFalse(body["seeded"])
+        self.assertFalse((defaults / "stale.py").exists())
+        self.assertTrue((defaults / "orders.py").is_file())
+        self.assertTrue((self.home.root / "learning" / "actions" / "extra_probe.py").is_file())
+        self.assertIn("extra_probe", body["tools"])
+        self.assertIn("place_beacon", body["tools"])
+        self.assertIn("sync_actions", body["tools"])
+        self.assertIn("place_beacon", self.tool_names())
+
+    def test_sync_actions_seeds_a_missing_tree(self):
+        defaults = self.home.root / "learning" / "actions" / "default"
+        for path in sorted(defaults.iterdir(), reverse=True):
+            path.unlink()
+        defaults.rmdir()
+        reply = self.sync()
+        self.assertFalse(reply["result"]["isError"])
+        body = reply["result"]["structuredContent"]
+        self.assertTrue(body["seeded"])
+        self.assertTrue((defaults / "orders.py").is_file())
+        self.assertIn("place_beacon", self.tool_names())
+
+    def test_sync_actions_requires_a_home(self):
+        with patch.dict(os.environ, {"RA2YR_AGENT_HOME": ""}):
+            reply = self.sync()
+        self.assertTrue(reply["result"]["isError"])
+        self.assertIn("RA2YR_AGENT_HOME",
+                      reply["result"]["content"][0]["text"])
+
 
 if __name__ == "__main__":
     unittest.main()

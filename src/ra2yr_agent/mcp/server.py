@@ -489,10 +489,35 @@ class MCPServer:
                 "tools": [tool["name"] for tool in catalog.tools],
                 "disabled": sorted(catalog.disabled)}
 
+    def _sync_actions(self) -> dict[str, Any]:
+        """Replace the learning tree's default Actions with the packaged ones."""
+        from ra2yr_agent.actions.loader import (ACTIONS_DIR, DEFAULT_DIR, LEARNING_DIR,
+                                                sync_defaults)
+        from ra2yr_agent.paths import AgentHome
+
+        home = AgentHome.from_env(required=False)
+        if home is None:
+            raise GameProcessError(
+                "sync_actions needs RA2YR_AGENT_HOME; without a home the packaged "
+                "defaults are used directly and there is nothing to sync")
+        default = home.root / LEARNING_DIR / ACTIONS_DIR / DEFAULT_DIR
+        seeded = not default.exists()
+        try:
+            path = sync_defaults(home)
+        except (OSError, ValueError) as exc:
+            raise GameProcessError(f"cannot sync the default Actions: {exc}") from exc
+        # The synced files are only visible after a catalog rebuild; do both so a
+        # single host call makes the packaged defaults usable.
+        reloaded = self._reload_actions()
+        return {"synced": str(path), "seeded": seeded, "reloaded": True,
+                "tools": reloaded["tools"], "disabled": reloaded["disabled"]}
+
     def _lifecycle(self, name: str, arguments: Mapping[str, Any],
                    client: str | None = None) -> dict[str, Any]:
         if name == "reload_actions":
             return self._reload_actions()
+        if name == "sync_actions":
+            return self._sync_actions()
         if name == "connect_seat":
             return self._connect_seat(arguments, client)
         return self._match_lifecycle(name, arguments, client)

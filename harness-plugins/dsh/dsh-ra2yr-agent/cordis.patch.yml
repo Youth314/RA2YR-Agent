@@ -184,6 +184,7 @@
                 - start_match
                 - stop_match
                 - reload_actions
+                - sync_actions
 
     - id: ra2yr-agent
       name: 'dsh-ra2yr-agent'
