@@ -80,3 +80,34 @@ message LaunchChronosphere {
   // not an outcome. Multiplayer: the destination event was queued.
   bool destination_dispatched = 5;
 }
+
+// Places one beacon on a map cell for the local player. The engine keeps at
+// most three per house, broadcasts the placement to every other seat and lifts
+// it to a radar event on the receivers; single-player has no beacon neighbour,
+// so the native side refuses it.
+message PlaceBeacon {
+  ra2yrproto.ra2yr.Coordinates coordinates = 1;
+  bool submitted = 2;
+  // Result only: the slot the engine filled, 0..2. The native call has no
+  // return value and picks the first free slot itself.
+  int32 slot = 3;
+}
+
+// Removes one of the local player's beacons and broadcasts the removal. The
+// engine only deletes the beacon it has selected, so the native side selects
+// this slot first and then deletes the selection.
+message RemoveBeacon {
+  // Slot inside the caller's three beacon slots, 0..2.
+  int32 slot = 1;
+  bool submitted = 2;
+}
+
+// Replaces one of the local player's beacon texts and broadcasts it. The engine
+// stores 127 UTF-16 units; longer text is rejected instead of truncated.
+message SetBeaconText {
+  // Slot inside the caller's three beacon slots, 0..2.
+  int32 slot = 1;
+  // UTF-8 text; empty clears the message.
+  string text = 2;
+  bool submitted = 3;
+}

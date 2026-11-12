@@ -975,6 +975,108 @@ void ra2::parse_HouseClasses(ra2yrproto::ra2yr::GameState* G) {
   }
 }
 
+namespace {
+
+// The engine keeps every beacon in one manager object and addresses the slots
+// by (HouseClass::ArrayIndex, slot). YRpp has no BeaconClass header, so the few
+// fields this runtime reports are spelled out here; the manager layout is
+// documented in docs/engine/beacons.md.
+constexpr std::uintptr_t BEACON_MANAGER = 0x89C3B0U;
+constexpr int BEACON_HOUSES = 8;
+constexpr int BEACON_SLOTS = 3;
+constexpr std::size_t BEACON_TEXT_OFFSET = 0x0EU;
+constexpr std::size_t BEACON_OWNER_OFFSET = 0x110U;
+//: The engine stores the text in a 128-unit UTF-16 buffer.
+constexpr int BEACON_TEXT_UNITS = 128;
+
+std::uintptr_t beacon_slot_address(int house, int slot) {
+  return serialize::read_obj<std::uintptr_t>(
+      BEACON_MANAGER +
+      sizeof(std::uintptr_t) *
+          static_cast<std::size_t>(house * BEACON_SLOTS + slot));
+}
+
+/// Project the engine's UTF-16 text; unpaired surrogates become U+FFFD instead
+/// of failing the whole snapshot.
+std::string wide_to_utf8(const wchar_t* text, int units) {
+  if (text == nullptr || units <= 0) {
+    return {};
+  }
+  const int size = ::WideCharToMultiByte(CP_UTF8, 0, text, units, nullptr, 0,
+                                         nullptr, nullptr);
+  if (size <= 0) {
+    return {};
+  }
+  std::string result(static_cast<std::size_t>(size), '\0');
+  if (::WideCharToMultiByte(CP_UTF8, 0, text, units, result.data(), size, nullptr,
+                            nullptr) <= 0) {
+    return {};
+  }
+  return result;
+}
+
+std::string beacon_text(std::uintptr_t beacon) {
+  const auto* units =
+      reinterpret_cast<const wchar_t*>(beacon + BEACON_TEXT_OFFSET);
+  int length = 0;
+  while (length < BEACON_TEXT_UNITS && units[length] != L'\0') {
+    ++length;
+  }
+  return wide_to_utf8(units, length);
+}
+
+}  // namespace
+
+void ra2::parse_Beacons(ra2yrproto::ra2yr::GameState* G,
+                        ra2::abi::ABIGameMD* abi) {
+  auto* rows = G->mutable_beacons();
+  // Beacons are freed by the engine, so previous rows must not survive a
+  // refresh the way house rows do.
+  rows->Clear();
+  auto* houses = HouseClass::Array.get();
+  const auto* current = HouseClass::CurrentPlayer.get();
+  if (houses == nullptr) {
+    return;
+  }
+  const int house_count = houses->Count;
+  for (int house = 0; house < BEACON_HOUSES; ++house) {
+    for (int slot = 0; slot < BEACON_SLOTS; ++slot) {
+      const auto address = beacon_slot_address(house, slot);
+      if (address == 0) {
+        continue;
+      }
+      const int owner = serialize::read_obj<int>(address + BEACON_OWNER_OFFSET);
+      // A slot only counts when the owner index still matches its row; anything
+      // else is a stale or half-built entry the engine will never act on.
+      if (owner != house) {
+        continue;
+      }
+      auto* row = rows->Add();
+      row->set_slot(slot);
+      row->set_owner_index(owner);
+      const int x = serialize::read_obj<int>(address);
+      const int y = serialize::read_obj<int>(address + sizeof(int));
+      row->set_cell_x(x >> 8);
+      row->set_cell_y(y >> 8);
+      row->set_cell_z(serialize::read_obj<int>(address + 2 * sizeof(int)));
+      const bool mine = current != nullptr && owner == current->ArrayIndex;
+      row->set_mine(mine);
+      // IsAlliedWith(int) indexes the house array, so an index outside the live
+      // roster is reported as not allied rather than queried. Call it through the
+      // ABI stub: YRpp's inline body rewrites the caller's stack frame.
+      const bool allied = current != nullptr && owner >= 0 &&
+                          owner < house_count &&
+                          ra2::abi::House_IsAlliedWith::call(
+                              abi,
+                              reinterpret_cast<std::uintptr_t>(
+                                  const_cast<HouseClass*>(current)),
+                              owner);
+      row->set_allied(allied);
+      row->set_text(beacon_text(address));
+    }
+  }
+}
+
 ra2yrproto::ra2yr::ObjectTypeClass* ra2::find_type_class(
     gpb::RepeatedPtrField<ra2yrproto::ra2yr::ObjectTypeClass>* types,
     ra2yrproto::ra2yr::AbstractType rtti_id, int array_index) {

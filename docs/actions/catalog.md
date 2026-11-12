@@ -1,7 +1,7 @@
 # Action 目录
 
 > 本文件由 `scripts/gen_action_docs.py` 从 `src/ra2yr_agent/actions/` 生成，请勿手工编辑。
-> 当前共 39 个 Action：27 个工具、12 个事件处理器。
+> 当前共 43 个 Action：31 个工具、12 个事件处理器。
 
 ## 工具
 
@@ -17,7 +17,7 @@
 | `list_actions` | 列出本席位当前运行中的 Action 实例，以及最近结束的实例（可选）。每项含 instance、action_id、触发来源、父实例、状态、开始/结束帧、结果或错误。调用某个 Action 本身就是启动它；用 stop_action 停止。 | `include_finished`（boolean, 默认 False）：是否同时返回最近结束的实例（默认只看运行中）。 |
 | `stop_action` | 停止一个正在运行的 Action 实例，并级联取消它启动的子实例。实例已结束或已取消时是幂等的，直接返回当前状态；停止不存在的实例会报错。 | `instance`（string, 必填）：list_actions 返回的实例 ID。 |
 | `get_game_info` | 读取对局阶段、帧号及公开的玩家名单、国家和败北状态。未知出生位置返回 null。 | 无 |
-| `get_player_state` | 只读取当前玩家的身份、资金和电力；未进入对局时 player=null。 | 无 |
+| `get_player_state` | 只读取当前玩家的身份、资金、电力与地图信标；未进入对局时 player=null。beacons 只包含自己与盟友的信标，slot 是删除或改字的句柄。 | 无 |
 | `query_units` | 检查当前帧并查询已观测单位，各筛选条件取交集。不可见记录只保留最后可见状态，对象可能已被摧毁，不能当作隐藏对象的实时数据。 | `id`（integer \| null）：按 query_units 返回的观测 ID 筛选；省略或为 null 时不限制 ID。不要自行构造或跨会话沿用 ID。<br>`type_name`（string \| null）：按精确英文类型名筛选；省略或为 null 时不限制类型。<br>`owner`（oneOf）：按归属筛选：self 表示本机玩家，玩家编号来自 get_game_info 的 house_id；整数写成数字，不要写成字符串。省略或为 null 时不限制归属。<br>`visible`（boolean \| null, 默认 True）：按当前可见性筛选：true 只返回当前可见记录，false 只返回最后可见的历史记录，null 不限制可见性。<br>`fields`（array \| null）：选择返回字段；省略或为 null 时返回精简字段，使用 fields=["*"] 时返回全部字段，不能与其他字段混用。显式指定字段时自动补上 id、visible、observed_frame。 |
 | `query_buildings` | 检查当前帧并查询已观测建筑；建筑任一实际占地格可见即视为当前可见，各筛选条件取交集。不可见记录只保留最后可见状态，对象可能已被摧毁，不能当作隐藏对象的实时数据。 | `id`（integer \| null）：按 query_buildings 返回的观测 ID 筛选；省略或为 null 时不限制 ID。不要自行构造或跨会话沿用 ID。<br>`type_name`（string \| null）：按精确英文类型名筛选；省略或为 null 时不限制类型。<br>`owner`（oneOf）：按归属筛选：self 表示本机玩家，玩家编号来自 get_game_info 的 house_id；整数写成数字，不要写成字符串。省略或为 null 时不限制归属。<br>`visible`（boolean \| null, 默认 True）：按当前可见性筛选：true 只返回当前可见记录，false 只返回最后可见的历史记录，null 不限制可见性。<br>`fields`（array \| null）：选择返回字段；省略或为 null 时返回精简字段，使用 fields=["*"] 时返回全部字段，不能与其他字段混用。显式指定字段时自动补上 id、visible、observed_frame。 |
 | `get_map_cells` | 读取本机玩家所见的一块矩形地图区域，一次最多读取 1024 格。shrouded 格子尚未探索，只提供坐标和未探索标志，不猜测地形；visible 与 shrouded 都是该格的原始探索位，互为反值。passability 不是单位能否进入的判定。 | `x`（integer, 必填）：矩形起点的地图格横坐标，不是引擎坐标。<br>`y`（integer, 必填）：矩形起点的地图格纵坐标，不是引擎坐标。<br>`width`（integer, 默认 1）：矩形沿横坐标方向覆盖的格数。<br>`height`（integer, 默认 1）：矩形沿纵坐标方向覆盖的格数。<br>`fields`（array \| null）：选择返回字段；省略或为 null 时返回 land_type、shrouded 和 visible，使用 fields=["*"] 时返回全部字段，不能与其他字段混用。每格始终带有 x、y、shrouded。 |
@@ -36,6 +36,10 @@
 | `set_group` | 将一组当前观测到且属于本机玩家的单位命名，之后单位命令可用 group 代替重复传入 unit_ids。分组仅存在于当前会话；重启或新对局后旧 ID 失效，下令工具会跳过并报告。若已有同名分组，则替换它。 | `name`（string, 必填）：要创建或替换的会话分组名称。<br>`unit_ids`（array, 必填）：分组成员的单位观测 ID，来自 query_units。 |
 | `query_groups` | 列出会话中的分组及每个成员当前是否有效。单位被摧毁、离开地图或不再被观测到时，成员会变为无效；可用 set_group 重建分组。 | 无 |
 | `clear_group` | 移除一个会话分组的记录，不改变其中单位已有的命令。名称不存在时会在结果中说明，不作为错误处理。 | `name`（string, 必填）：要移除的会话分组名称。 |
+| `place_beacon` | 在当前玩家的地图格放置一个信标，返回引擎填入的 slot 与该格坐标。仅 LAN/Internet 对局可用：单人、战役和遭遇战没有其他席位能看到信标，会直接报错。每名玩家最多 3 个，满了要先删除。放置会广播给其他席位并触发接收方的雷达事件；回执只确认引擎已创建，盟友是否已看到要用 get_player_state 的 beacons 回读。 | `cell_x`（integer, 必填）：信标所在的地图格横坐标，不是引擎坐标。<br>`cell_y`（integer, 必填）：信标所在的地图格纵坐标，不是引擎坐标。 |
+| `remove_beacon` | 删除当前玩家的一个信标并广播删除。用 slot 或 cell_x/cell_y 指定，二者互斥；都不给时只在玩家仅有一个信标时生效，有多个会要求改用 slot。只能删除自己的信标，别人的信标无法删除。删除后槽位立即释放，用 get_player_state 的 beacons 确认结果。 | `slot`（integer）：要删除的信标槽位 0–2，来自 get_player_state 的 beacons[].slot。<br>`cell_x`（integer）：按位置指定时的地图格横坐标；该格必须恰好有 1 个自己的信标。<br>`cell_y`（integer）：按位置指定时的地图格纵坐标；该格必须恰好有 1 个自己的信标。 |
+| `set_beacon_text` | 设置当前玩家的一个信标的文字并广播给其他席位。用 slot 或 cell_x/cell_y 指定，二者互斥；都不给时只在玩家仅有一个信标时生效。文字按 UTF-16 编码单元计数，上限 127，超出时整条命令报错而不是截断；空串表示清除文字，换行和 NUL 不允许。只能修改自己的信标。 | `text`（string, 必填）：要显示的信标文字，可为空串表示清除；按 UTF-16 编码单元计数，最多 127 个。<br>`slot`（integer）：要修改的信标槽位 0–2，来自 get_player_state 的 beacons[].slot。<br>`cell_x`（integer）：按位置指定时的地图格横坐标；该格必须恰好有 1 个自己的信标。<br>`cell_y`（integer）：按位置指定时的地图格纵坐标；该格必须恰好有 1 个自己的信标。 |
+| `remove_all_beacons` | 删除当前玩家的全部信标（最多 3 个），逐个广播删除；没有自己的信标时返回空列表而不是报错。中途失败时可能已经删掉一部分，需要用 get_player_state 的 beacons 重新核对，不要整批重试。 | 无 |
 
 ## 事件处理器
 

@@ -140,6 +140,7 @@ const char* command_name(const std::string& name) noexcept {
       "ListBuildable", "ExperimentalHouseControl", "UnitOrder", "ProduceOrder",
       "PlaceBuilding", "BuildingRepair", "SetPrimaryFactory", "SetRallyPoint",
       "LaunchChronosphere", "LaunchSuperweapon", "ProductionControl",
+      "PlaceBeacon", "RemoveBeacon", "SetBeaconText",
       "StoreValue", "GetSystemState", "GetValue"};
   constexpr char prefix[] = "ra2yrproto.commands.";
   const char* short_name = name.c_str();

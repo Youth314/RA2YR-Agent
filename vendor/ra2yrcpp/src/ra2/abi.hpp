@@ -328,5 +328,44 @@ auto DVCIterator(DynamicVectorClass<T>* I) {
   return utility::ArrayIterator(I->Items, I->Count);
 }
 
+// YRpp has no BeaconClass, but the engine keeps every beacon in one manager
+// object (0x89C3B0) whose first argument is the manager itself. Slots are
+// addressed by (house array index, slot): eight houses of three beacons each.
+// Place, delete and set-text also broadcast to the other seats, so these calls
+// mutate what allies see even when only the local player's row is touched.
+using Beacon_Place =
+    Caller<0x430BA0U,
+           void __cdecl (*)(std::uintptr_t p_this, int house_index, int x, int y,
+                            int z, int slot_hint)>;
+using Beacon_Remove =
+    Caller<0x4311C0U,
+           void __cdecl (*)(std::uintptr_t p_this, int house_index, int slot)>;
+using Beacon_SetText =
+    Caller<0x431450U,
+           void __cdecl (*)(std::uintptr_t p_this, const wchar_t* text,
+                            int house_index, int slot, bool announce)>;
+// Picks the nearest beacon within 128 leptons and marks it selected; the
+// engine offers no way to delete or retitle a beacon without selecting it.
+using Beacon_HitTest =
+    Caller<0x430F70U,
+           bool __cdecl (*)(std::uintptr_t p_this, int x, int y, int z)>;
+using Beacon_ClearSelection =
+    Caller<0x431060U, void __cdecl (*)(std::uintptr_t p_this)>;
+using Beacon_FindSelected =
+    Caller<0x431170U,
+           std::uintptr_t __cdecl (*)(std::uintptr_t p_this, int house_index)>;
+using Beacon_HasFreeSlot =
+    Caller<0x430F30U,
+           bool __cdecl (*)(std::uintptr_t p_this, int house_index)>;
+using Beacon_FromPoint =
+    Caller<0x431090U,
+           std::uintptr_t __cdecl (*)(std::uintptr_t p_this, int x, int y,
+                                      int z)>;
+// YRpp's inline IsAlliedWith is a JMP_THIS body whose epilogue rewrites the
+// caller's stack frame. The state parser runs inside the game loop, so it must
+// call the game function through this generated stub instead of inlining it.
+using House_IsAlliedWith =
+    Caller<0x4F9A10U, bool __cdecl (*)(std::uintptr_t p_this, int house_index)>;
+
 }  // namespace abi
 }  // namespace ra2

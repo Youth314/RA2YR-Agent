@@ -18,6 +18,10 @@ Action 的入参校验、返回值与错误类型统一按本页处理，避免�
 - ID 只在当前 `EnginePort` 实例内有效；进程重启、切局或帧号倒退后旧 ID 失效。
 - `is_mine` 与可见性只是观测字段，不构成操作授权；下命令时会重新核对。
 
+## 信标槽位
+
+信标没有对象 ID，只有 `get_player_state().beacons[].slot`（每人 0–2）这一个句柄。槽位在信标存在期间稳定，删除后立即释放；按地图格指定只是便利写法，端口会先解析成槽位再下发。不要把槽位当作对象 ID 缓存到下一次对局。
+
 ## 刷新语义
 
 - 观测类方法会自动探测帧号并在需要时刷新，Action 不必手动触发刷新。
@@ -32,6 +36,9 @@ Action 的入参校验、返回值与错误类型统一按本页处理，避免�
 | --- | --- | --- | --- |
 | `invalid_arguments` | 参数类型、范围或组合非法 | false | 修正参数 |
 | `not_in_game` | 尚未进入对局或本地玩家不存在 | true | 等待 `in_game` |
+| `not_multiplayer` | 该能力只在联机对局存在（目前是信标） | false | 换用支持的模式或停止 |
+| `beacon_limit` | 本机信标已达上限 3 个 | false | 先删掉一个 |
+| `unsupported_house` | House 编号没有对应的信标槽位 | false | 停止 |
 | `type_unavailable` | 类型当前不可生产（前置、上限、资金） | true | 查询可建造列表 |
 | `target_unavailable` | 目标解析时已消失/不可见 | true | 重新观测目标 |
 | `no_usable_units` | 批次内没有可接受命令的单位 | true | 重新查询单位 |

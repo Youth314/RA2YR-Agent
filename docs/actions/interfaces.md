@@ -8,7 +8,9 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 
 ### `get_game_info()`
 
-返回对局阶段、帧号和公开玩家名单。玩家项含 `house_id`、`name`、`country_id`、`alive`、`defeated`、`current_player`、`start_credits`、`is_human_player`、`superweapons`；出生位置、颜色、队伍当前恒为 `null` 并列入 `unavailable_fields`。名单包含中立与特殊 House，不能据此统计参赛人数。
+返回对局阶段、帧号、会话模式和公开玩家名单。玩家项含 `house_id`、`name`、`country_id`、`alive`、`defeated`、`current_player`、`start_credits`、`is_human_player`、`superweapons`；出生位置、颜色、队伍当前恒为 `null` 并列入 `unavailable_fields`。名单包含中立与特殊 House，不能据此统计参赛人数。
+
+`game_mode` 是引擎的会话模式名：`campaign`、`lan`、`internet`、`skirmish`，未知值或尚未选择模式时为 `null`。它决定引擎是否广播信标等联机专属状态，不是观战或席位信息。
 
 `superweapons` 是每个玩家持有的超级武器与支援技能列表，每项含 `type`（0–11）和 `id`。本机玩家还返回 `charged`、`on_hold`、`charge_remaining_frames`、`recharge_frames`；其他玩家暂不返回充能详情，避免暴露敌方支援技能的隐藏冷却。引擎在 `SuperWeaponType` 里把「超级武器」和「支援技能」当作同一类东西，伞兵、侦察机、电力护盾都在其中。
 
@@ -19,6 +21,8 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 ### `get_player_state()`
 
 只返回本机玩家的身份与经济：`house_id`、`name`、`country_id`、`money`、`power.output`、`power.drain`、`start_credits`、`is_human_player`、`defeated`。未进入对局时 `player` 为 `null`，不是错误。
+
+`beacons` 是本机持有的地图信标列表，每项含 `slot`（0–2）、`cell_x`、`cell_y`、`cell_z`、`owner_index`、`mine`、`allied`、`text`。只返回自己与盟友的信标；引擎在每个客户端都保留敌方信标对象，但不绘制它们，所以这里也不返回，避免暴露被隐藏的位置。`text` 是引擎 UTF-16 文本的 UTF-8 投影，空串表示没有留言。列表在每次刷新时重建，`slot` 是唯一可用于删除或改字的句柄，`cell_*` 只用于展示和按位置指定。
 
 ### `query_units(...)` 与 `query_buildings(...)`
 
@@ -162,6 +166,26 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 返回 `source`、`target`、`submitted`、`source_activated`、`destination_dispatched`。单人对局下 `source_activated` 表示源坐标和充能转移已得到原生状态确认，`destination_dispatched` 只说明已调用第二阶段；联机对局下两者只表示两条事件已进入发送队列。最终是否传送以及哪些单位被传送，要靠后续位置观测确认。失败、超时可能发生在第一阶段之后，不能自动重发或恢复充能。
 
 超时空的 `superweapon_ready` 事件可能在等待目标选择时再次出现，不代表完成了一轮重新充能；不能用它判断两阶段事务是否已结束。
+
+### `place_beacon(*, cell_x, cell_y)`
+
+在当前玩家的地图格放置一个信标，返回 `slot`、`cell_x`、`cell_y`、`submitted`。仅 `lan` 与 `internet` 会话可用：引擎只在这些模式下把信标广播给其他席位并触发接收方的雷达事件，单人、战役与遭遇战会以 `not_multiplayer` 拒绝，不做本地放置。每名玩家最多 3 个，已满时报 `beacon_limit`；House 编号没有对应信标行时报 `unsupported_house`。
+
+`slot` 是引擎实际填入的槽位（0–2），由原生层在调用前后比对整行得出：原生放置入口没有返回值，并且总是填入第一个空槽。`submitted` 只说明游戏循环已执行该命令，盟友是否已经显示要重新读 `get_player_state().beacons`。信标高度由原生层按地形层数计算，调用方只给地图格。
+
+### `remove_beacon(*, slot=None, cell_x=None, cell_y=None)`
+
+删除本机玩家的一个信标并广播删除，返回 `slot`、`cell_x`、`cell_y`、`submitted`。用 `slot` 或 `cell_x`/`cell_y` 指定，两者互斥；都不给时只在玩家恰好有一个信标时生效，有多个会报 `invalid_arguments` 要求改用 `slot`。按位置指定时该格必须恰好有一个自己的信标，否则报 `target_unavailable`。别人的信标无法删除：引擎只允许删除自己的信标，原生层会在执行前核对槽位归属。
+
+引擎只删除「当前选中」的信标，所以原生层依次执行：清除选中、用该信标的原始坐标做命中测试、确认选中的就是目标、按 `-1/-1` 形式删除、再清除选中。选中被另一名玩家的信标抢走时整条命令报错且不做修改。删除后原生层核对槽位已空。
+
+### `set_beacon_text(*, text, slot=None, cell_x=None, cell_y=None)`
+
+替换本机玩家一个信标的文字并广播给其他席位，返回 `slot`、`cell_x`、`cell_y`、`text`、`submitted`。定位规则与 `remove_beacon` 完全相同，同样只能改自己的信标。
+
+`text` 必须是字符串，按 UTF-16 编码单元计数（代理对算 2 个），上限 127；超出时整条命令报 `invalid_arguments` 而不是截断，空串表示清除文字。NUL、CR、LF 不允许。文字先校验再选中，被拒绝的请求不会改变引擎的选中状态。
+
+`remove_all_beacons` 不在 EnginePort 上：它由 Action 读 `get_player_state().beacons` 后逐个调用 `remove_beacon(slot=...)` 组合而成，返回 `removed` 列表与 `count`，没有自己的信标时返回空结果。
 
 ## 事件与通知
 

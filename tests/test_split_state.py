@@ -25,6 +25,7 @@ class SplitStateTests(unittest.TestCase):
                                   "order_units_to_target", "order_units",
                                   "sell_buildings", "redeploy_building", "set_building_repair", "set_primary_factory",
                                   "set_rally_point", "unload_building", "launch_superweapon", "launch_chronosphere",
+                                  "place_beacon", "remove_beacon", "set_beacon_text",
                           "set_group", "query_groups", "clear_group",
                                   "notify_agent", "set_notice_sink", "subscribe_events",
                                   "start_events", "close",
@@ -40,6 +41,18 @@ class SplitStateTests(unittest.TestCase):
             self.assertEqual(list(parameters), ["self", "id", "type_name", "owner", "visible", "fields"])
             self.assertTrue(all(p.kind is inspect.Parameter.KEYWORD_ONLY
                                 for key, p in parameters.items() if key != "self"))
+        parameters = inspect.signature(EnginePort.place_beacon).parameters
+        self.assertEqual(list(parameters), ["self", "cell_x", "cell_y"])
+        for name in ("remove_beacon", "set_beacon_text"):
+            parameters = inspect.signature(getattr(EnginePort, name)).parameters
+            self.assertEqual(list(parameters),
+                             ["self", "slot", "cell_x", "cell_y"]
+                             if name == "remove_beacon"
+                             else ["self", "text", "slot", "cell_x", "cell_y"])
+            self.assertTrue(all(p.kind is inspect.Parameter.KEYWORD_ONLY
+                                for key, p in parameters.items() if key != "self"))
+            for optional in ("slot", "cell_x", "cell_y"):
+                self.assertIsNone(parameters[optional].default)
 
     def test_same_frame_reads_raw_snapshot_but_skips_projection_and_pool_update(self):
         reader = Reader()
@@ -258,7 +271,7 @@ class SplitStateTests(unittest.TestCase):
         engine = EnginePort(reader)
         info = engine.get_game_info()
         self.assertEqual(set(info), {"stage", "frame", "players", "unavailable_fields",
-                                     "match_scores"})
+                                     "match_scores", "game_mode"})
         self.assertIs(info["stage"], GameStage.IN_GAME)
         keys = {"house_id", "name", "country_id", "alive", "defeated", "current_player",
                 "start_credits", "is_human_player", "start_position", "start_cell",
@@ -274,7 +287,7 @@ class SplitStateTests(unittest.TestCase):
         self.assertFalse(info["players"][1]["alive"])
         self.assertNotIn("987654", json.dumps(info, default=str))
         player = engine.get_player_state()
-        self.assertEqual(set(player), {"stage", "frame", "player"})
+        self.assertEqual(set(player), {"stage", "frame", "player", "beacons"})
         self.assertEqual(player["player"]["money"], 5000)
         player["player"]["power"]["output"] = -1
         info["players"][0]["name"] = "mutated"

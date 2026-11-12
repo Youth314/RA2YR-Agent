@@ -15,6 +15,9 @@
 #include "ra2/yrpp_export.hpp"
 #include "ra2yrcpp.hpp"
 #include "types.h"
+
+#include <SessionClass.h>
+
 #ifndef NDEBUG
 #include "win32/windows_debug.hpp"
 #endif
@@ -152,7 +155,11 @@ struct StateSave : public GameDataInterface {
     gbuf->set_crc(EventClass::CurrentFrameCRC);
     gbuf->set_current_frame(Unsorted::CurrentFrame);
     gbuf->set_tech_level(Game::TechLevel);
+    // Beacons only exist on the multiplayer engine path, so the mode decides
+    // whether a beacon reading means anything at all.
+    gbuf->set_game_mode(static_cast<int>(SessionClass::Instance->GameMode));
     ra2::parse_HouseClasses(gbuf);
+    ra2::parse_Beacons(gbuf, abi());
     ra2::parse_Objects(gbuf, abi());
     ra2::parse_Factories(gbuf->mutable_factories());
     ra2::parse_MatchScores(gbuf);

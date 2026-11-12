@@ -21,6 +21,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 #include <map>
 #include <stdexcept>
@@ -830,6 +831,254 @@ auto launch_superweapon() {
   });
 }
 
+namespace {
+
+// The engine keeps every beacon in one manager object and addresses the slots
+// by (HouseClass::ArrayIndex, slot). YRpp has no BeaconClass header, so the
+// fields used here are restated; the layout is documented in
+// docs/engine/beacons.md and read the same way by state_parser.cpp.
+constexpr std::uintptr_t BEACON_MANAGER = 0x89C3B0U;
+constexpr int BEACON_HOUSES = 8;
+constexpr int BEACON_SLOTS = 3;
+constexpr std::size_t BEACON_OWNER_OFFSET = 0x110U;
+//: The engine's setter copies at most 127 UTF-16 units plus the terminator.
+constexpr std::size_t BEACON_TEXT_LIMIT = 127U;
+//: Runtime leptons per terrain height level, as the UI click path reads it.
+constexpr std::uintptr_t BEACON_HEIGHT_SCALE = 0x8A0740U;
+
+std::uintptr_t beacon_slot_address(int house, int slot) {
+  return serialize::read_obj<std::uintptr_t>(
+      BEACON_MANAGER +
+      sizeof(std::uintptr_t) *
+          static_cast<std::size_t>(house * BEACON_SLOTS + slot));
+}
+
+/// One of the local player's beacons, resolved inside the game loop.
+struct BeaconTarget {
+  int slot;
+  std::uintptr_t address;
+  int x;
+  int y;
+  int z;
+};
+
+/// Read the slot the request names. The engine has no lookup by cell, so the
+/// caller resolves cells from the state snapshot and passes a slot.
+BeaconTarget local_beacon(int house_index, int slot) {
+  if (house_index < 0 || house_index >= BEACON_HOUSES) {
+    throw std::runtime_error(
+        fmt::format("house array index {} has no beacon row", house_index));
+  }
+  if (slot < 0 || slot >= BEACON_SLOTS) {
+    throw std::runtime_error(
+        fmt::format("beacon slot must be 0, 1 or 2 (got {})", slot));
+  }
+  const auto address = beacon_slot_address(house_index, slot);
+  if (address == 0) {
+    throw std::runtime_error(fmt::format("no beacon in slot {}", slot));
+  }
+  if (serialize::read_obj<int>(address + BEACON_OWNER_OFFSET) != house_index) {
+    throw std::runtime_error(
+        fmt::format("beacon slot {} does not belong to the local player", slot));
+  }
+  return {slot,
+          address,
+          serialize::read_obj<int>(address),
+          serialize::read_obj<int>(address + sizeof(int)),
+          serialize::read_obj<int>(address + 2 * sizeof(int))};
+}
+
+/// The engine deletes or retitles the beacon it has selected and keeps one
+/// selection globally, so every mutation selects its own target first.
+void select_beacon(ra2::abi::ABIGameMD* abi, int house_index,
+                   const BeaconTarget& target) {
+  ra2::abi::Beacon_ClearSelection::call(abi, BEACON_MANAGER);
+  // The hit test compares 3-D distances, so the recorded position (not the
+  // requested cell) is what makes the target the nearest beacon.
+  if (!ra2::abi::Beacon_HitTest::call(abi, BEACON_MANAGER, target.x, target.y,
+                                      target.z)) {
+    throw std::runtime_error(
+        "the engine did not find a beacon at the recorded position");
+  }
+  if (ra2::abi::Beacon_FindSelected::call(abi, BEACON_MANAGER, house_index) !=
+      target.address) {
+    // Another beacon shares the cell and wins the distance test. Dropping the
+    // selection keeps the engine's UI in its previous state.
+    ra2::abi::Beacon_ClearSelection::call(abi, BEACON_MANAGER);
+    throw std::runtime_error(
+        "another player's beacon is closer to that cell; nothing was changed");
+  }
+}
+
+void drop_selection(ra2::abi::ABIGameMD* abi) {
+  ra2::abi::Beacon_ClearSelection::call(abi, BEACON_MANAGER);
+}
+
+/// Reject out-of-map requests before CellClass::Coord2Cell narrows to shorts.
+CellClass* beacon_cell(const r2p::Coordinates& coordinates) {
+  constexpr int CELL_SIZE = 256;
+  constexpr int MAP_SIDE = 512;
+  if (coordinates.x() < 0 || coordinates.y() < 0 || coordinates.z() != 0 ||
+      coordinates.x() / CELL_SIZE >= MAP_SIDE ||
+      coordinates.y() / CELL_SIZE >= MAP_SIDE) {
+    throw std::runtime_error("invalid beacon cell coordinates");
+  }
+  auto* cell = ra2::get_map_cell(coordinates);
+  if (cell == nullptr) {
+    throw std::runtime_error("beacon cell is outside the map");
+  }
+  return cell;
+}
+
+/// Decode and validate the wire text before the engine copies it, because the
+/// engine would silently truncate instead of reporting a limit.
+std::wstring beacon_text(const std::string& text) {
+  std::wstring wide;
+  if (!text.empty()) {
+    const int length = static_cast<int>(text.size());
+    const int size = ::MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+                                           text.data(), length, nullptr, 0);
+    if (size <= 0) {
+      throw std::runtime_error("beacon text is not valid UTF-8");
+    }
+    wide.resize(static_cast<std::size_t>(size));
+    if (::MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), length,
+                              wide.data(), size) <= 0) {
+      throw std::runtime_error("beacon text is not valid UTF-8");
+    }
+  }
+  if (wide.size() > BEACON_TEXT_LIMIT) {
+    throw std::runtime_error(
+        fmt::format("beacon text is {} UTF-16 units; the engine keeps at most {}",
+                    wide.size(), BEACON_TEXT_LIMIT));
+  }
+  for (const wchar_t unit : wide) {
+    if (unit == L'\0' || unit == L'\r' || unit == L'\n') {
+      throw std::runtime_error("beacon text cannot contain NUL, CR or LF");
+    }
+  }
+  return wide;
+}
+
+}  // namespace
+
+auto place_beacon() {
+  return get_async_cmd<ra2yrproto::commands::PlaceBeacon>([](auto* Q) {
+    auto args = Q->command_data();
+    auto* command = Q->c;
+
+    get_gameloop_command(Q, [args, command](auto* cb) {
+      auto* abi = cb->abi();
+      const auto* player = cb->get_state_context()->current_player();
+      if (player == nullptr) {
+        throw std::runtime_error("no local player house");
+      }
+      // Placement is only meaningful where the engine broadcasts it and lifts
+      // it to a radar event; single-player would create an unshared object.
+      if (!SessionClass::IsMultiplayer()) {
+        throw std::runtime_error("beacons require a LAN or internet session");
+      }
+      const int house_index = player->array_index();
+      if (house_index < 0 || house_index >= BEACON_HOUSES) {
+        throw std::runtime_error(
+            fmt::format("house array index {} has no beacon row", house_index));
+      }
+      if (!ra2::abi::Beacon_HasFreeSlot::call(abi, BEACON_MANAGER, house_index)) {
+        throw std::runtime_error("this house already holds three beacons");
+      }
+      if (!args.has_coordinates()) {
+        throw std::runtime_error("beacon placement needs a target cell");
+      }
+      auto* cell = beacon_cell(args.coordinates());
+      const int z = static_cast<int>(static_cast<signed char>(cell->Level)) *
+                    serialize::read_obj<int>(BEACON_HEIGHT_SCALE);
+      // The native call returns nothing and fills the first free slot itself,
+      // so the row is sampled before and after to name the slot in the receipt.
+      std::uintptr_t before[BEACON_SLOTS] = {};
+      for (int slot = 0; slot < BEACON_SLOTS; ++slot) {
+        before[slot] = beacon_slot_address(house_index, slot);
+      }
+      ra2::abi::Beacon_Place::call(abi, BEACON_MANAGER, house_index,
+                                   args.coordinates().x(),
+                                   args.coordinates().y(), z, -1);
+      int placed = -1;
+      for (int slot = 0; slot < BEACON_SLOTS; ++slot) {
+        if (before[slot] == 0 && beacon_slot_address(house_index, slot) != 0) {
+          placed = slot;
+          break;
+        }
+      }
+      if (placed < 0) {
+        throw std::runtime_error("the engine did not create the beacon");
+      }
+      auto result = args;
+      result.set_slot(placed);
+      result.set_submitted(true);
+      command->command_data()->M.PackFrom(result);
+    });
+  });
+}
+
+auto remove_beacon() {
+  return get_async_cmd<ra2yrproto::commands::RemoveBeacon>([](auto* Q) {
+    auto args = Q->command_data();
+    auto* command = Q->c;
+
+    get_gameloop_command(Q, [args, command](auto* cb) {
+      auto* abi = cb->abi();
+      const auto* player = cb->get_state_context()->current_player();
+      if (player == nullptr) {
+        throw std::runtime_error("no local player house");
+      }
+      if (!SessionClass::IsMultiplayer()) {
+        throw std::runtime_error("beacons require a LAN or internet session");
+      }
+      const auto target = local_beacon(player->array_index(), args.slot());
+      select_beacon(abi, player->array_index(), target);
+      // -1/-1 is the engine's "delete the selected beacon" form; it is also the
+      // only form that broadcasts the removal to the other seats.
+      ra2::abi::Beacon_Remove::call(abi, BEACON_MANAGER, -1, -1);
+      drop_selection(abi);
+      if (beacon_slot_address(player->array_index(), target.slot) != 0) {
+        throw std::runtime_error(
+            fmt::format("the engine kept beacon slot {}", target.slot));
+      }
+      auto result = args;
+      result.set_submitted(true);
+      command->command_data()->M.PackFrom(result);
+    });
+  });
+}
+
+auto set_beacon_text() {
+  return get_async_cmd<ra2yrproto::commands::SetBeaconText>([](auto* Q) {
+    auto args = Q->command_data();
+    auto* command = Q->c;
+
+    get_gameloop_command(Q, [args, command](auto* cb) {
+      auto* abi = cb->abi();
+      const auto* player = cb->get_state_context()->current_player();
+      if (player == nullptr) {
+        throw std::runtime_error("no local player house");
+      }
+      if (!SessionClass::IsMultiplayer()) {
+        throw std::runtime_error("beacons require a LAN or internet session");
+      }
+      const auto target = local_beacon(player->array_index(), args.slot());
+      // Validate before touching the selection: a rejected text must not leave
+      // a beacon selected for the next command.
+      const auto wide = beacon_text(args.text());
+      select_beacon(abi, player->array_index(), target);
+      ra2::abi::Beacon_SetText::call(abi, BEACON_MANAGER, wide.c_str(), -1, -1,
+                                     true);
+      drop_selection(abi);
+      auto result = args;
+      result.set_submitted(true);
+      command->command_data()->M.PackFrom(result);
+    });
+  });
+}
+
 std::map<std::string, ra2yrcpp::command::iservice_cmd::handler_t>
 ra2yrcpp::commands_game::get_commands() {
   return {
@@ -840,6 +1089,9 @@ ra2yrcpp::commands_game::get_commands() {
       set_primary_factory(), //
       set_rally_point(),     //
       launch_superweapon(),  //
-      launch_chronosphere()  //
+      launch_chronosphere(), //
+      place_beacon(),        //
+      remove_beacon(),       //
+      set_beacon_text()      //
   };
 }
