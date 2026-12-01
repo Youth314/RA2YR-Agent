@@ -65,6 +65,8 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 
 询问引擎当前可建造的类型，判定来自游戏自身 `CanBuild`。每项含 `type_id`、`type_name`、`kind`、`line`、`cost`、`tech_level`、`available`；`frame` 是本次查询前刷新到的帧；判定本身由引擎实时查询。结果里的 `buildable` 是引擎当前可建造类型总数，`returned` 是本次筛选后的条目数；`include_unavailable=true` 会带上已解锁但暂时不可造的类型，只影响 `returned`。永久不可造或前置/科技等级未满足的类型不会出现在结果里，即使 `include_unavailable=true`；`produce` 无法从该列表区分名字错误与前置未满足。
 
+`available` 是引擎 `CanBuild` 的原始判定，不是本接口按已建数量自行统计；`BuildLimit` 达上限、当前生产状态或其他引擎条件都可能让它为 `false`。`BuildLimit` 为负数时表示可亲手建造的绝对次数（如 `-1` 等于一次），不是无限制；未设置时才是引擎默认的极大值。
+
 产线取值：`structures`、`defense`、`infantry`、`vehicles`、`naval`、`aircraft`。不同产线并行推进，同一条产线内串行排队；`kind` 是显示分类，不能用来判断并行性。
 
 ### `get_production_state()`
