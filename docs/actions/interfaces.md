@@ -131,7 +131,7 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 
 ### `set_building_repair(*, building_ids, on)`
 
-设置本机建筑的维修目标状态，`on` 必须是布尔值，返回 `on`、`building_ids`、`submitted`。离线/单人对局使用原生显式维修开关；多人对局通过同步 `REPAIR` toggle 事件实现，不会直接写本地维修位。多人模式下，引擎按当前维修位和队列中同目标 toggle 的奇偶性决定是否入队，因此重复提交相同目标状态不会反转；建筑必须唯一、在地图上且归本机所有，`building_ids` 的其余校验同 `sell_buildings`。`submitted=true` 表示游戏循环已接受命令/事件，不代表维修或扣款已完成；需后续观测 `being_repaired`、生命值和资金。建筑满血后维修会自行结束。若发送后连接中断或回执未知，不要盲目重发 toggle；先重新读取状态再判断。
+设置本机建筑的维修目标状态，`on` 必须是布尔值，返回 `on`、`building_ids`、`submitted`。离线/单人对局使用原生显式维修开关；多人对局通过同步 `REPAIR` toggle 事件实现，不会直接写本地维修位。多人模式下，引擎按当前维修位和队列中同目标 toggle 的奇偶性决定是否入队，因此重复提交相同目标状态不会反转；建筑必须唯一、在地图上且归本机所有，`building_ids` 的其余校验同 `sell_buildings`。`submitted=true` 表示游戏循环已接受命令/事件，不代表维修或扣款已完成；需后续观测 `being_repaired`、生命值和资金。维修扣款和资金不足时引擎如何停修不由本接口建模；`being_repaired` 只表示引擎当前维修位，不是玩家开关，也不解释停止原因；`production_out_of_funds` 是工厂产线事件，不能用来推断建筑维修。需要检测“维修是否卡住”的学习 Action 应自行采样 `being_repaired`、生命值和资金。建筑满血后维修会自行结束。若发送后连接中断或回执未知，不要盲目重发 toggle；先重新读取状态再判断。
 
 ### `set_primary_factory(*, building_id)`
 
