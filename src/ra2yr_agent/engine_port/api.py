@@ -18,8 +18,9 @@ from ..engine.map import (project_map_cells, validate_map_area,
                           validate_map_fields)
 from ..engine.object_pool import ObjectPool, validate_query
 from ..engine.observations import UNIT_TYPES, QueryValidationError
-from ..engine.production import (BUILDING_LINES, MAX_PLACE_CELLS, find_type,
+from ..engine.production import (BUILDING_LINES, MAX_PLACE_CELLS,
                                  project_production)
+from ..engine.type_lookup import TYPE_ID, TYPE_NAME, select_type
 from ..engine.state import GameStage, project_state
 from ..engine.ra2yrcpp.client import RA2YRCppClient, RA2YRCppError
 from ..engine.ra2yrcpp.commands import RA2YRCppGameCommands
@@ -462,14 +463,21 @@ class EnginePort:
         """
         with self._reader_lock:
             response = self._reader.list_buildable(include_unavailable=True)
-        item = find_type(readable_entries(response), requested)
-        if item is None:
+        matches = select_type(readable_entries(response), requested,
+                              fields=(TYPE_ID, TYPE_NAME))
+        if not matches:
             raise ValueError(
                 f'"{requested}" is not in this player\'s current buildable list; '
                 "check the name, or whether its prerequisites and tech level are "
                 "met; list_buildable(include_unavailable=true) omits permanently "
                 "unbuildable types")
-        return item
+        if len(matches) > 1:
+            candidates = ", ".join(
+                sorted(str(item.get(TYPE_ID) or item.get(TYPE_NAME))
+                       for item in matches))
+            raise ValueError(
+                f'type "{requested}" is ambiguous ({candidates}); use a type_id')
+        return matches[0]
 
     def _line_row(self, line: str) -> dict[str, Any]:
         return next(row for row in self._production_rows() if row["line"] == line)

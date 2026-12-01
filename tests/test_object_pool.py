@@ -180,6 +180,8 @@ class ObjectPoolTests(unittest.TestCase):
         self.assertEqual(engine.query_units(owner=1)["returned"], 1)
         self.assertEqual(engine.query_units(owner=99)["returned"], 0)
         self.assertEqual(engine.query_units(type_name="GI")["returned"], 2)
+        self.assertEqual(engine.query_units(type_name="gi")["returned"], 2)
+        self.assertEqual(engine.query_units(type_name="美国大兵")["returned"], 2)
         self.assertEqual(engine.query_units(type_name="IFV")["returned"], 0)
         identity = engine.query_units(fields=[])["units"][0]
         self.assertEqual(set(identity), {"id", "visible", "observed_frame"})
@@ -190,6 +192,15 @@ class ObjectPoolTests(unittest.TestCase):
         self.assertEqual(selected["units"][0]["type_name_zh"], "美国大兵")
         self.assertEqual(reader.calls.count("map_data"), 1)
         self.assertGreater(reader.calls.count("game_state"), 1)
+
+    def test_type_filter_accepts_rules_id_display_name_and_translation(self):
+        reader, engine = self.make_engine([unit(pointer_self=900)])
+        reader.state.object_types[0].id = "ENGINEER"
+        reader.state.object_types[0].name = "Engineer"
+        for key in ("ENGINEER", "engineer", "Engineer", "工程师"):
+            with self.subTest(key=key):
+                self.assertEqual(engine.query_units(type_name=key)["returned"], 1)
+        self.assertEqual(engine.query_units(type_name="GI")["returned"], 0)
 
     def test_invalid_queries_fail_explicitly(self):
         reader, engine = self.make_engine()

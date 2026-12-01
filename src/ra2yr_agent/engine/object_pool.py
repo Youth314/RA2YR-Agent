@@ -8,6 +8,8 @@ import heapq
 from typing import Any
 
 from .observations import QueryValidationError
+from .type_lookup import (TYPE_ID, TYPE_NAME, TYPE_NAME_ZH,
+                          select_type_indices)
 
 
 UNIT_FIELDS = frozenset({
@@ -222,7 +224,7 @@ class ObjectPool:
                 raise ValueError(
                     f"id {id} belongs to {other}; query it with query_{other} instead")
         slots = self._by_id.values() if id is None else (() if id not in self._by_id else (self._by_id[id],))
-        matches = []
+        candidates: list[tuple[dict[str, Any], dict[str, Any]]] = []
         for slot in slots:
             record = self._slots[slot]
             row = record["data"]
@@ -232,8 +234,16 @@ class ObjectPool:
                 continue
             if owner is not None and row["owner_house_id"] != owner:
                 continue
-            if type_name is not None and row["type_name"] != type_name:
-                continue
+            candidates.append((record, row))
+        if type_name is not None:
+            type_fields = ((TYPE_ID, TYPE_NAME, TYPE_NAME_ZH)
+                           if kind == "units" else (TYPE_ID, TYPE_NAME))
+            rows = [row for _record, row in candidates]
+            keep = set(select_type_indices(rows, type_name, fields=type_fields))
+            candidates = [item for index, item in enumerate(candidates)
+                          if index in keep]
+        matches = []
+        for _record, row in candidates:
             data = deepcopy(row if selected is None else {field: row[field] for field in selected})
             if kind == "units" and "target" in data:
                 data["target"] = self._resolve_target(data["target"])
