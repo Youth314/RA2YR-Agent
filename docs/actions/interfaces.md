@@ -87,7 +87,7 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 
 ### `control_production(*, action, line, type=None, count=1)`
 
-单条产线控制：`suspend`、`resume`、`cancel_current`、`remove_queued`。`cancel_current` 要求该产线确实在产，不需要 `type`；`remove_queued` 必须给出 `type`，只作用于队列。返回该产线最新状态并附带 `changed`。
+单条产线控制：`suspend`、`resume`、`cancel_current`、`remove_queued`。`cancel_current` 要求该产线确实在产，不需要 `type`；`remove_queued` 必须给出 `type`，只作用于队列。多人对局通过引擎网络事件提交：`cancel_current`/`remove_queued` 使用 `Abandon`，`suspend`/`resume` 使用 `Suspend`，不再直接修改本地工厂。返回该产线最新状态并附带 `changed`。
 
 ## 单位命令
 
