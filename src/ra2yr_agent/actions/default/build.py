@@ -92,7 +92,7 @@ ACTIONS = (
                 "count": {"type": "integer", "minimum": 1, "maximum": 64, "default": 1},
             },
             "additionalProperties": False,
-        }, {'type': '要生产的类型标识或名称，取自 list_buildable。', 'count': '请求生产的数量；建筑只能请求一座。实际接受数量可能少于请求数量，应检查回执。'}),
+        }, {'type': '要生产的类型标识或名称，取自 list_buildable。', 'count': '请求生产的数量；建筑只能请求一座。confirmed 是引擎接受的数量，不表示资金足够或生产完成；资金不足由产线 on_hold 表现。'}),
         invoke=lambda port, arguments: port.produce(**dict(arguments)),
         validate=_validate_produce,
     ),
