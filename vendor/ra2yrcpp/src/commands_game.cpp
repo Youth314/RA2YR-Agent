@@ -237,7 +237,7 @@ struct UnitOrderCtx {
     }
   }
 
-  void perform() {
+  std::vector<u32> perform() {
     using r2p::UnitAction;
     const std::set<UnitAction> allowed = {
         UnitAction::UNIT_ACTION_DEPLOY, UnitAction::UNIT_ACTION_SELL,
@@ -274,22 +274,42 @@ struct UnitOrderCtx {
     }
     if (uo().action() == UnitAction::UNIT_ACTION_SELL_CELL) {
       unit_action();
-      return;
+      return {};
     }
     if (uo().object_addresses().empty()) {
       throw std::runtime_error("source objects must not be empty");
     }
     // Resolve the entire batch before issuing anything. Capabilities and task
     // outcomes are left to the game, not inferred from the current mission.
+    // A partial request reports a source that vanished after the caller's
+    // snapshot instead of failing every other unit in the same batch.
     std::vector<const r2p::Object*> sources;
+    std::vector<u32> rejected;
     std::set<u32> seen;
     for (const auto address : uo().object_addresses()) {
-      const auto* object = ctx_->get_object_entry(address).o;
+      const auto* object = ctx_->get_object(
+          [address](const auto& candidate) {
+            return candidate.pointer_self() == address;
+          });
+      if (object == nullptr) {
+        if (uo().allow_partial()) {
+          rejected.push_back(address);
+          continue;
+        }
+        throw std::runtime_error(fmt::format("object {} not found", address));
+      }
       if (!seen.insert(address).second || object->in_limbo() ||
           !object->on_map() || object->pointer_house() != house->self()) {
+        if (uo().allow_partial()) {
+          rejected.push_back(address);
+          continue;
+        }
         throw std::runtime_error("source must be unique, on-map and locally owned");
       }
       sources.push_back(object);
+    }
+    if (sources.empty()) {
+      return rejected;
     }
     std::size_t issued = 0;
     try {
@@ -303,6 +323,7 @@ struct UnitOrderCtx {
           "unit order interrupted after {} dispatches; submission may be partial; "
           "do not automatically retry: {}", issued, error.what()));
     }
+    return rejected;
   }
 
   ra2::StateContext* ctx_;
@@ -316,9 +337,13 @@ auto unit_order() {
     auto* command = Q->c;
     get_gameloop_command(Q, [args, command](auto* cb) {
       UnitOrderCtx ctx(cb->get_state_context(), &args);
-      ctx.perform();
+      const auto rejected = ctx.perform();
       auto result = args;
       result.set_submitted(true);
+      result.clear_rejected_addresses();
+      for (const auto address : rejected) {
+        result.add_rejected_addresses(address);
+      }
       command->command_data()->M.PackFrom(result);
     });
   });

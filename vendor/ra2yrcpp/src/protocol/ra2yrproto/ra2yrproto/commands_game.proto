@@ -12,6 +12,14 @@ message UnitOrder {
   // Result only: set after the game-loop handler has issued all orders.
   // This acknowledges submission, not arrival, damage or task completion.
   bool submitted = 5;
+  // When true, a source that cannot take an order is reported in
+  // rejected_addresses instead of failing the whole request. Target, action
+  // and destination validation still fail the request.
+  bool allow_partial = 6;
+  // Result only: source addresses the game loop rejected before dispatch.
+  // Only populated for allow_partial requests; every other requested address
+  // was dispatched. Rejection does not imply the mission completed.
+  repeated uint32 rejected_addresses = 7;
 }
 
 message ProduceOrder {
