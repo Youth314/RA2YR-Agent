@@ -213,9 +213,10 @@ class PortCommandTests(unittest.TestCase):
             port.produce(type="GGI")
         self.assertEqual(commands.calls, [])
 
-    def test_unknown_types_name_the_discovery_tool(self):
+    def test_unknown_types_name_the_discovery_tool_and_its_limit(self):
         port, _ = self.make_port()
-        with self.assertRaisesRegex(ValueError, "list_buildable"):
+        with self.assertRaisesRegex(ValueError,
+                                    "prerequisites.*include_unavailable"):
             port.produce(type="NOPE")
 
     def test_placement_uses_the_chosen_cell(self):

@@ -39,7 +39,7 @@ Action 的入参校验、返回值与错误类型统一按本页处理，避免�
 | `not_multiplayer` | 该能力只在联机对局存在（目前是信标） | false | 换用支持的模式或停止 |
 | `beacon_limit` | 本机信标已达上限 3 个 | false | 先删掉一个 |
 | `unsupported_house` | House 编号没有对应的信标槽位 | false | 停止 |
-| `type_unavailable` | 类型当前不可生产（前置、上限、资金） | true | 查询可建造列表 |
+| `type_unavailable` | 类型当前不可生产（临时不可造，具体由引擎判定） | true | 查询可建造列表 |
 | `target_unavailable` | 目标解析时已消失/不可见 | true | 重新观测目标 |
 | `no_usable_units` | 批次内没有可接受命令的单位 | true | 重新查询单位 |
 | `cell_unavailable` | 目标格在地图外或引擎拒绝放置 | true | 用 `place_query` 重选 |

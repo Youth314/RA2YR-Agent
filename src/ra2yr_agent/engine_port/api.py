@@ -454,13 +454,21 @@ class EnginePort:
                 retryable=True)
 
     def _resolve_type(self, requested: str) -> dict[str, Any]:
-        """Look the type up in the engine's own buildable list."""
+        """Look the type up in the engine's own buildable list.
+
+        The list omits permanently unbuildable types even with
+        ``include_unavailable``; a missing entry therefore cannot distinguish a
+        wrong name from unmet prerequisites or tech level.
+        """
         with self._reader_lock:
             response = self._reader.list_buildable(include_unavailable=True)
         item = find_type(readable_entries(response), requested)
         if item is None:
             raise ValueError(
-                f'unknown type "{requested}"; list_buildable reports what this player can build')
+                f'"{requested}" is not in this player\'s current buildable list; '
+                "check the name, or whether its prerequisites and tech level are "
+                "met; list_buildable(include_unavailable=true) omits permanently "
+                "unbuildable types")
         return item
 
     def _line_row(self, line: str) -> dict[str, Any]:
@@ -476,8 +484,9 @@ class EnginePort:
         if not item["available"]:
             raise ActionError(
                 "type_unavailable",
-                f'"{item["type_id"]}" is temporarily unavailable to the engine '
-                "(prerequisites, build limit, or funds)",
+                f'"{item["type_id"]}" is temporarily unavailable to the engine; '
+                "the engine decides the reason (build limit, power, or another "
+                "production restriction)",
                 retryable=True)
         if item["kind"] == "building":
             if count != 1:
