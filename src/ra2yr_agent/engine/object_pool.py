@@ -33,10 +33,18 @@ DEFAULT_BUILDING_FIELDS = ("id", "type_id", "type_name", "is_mine", "health",
 ALL_FIELDS = "*"
 
 
+def normalize_owner(owner: int | str | None) -> int | str | None:
+    """Accept a decimal string because some tool layers stringify numbers."""
+    if isinstance(owner, str) and owner != "self" and owner.isdecimal():
+        return int(owner)
+    return owner
+
+
 def validate_query(
     id: int | None, type_name: str | None, owner: int | str | None,
     visible: bool | None, fields: Sequence[str] | None, *, kind: str = "units",
 ) -> tuple[str, ...] | None:
+    owner = normalize_owner(owner)
     if id is not None and (isinstance(id, bool) or not isinstance(id, int) or id < 0):
         raise QueryValidationError("id must be a nonnegative integer or null")
     if type_name is not None and (not isinstance(type_name, str) or not type_name.strip()):
@@ -214,6 +222,7 @@ class ObjectPool:
     def _query(self, kind: str, id: int | None, type_name: str | None,
                owner: int | str | None, visible: bool | None,
                fields: Sequence[str] | None) -> dict[str, Any]:
+        owner = normalize_owner(owner)
         selected = validate_query(id, type_name, owner, visible, fields, kind=kind)
         if owner == "self":
             owner = self.player_id

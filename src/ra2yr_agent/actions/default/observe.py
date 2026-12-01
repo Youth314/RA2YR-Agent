@@ -29,8 +29,7 @@ def query_schema(name: str, fields: frozenset[str]) -> dict[str, Any]:
         "properties": {
             "id": {"type": ["integer", "null"], "minimum": 0},
             "type_name": {"type": ["string", "null"], "minLength": 1},
-            "owner": {"oneOf": [{"enum": ["self"]}, {"type": "integer", "minimum": 0},
-                                {"type": "null"}]},
+            "owner": {"type": ["integer", "string", "null"]},
             "visible": {"type": ["boolean", "null"], "default": True},
             "fields": {
                 "type": ["array", "null"], "uniqueItems": True,
@@ -80,7 +79,7 @@ ACTIONS = (
         description='检查当前帧并查询已观测单位，各筛选条件取交集。不可见记录只保留最后可见状态，对象可能已被摧毁，不能当作隐藏对象的实时数据。',
         input_schema=_described(query_schema("query_units", UNIT_FIELDS), {'id': '按 query_units 返回的观测 ID 筛选；省略或为 null 时不限制 ID。不要自行构造或跨会话沿用 ID。',
  'type_name': '按类型键筛选：接受规则 ID、英文显示名和单位中文名，大小写不敏感；中文名可能命中多个类型。省略或为 null 时不限制类型。',
- 'owner': '按归属筛选：self 表示本机玩家，玩家编号来自 get_game_info 的 house_id；整数写成数字，不要写成字符串。省略或为 null 时不限制归属。',
+ 'owner': '按归属筛选：self 表示本机玩家，玩家编号来自 get_game_info 的 house_id；House 编号可写数字或纯数字字符串；省略或为 null 时不限制归属。',
  'visible': '按当前可见性筛选：true 只返回当前可见记录，false 只返回最后可见的历史记录，null 不限制可见性。',
  'fields': '选择返回字段；省略或为 null 时返回精简字段，使用 fields=["*"] 时返回全部字段，不能与其他字段混用。显式指定字段时自动补上 '
            'id、visible、observed_frame。'}),
@@ -92,7 +91,7 @@ ACTIONS = (
         description='检查当前帧并查询已观测建筑；建筑任一实际占地格可见即视为当前可见，各筛选条件取交集。不可见记录只保留最后可见状态，对象可能已被摧毁，不能当作隐藏对象的实时数据。',
         input_schema=_described(query_schema("query_buildings", BUILDING_FIELDS), {'id': '按 query_buildings 返回的观测 ID 筛选；省略或为 null 时不限制 ID。不要自行构造或跨会话沿用 ID。',
  'type_name': '按类型键筛选：接受规则 ID 和英文显示名，大小写不敏感。省略或为 null 时不限制类型。',
- 'owner': '按归属筛选：self 表示本机玩家，玩家编号来自 get_game_info 的 house_id；整数写成数字，不要写成字符串。省略或为 null 时不限制归属。',
+ 'owner': '按归属筛选：self 表示本机玩家，玩家编号来自 get_game_info 的 house_id；House 编号可写数字或纯数字字符串；省略或为 null 时不限制归属。',
  'visible': '按当前可见性筛选：true 只返回当前可见记录，false 只返回最后可见的历史记录，null 不限制可见性。',
  'fields': '选择返回字段；省略或为 null 时返回精简字段，使用 fields=["*"] 时返回全部字段，不能与其他字段混用。显式指定字段时自动补上 '
            'id、visible、observed_frame。'}),

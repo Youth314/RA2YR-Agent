@@ -16,7 +16,7 @@ from ..engine.buildable import (KINDS, LINE_NAMES, LINES, project_buildable,
                                 readable_entries)
 from ..engine.map import (project_map_cells, validate_map_area,
                           validate_map_fields)
-from ..engine.object_pool import ObjectPool, validate_query
+from ..engine.object_pool import ObjectPool, normalize_owner, validate_query
 from ..engine.observations import UNIT_TYPES, QueryValidationError
 from ..engine.production import (BUILDING_LINES, MAX_PLACE_CELLS,
                                  project_production)
@@ -1180,6 +1180,7 @@ class EnginePort:
         fields: Sequence[str] | None = None,
     ) -> dict[str, Any]:
         """Refresh if needed, then query unit dictionaries in the shared pool."""
+        owner = normalize_owner(owner)
         validate_query(id, type_name, owner, visible, fields)
         self.refresh_state()
         return self._pool.query_units(id=id, type_name=type_name, owner=owner,
@@ -1191,6 +1192,7 @@ class EnginePort:
         fields: Sequence[str] | None = None,
     ) -> dict[str, Any]:
         """Refresh if needed, then query building dictionaries including garrison."""
+        owner = normalize_owner(owner)
         validate_query(id, type_name, owner, visible, fields, kind="buildings")
         self.refresh_state()
         return self._pool.query_buildings(id=id, type_name=type_name, owner=owner,

@@ -202,6 +202,12 @@ class ObjectPoolTests(unittest.TestCase):
                 self.assertEqual(engine.query_units(type_name=key)["returned"], 1)
         self.assertEqual(engine.query_units(type_name="GI")["returned"], 0)
 
+    def test_owner_zero_accepts_a_decimal_string(self):
+        reader, engine = self.make_engine([unit(pointer_self=900, object_type=6,
+                                                pointer_house=100)])
+        self.assertEqual(engine.query_buildings(owner=0)["returned"], 1)
+        self.assertEqual(engine.query_buildings(owner="0")["returned"], 1)
+
     def test_invalid_queries_fail_explicitly(self):
         reader, engine = self.make_engine()
         invalid = [
