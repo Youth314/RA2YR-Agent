@@ -33,11 +33,18 @@ class RA2YRCppGameCommands:
 
     def unit_order(self, *, pointers: Sequence[int], action: str,
                    target_pointer: int | None = None,
-                   cell: tuple[int, int] | None = None) -> None:
-        """Wait for the game-loop dispatch receipt, not the mission outcome."""
+                   cell: tuple[int, int] | None = None,
+                   allow_partial: bool = False) -> dict[str, Any]:
+        """Wait for the game-loop dispatch receipt, not the mission outcome.
+
+        ``allow_partial`` asks the game loop to report unusable source
+        addresses instead of failing the whole batch. The returned mapping
+        names those addresses; every other requested address was dispatched.
+        """
         request = self.proto.commands_game.UnitOrder()
         request.object_addresses.extend(pointers)
         request.action = getattr(self.proto.ra2yr, f"UNIT_ACTION_{action.upper()}")
+        request.allow_partial = bool(allow_partial)
         if target_pointer is not None:
             request.target_object = target_pointer
         if cell is not None:
@@ -48,6 +55,8 @@ class RA2YRCppGameCommands:
             raise RA2YRCppError(
                 "unit order submission is unknown: missing game-loop receipt; "
                 "do not automatically retry")
+        return {"rejected": [int(address) for address in
+                             getattr(response, "rejected_addresses", ())]}
 
     def set_building_repair(self, *, pointers: Sequence[int], on: bool) -> None:
         """Apply an explicit repair state; healing and billing continue afterwards."""

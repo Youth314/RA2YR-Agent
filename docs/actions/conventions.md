@@ -49,8 +49,8 @@ Action 的入参校验、返回值与错误类型统一按本页处理，避免�
 - 校验顺序：MCP schema → Action `validate` → 引擎刷新 → in_game 门禁 → 对象/坐标解析 → 下发命令；
 - 所有写命令统一要求 `stage == IN_GAME`；查询在 loading/ended 仍可读取；
 - `validate` 在触达游戏前抛普通 `ValueError`（MCP 映射为 `invalid_arguments`），错误信息要说明期望形状；
-- 回执只表示“已提交”：`requested`/`confirmed` 表示接受数量，`skipped` 列出批次内逐项原因；不要整批重发；
-- 目标在刷新后解析，若已消失返回 `target_unavailable`；native 调用失败返回 `command_failed`，二者不能混为一谈；
+- 回执只表示“已提交”：`requested`/`confirmed` 表示接受数量，`skipped` 列出批次内逐项原因（包括引擎执行时拒绝的源）；不要整批重发；
+- 目标在刷新后解析，若已消失返回 `target_unavailable`；引擎执行时目标失效会让整条命令以 `command_failed` 失败；native 调用失败同样返回 `command_failed`，二者不能混为一谈；
 - 同步 Action 在独立线程执行，`stop_action` 只能把它标记为 `cancelling`，已开始的线程不会被强行中断；结束后状态才变为 `cancelled`。异步 `run` 和后台 Action 会真正取消任务。
 - 连接类错误仍可能表示提交结果未知，不自动重试同一条命令。
 

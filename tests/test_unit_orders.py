@@ -25,11 +25,13 @@ class Commands:
         self.primaries = []
         self.rallies = []
         self.error = None
+        self.rejected = []
 
     def unit_order(self, **kwargs):
         self.calls.append(kwargs)
         if self.error is not None:
             raise self.error
+        return {"rejected": list(self.rejected)}
 
     def set_building_repair(self, **kwargs):
         self.repairs.append(kwargs)
@@ -88,8 +90,9 @@ class UnitOrderTests(unittest.TestCase):
             receipt = self.port.order_units_to_cell(unit_ids=[self.own], action=action, x=2, y=3)
             self.assertEqual(receipt, {"action": action, "unit_ids": [self.own],
                                        "submitted": True, "requested": 1, "skipped": []})
-            self.assertEqual(self.commands.calls[-1], dict(pointers=[900], action=action,
-                                                           target_pointer=None, cell=(2, 3)))
+            self.assertEqual(self.commands.calls[-1], dict(
+                pointers=[900], action=action, target_pointer=None, cell=(2, 3),
+                allow_partial=True))
 
     def test_target_may_be_a_unit_or_a_building(self):
         for action in ("attack", "capture", "repair", "enter"):
@@ -101,8 +104,9 @@ class UnitOrderTests(unittest.TestCase):
     def test_targetless_actions_have_no_target(self):
         for action in ("stop", "deploy", "unload", "guard", "scatter"):
             self.port.order_units(unit_ids=[self.own], action=action)
-            self.assertEqual(self.commands.calls[-1], dict(pointers=[900], action=action,
-                                                           target_pointer=None, cell=None))
+            self.assertEqual(self.commands.calls[-1], dict(
+                pointers=[900], action=action, target_pointer=None, cell=None,
+                allow_partial=True))
 
     def test_does_not_enforce_unit_capabilities_or_current_mission(self):
         self.reader.state.objects[0].current_mission = -1
@@ -122,6 +126,41 @@ class UnitOrderTests(unittest.TestCase):
         self.assertEqual(receipt["requested"], 2)
         self.assertEqual(receipt["skipped"],
                          [{"id": self.enemy, "state": "active", "reason": "not_owned"}])
+
+    def test_engine_time_rejection_keeps_the_rest_of_the_batch(self):
+        self.reader.state.objects.append(unit(pointer_self=903))
+        self.port.refresh_state(force=True)
+        ids = [r["id"] for r in self.port.query_units(owner="self")["units"]]
+        self.assertEqual(len(ids), 2)
+        self.commands.rejected = [903]
+        receipt = self.port.order_units(unit_ids=ids, action="stop")
+        self.assertTrue(self.commands.calls[-1]["allow_partial"])
+        self.assertEqual(self.commands.calls[-1]["pointers"], [900, 903])
+        self.assertEqual(receipt["unit_ids"], [ids[0]])
+        self.assertEqual(receipt["requested"], 2)
+        self.assertEqual(receipt["skipped"][-1]["id"], ids[1])
+        self.assertEqual(receipt["skipped"][-1]["reason"], "unavailable")
+
+    def test_all_engine_time_rejections_report_no_usable_units(self):
+        self.reader.state.objects.append(unit(pointer_self=903))
+        self.port.refresh_state(force=True)
+        ids = [r["id"] for r in self.port.query_units(owner="self")["units"]]
+        self.commands.rejected = [900, 903]
+        with self.assertRaisesRegex(ActionError, "no unit in this batch") as caught:
+            self.port.order_units(unit_ids=ids, action="stop")
+        self.assertEqual(caught.exception.code, "no_usable_units")
+        self.assertTrue(self.commands.calls[-1]["allow_partial"])
+
+    def test_engine_time_rejection_keeps_a_session_group(self):
+        self.reader.state.objects.append(unit(pointer_self=903))
+        self.port.refresh_state(force=True)
+        ids = [r["id"] for r in self.port.query_units(owner="self")["units"]]
+        self.port.set_group(name="squad", unit_ids=ids)
+        self.commands.rejected = [903]
+        receipt = self.port.order_units(group="squad", action="stop")
+        self.assertEqual(receipt["group"], "squad")
+        self.assertEqual(receipt["unit_ids"], [ids[0]])
+        self.assertEqual(receipt["skipped"][-1]["id"], ids[1])
 
     def test_a_batch_skips_lost_units_and_reports_why(self):
         receipt = self.port.order_units(unit_ids=[self.own, 999999, self.building],
@@ -346,7 +385,23 @@ class WireTests(unittest.TestCase):
         self.assertEqual(list(request.object_addresses), [123, 456])
         self.assertEqual(request.action, PROTO.ra2yr.UNIT_ACTION_MOVE)
         self.assertEqual((request.coordinates.x, request.coordinates.y), (640, 896))
+        self.assertFalse(request.allow_partial)
         self.assertFalse(request.submitted)
+
+    def test_partial_order_names_rejected_sources(self):
+        answer = PROTO.commands_game.UnitOrder(
+            submitted=True, rejected_addresses=[456])
+        connection = FakeConnection([ack(), poll([(7, answer)])])
+        async_client = RA2YRCppAsyncClient(connection=connection)
+        commands = RA2YRCppGameCommands(NS(_proto=PROTO), async_client)
+        receipt = commands.unit_order(pointers=[123, 456], action="stop",
+                                      allow_partial=True)
+        self.assertEqual(receipt, {"rejected": [456]})
+        envelope = PROTO.core.Command()
+        envelope.ParseFromString(connection.sent[0])
+        request = PROTO.commands_game.UnitOrder()
+        self.assertTrue(envelope.command.Unpack(request))
+        self.assertTrue(request.allow_partial)
 
     def test_old_echo_without_dispatch_flag_cannot_report_success(self):
         class Async:

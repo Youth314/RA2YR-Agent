@@ -750,15 +750,28 @@ class EnginePort:
             raise ActionError("cell_unavailable", "destination cell is outside the map",
                               retryable=True)
         try:
-            self._game_commands().unit_order(pointers=pointers, action=action,
-                                             target_pointer=target,
-                                             cell=None if action == "enter" else cell)
+            dispatched = self._game_commands().unit_order(
+                pointers=pointers, action=action, target_pointer=target,
+                cell=None if action == "enter" else cell, allow_partial=True)
         except RA2YRCppError as exc:
             raise ActionError("command_failed", str(exc), retryable=False) from exc
         finally:
             # Dispatch may change state even when its acknowledgement is lost.
             self._pool_ready = False
-        receipt = {"action": action, "unit_ids": ids, "submitted": True,
+        rejected = set(dispatched.get("rejected", ())) if dispatched else set()
+        accepted: list[int] = []
+        for object_id, pointer in zip(ids, pointers):
+            if pointer in rejected:
+                # The unit vanished between this seat's snapshot and the game
+                # loop. Keep the reason generic: the snapshot cannot prove why.
+                skipped.append({"id": object_id, "state": self._pool.state(object_id),
+                                "reason": self._skip_reason(object_id)})
+                continue
+            accepted.append(object_id)
+        if not accepted:
+            raise ActionError("no_usable_units", self._no_usable_units(skipped),
+                              retryable=True)
+        receipt = {"action": action, "unit_ids": accepted, "submitted": True,
                    "requested": requested, "skipped": skipped}
         if name is not None:
             receipt["group"] = name
