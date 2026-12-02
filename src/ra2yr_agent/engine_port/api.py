@@ -643,6 +643,7 @@ class EnginePort:
             raise ValueError(f"count must be an integer from 1 to {MAX_COUNT}")
         self.refresh_state()
         self._require_in_game()
+        before = self._line_row(line) if action == "remove_queued" else None
         arguments: dict[str, Any] = {"action": action, "line": line, "count": count}
         if action == "remove_queued":
             if type is None:
@@ -679,7 +680,14 @@ class EnginePort:
         time.sleep(0.3)
         self.refresh_state(force=True)
         row = self._line_row(line)
-        return {**row, "changed": bool(response.changed)}
+        changed = bool(response.changed)
+        if before is not None:
+            # Older engines report changed=false after a queue mutation that
+            # did happen; the observable queue is the authoritative receipt.
+            before_count = sum(int(item.get("count", 1)) for item in before["queue"])
+            after_count = sum(int(item.get("count", 1)) for item in row["queue"])
+            changed = changed or after_count < before_count
+        return {**row, "changed": changed}
 
     def order_units_to_cell(self, *, unit_ids: Sequence[int] | None = None,
                             group: object = None, action: str,
