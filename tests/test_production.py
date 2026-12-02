@@ -304,6 +304,15 @@ class PortCommandTests(unittest.TestCase):
         self.assertEqual(commands.calls[0]["pointer"], 901)
         self.assertEqual(commands.calls[0]["count"], 2)
 
+    def test_suspend_addresses_the_item_being_built(self):
+        objects = {500: obj(500, 901, object_type=1)}
+        types = catalog((901, "GII", "GI"))
+        port, commands = self.make_port([factory(3, object_pointer=500, timer=12)],
+                                        objects, types)
+        result = port.control_production(action="suspend", line="infantry")
+        self.assertTrue(result["changed"])
+        self.assertEqual(commands.calls[0]["pointer"], 901)
+
     def test_control_actions_reject_extra_types_and_unknown_actions(self):
         port, _ = self.make_port()
         with self.assertRaisesRegex(ValueError, "does not take a type"):

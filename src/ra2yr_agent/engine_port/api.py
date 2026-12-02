@@ -661,6 +661,18 @@ class EnginePort:
             arguments.update(pointer=item["pointer_self"],
                              array_index=item["array_index"],
                              abstract_type=item["abstract_type"])
+        elif action in ("suspend", "resume"):
+            if type is not None:
+                raise ValueError(f"{action} does not take a type")
+            current = self._line_row(line)["current"]
+            if current is None:
+                raise ValueError(f"the {line} line is not building anything")
+            item = self._resolve_type(current["type_id"] or current["type_name"])
+            # The network Suspend event needs the current item explicitly; the
+            # engine must not infer it from a possibly stale local object.
+            arguments.update(pointer=item["pointer_self"],
+                             array_index=item["array_index"],
+                             abstract_type=item["abstract_type"])
         elif type is not None:
             raise ValueError(f"{action} does not take a type")
         response = self._game_commands().production_control(**arguments)

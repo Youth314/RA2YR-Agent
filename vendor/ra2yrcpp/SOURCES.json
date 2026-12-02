@@ -37532,9 +37532,9 @@
       "reason": "Add the building cell-click slot used to repack deployed buildings, and declare the beacon manager calls"
     },
     "src/ra2/production.cpp": {
-      "sha256": "2bad5139969005bfd470e0de197ebf4ba8b9d0ed1a4e5169835630a20f087685",
+      "sha256": "419c2f52c750a79ff96e0d01b32773c29c8a4edbb20a3ec04fe160010059cac7",
       "mode": "100644",
-      "reason": "Drive the local player's production lines through engine network events; clear whole queued batches with AbandonAll"
+      "reason": "Drive the local player's production lines through engine network events; address suspend by the current type"
     },
     "src/ra2/production.hpp": {
       "sha256": "134135f648a43bfbea40080aaf45fd56f1302a035d7b92913e363bdaf1474910",

@@ -113,16 +113,6 @@ int produce(ra2::abi::ABIGameMD* abi, ra2::StateContext* ctx,
   return count;
 }
 
-TechnoTypeClass* current_type(FactoryClass* F) {
-  if (F->Object != nullptr) {
-    return F->Object->GetTechnoType();
-  }
-  if (F->QueuedObjects.Count > 0) {
-    return F->QueuedObjects.Items[0];
-  }
-  throw std::runtime_error("the selected line has no current product");
-}
-
 void add_production_event(ra2::StateContext* ctx,
                           ra2yrproto::ra2yr::NetworkEvent kind,
                           TechnoTypeClass* item, u32 frame_delay) {
@@ -146,7 +136,7 @@ bool control(ra2::abi::ABIGameMD* abi, ra2::StateContext* ctx,
       if (F->IsSuspended == want_suspended) {
         return false;
       }
-      auto* item = current_type(F);
+      auto* item = require_type(ctx, A.object_type());
       // Suspend is a network event: the engine applies the toggle on every
       // seat. Calling FactoryClass::Suspend directly would only change this
       // client and desync the match.
