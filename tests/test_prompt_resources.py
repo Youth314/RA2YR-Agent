@@ -26,7 +26,7 @@ from ra2yr_agent.mcp.server import MCPServer
 
 
 # Expected published payloads; intentional text/schema edits update these fingerprints.
-TOOLS_SHA256 = "72c3a41e08df5787bc69ec6f8eb7df79fe17daa3d08a7b75864e86c01234848d"
+TOOLS_SHA256 = "6654726530d1a9e1e707fe64e30b9fdea91bd9d954750faf99acc4053c83f321"
 SCHEMA_SHA256 = "4abf36cd394141cccecd4ab70769ebc39e349ec9cf1f8bc469ceec7b7cca2bac"
 INSTRUCTIONS_SHA256 = "510c2e66d346a629c7a2be8fb0421a1abbb4671702daa971ba98e7c2dd4cb0e8"
 RESOURCE_NAMES = (

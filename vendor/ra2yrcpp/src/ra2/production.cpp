@@ -180,13 +180,18 @@ bool control(ra2::abi::ABIGameMD* abi, ra2::StateContext* ctx,
       if (queued == 0) {
         return false;
       }
-      const int count = std::min(item_count(A), queued);
-      // Abandon is the engine's networked "remove one queued item" event.
-      // The direct FactoryClass::RemoveOneFromQueue call would desync.
-      for (int i = 0; i < count; i++) {
-        add_production_event(ctx, ra2yrproto::ra2yr::NETWORK_EVENT_Abandon,
-                             item, static_cast<u32>(i + 1));
+      const int count = item_count(A);
+      if (count != queued) {
+        throw std::runtime_error(
+            "remove_queued can only clear the whole queued batch of this type; "
+            "request count equal to the queued count, or cancel_current first");
       }
+      // AbandonAll removes every queued item of the type and skips the
+      // current product. A single Abandon event also touches the current
+      // product when the type matches and can crash the engine; the direct
+      // FactoryClass call would desync.
+      add_production_event(ctx, ra2yrproto::ra2yr::NETWORK_EVENT_AbandonAll,
+                           item, 1);
       return true;
     }
     default:

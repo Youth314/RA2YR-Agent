@@ -30,12 +30,12 @@
     }
   },
   "control_production": {
-    "description": "控制当前玩家的一条产线，并返回更新后的产线状态。cancel_current 要求存在在产物品；remove_queued 必须指定 type，只作用于队列。多人对局通过引擎网络事件同步。",
+    "description": "控制当前玩家的一条产线，并返回更新后的产线状态。cancel_current 要求存在在产物品；remove_queued 必须指定 type，count 必须等于该类型排队数量，清空整批排队项。多人对局通过引擎网络事件同步。",
     "parameters": {
-      "action": "产线操作：suspend 暂停在产物品，resume 恢复生产，cancel_current 取消在产物品，remove_queued 移除排队物品；多人通过引擎网络事件同步。",
+      "action": "产线操作：suspend 暂停在产物品，resume 恢复生产，cancel_current 取消在产物品，remove_queued 清空该类型的整批排队项；多人通过引擎网络事件同步。",
       "line": "要操作的生产线。",
       "type": "要从队列移除的类型标识或名称，仅供 remove_queued 使用。",
-      "count": "从队列移除指定类型的数量，仅供 remove_queued 使用。"
+      "count": "remove_queued 要清空的该类型排队数量，必须等于当前队列数量。"
     }
   }
 }
