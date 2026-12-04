@@ -1,11 +1,11 @@
-"""Map cell projection: terrain the player has explored and what is visible now."""
+"""Map cell queries: explored terrain and the fields one cell carries."""
 
 from __future__ import annotations
 
 from enum import IntEnum
 from typing import Any
 
-from .observations import QueryValidationError, cell_visible
+from .observations import QueryValidationError
 
 #: Terrain codes as the engine reports them; names follow the engine enum.
 class LandType(IntEnum):
@@ -82,10 +82,11 @@ def project_map_cells(map_data: Any, *, x: int, y: int, width: int, height: int,
                       fields: tuple[str, ...]) -> dict[str, Any]:
     """Copy the requested rectangle out of one map snapshot.
 
-    A shrouded cell is terrain the player has not seen: it keeps its coordinate
-    and the shrouded flag, and every other field is null rather than invented.
-    Visibility is not terrain: a cell can still be in sight while unexplored,
-    so `visible` and `shroud_state` are reported regardless of `shrouded`.
+    A shrouded cell is terrain the player has not explored: it keeps its
+    coordinate and the shrouded flag, and every other field is null rather than
+    invented. ``visible`` is the inverse of the same raw ``Mapped`` bit and
+    describes the ground cell itself, not where an elevated object is drawn.
+    ``shroud_state`` stays a diagnostic counter.
     """
     map_width, map_height = int(map_data.width), int(map_data.height)
     if x + width > map_width or y + height > map_height:
@@ -103,7 +104,7 @@ def project_map_cells(map_data: Any, *, x: int, y: int, width: int, height: int,
                 if name == "shrouded":
                     continue
                 if name == "visible":
-                    entry[name] = cell_visible(cell)
+                    entry[name] = not shrouded
                     continue
                 if name == "shroud_state":
                     entry[name] = getattr(cell, "shroud_state", None)

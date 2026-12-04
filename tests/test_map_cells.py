@@ -16,7 +16,7 @@ def cell(land_type=0, shrouded=False, **kwargs):
     values = dict(land_type=land_type, height=4, level=0, passability=0,
                   overlay_data=0, overlay_type_index=-1, tiberium_value=0,
                   radiation_level=0.0, wall_owner_index=-1, shrouded=shrouded,
-                  visibility=-1, shroud_state=0)
+                  shroud_state=0)
     values.update(kwargs)
     return NS(**values)
 
@@ -42,15 +42,29 @@ class MapCellTests(TestCase):
         self.assertEqual(int(row["land_type"]), 2)
         self.assertTrue(row["visible"])
 
-    def test_visibility_is_reported_even_for_unexplored_cells(self):
-        self.reader.map.cells[0].visibility = -1
+    def test_visibility_follows_the_mapped_bit(self):
+        self.reader.map.cells[0].shrouded = False
         row = self.call(x=0, y=0, fields=["visible", "shroud_state"])["cells"][0]
-        self.assertTrue(row["shrouded"])
+        self.assertFalse(row["shrouded"])
         self.assertTrue(row["visible"])
         self.assertEqual(row["shroud_state"], 0)
 
-        self.reader.map.cells[0].visibility = -2
+        self.reader.map.cells[0].shrouded = True
         row = self.call(x=0, y=0, fields=["visible"])["cells"][0]
+        self.assertFalse(row["visible"])
+
+    def test_visibility_ignores_the_height_projection_used_for_objects(self):
+        # Height projection belongs to where a raised object is drawn; the
+        # cell's own exploration bit must not depend on the ground underneath
+        # that drawing position.
+        self.reader.map.cells[4 * 8 + 4] = cell(level=4, shrouded=False)
+        self.reader.map.cells[2 * 8 + 2] = cell(level=0, shrouded=True)
+        row = self.call(x=4, y=4, fields=["visible"])["cells"][0]
+        self.assertTrue(row["visible"])
+
+        self.reader.map.cells[4 * 8 + 4] = cell(level=4, shrouded=True)
+        self.reader.map.cells[2 * 8 + 2] = cell(level=0, shrouded=False)
+        row = self.call(x=4, y=4, fields=["visible"])["cells"][0]
         self.assertFalse(row["visible"])
 
     def test_the_rectangle_keeps_row_major_order(self):

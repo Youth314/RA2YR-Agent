@@ -82,8 +82,8 @@ class ObjectPoolTests(unittest.TestCase):
 
     def test_never_seen_hidden_objects_are_not_revealed(self):
         reader, engine = self.make_engine([
-            unit(pointer_self=900),
-            unit(pointer_self=901, coordinates=NS(x=513, y=257, z=0)),
+            unit(pointer_self=900, pointer_house=200),
+            unit(pointer_self=901, pointer_house=200, coordinates=NS(x=513, y=257, z=0)),
         ])
         reader.map.cells[6].shrouded = True
         self.assertEqual(engine.query_units(visible=None)["returned"], 1)
@@ -92,18 +92,6 @@ class ObjectPoolTests(unittest.TestCase):
         reader.state.current_frame = 43
         engine.query_units()
         self.assertEqual(engine.query_units()["returned"], 2)
-
-    def test_current_visibility_beats_the_explored_flag(self):
-        reader, engine = self.make_engine([
-            unit(pointer_self=900),
-            unit(pointer_self=901, coordinates=NS(x=513, y=257, z=0)),
-        ])
-        # Still unexplored, but something keeps the cell in sight: that is how
-        # a building placed outside vision stays observable.
-        reader.map.cells[6].shrouded = True
-        reader.map.cells[6].visibility = -1
-        self.assertEqual(engine.query_units()["returned"], 2)
-        self.assertEqual(engine.query_units(visible=False)["units"], [])
 
     def test_partial_footprint_keeps_identity_and_history(self):
         reader, engine = self.make_engine([
@@ -115,8 +103,9 @@ class ObjectPoolTests(unittest.TestCase):
         self.assertTrue(first["visible"])
 
         reader.state.current_frame = 43
-        reader.state.objects[0].footprint_visible = True
-        reader.map.cells[center].shrouded = True
+        address = reader.state.objects[0].pointer_self
+        reader.map.cells[center] = NS(shrouded=True)
+        reader.map.cells[left] = NS(shrouded=False, objects=[NS(pointer_self=address)])
         row = engine.query_buildings(fields=["*"])["buildings"][0]
         self.assertEqual(row["id"], first["id"])
         self.assertTrue(row["visible"])
@@ -124,8 +113,7 @@ class ObjectPoolTests(unittest.TestCase):
         self.assertIsNotNone(engine._pool.resolve_address(first["id"]))
 
         reader.state.current_frame = 44
-        reader.state.objects[0].footprint_visible = False
-        reader.map.cells[left].shrouded = True
+        reader.map.cells[left] = NS(shrouded=True)
         self.assertEqual(engine.query_buildings()["returned"], 0)
         hidden = engine.query_buildings(visible=False, fields=["*"])["buildings"][0]
         self.assertEqual(hidden["id"], first["id"])
@@ -134,9 +122,9 @@ class ObjectPoolTests(unittest.TestCase):
             engine._pool.resolve_address(first["id"])
 
     def test_occluded_cell_drops_the_object_into_history(self):
-        reader, engine = self.make_engine()
+        reader, engine = self.make_engine([unit(pointer_house=200)])
         original = engine.query_units(fields=["*"])["units"][0]
-        reader.map.cells[5].visibility = 0
+        reader.map.cells[5].shrouded = True
         reader.state.current_frame = 43
         self.assertEqual(engine.query_units()["units"], [])
         hidden = engine.query_units(visible=False, fields=["*"])["units"][0]
