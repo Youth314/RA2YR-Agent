@@ -644,11 +644,23 @@ class EnginePort:
         self.refresh_state()
         self._require_in_game()
         before = self._line_row(line) if action == "remove_queued" else None
+        queued_before = 0
         arguments: dict[str, Any] = {"action": action, "line": line, "count": count}
         if action == "remove_queued":
             if type is None:
                 raise ValueError("remove_queued needs the type to drop")
             item = self._resolve_type(type)
+            queued_before = sum(int(row.get("count", 1)) for row in before["queue"]
+                                if row.get("type_id") == item["type_id"])
+            if queued_before == 0:
+                raise ValueError(f'"{item["type_id"]}" is not queued on the {line} line')
+            if queued_before > MAX_COUNT:
+                raise ValueError(
+                    f"{queued_before} queued items exceed the count limit {MAX_COUNT}; "
+                    "remove them in a later engine release or cancel the current item")
+            if count != queued_before:
+                raise ValueError(
+                    f"count must equal the queued quantity ({queued_before}) for remove_queued")
             arguments.update(pointer=item["pointer_self"],
                              array_index=item["array_index"],
                              abstract_type=item["abstract_type"])
@@ -683,10 +695,10 @@ class EnginePort:
         changed = bool(response.changed)
         if before is not None:
             # Older engines report changed=false after a queue mutation that
-            # did happen; the observable queue is the authoritative receipt.
-            before_count = sum(int(item.get("count", 1)) for item in before["queue"])
-            after_count = sum(int(item.get("count", 1)) for item in row["queue"])
-            changed = changed or after_count < before_count
+            # did happen; only this type's queue is the authoritative receipt.
+            after_count = sum(int(queue_row.get("count", 1)) for queue_row in row["queue"]
+                              if queue_row.get("type_id") == item["type_id"])
+            changed = changed or after_count < queued_before
         return {**row, "changed": changed}
 
     def order_units_to_cell(self, *, unit_ids: Sequence[int] | None = None,

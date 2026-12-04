@@ -297,12 +297,29 @@ class PortCommandTests(unittest.TestCase):
             port.place_building(type="GAPOWR")
 
     def test_remove_queued_passes_the_type_reference(self):
-        port, commands = self.make_port()
+        port, commands = self.make_port([factory(3, queue=(901, 901))], {},
+                                        catalog((901, "GII", "GI")))
         result = port.control_production(action="remove_queued", line="infantry",
                                          type="GI", count=2)
         self.assertTrue(result["changed"])
         self.assertEqual(commands.calls[0]["pointer"], 901)
         self.assertEqual(commands.calls[0]["count"], 2)
+
+    def test_remove_queued_requires_the_whole_queued_batch(self):
+        port, commands = self.make_port([factory(3, queue=(901, 901))], {},
+                                        catalog((901, "GII", "GI")))
+        with self.assertRaisesRegex(ValueError, "queued quantity \\(2\\)"):
+            port.control_production(action="remove_queued", line="infantry",
+                                    type="GI", count=1)
+        self.assertEqual(commands.calls, [])
+
+    def test_remove_queued_rejects_a_type_that_is_not_queued(self):
+        port, commands = self.make_port([factory(3, queue=(900,))], {},
+                                        catalog((900, "GAPOWR", "Allied Power Plant")))
+        with self.assertRaisesRegex(ValueError, "not queued"):
+            port.control_production(action="remove_queued", line="structures",
+                                    type="GAPOWR", count=1)
+        self.assertEqual(commands.calls, [])
 
     def test_suspend_addresses_the_item_being_built(self):
         objects = {500: obj(500, 901, object_type=1)}
