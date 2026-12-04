@@ -158,32 +158,6 @@ bool control(ra2::abi::ABIGameMD* abi, ra2::StateContext* ctx,
       (void)ctx->add_event(E, 1, false, false);
       return true;
     }
-    case ProductionControl::ACTION_REMOVE_QUEUED: {
-      auto* F = require_factory(H, A.line());
-      auto* item = require_type(ctx, A.object_type());
-      int queued = 0;
-      for (int i = 0; i < F->QueuedObjects.Count; i++) {
-        if (F->QueuedObjects.Items[i] == item) {
-          queued++;
-        }
-      }
-      if (queued == 0) {
-        return false;
-      }
-      const int count = item_count(A);
-      if (count != queued) {
-        throw std::runtime_error(
-            "remove_queued can only clear the whole queued batch of this type; "
-            "request count equal to the queued count, or cancel_current first");
-      }
-      // AbandonAll removes every queued item of the type and skips the
-      // current product. A single Abandon event also touches the current
-      // product when the type matches and can crash the engine; the direct
-      // FactoryClass call would desync.
-      add_production_event(ctx, ra2yrproto::ra2yr::NETWORK_EVENT_AbandonAll,
-                           item, 1);
-      return true;
-    }
     default:
       throw std::runtime_error("unsupported action");
   }

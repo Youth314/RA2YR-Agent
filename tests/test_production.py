@@ -115,6 +115,7 @@ class CommandStub:
     def __init__(self):
         self.calls = []
         self.place_query_result = None
+        self.on_production = None
 
     def read_value(self, field):
         # The engine drops the finished object from the factory once placed.
@@ -134,6 +135,8 @@ class CommandStub:
 
     def production_control(self, **kwargs):
         self.calls.append(kwargs)
+        if self.on_production is not None:
+            self.on_production(kwargs)
         return NS(accepted=kwargs.get("count", 1), changed=True)
 
     def place_query(self, **kwargs):
@@ -296,43 +299,27 @@ class PortCommandTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             port.place_building(type="GAPOWR")
 
-    def test_remove_queued_passes_the_type_reference(self):
-        port, commands = self.make_port([factory(3, queue=(901, 901))], {},
-                                        catalog((901, "GII", "GI")))
-        result = port.control_production(action="remove_queued", line="infantry",
-                                         type="GI", count=2)
-        self.assertTrue(result["changed"])
-        self.assertEqual(commands.calls[0]["pointer"], 901)
-        self.assertEqual(commands.calls[0]["count"], 2)
-
-    def test_remove_queued_requires_the_whole_queued_batch(self):
-        port, commands = self.make_port([factory(3, queue=(901, 901))], {},
-                                        catalog((901, "GII", "GI")))
-        with self.assertRaisesRegex(ValueError, "queued quantity \\(2\\)"):
-            port.control_production(action="remove_queued", line="infantry",
-                                    type="GI", count=1)
-        self.assertEqual(commands.calls, [])
-
-    def test_remove_queued_rejects_a_type_that_is_not_queued(self):
-        port, commands = self.make_port([factory(3, queue=(900,))], {},
-                                        catalog((900, "GAPOWR", "Allied Power Plant")))
-        with self.assertRaisesRegex(ValueError, "not queued"):
-            port.control_production(action="remove_queued", line="structures",
-                                    type="GAPOWR", count=1)
-        self.assertEqual(commands.calls, [])
-
-    def test_suspend_addresses_the_item_being_built(self):
+    def test_suspend_is_idempotent_and_addresses_the_current_item(self):
         objects = {500: obj(500, 901, object_type=1)}
         types = catalog((901, "GII", "GI"))
-        port, commands = self.make_port([factory(3, object_pointer=500, timer=12)],
-                                        objects, types)
-        result = port.control_production(action="suspend", line="infantry")
-        self.assertTrue(result["changed"])
+        factory_obj = factory(3, object_pointer=500, timer=12)
+        port, commands = self.make_port([factory_obj], objects, types)
+        commands.on_production = lambda kwargs: setattr(
+            factory_obj, "is_suspended", kwargs["action"] == "suspend")
+        first = port.control_production(action="suspend", line="infantry")
+        self.assertTrue(first["changed"])
+        self.assertTrue(first["paused"])
         self.assertEqual(commands.calls[0]["pointer"], 901)
+        second = port.control_production(action="suspend", line="infantry")
+        self.assertFalse(second["changed"])
+        self.assertEqual(len(commands.calls), 1)
+        resumed = port.control_production(action="resume", line="infantry")
+        self.assertTrue(resumed["changed"])
+        self.assertFalse(resumed["paused"])
 
-    def test_control_actions_reject_extra_types_and_unknown_actions(self):
+    def test_control_actions_reject_unknown_actions_and_extra_arguments(self):
         port, _ = self.make_port()
-        with self.assertRaisesRegex(ValueError, "does not take a type"):
+        with self.assertRaises(TypeError):
             port.control_production(action="suspend", line="infantry", type="GI")
         with self.assertRaisesRegex(ValueError, "action must be one of"):
             port.control_production(action="abandon", line="infantry")

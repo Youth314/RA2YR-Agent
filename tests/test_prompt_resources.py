@@ -26,8 +26,8 @@ from ra2yr_agent.mcp.server import MCPServer
 
 
 # Expected published payloads; intentional text/schema edits update these fingerprints.
-TOOLS_SHA256 = "6654726530d1a9e1e707fe64e30b9fdea91bd9d954750faf99acc4053c83f321"
-SCHEMA_SHA256 = "4abf36cd394141cccecd4ab70769ebc39e349ec9cf1f8bc469ceec7b7cca2bac"
+TOOLS_SHA256 = "bea9122ae02b0d7783c5c98fed304b6d5b7a59d2e3a880989d591f106e474c5d"
+SCHEMA_SHA256 = "44369840d820e84f50d4de34c20c5d4675e5d3fee166aa27e03cf8184ed127a3"
 INSTRUCTIONS_SHA256 = "510c2e66d346a629c7a2be8fb0421a1abbb4671702daa971ba98e7c2dd4cb0e8"
 RESOURCE_NAMES = (
     "mcp-instructions.md",
@@ -149,7 +149,7 @@ class PromptPayloadTests(unittest.TestCase):
                 with self.subTest(tool=tool["name"], parameter=name):
                     self.assertRegex(schema["description"], r"[\u4e00-\u9fff]")
                 count += 1
-        self.assertEqual(count, 78)
+        self.assertEqual(count, 76)
 
     def test_wildcard_parameter_help_matches_exclusive_selection(self):
         from ra2yr_agent.engine.map import validate_map_fields

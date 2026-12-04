@@ -10,7 +10,7 @@ import time
 from collections.abc import Callable, Sequence
 from copy import deepcopy
 from typing import Any
-from threading import Condition, RLock, Thread
+from threading import Condition, Lock, RLock, Thread
 
 from ..engine.buildable import (KINDS, LINE_NAMES, LINES, project_buildable,
                                 readable_entries)
@@ -48,7 +48,7 @@ def connect_settings(*, host: str | None = None, port: int | None = None,
 
 #: How long a command may wait for the engine to show its effect.
 COMMAND_TIMEOUT = 6.0
-PRODUCTION_ACTIONS = ("suspend", "resume", "cancel_current", "remove_queued")
+PRODUCTION_ACTIONS = ("suspend", "resume", "cancel_current")
 MAX_COUNT = 64
 MAX_NOTICE_NAME = 64
 #: The engine keeps three beacons per player house and eight houses in total.
@@ -142,6 +142,9 @@ class EnginePort:
         self._connection = "unknown"
         self._action_host: Any | None = None
         self._reader_lock = RLock()
+        # Production control is a read-modify-write over the same line; tool
+        # calls and Actions may arrive from different threads.
+        self._production_lock = Lock()
         self._frame_lock = Condition()
         self._frame_waiters = 0
         self._frame_pump: Thread | None = None
@@ -632,74 +635,48 @@ class EnginePort:
             time.sleep(0.2)
         return False
 
-    def control_production(self, *, action: str, line: str,
-                           type: str | None = None, count: int = 1) -> dict[str, Any]:
-        """Pause, resume, cancel, or drop queued items on one production line."""
+    def control_production(self, *, action: str, line: str) -> dict[str, Any]:
+        """Pause, resume, or cancel the item in production on one line."""
         if action not in PRODUCTION_ACTIONS:
             raise ValueError("action must be one of: " + ", ".join(PRODUCTION_ACTIONS))
         if line not in LINES:
             raise ValueError("line must be one of: " + ", ".join(LINES))
-        if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= MAX_COUNT:
-            raise ValueError(f"count must be an integer from 1 to {MAX_COUNT}")
-        self.refresh_state()
-        self._require_in_game()
-        before = self._line_row(line) if action == "remove_queued" else None
-        queued_before = 0
-        arguments: dict[str, Any] = {"action": action, "line": line, "count": count}
-        if action == "remove_queued":
-            if type is None:
-                raise ValueError("remove_queued needs the type to drop")
-            item = self._resolve_type(type)
-            queued_before = sum(int(row.get("count", 1)) for row in before["queue"]
-                                if row.get("type_id") == item["type_id"])
-            if queued_before == 0:
-                raise ValueError(f'"{item["type_id"]}" is not queued on the {line} line')
-            if queued_before > MAX_COUNT:
-                raise ValueError(
-                    f"{queued_before} queued items exceed the count limit {MAX_COUNT}; "
-                    "remove them in a later engine release or cancel the current item")
-            if count != queued_before:
-                raise ValueError(
-                    f"count must equal the queued quantity ({queued_before}) for remove_queued")
-            arguments.update(pointer=item["pointer_self"],
-                             array_index=item["array_index"],
-                             abstract_type=item["abstract_type"])
-        elif action == "cancel_current":
-            if type is not None:
-                raise ValueError("cancel_current does not take a type")
-            current = self._line_row(line)["current"]
+        with self._production_lock:
+            self.refresh_state()
+            self._require_in_game()
+            row = self._line_row(line)
+            current = row["current"]
             if current is None:
                 raise ValueError(f"the {line} line is not building anything")
+            desired = action == "suspend"
+            if action in ("suspend", "resume"):
+                if row["ready_to_place"]:
+                    raise ValueError(
+                        f"the {line} line has a completed building waiting for placement")
+                if bool(row["paused"]) == desired:
+                    return {**row, "changed": False}
             item = self._resolve_type(current["type_id"] or current["type_name"])
-            arguments.update(pointer=item["pointer_self"],
-                             array_index=item["array_index"],
-                             abstract_type=item["abstract_type"])
-        elif action in ("suspend", "resume"):
-            if type is not None:
-                raise ValueError(f"{action} does not take a type")
-            current = self._line_row(line)["current"]
-            if current is None:
-                raise ValueError(f"the {line} line is not building anything")
-            item = self._resolve_type(current["type_id"] or current["type_name"])
-            # The network Suspend event needs the current item explicitly; the
-            # engine must not infer it from a possibly stale local object.
-            arguments.update(pointer=item["pointer_self"],
-                             array_index=item["array_index"],
-                             abstract_type=item["abstract_type"])
-        elif type is not None:
-            raise ValueError(f"{action} does not take a type")
-        response = self._game_commands().production_control(**arguments)
-        time.sleep(0.3)
-        self.refresh_state(force=True)
-        row = self._line_row(line)
-        changed = bool(response.changed)
-        if before is not None:
-            # Older engines report changed=false after a queue mutation that
-            # did happen; only this type's queue is the authoritative receipt.
-            after_count = sum(int(queue_row.get("count", 1)) for queue_row in row["queue"]
-                              if queue_row.get("type_id") == item["type_id"])
-            changed = changed or after_count < queued_before
-        return {**row, "changed": changed}
+            arguments = {"action": action, "line": line,
+                         "pointer": item["pointer_self"],
+                         "array_index": item["array_index"],
+                         "abstract_type": item["abstract_type"]}
+            response = self._game_commands().production_control(**arguments)
+            # The engine applies Suspend/Abandon as a network event on a later
+            # frame; wait for the observed state so the next call is not made
+            # against a stale factory.
+            deadline = time.monotonic() + 2.0
+            while True:
+                time.sleep(0.1)
+                self.refresh_state(force=True)
+                row = self._line_row(line)
+                if action not in ("suspend", "resume") or bool(row["paused"]) == desired:
+                    break
+                if time.monotonic() >= deadline:
+                    break
+            changed = bool(response.changed)
+            if action in ("suspend", "resume"):
+                changed = bool(row["paused"]) == desired
+            return {**row, "changed": changed}
 
     def order_units_to_cell(self, *, unit_ids: Sequence[int] | None = None,
                             group: object = None, action: str,

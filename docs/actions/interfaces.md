@@ -85,9 +85,9 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 
 在指定地图格放置已完工的建筑，返回 `type_id`、`type_name`、`cell`、`position`、`placed`。坐标必填，不做自动选址；整块占地由引擎判定。该格不可放时直接报错，并给出三项逐格判定。
 
-### `control_production(*, action, line, type=None, count=1)`
+### `control_production(*, action, line)`
 
-单条产线控制：`suspend`、`resume`、`cancel_current`、`remove_queued`。`cancel_current` 要求该产线确实在产，不需要 `type`；`remove_queued` 必须给出 `type`，只作用于队列，且 `count` 必须等于该类型当前排队数量；它通过 `AbandonAll` 清空整批排队项，当前在产物品不受影响。多人对局通过引擎网络事件提交：`cancel_current` 使用 `Abandon`，`suspend`/`resume` 使用 `Suspend`，不再直接修改本地工厂。返回该产线最新状态并附带 `changed`。
+单条产线控制：`suspend`、`resume`、`cancel_current`，都要求该产线确实在产。`suspend`/`resume` 重复同向调用不会反转，已完成待放置的建筑不能暂停或恢复。多人对局通过引擎网络事件提交：`cancel_current` 使用 `Abandon`，`suspend`/`resume` 使用 `Suspend`，不再直接修改本地工厂。返回该产线最新状态并附带 `changed`。
 
 ## 单位命令
 
