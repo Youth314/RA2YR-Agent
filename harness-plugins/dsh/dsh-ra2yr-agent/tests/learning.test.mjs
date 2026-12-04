@@ -82,11 +82,11 @@ test('workspace requires explicit native HOME, initialized marker and real direc
 })
 
 test('extension selection unions tagged MCP metadata with static names; hosts remain static', () => {
-  const available = [{ name: 'produce' }, { name: 'start_game' },
+  const available = [{ name: 'produce' }, { name: 'start_match' },
     { name: 'extension', _meta: { ra2yr_extension: true } },
     { name: 'false_tag', _meta: { ra2yr_extension: 'true' } }, { name: 'plain' }]
   assert.deepEqual(selectTools(available, ['produce'], true).map(t => t.name), ['produce', 'extension'])
-  assert.deepEqual(selectTools(available, ['start_game'], false).map(t => t.name), ['start_game'])
+  assert.deepEqual(selectTools(available, ['start_match'], false).map(t => t.name), ['start_match'])
   assert.deepEqual(selectTools(available, [], false), available)
   assert.deepEqual(selectTools(available, ['extension'], true).map(t => t.name), ['extension'])
 })

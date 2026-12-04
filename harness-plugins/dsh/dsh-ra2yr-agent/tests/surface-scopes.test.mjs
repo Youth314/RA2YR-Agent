@@ -12,7 +12,7 @@ const plugin = dirname(dirname(fileURLToPath(import.meta.url)))
 const installed = path => import(pathToFileURL(join(dshRoot, path)).href)
 const options = { skip: !dshRoot && 'run through build.mjs test --dsh-root <checkout>' }
 const prefix = 'mcp__ra2yr__'
-const lifecycle = [`${prefix}connect_game`, `${prefix}start_game`, `${prefix}disconnect_game`]
+const lifecycle = [`${prefix}connect_seat`, `${prefix}start_match`, `${prefix}stop_match`]
 const gameplay = [`${prefix}query_units`, `${prefix}move_units`]
 const retrieval = ['read', 'read_image', 'glob', 'grep']
 const editing = ['bash', 'write', 'edit', 'skill']
@@ -126,7 +126,7 @@ test('role masks show editing and web tools to the host but not to the player', 
   for (const name of [...editing, ...web, 'spawn_player']) {
     assert.equal(h.names(player.agent).includes(name), false, `player must not see ${name}`)
   }
-  assert.equal(h.names(player.agent).includes(`${prefix}start_game`), false,
+  assert.equal(h.names(player.agent).includes(`${prefix}start_match`), false,
     'host lifecycle tools stay out of the player preset')
 
   // Another preset is not narrowed at all.

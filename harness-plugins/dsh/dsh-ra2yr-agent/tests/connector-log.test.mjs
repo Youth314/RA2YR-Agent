@@ -28,7 +28,7 @@ const hooks = registerHooks({
             if (globalThis.ra2yrConnectorTest.connectError) throw globalThis.ra2yrConnectorTest.connectError;
           }
           getInstructions() { return ''; }
-          async listTools() { return {tools: ['connect_game','query_state','cause_error'].map(name => ({name}))}; }
+          async listTools() { return {tools: ['connect_seat','query_state','cause_error'].map(name => ({name}))}; }
           async callTool(params) {
             const state = globalThis.ra2yrConnectorTest;
             state.calls.push(params);
@@ -71,7 +71,7 @@ test('MCP calls correlate through metadata, inherit process context and never pe
   assert.equal(env.RA2YR_SEAT, 'host')
   assert.match(env.RA2YR_INSTANCE_ID, /^mcp-/)
   assert.match(env.RA2YR_TRACE_ID, /^[\w-]+$/)
-  await connection.callAs('session-1', 'connect_game', { password: 'SECRET_ARGUMENT_PAYLOAD' })
+  await connection.callAs('session-1', 'connect_seat', { password: 'SECRET_ARGUMENT_PAYLOAD' })
   const params = state.calls[0]
   assert.equal(params._meta['ra2yr/client'], 'session-1')
   assert.match(params._meta.ra2yr_trace_id, /^[\w-]+$/)
@@ -88,7 +88,7 @@ test('MCP calls correlate through metadata, inherit process context and never pe
   const { records, text } = await readRecords(logger)
   assert.equal(text.includes('SECRET'), false)
   assert.equal(stderr.join('').includes('SECRET'), false)
-  const connect = records.filter(record => record.command === 'connect_game')
+  const connect = records.filter(record => record.command === 'connect_seat')
   assert.deepEqual(connect.map(record => record.phase), ['command.start', 'command.end'])
   assert.equal(connect[0].trace_id, params._meta.ra2yr_trace_id)
   assert.equal(connect[1].trace_id, connect[0].trace_id)
@@ -134,7 +134,7 @@ test('logging failures do not fail, retry or alter a successful MCP command', as
   const { context, config, state } = setup()
   const logger = new HostLogger({ RA2YR_AGENT_HOME: 'relative' }, { warn: () => {} })
   const connection = await open(context, config, () => {}, () => {}, () => {}, logger)
-  const result = await connection.callAs('session', 'connect_game', { secret: 'SECRET' })
+  const result = await connection.callAs('session', 'connect_seat', { secret: 'SECRET' })
   assert.equal(result.content[0].text, 'SECRET_RESULT_PAYLOAD')
   await logger.flush()
   assert.equal(state.calls.length, 1)
