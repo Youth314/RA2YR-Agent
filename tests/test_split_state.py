@@ -28,7 +28,7 @@ class SplitStateTests(unittest.TestCase):
                           "set_group", "query_groups", "clear_group",
                                   "notify_agent", "set_notice_sink", "subscribe_events",
                                   "start_events", "close",
-                                  "attach_game"})
+                                  "attach_game", "wait_frames", "frames", "attach_action_host"})
         signature = inspect.signature(EnginePort.refresh_state)
         self.assertEqual(list(signature.parameters), ["self", "force"])
         self.assertEqual(signature.parameters["force"].kind, inspect.Parameter.KEYWORD_ONLY)
@@ -261,7 +261,8 @@ class SplitStateTests(unittest.TestCase):
                                      "match_scores"})
         self.assertIs(info["stage"], GameStage.IN_GAME)
         keys = {"house_id", "name", "country_id", "alive", "defeated", "current_player",
-                "start_position", "start_cell", "color", "team", "superweapons"}
+                "start_credits", "is_human_player", "start_position", "start_cell",
+                "color", "team", "superweapons"}
         self.assertEqual(len(info["players"]), 2)
         for index, player in enumerate(info["players"]):
             self.assertEqual(set(player), keys)

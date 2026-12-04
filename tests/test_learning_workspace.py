@@ -108,6 +108,7 @@ class LearningWorkspaceTests(unittest.TestCase):
         with patch("ra2yr_agent.learning.workspace.initialize_learning", side_effect=lambda home: initialize_learning(home, repo=self.repo)):
             self.assertEqual(self.setup_main("init-learning"), 0)
         self.assertTrue((self.root / ".git").is_dir())
+        self.assertTrue((self.root / "actions" / "default").is_dir())
         self.assertEqual(snapshot(self.home.root / "config"), configs)
 
     def test_setup_init_learning_requires_initialized_home_without_writes(self):
@@ -119,7 +120,7 @@ class LearningWorkspaceTests(unittest.TestCase):
         self.initialize()
         self.assertEqual(json.loads((self.root / MARKER).read_text()), {"schema": 1})
         self.assertEqual(json.loads((self.root / "actions.json").read_text()),
-                         {"modules": [], "default": True, "tools": {}})
+                         {"default": True, "modules": [], "tools": {}})
         self.assertEqual(self.git("rev-parse", "--show-toplevel"), str(self.root))
         self.assertEqual(self.git("ls-files"), "")
         head = subprocess.run(["git", "-C", str(self.root), "rev-parse", "--verify", "HEAD"],
@@ -133,6 +134,7 @@ class LearningWorkspaceTests(unittest.TestCase):
             self.assertEqual((self.root / relative).resolve(), target)
         for relative in ("actions", "knowledge", "tests"):
             self.assertTrue((self.root / relative).is_dir())
+        self.assertTrue((self.root / "actions/__init__.py").is_file())
         self.assertTrue((self.root / "knowledge/tools/inspect.py").is_file())
         self.assertFalse((self.root / "knowledge/ignored.bin").exists())
         self.assertEqual(snapshot(self.repo), source)

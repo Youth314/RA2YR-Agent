@@ -55,15 +55,15 @@ function createStderrTail() {
  * Open the connection once.
  *
  * `notifications/message` params go straight to `onEvent`; a throwing handler
- * is logged instead of breaking the transport. A successful `connect_game`
- * reports the calling session to `onConnectGame`.
+ * is logged instead of breaking the transport. A successful `connect_seat`
+ * reports the calling session to `onSeatBound`, so its queue starts clean.
  * @param ctx - plugin context owning the child process.
  * @param config - resolved server config.
  * @param onEvent - receiver for each notification's params.
- * @param onConnectGame - receiver for the session that attached the game.
+ * @param onSeatBound - receiver for the session that bound a seat.
  * @returns the live connection handle.
  */
-export async function open(ctx, config, onEvent, onConnectGame = () => { }, onClose = () => { }, logger = hostLogger()) {
+export async function open(ctx, config, onEvent, onSeatBound = () => { }, onClose = () => { }, logger = hostLogger()) {
     const connectionTrace = newTraceId();
     const instanceId = `mcp-${newTraceId()}`;
     const client = new Client({ name: 'dsh-ra2yr-agent', version: '0.1.0' }, { capabilities: {} });
@@ -117,8 +117,29 @@ export async function open(ctx, config, onEvent, onConnectGame = () => { }, onCl
     const instructions = serverText === ''
         ? ''
         : `### MCP server: ${config.serverName}\n\n${serverText}`;
-    const tools = (await client.listTools(undefined, { cacheMode: 'refresh' })).tools;
+    let tools = (await client.listTools(undefined, { cacheMode: 'refresh' })).tools;
     let closed = false;
+    const toolListeners = new Set();
+    const refreshTools = async () => {
+        try {
+            tools = (await client.listTools(undefined, { cacheMode: 'refresh' })).tools;
+            for (const listener of [...toolListeners]) {
+                try {
+                    listener(tools);
+                }
+                catch { /* one preset must not break the rest */ }
+            }
+        }
+        catch (error) {
+            logger.emit({ component: 'mcp', phase: 'connection.error', trace_id: connectionTrace,
+                instance_id: instanceId, result: 'error', error_code: 'tool_failed' });
+            ctx.logger.warn(`dsh-ra2yr-agent(${config.serverName}): tool refresh failed: ${String(error)}`);
+        }
+    };
+    client.fallbackNotificationHandler = async (notification) => {
+        if (notification.method === 'notifications/tools/list_changed')
+            await refreshTools();
+    };
     const invoke = async (caller, agent, name, args, signal) => {
         const traceId = newTraceId();
         const started = performance.now();
@@ -145,8 +166,8 @@ export async function open(ctx, config, onEvent, onConnectGame = () => { }, onCl
                     result: result.isError ? 'error' : 'ok' });
             }
             // A failed call keeps the previous owner; seat-aware servers route events themselves.
-            if (name === 'connect_game' && !result.isError)
-                onConnectGame(agent);
+            if (name === 'connect_seat' && !result.isError)
+                onSeatBound(agent);
             return result;
         }
         catch (error) {
@@ -158,7 +179,12 @@ export async function open(ctx, config, onEvent, onConnectGame = () => { }, onCl
     };
     return {
         instructions,
-        tools,
+        get tools() { return tools; },
+        onToolsChanged(listener) {
+            toolListeners.add(listener);
+            return () => { toolListeners.delete(listener); };
+        },
+        refreshTools,
         diagnose: () => ({ stderrTail: tail.snapshot() }),
         async call(name, args, agent, signal) {
             // The server routes by caller, so the session identity travels out of
@@ -173,6 +199,7 @@ export async function open(ctx, config, onEvent, onConnectGame = () => { }, onCl
             if (closed)
                 return;
             closed = true;
+            toolListeners.clear();
             await client.close();
         },
     };

@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "src"))
 from ra2yr_agent.learning.actions import load_learning_actions, validate_action  # noqa: E402
+from ra2yr_agent.actions.loader import ACTIONS_DIR, CONFIG_NAME, LEARNING_DIR  # noqa: E402
 from ra2yr_agent.learning.workspace import MARKER, checked_path  # noqa: E402
 from ra2yr_agent.paths import AgentHome  # noqa: E402
 from ra2yr_agent.actions import ACTION_NAMES, Action  # noqa: E402
@@ -67,27 +68,40 @@ def generate(root: Path, name: str, description: str, params: list[str], optiona
     existing = load_learning_actions(home)
     if name in ACTION_NAMES | LIFECYCLE_NAMES | {item.name for item in existing.actions}:
         raise ValueError(f"Action name already exists: {name}")
-    manifest_path = checked_path(root, "actions.json")
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    destination = checked_path(root, f"actions/{name}.py")
-    if destination.exists():
+    actions_root = home.root / LEARNING_DIR / ACTIONS_DIR
+    if actions_root.is_symlink():
+        raise ValueError(f"refusing to write through a symlinked Action root: {actions_root}")
+    manifest_path = home.root / LEARNING_DIR / CONFIG_NAME
+    if manifest_path.is_symlink():
+        raise ValueError(f"refusing to replace a symlinked manifest: {manifest_path}")
+    destination = actions_root / f"{name}.py"
+    if destination.exists() or destination.is_symlink():
         raise ValueError(f"refusing to overwrite: {destination}")
     schema = {"type": "object", "properties": dict(entries),
               "required": [key for key in names if key not in optional], "additionalProperties": False}
     validate_action(Action(name=name, description=description.strip(), input_schema=schema,
                            invoke=lambda port, arguments: None))
+    if destination.parent.is_symlink():
+        raise ValueError(f"refusing to write through a symlinked directory: {destination.parent}")
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest = (json.loads(manifest_path.read_text(encoding="utf-8"))
+                if manifest_path.exists() else {})
     source = ("from ra2yr_agent.actions.base import Action\n\n\n"
               "def invoke(port, arguments):\n"
               "    raise NotImplementedError('Implement this Action and add offline tests before enabling it')\n\n\n"
               f"ACTION = Action(name={name!r}, description={description.strip()!r},\n"
               f"                input_schema={schema!r}, invoke=invoke)\n")
-    manifest.setdefault("modules", []).append(destination.relative_to(root).as_posix())
+    manifest.setdefault("default", True)
+    manifest.setdefault("modules", [])
+    relative = destination.relative_to(actions_root).as_posix()
+    if relative not in manifest["modules"]:
+        manifest["modules"].append(relative)
     manifest.setdefault("tools", {})[name] = False
     destination.parent.mkdir(parents=True, exist_ok=True)
     with destination.open("x", encoding="utf-8") as stream:
         stream.write(source)
     created = destination.stat()
-    temporary = checked_path(root, f".actions-{uuid4().hex}.json")
+    temporary = manifest_path.parent / f".actions-{uuid4().hex}.json"
     try:
         with temporary.open("x", encoding="utf-8") as stream:
             json.dump(manifest, stream, ensure_ascii=False, indent=2)

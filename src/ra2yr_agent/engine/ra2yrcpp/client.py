@@ -163,7 +163,7 @@ class RA2YRCppClient:
         except (URLError, TimeoutError, OSError) as exc:
             kind = connection_failure_kind(exc)
             if kind == "refused":
-                advice = "Check whether the game is running and connect_game is attached."
+                advice = "Check whether the game is running; the seat is bound with connect_seat."
                 label = "refused"
             elif kind == "timeout":
                 advice = "The game may be busy or unresponsive; check the match before retrying."

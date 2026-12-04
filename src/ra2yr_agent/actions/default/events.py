@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from .base import Action
+from ra2yr_agent.actions.base import Action
 
 #: Game event published when the local player's building finishes and waits for
 #: placement. The engine emits one record per completed building.

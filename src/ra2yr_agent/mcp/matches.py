@@ -10,15 +10,16 @@ from __future__ import annotations
 
 import hashlib
 import secrets
-import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
 from ra2yr_agent.runtime import GameProcessManager, GameProcessError
+from ra2yr_agent.runtime import handoff
 from ra2yr_agent.runtime.instance import INSTANCE_NAME, read_instance as _read_instance
 from ra2yr_agent.runtime.match_check import check_match
+from ra2yr_agent.runtime.prepared import PreparedSnapshot, read_prepared
 
 
 class MatchError(ValueError):
@@ -44,12 +45,11 @@ class Binding:
 
     key_hash: str = ""
     holder: str | None = None
-    epoch: int = 0
     acquired_at: str = ""
     revoked: set[str] = field(default_factory=set)
 
     def to_dict(self) -> dict:
-        return {"holder": self.holder, "epoch": self.epoch,
+        return {"holder": self.holder,
                 "acquired_at": self.acquired_at, "bound": self.holder is not None}
 
 
@@ -68,9 +68,27 @@ class Seat:
     stream_started: bool = False
 
     def to_dict(self) -> dict:
-        return {"seat": self.index, "name": self.name,
+        data = {"seat": self.index, "name": self.name,
                 "directory": str(self.target), "port": self.port,
                 **self.binding.to_dict()}
+        seat_id = getattr(self.manager, "seat_id", None)
+        if seat_id:
+            data["seat_id"] = seat_id
+        return data
+
+
+@dataclass(frozen=True)
+class PreparedChange:
+    """What a re-registration noticed about the prepared directories."""
+
+    changed: bool = False
+    #: The configuration fingerprint changed; a new match (and keys) is needed.
+    configuration: bool = False
+    #: Seat names/ports changed and were applied in place.
+    seats: bool = False
+
+    def __bool__(self) -> bool:
+        return self.changed
 
 
 @dataclass
@@ -86,6 +104,8 @@ class Match:
     running: bool = False
     #: Seats whose game instance reported that its scenario ended.
     ended_seats: set[int] = field(default_factory=set, repr=False)
+    #: Prepared-directory identity captured at registration time.
+    prepared: dict[int, PreparedSnapshot] = field(default_factory=dict, repr=False)
 
     def to_dict(self) -> dict:
         return {"match": self.id, "name": self.name,
@@ -124,7 +144,8 @@ class MatchRegistry:
     def __init__(self, *, manager_factory=None, engine_factory=None) -> None:
         self._matches: dict[str, Match] = {}
         self._audit: list[dict] = []
-        self._host: str | None = None
+        #: Sessions that lost a seat through a takeover; used only for error text.
+        self._displaced: dict[str, dict] = {}
         self._manager = manager_factory or (lambda target: GameProcessManager(target=target))
         self._engine_factory = engine_factory or self._default_engine
 
@@ -136,11 +157,11 @@ class MatchRegistry:
 
     # -- registration ------------------------------------------------------
 
-    def create(self, targets, name="") -> Match:
+    def create(self, targets, name="", *, match_id=None) -> Match:
         """Register the seats described by these prepared directories."""
         if not targets:
             raise MatchError("a match needs at least one prepared directory")
-        entries = []
+        prepared = []
         seen_ports = set()
         seen_targets = set()
         for target in targets:
@@ -152,21 +173,51 @@ class MatchRegistry:
                 if any(seat.target == directory for seat in match.seats):
                     raise MatchError(f"{directory} already belongs to match {match.id}")
             info = read_instance(target)
+            try:
+                snapshot = read_prepared(target)
+            except GameProcessError as error:
+                raise MatchError(str(error)) from error
+            if snapshot.stale:
+                raise MatchError(
+                    f"{directory} was modified after preparation: "
+                    + ", ".join(snapshot.stale) + "; run prepare --update")
             if info["port"] in seen_ports:
                 raise MatchError(f"two seats share service port {info['port']}")
             seen_ports.add(info["port"])
+            try:
+                previous = handoff.live(directory)
+            except GameProcessError as error:
+                raise MatchError(str(error)) from error
+            prepared.append((directory, info, previous, snapshot))
+        live = [item[2] for item in prepared]
+        known = {item["match_id"] for item in live if item is not None}
+        if match_id is None:
+            if all(item is not None for item in live) and len(known) == 1:
+                match_id = known.pop()
+            else:
+                match_id = handoff.new_match_id()
+        entries = []
+        for directory, info, previous, snapshot in prepared:
             fresh = self._take_key()
             binding = Binding(key_hash=key_hash(fresh))
-            entries.append((Seat(name=info["name"], index=info["seat"],
-                                 target=directory, port=info["port"],
-                                 manager=self._manager(directory),
-                                 binding=binding), fresh))
+            manager = self._manager(directory)
+            if manager is not None:
+                manager.match_id = match_id
+                manager.seat_index = info["seat"]
+                if previous is not None:
+                    manager.seat_id = previous["seat_id"]
+            seat = Seat(name=info["name"], index=info["seat"],
+                        target=directory, port=info["port"],
+                        manager=manager, binding=binding)
+            entries.append((seat, fresh, snapshot))
         entries.sort(key=lambda item: item[0].index)
-        seats = [seat for seat, _key in entries]
-        keys = [key for _seat, key in entries]
+        seats = [seat for seat, _key, _snapshot in entries]
+        keys = [key for _seat, key, _snapshot in entries]
         if len({seat.index for seat in seats}) != len(seats):
             raise MatchError("two directories claim the same seat")
-        match = Match(id="match-" + uuid.uuid4().hex, seats=seats, name=name, keys=keys)
+        match = Match(id=match_id, seats=seats, name=name, keys=keys,
+                      prepared={seat.index: snapshot
+                                for seat, _key, snapshot in entries})
         self._matches[match.id] = match
         return match
 
@@ -180,16 +231,10 @@ class MatchRegistry:
         """
         match = self.get(match_id)
         if not match.seats:
-            return {"match": match.id, "seats": []}
-        unbound = [seat.index for seat in match.seats if seat.binding.holder is None]
-        if unbound:
-            raise MatchError("seats " + ", ".join(map(str, unbound))
-                             + " have no connected agent; every agent must call "
-                               "connect_seat before start_match")
-        unstarted = [seat.index for seat in match.seats if not seat.stream_started]
-        if unstarted:
-            raise MatchError("seats " + ", ".join(map(str, unstarted))
-                             + " have no event stream; reconnect them with connect_seat")
+            return {"match": match.id, "state": "empty", "running": False, "seats": []}
+        # Starting a game is independent of whether a model has claimed its
+        # seat: a broken agent can reconnect later without restarting the match.
+        # The event stream starts on connect_seat, not here.
         # The seats were registered earlier; prove the directories still agree
         # before the game would load two different configurations or maps.
         problems = check_match([seat.target for seat in match.seats])
@@ -198,10 +243,26 @@ class MatchRegistry:
                              + "; ".join(problems))
         with ThreadPoolExecutor(max_workers=len(match.seats)) as pool:
             outcomes = list(pool.map(self._start_seat, match.seats))
-        match.running = any(outcome.get("state") == "running" for outcome in outcomes)
-        return {"match": match.id,
-                "seats": [{"seat": seat.index, **outcome}
+        states = [outcome.get("state", "error") for outcome in outcomes]
+        match.running = any(state in ("running", "starting") for state in states)
+        aggregate = self._aggregate(states)
+        return {"match": match.id, "state": aggregate, "running": match.running,
+                "seats": [{"seat": seat.index, "process": outcome}
                           for seat, outcome in zip(match.seats, outcomes)]}
+
+    @staticmethod
+    def _aggregate(states):
+        if not states:
+            return "empty"
+        if all(state == "stopped" for state in states):
+            return "stopped"
+        if all(state == "running" for state in states):
+            return "running"
+        if all(state in ("running", "starting") for state in states):
+            return "starting"
+        if any(state in ("error", "failed") for state in states):
+            return "partial"
+        return "partial"
 
     @staticmethod
     def _start_seat(seat: Seat) -> dict:
@@ -232,6 +293,23 @@ class MatchRegistry:
         return {"match": match.id,
                 "seats": [{"seat": seat.index, **outcome}
                           for seat, outcome in zip(match.seats, outcomes)]}
+
+    def _inspect(self, match: Match) -> dict:
+        """Report the configured game processes, not seat bindings."""
+        seats = []
+        states = []
+        for seat in match.seats:
+            try:
+                process = seat.manager.status()
+            except Exception as error:  # noqa: BLE001 - one dead seat must not hide the rest
+                process = {"state": "error", "game": None,
+                           "message": f"{type(error).__name__}: {error}"}
+            states.append(process.get("state", "error"))
+            seats.append({"seat": seat.index, "process": process, **seat.to_dict()})
+        return {"match": match.id, "name": match.name,
+                "state": self._aggregate(states),
+                "running": any(state in ("running", "starting") for state in states),
+                "seats": seats}
 
     @staticmethod
     def _stop_seat(seat: Seat, *, force: bool) -> dict:
@@ -316,51 +394,24 @@ class MatchRegistry:
                        for seat in self.seats()):
                 return candidate
 
-    # -- host --------------------------------------------------------------
+    # -- displaced sessions -------------------------------------------------
 
-    @property
-    def host(self) -> str | None:
-        return self._host
-
-    def claim_host(self, client) -> None:
-        """Lifecycle operations require the host while a match is running.
-
-        With no running match there is nothing to protect, so whichever session
-        arrives first takes the role; that also unsticks a host session that is
-        gone but never released.
-        """
+    def displaced(self, client) -> dict | None:
+        """Why this session lost its last seat, or None when it never had one."""
         if not isinstance(client, str) or not client:
-            raise MatchError("this operation needs a caller identity")
-        if self._host is None or not self._running():
-            if self._host != client:
-                self._audit.append({"action": "host", "client": client, "seat": None,
-                                    "match": "", "epoch": 0,
-                                    "at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
-            self._host = client
+            return None
+        return self._displaced.get(client)
+
+    def _displace(self, client, seat: Seat, reason: str) -> None:
+        if not isinstance(client, str) or not client:
             return
-        if self._host != client:
-            raise MatchError("only the host session may change matches")
-
-    def _running(self) -> bool:
-        return any(match.running for match in self._matches.values())
-
-    def release_host(self) -> None:
-        """Forget the host binding so a later session can take it."""
-        if self._host is None:
-            return
-        previous, self._host = self._host, None
-        self._audit.append({"action": "release-host", "client": previous, "seat": None,
-                            "match": "", "epoch": 0,
-                            "at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
-
-    def issue_key(self, seat: Seat) -> str:
-        """Rotate one seat's key without taking control of it (host operation)."""
-        fresh = self._take_key()
-        seat.binding.revoked.add(seat.binding.key_hash)
-        seat.binding.key_hash = key_hash(fresh)
-        self._match_of(seat).set_key(seat, fresh)
-        self._record(seat, "rotate", seat.binding.holder)
-        return fresh
+        self._displaced[client] = {
+            "match_id": self.match_of(seat),
+            "seat_id": getattr(seat.manager, "seat_id", None),
+            "seat_index": seat.index,
+            "seat_name": seat.name,
+            "reason": reason,
+        }
 
     def seat_by_key(self, key) -> Seat | None:
         if not isinstance(key, str) or not key:
@@ -390,11 +441,13 @@ class MatchRegistry:
             if other is not seat and other.binding.holder == client:
                 other.binding.holder = None
                 self._record(other, "release", client)
+        if previous is not None and previous != client:
+            self._displace(previous, seat, "seat_taken_over")
+        self._displaced.pop(client, None)
         seat.binding.revoked.add(seat.binding.key_hash)
         fresh = self._take_key()
         seat.binding.key_hash = key_hash(fresh)
         seat.binding.holder = client
-        seat.binding.epoch += 1
         seat.binding.acquired_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         self._match_of(seat).set_key(seat, fresh)
         self._record(seat, "claim", client)
@@ -422,34 +475,77 @@ class MatchRegistry:
             seat.binding.key_hash = ""
             seat.binding.revoked.clear()
             seat.binding.holder = None
-            seat.binding.epoch = 0
             seat.binding.acquired_at = ""
         removed.keys.clear()
         removed.ended_seats.clear()
         removed.running = False
-        if not self._matches:
-            self.release_host()
+        for client, record in list(self._displaced.items()):
+            if record.get("match_id") == removed.id:
+                self._displaced.pop(client, None)
+
+    def reconcile(self, match: Match, *, apply: bool = True) -> PreparedChange:
+        """Compare registered seats with their directories after a re-prepare.
+
+        Configuration changes are reported but never applied: the caller must
+        retire the match and create a new one so keys are rotated. Seat
+        name/port changes are applied in place by closing the stale connection.
+        A generated file that no longer matches the manifest is refused; that
+        usually means a prepare run failed halfway.
+        """
+        seats = False
+        engine = False
+        replacements: dict[int, PreparedSnapshot] = {}
+        for seat in match.seats:
+            try:
+                snapshot = read_prepared(seat.target)
+            except GameProcessError as error:
+                raise MatchError(str(error)) from error
+            if snapshot.stale:
+                raise MatchError(
+                    f"{seat.target} was modified after preparation: "
+                    + ", ".join(snapshot.stale) + "; run prepare --update")
+            old = match.prepared.get(seat.index)
+            if old is None:
+                replacements[seat.index] = snapshot
+                continue
+            if old.fingerprint is not None and snapshot.fingerprint is not None:
+                configuration = old.fingerprint != snapshot.fingerprint
+            else:
+                configuration = old.configuration_changed(snapshot)
+            if configuration:
+                return PreparedChange(changed=True, configuration=True)
+            if (old.seat != snapshot.seat or old.udp_port != snapshot.udp_port
+                    or old.player_count != snapshot.player_count
+                    or old.seats != snapshot.seats):
+                return PreparedChange(changed=True, configuration=True)
+            if old.name != snapshot.name or old.port != snapshot.port:
+                if apply:
+                    seat.name = snapshot.name
+                    seat.port = snapshot.port
+                    engine, seat.engine = seat.engine, None
+                    close = getattr(engine, "close", None)
+                    if callable(close):
+                        try:
+                            close()
+                        except Exception:  # noqa: BLE001 - a dead connection must not block
+                            pass
+                seats = True
+                replacements[seat.index] = snapshot
+                continue
+            if old.generated_files_changed(snapshot):
+                raise MatchError(
+                    f"{seat.target} generated files changed without a new configuration; "
+                    "run prepare --update")
+            if old.engine_files_changed(snapshot):
+                engine = True
+            replacements[seat.index] = snapshot
+        if apply and replacements:
+            match.prepared.update(replacements)
+        return PreparedChange(changed=seats or engine, seats=seats)
 
     def refresh(self, match: Match) -> bool:
-        """Re-read each seat's description; report whether anything changed."""
-        changed = False
-        for seat in match.seats:
-            info = read_instance(seat.target)
-            if info["seat"] != seat.index:
-                raise MatchError(
-                    f"{seat.target} now describes seat {info['seat']}, not {seat.index}")
-            if info["name"] != seat.name or info["port"] != seat.port:
-                seat.name = info["name"]
-                seat.port = info["port"]
-                engine, seat.engine = seat.engine, None
-                close = getattr(engine, "close", None)
-                if callable(close):
-                    try:
-                        close()
-                    except Exception:  # noqa: BLE001 - a dead connection must not block
-                        pass
-                changed = True
-        return changed
+        """Backward-compatible boolean wrapper around :meth:`reconcile`."""
+        return self.reconcile(match).changed
 
     def _take_key(self) -> str:
         """One fresh key that no seat in this registry has ever had."""
@@ -458,7 +554,6 @@ class MatchRegistry:
     def _record(self, seat: Seat, action: str, client) -> None:
         self._audit.append({"seat": seat.index, "match": self.match_of(seat),
                             "action": action, "client": client,
-                            "epoch": seat.binding.epoch,
                             "at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
 
     def match_of(self, seat: Seat) -> str:
@@ -485,18 +580,11 @@ class MatchRegistry:
 
     def status(self, match_id=None) -> dict:
         matches = [self.get(match_id)] if match_id is not None else self.matches()
-        report = []
-        for match in matches:
-            seats = []
-            for seat in match.seats:
-                try:
-                    seats.append({**seat.to_dict(), **seat.manager.status()})
-                except (GameProcessError, OSError) as error:
-                    seats.append({**seat.to_dict(), "state": "error", "message": str(error)})
-            report.append({"match": match.id, "name": match.name, "seats": seats})
-        return {"matches": report}
+        return {"matches": [self._inspect(match) for match in matches]}
+
+    def list_status(self) -> list[dict]:
+        return [self._inspect(match) for match in self.matches()]
 
     def close(self) -> None:
         for match in list(self._matches.values()):
             self.retire(match)
-        self.release_host()

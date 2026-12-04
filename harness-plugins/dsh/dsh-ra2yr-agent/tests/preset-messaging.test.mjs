@@ -58,17 +58,18 @@ test('player preset MCP list is limited to seat claim and gameplay tools', () =>
   assert.deepEqual(toolNames('preset-ra2yr'), [
     'connect_seat', 'clear_group', 'control_production', 'get_game_info',
     'get_map_cells', 'get_player_state', 'get_production_state',
-    'launch_chronosphere', 'launch_superweapon', 'list_buildable', 'order_units',
+    'launch_chronosphere', 'launch_superweapon', 'list_actions', 'list_buildable',
+    'order_units',
     'order_units_to_cell', 'order_units_to_target', 'place_building', 'produce',
     'query_buildings', 'query_groups', 'query_units', 'redeploy_building',
     'sell_buildings', 'set_building_repair', 'set_group', 'set_primary_factory',
-    'set_rally_point', 'unload_building',
+    'set_rally_point', 'stop_action', 'unload_building',
   ])
 })
 
 test('host preset MCP list contains lifecycle tools only', () => {
   assert.deepEqual(toolNames('preset-ra2yr-host'), [
-    'get_current_match', 'release_host', 'list_matches', 'start_match',
-    'stop_match', 'rotate_seat', 'start_game', 'get_game_status', 'stop_game',
+    'register_match', 'get_seat_keys', 'list_matches', 'start_match', 'stop_match',
+    'reload_actions',
   ])
 })

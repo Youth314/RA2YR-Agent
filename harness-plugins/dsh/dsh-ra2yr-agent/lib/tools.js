@@ -35,35 +35,56 @@ export async function apply(ctx, config) {
         ctx.logger.error(`dsh-ra2yr-agent(${config.serverName}): no game tools published: ${String(error)}`);
         return;
     }
-    const available = connection.tools();
-    // The connection preserves listTools metadata verbatim, including _meta.
-    const wanted = selectTools(available, config.tools, config.includeExtensions);
-    for (const missing of config.tools.filter(name => !available.some(tool => tool.name === name))) {
+    const disposers = [];
+    let stopped = false;
+    const disposeTools = () => {
+        while (disposers.length > 0)
+            disposers.pop()?.();
+    };
+    /** Publish the current list; called once at start and on every refresh. */
+    const publish = () => {
+        if (stopped)
+            return;
+        const available = connection.tools();
+        const wanted = selectTools(available, config.tools, config.includeExtensions);
+        const next = [];
+        try {
+            for (const tool of wanted) {
+                next.push(ctx.tools.register(createMcpToolDefinition(ctx, {
+                    name: publicName(config.serverName, tool.name),
+                    rawName: tool.name,
+                    description: tool.description ?? '',
+                    inputSchema: tool.inputSchema,
+                    outputSchema: tool.outputSchema,
+                    taskRequired: tool.execution?.taskSupport === 'required',
+                    call: (args, execution) => connection.call(tool.name, args, execution.agent, execution.signal),
+                })));
+            }
+        }
+        catch (error) {
+            for (const dispose of next)
+                dispose();
+            ctx.logger.error(`dsh-ra2yr-agent(${config.serverName}): tool registration failed: ${String(error)}`);
+            return;
+        }
+        disposeTools();
+        disposers.push(...next);
+    };
+    for (const missing of config.tools.filter(name => !connection.tools().some(tool => tool.name === name))) {
         ctx.logger.warn(`dsh-ra2yr-agent(${config.serverName}): no such tool ${missing}`);
     }
-    const disposers = [];
+    publish();
+    let stopListening = () => { };
     try {
-        for (const tool of wanted) {
-            disposers.push(ctx.tools.register(createMcpToolDefinition(ctx, {
-                name: publicName(config.serverName, tool.name),
-                rawName: tool.name,
-                description: tool.description ?? '',
-                inputSchema: tool.inputSchema,
-                outputSchema: tool.outputSchema,
-                taskRequired: tool.execution?.taskSupport === 'required',
-                call: (args, execution) => connection.call(tool.name, args, execution.agent, execution.signal),
-            })));
-        }
+        stopListening = connection.onToolsChanged(() => { publish(); });
     }
     catch (error) {
-        while (disposers.length > 0)
-            disposers.pop()?.();
-        ctx.logger.error(`dsh-ra2yr-agent(${config.serverName}): tool registration failed: ${String(error)}`);
-        throw error;
+        ctx.logger.warn(`dsh-ra2yr-agent(${config.serverName}): tool refresh unavailable: ${String(error)}`);
     }
     ctx.effect(() => () => {
-        while (disposers.length > 0)
-            disposers.pop()?.();
+        stopped = true;
+        stopListening();
+        disposeTools();
     }, 'ra2yr-tools.registry');
     // Server instructions belong in the system prompt, as the stock bridge does.
     ctx.effect(() => ctx.systemPrompt.section({

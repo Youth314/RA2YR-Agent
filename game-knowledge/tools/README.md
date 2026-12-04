@@ -5,7 +5,7 @@
 先查看参数：
 
 ```bash
-python3 game-knowledge/tools/rules_catalog.py --help
+python3 knowledge/tools/rules_catalog.py --help
 ```
 
 使用时将目标 YR 安装目录内的 `rulesmd.ini` 路径作为位置参数传入；省略 `-o` 时输出到终端，指定 `-o` 时写入该路径。若输出文件已存在会被覆盖，运行前应选择新路径或确认可覆盖。

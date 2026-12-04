@@ -31,7 +31,7 @@ export interface Config {
     maxPending: number;
     /**
      * Session identity to deliver to. Leave empty: the session that calls
-     * `connect_game` owns the events and is resolved at connect time.
+     * `connect_seat` owns the events and is resolved at bind time.
      */
     targetSession: string;
     /**

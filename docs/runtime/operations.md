@@ -17,7 +17,7 @@ python3 scripts/run_game.py focus      # 把游戏窗口置前
 python3 scripts/run_game.py stop       # 强制结束本目录启动的进程
 ```
 
-服务在启动后约三秒开始监听，`start` 默认最多等待 60 秒。命令行 `stop` 直接强制终止归属进程；MCP 的 `stop_game` 默认先请窗口管理器退出游戏，进程不退时自动终止并返回 `forced=true`，两者差异见[游戏进程生命周期接口](game-process.md)。`taskkill` 的中文输出按容错解码读取。
+服务在启动后约三秒开始监听，`start` 默认最多等待 60 秒。命令行 `stop` 直接强制终止归属进程；MCP 的 `stop_match` 默认先请游戏退出，进程不退时自动终止并返回 `forced=true`，两者差异见[游戏进程生命周期接口](game-process.md)。`taskkill` 的中文输出按容错解码读取。
 
 `start` 同时输出按席位分配到的核，例如 `Affinity: cpu 2 (mask 4)`；`Affinity: not verified ...` 表示读回掩码与目标不一致，`Affinity: not applied ...` 表示没有可用的席位或设置被拒。现场核对用 `(Get-Process -Id <pid>).ProcessorAffinity`，规则与开关见[CPU 亲和性](game-process.md#cpu-亲和性)。
 

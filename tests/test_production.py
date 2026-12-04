@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from ra2yr_agent.engine.buildable import LINES, readable_entries
 from ra2yr_agent.engine.production import (PRODUCTION_STEPS, find_type,
                                            project_production, type_key)
-from ra2yr_agent.engine_port import EnginePort
+from ra2yr_agent.engine_port import EnginePort, GameStage
 
 HOUSE = 0xA0
 OTHER = 0xB0
@@ -174,6 +174,7 @@ class PortCommandTests(unittest.TestCase):
         commands = CommandStub()
         port = EnginePort(reader=commands, commands=commands)
         port._house_pointer = HOUSE
+        port._game_info = {"stage": GameStage.IN_GAME}
         port._objects = objects or {}
         port._factories = list(factories)
         port._catalog = types or {}

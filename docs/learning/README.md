@@ -30,7 +30,7 @@ learning/
     └── check_actions.py -> 主仓校验入口
 ```
 
-开发链接不随学习仓库提交；克隆学习仓库或移动主仓后应重新核对链接。重复初始化不会自动改指向不同位置的已有链接，应先确认原链接用途再手动处理。知识初始内容取自[主仓知识资料](../../game-knowledge/README.md)，仅补缺失文件，不覆盖本地整理；引用主仓的本地链接经开发入口保留可访问性。
+开发链接不随学习仓库提交；克隆学习仓库或移动主仓后应重新核对链接。重复初始化不会自动改指向不同位置的已有链接，应先确认原链接用途再手动处理。知识初始内容取自[主仓知识资料](../../game-knowledge/README.md)，仅补缺失文件，不覆盖本地整理；引用主仓的本地链接经开发入口保留可访问性。`knowledge/` 可自由新增、重组和修改，但结论要保留对局、源码或明确来源，重大改写说明依据。
 
 ## 创建和验证扩展
 
@@ -42,7 +42,7 @@ python3 -B dev/new_action.py --learning-root "$PWD" --name count_own_units --des
 
 脚手架沿用紧凑参数语法，例如 `--param 'kind:string=单位英文类型名。'`；`--optional kind` 将其改为可选。脚手架只写显式指定的 HOME/learning，生成独立模块并登记为禁用，不修改主仓。生成的 `invoke` 会明确抛出未实现错误；完成实现、补本地测试后，才在目录配置中启用。
 
-模块使用[Action 契约](../../src/ra2yr_agent/actions/base.py)，导出 `ACTION` 或 `ACTIONS`，调用[现有 EnginePort 接口](../actions/interfaces.md)。扩展工具的中文说明与参数说明直接放在模块的 `description` 和 schema 属性 `description` 中，不修改主仓工具文本资源。工具与事件处理器沿用同一契约，事件订阅由服务管理。`invoke`、`validate` 和 `on_event` 必须同步执行，不能使用异步函数或生成器；并行能力不能通过返回未执行的 coroutine 来实现。
+模块使用[Action 契约](../../src/ra2yr_agent/actions/base.py)，导出 `ACTION` 或 `ACTIONS`，调用[现有 EnginePort 接口](../actions/interfaces.md)。扩展工具的中文说明与参数说明直接放在模块的 `description` 和 schema 属性 `description` 中，不修改主仓工具文本资源。同步工具用 `invoke`，组合/等帧/后台循环用 `async def run(ctx, trigger)`；`validate` 和 `on_event` 仍必须同步。后台工具用 `background=True`，默认单例；Action 之间用 `ctx.actions` 管理实例。事件订阅由服务管理。
 
 ```bash
 python3 -B dev/check_actions.py --learning-root "$PWD"
@@ -51,21 +51,29 @@ python3 -B dev/check_actions.py --learning-root "$PWD" --tests
 
 验证会导入并执行受信任 Python 模块，检查完整目录、名称、描述、schema 和部署配置；`--tests` 额外运行本地测试目录，退出码直接返回。测试应使用 fake port，不连接真实游戏。schema 支持范围以[校验器](../../src/ra2yr_agent/actions/validation.py)为准，未知关键字明确拒绝；校验不注入默认值、不自动转换类型，领域规则仍可使用 Action 自带 `validate`。
 
-## 目录配置与部署限制
+## Action 目录与部署限制
 
-学习仓库中的目录配置采用：
+用户 Action 通过 `learning/actions.json` 的 `modules` 清单主动注册：
 
-```json
-{
-  "modules": ["actions/count_own_units.py"],
-  "default": true,
-  "tools": {"count_own_units": false}
-}
+```text
+<home>/learning/
+├── actions.json   modules 入口清单 + 按 id 的开关
+└── actions/
+    ├── __init__.py
+    ├── default/   主仓默认动作，由 sync_actions 维护，自动扫描，.gitignore 忽略
+    └── ...        用户入口与 helper
 ```
 
-`modules` 为显式登记的相对 Python 文件路径；省略为空，不扫描所有文件。模块必须位于学习根目录内，路径穿越、绝对路径、符号链接及重复登记都会拒绝。`default` 缺省为 `true`，`tools` 缺省为空；开关名称必须属于已加载扩展。扩展不能覆盖内置 Action 或生命周期工具，导入错误、错误 schema 和重名会阻止新目录构建，不发布半套工具。已登记模块即使工具被禁用也会被导入以建立完整目录；禁用开关不是代码隔离，模块顶层不要执行游戏操作。
+- 只有 `modules` 列出的 `.py` 会被执行和注册，例如 `"modules": ["frontline.py", "economy/income.py"]`；
+- 入口按普通 Python 包 `actions.<name>` 导入；helper、未登记文件和子目录不会自动执行，可用相对 import 共享；
+- `default/` 自动扫描，由 sync 维护；用户入口必须显式登记；
+- `actions.json` 同时含 `default`、`modules` 与 `tools`（id 到布尔值），未知 id 报错；
+- `id` 全局唯一（含禁用项）；工具名只在启用的工具之间唯一，禁用项允许重名；
+- 部署仍可用 `$RA2YR_AGENT_HOME/config/actions.local.json` 继续收窄，最终启用范围是两层开关的交集；
+- 未设置 HOME 时使用包内默认；设置 HOME 后只扫描 `<home>/learning/actions`，`default/` 缺失时用 `sync_actions` 播种；
+- 清单缺文件、非法路径、导入错误、错误 schema、重名都会阻止目录构建，不发布半套工具；禁用开关不是代码隔离，模块顶层不要执行游戏操作。
 
-外层 `$RA2YR_AGENT_HOME/config/actions.local.json` 继续作为部署开关；它可引用已登记扩展名。最终启用范围为学习目录开关与部署开关的交集，任意一侧关闭均不出现在工具列表且不能调用；部署 `default:false` 不会被扩展的默认开启绕过。仅玩家预设接纳服务端标记的扩展工具，主持维持生命周期工具边界。更改这些配置或模块后需明确安排 MCP 重启和客户端重新发现，首版没有热加载。
+仅玩家预设接纳服务端标记的扩展工具，主持维持生命周期工具边界。更改动作文件或开关后由主持调用 `reload_actions` 刷新；服务端会发送工具列表变更通知，Python 代码变更仍需重启 MCP。受信任 Python 扩展运行在 MCP 进程中，不属于模型文件工具沙箱。
 
 ## DSH 工作空间与权限
 
@@ -85,6 +93,6 @@ bundle 将原生根行 `sandbox-policy` 禁用，并挂载本包的 `ra2yr-learn
 
 ## 执行和接口变化
 
-Action 应快速提交操作并返回派发回执，不循环等待单位抵达、生产完成或其他游戏目标。当前 MCP stdio 请求处理仍是串行的，EnginePort 的连接和观测缓存不提供同实例线程安全；不要为扩展自行启动共享 port 的并发线程。回执语义与并行边界见[引擎接入](../engine/README.md#使用方式)。不将底层协议的异步提交等同于同一连接支持多请求并行。
+Action 应快速提交操作并返回派发回执；需要持续运行时用后台 Action，在 `run` 里 `await ctx.wait_frames()`，不要自己起线程或循环阻塞 MCP 请求。写命令必须走 `await ctx.command(...)` 进入每席位命令网关；不要绕过网关并发写共享 EnginePort。回执语义与并行边界见[引擎接入](../engine/README.md#使用方式)。
 
 修改主仓 EnginePort 方法、参数、返回或错误约定时，需要同步检查本机学习仓库的扩展并执行上述验证及本地测试。学习仓库独立于主仓 Git 历史，主仓 CI 不能替代这些本地检查；接口文档变更也不会自动改写学习成果。

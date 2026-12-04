@@ -2,10 +2,10 @@
  * Delivery policy for server events: buffer them, merge repeats, and hand the
  * batch to the game agent at the moment it can accept model-facing context.
  *
- * Targeted events belong to the current seat holder and carry a match id and
- * seat epoch, so transfers and directory reuse cannot inherit stale queues.
- * Untargeted legacy events fall back to the configured session or `connect_game`
- * owner; they wait in a queue when no suitable live Agent exists.
+ * Targeted events belong to the current seat holder and carry a match id, so
+ * transfers and directory reuse cannot inherit stale queues. Untargeted legacy
+ * events fall back to the configured session or the session that bound a seat;
+ * they wait in a queue when no suitable live Agent exists.
  *
  * @module
  */

@@ -52,6 +52,7 @@ class SetupTests(unittest.TestCase):
         self.assertFalse(self.home.root.exists())
         self.assertEqual(self.main("init"), 0)
         self.assertEqual({p.name for p in self.home.root.iterdir()}, AREAS)
+        self.assertEqual(list(self.home.directory("learning").iterdir()), [])
         self.assertTrue(all(self.home.directory(area).is_dir() for area in AREAS))
         game = json.loads(self.config("game-runtime.local.json").read_text())
         self.assertNotIn("target_dir", game)

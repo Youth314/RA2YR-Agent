@@ -1,0 +1,137 @@
+"""Frame waits share one on-demand pump and stay silent while idle."""
+
+from __future__ import annotations
+
+import sys
+import threading
+import time
+import unittest
+from pathlib import Path
+from types import SimpleNamespace as NS
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from ra2yr_agent.engine_port.api import EnginePort, FrameWaitCancelled
+
+
+class FrameReader:
+    """Every probe advances the frame; no game state is needed for the pump."""
+
+    def __init__(self, step: int = 1):
+        self.frame = 0
+        self.reads = 0
+        self.step = step
+        self.lock = threading.Lock()
+
+    def read_value(self, name):
+        with self.lock:
+            self.reads += 1
+            self.frame += self.step
+            return NS(data=NS(game_state=NS(current_frame=self.frame)))
+
+
+def port(reader):
+    made = EnginePort(reader=reader)
+    made.frame_poll_interval = 0.01
+    return made
+
+
+class FrameClockTest(unittest.TestCase):
+    def test_idle_port_starts_no_pump(self):
+        reader = FrameReader()
+        engine = port(reader)
+        time.sleep(0.1)
+        self.assertEqual(engine._frame_pumps, 0)
+        self.assertEqual(reader.reads, 0)
+
+    def test_wait_returns_when_the_target_frame_arrives(self):
+        reader = FrameReader()
+        engine = port(reader)
+        reached = engine.wait_frames(3, timeout=2)
+        self.assertGreaterEqual(reached, 3)
+        self.assertEqual(engine._frame_pumps, 1)
+
+    def test_two_waiters_share_one_pump(self):
+        reader = FrameReader()
+        engine = port(reader)
+        results = []
+        errors = []
+
+        def wait():
+            try:
+                results.append(engine.wait_frames(5, timeout=2))
+            except Exception as error:  # noqa: BLE001 - surfaced below
+                errors.append(error)
+
+        threads = [threading.Thread(target=wait) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=3)
+        self.assertEqual(errors, [])
+        self.assertEqual(len(results), 2)
+        self.assertTrue(all(frame >= 5 for frame in results))
+        self.assertEqual(engine._frame_pumps, 1)
+
+    def test_cancel_stops_the_wait_and_the_pump_becomes_idle(self):
+        reader = FrameReader()
+        engine = port(reader)
+        cancel = threading.Event()
+        timer = threading.Timer(0.05, cancel.set)
+        timer.start()
+        self.addCleanup(timer.cancel)
+        with self.assertRaises(FrameWaitCancelled):
+            engine.wait_frames(10_000, cancel=cancel)
+        deadline = time.monotonic() + 1
+        while engine._frame_pump is not None and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertIsNone(engine._frame_pump)
+
+    def test_timeout_reports_the_last_frame(self):
+        reader = FrameReader()
+        engine = port(reader)
+        with self.assertRaises(TimeoutError):
+            engine.wait_frames(10, timeout=0.05)
+        self.assertEqual(engine._frame_pumps, 1)
+
+    def test_frames_yields_advances(self):
+        reader = FrameReader()
+        engine = port(reader)
+        seen = []
+        for frame in engine.frames(timeout=2):
+            seen.append(frame)
+            if len(seen) == 2:
+                break
+        self.assertEqual(len(seen), 2)
+        self.assertLess(seen[0], seen[1])
+
+    def test_a_frame_reset_cancels_the_waiter(self):
+        class Resetting:
+            def __init__(self):
+                self.values = [1, 2, 1, 2, 3]
+                self.lock = threading.Lock()
+
+            def read_value(self, name):
+                with self.lock:
+                    value = self.values.pop(0) if self.values else 3
+                return NS(data=NS(game_state=NS(current_frame=value)))
+
+        engine = port(Resetting())
+        engine._frame = 10
+        with self.assertRaises(FrameWaitCancelled):
+            engine.wait_frames(1, timeout=2)
+
+    def test_rejects_invalid_arguments(self):
+        engine = port(FrameReader())
+        with self.assertRaises(ValueError):
+            engine.wait_frames(0)
+        with self.assertRaises(ValueError):
+            engine.wait_frames(True)
+        with self.assertRaises(ValueError):
+            engine.wait_frames(1, timeout=0)
+        with self.assertRaises(ValueError):
+            engine.wait_frames(1, cancel=object())
+
+
+if __name__ == "__main__":
+    unittest.main()

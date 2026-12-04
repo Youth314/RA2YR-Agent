@@ -217,13 +217,12 @@ class CurrentStateTests(unittest.TestCase):
         self.assertEqual(set(building),
                          {"id", "type_id", "type_name", "is_mine", "health",
                           "position", "garrison"})
-        self.assertEqual(building["garrison"], {"current": 2, "maximum": 5})
+        self.assertEqual(building["garrison"], {"current": None, "maximum": None})
         self.assertFalse(building["is_mine"])
 
     def test_primary_factory_flag_is_opt_in(self):
         reader = Reader()
-        reader.state.objects = [unit(object_type=6, is_primary_factory=True,
-                                     pointer_house=200)]
+        reader.state.objects = [unit(object_type=6, is_primary_factory=True)]
         engine = EnginePort(reader)
         self.assertNotIn("is_primary_factory", engine.query_buildings()["buildings"][0])
         selected = engine.query_buildings(fields=["is_primary_factory"])["buildings"][0]
@@ -240,7 +239,7 @@ class CurrentStateTests(unittest.TestCase):
 
     def test_repair_state_is_opt_in_and_absent_from_the_default_row(self):
         reader = Reader()
-        reader.state.objects = [unit(object_type=6, being_repaired=True, pointer_house=200)]
+        reader.state.objects = [unit(object_type=6, being_repaired=True)]
         engine = EnginePort(reader)
         self.assertNotIn("being_repaired", engine.query_buildings()["buildings"][0])
         selected = engine.query_buildings(fields=["being_repaired"])["buildings"][0]
@@ -248,6 +247,40 @@ class CurrentStateTests(unittest.TestCase):
                          {"id", "visible", "observed_frame", "being_repaired"})
         self.assertIs(selected["being_repaired"], True)
         self.assertIn("being_repaired", engine.query_buildings(fields=["*"])["buildings"][0])
+
+    def test_enemy_internal_state_is_not_exposed(self):
+        reader = Reader()
+        reader.state.objects = [
+            unit(current_mission=2, veterancy=2, passengers=2, max_passengers=5),
+            unit(pointer_self=901, pointer_house=200, current_mission=2, veterancy=2,
+                 passengers=2, max_passengers=5),
+            unit(object_type=6, occupants=2, max_occupants=5,
+                 being_repaired=True, is_primary_factory=True),
+            unit(pointer_self=902, pointer_house=200, object_type=6,
+                 occupants=2, max_occupants=5, being_repaired=True,
+                 is_primary_factory=True),
+        ]
+        engine = EnginePort(reader)
+        self.port = engine
+        rows = engine.query_units(fields=["*"])["units"]
+        own = next(row for row in rows if row["is_mine"])
+        enemy = next(row for row in rows if row["is_mine"] is False)
+        self.assertIs(own["mission"], Mission.MOVE)
+        self.assertIsNotNone(own["veterancy"])
+        self.assertEqual(own["passengers"]["current"], 2)
+        self.assertIsNone(enemy["mission"])
+        self.assertIsNone(enemy["veterancy"])
+        self.assertEqual(enemy["passengers"], {"current": None, "maximum": None})
+        self.assertIsNotNone(enemy["health"]["current"])
+        buildings = engine.query_buildings(fields=["*"])["buildings"]
+        own_b = next(row for row in buildings if row["is_mine"])
+        enemy_b = next(row for row in buildings if row["is_mine"] is False)
+        self.assertEqual(own_b["garrison"]["current"], 2)
+        self.assertIs(own_b["being_repaired"], True)
+        self.assertIs(own_b["is_primary_factory"], True)
+        self.assertEqual(enemy_b["garrison"], {"current": None, "maximum": None})
+        self.assertIsNone(enemy_b["being_repaired"])
+        self.assertIsNone(enemy_b["is_primary_factory"])
 
     def test_veterancy_rank_comes_from_the_engine_value(self):
         for raw, expected in ((0, Veterancy.RECRUIT), (1, Veterancy.VETERAN),

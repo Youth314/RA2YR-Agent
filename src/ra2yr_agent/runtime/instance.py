@@ -81,7 +81,7 @@ def load_config(path) -> dict:
         if "instances_root" in data or "instances" in data:
             raise GameProcessError(
                 f"game config describes a directory pool, not a single directory: {path}; "
-                "use the match tools (get_current_match/start_match) or name one target_dir")
+                "use the match tools (register_match/start_match) or name one target_dir")
         raise GameProcessError(f"game config has no target_dir: {path}")
     if not Path(target).is_absolute():
         raise GameProcessError(f"target_dir must be an absolute path: {target}")
@@ -276,82 +276,3 @@ def read_instance(target) -> dict:
             "udp_port": udp if isinstance(udp, int) and not isinstance(udp, bool) else None,
             "player_count": count if isinstance(count, int) and not isinstance(count, bool) else None,
             "seats": data.get("seats") if isinstance(data.get("seats"), list) else []}
-
-
-#: spawn.ini settings `get_current_match` reports as the prepared declaration.
-SPAWN_DECLARATION_KEYS = ("PlayerCount", "Side", "Color", "Credits", "GameSpeed",
-                          "TechLevel", "ShortGame", "FogOfWar")
-
-
-def _read_ini_sections(path: Path) -> dict[str, dict[str, str]]:
-    """Read the flat ``key=value`` sections of a generated spawn.ini."""
-    sections: dict[str, dict[str, str]] = {}
-    section: dict[str, str] | None = None
-    for raw in path.read_text(encoding="latin-1").splitlines():
-        line = raw.strip()
-        if not line or line.startswith(";"):
-            continue
-        if line.startswith("[") and line.endswith("]"):
-            section = sections.setdefault(line[1:-1].strip(), {})
-            continue
-        if section is None or "=" not in line:
-            continue
-        key, _, value = line.partition("=")
-        section[key.strip()] = value.strip()
-    return sections
-
-
-def _as_int(value):
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
-
-
-def _as_bool(value):
-    if value is None:
-        return None
-    return str(value).strip().lower() in ("true", "yes", "1")
-
-
-def spawn_declaration(directory, seat: int, players=None) -> dict | None:
-    """The spawn.ini values this seat was prepared with, not live state.
-
-    ``players`` is the configuration's slot list; it is what maps a seat index
-    (counted over agent slots) to its ``Multi`` slot in ``[SpawnLocations]``.
-    """
-    path = Path(directory) / "spawn.ini"
-    try:
-        sections = _read_ini_sections(path)
-    except (OSError, UnicodeError):
-        return None
-    settings = sections.get("Settings", {})
-    locations = sections.get("SpawnLocations", {})
-    local_slot = None
-    if isinstance(players, list):
-        position = None
-        agents = 0
-        for index, slot in enumerate(players):
-            if not isinstance(slot, dict) or slot.get("type", "computer") != "agent":
-                continue
-            if agents == seat:
-                position = index
-                break
-            agents += 1
-        if position is not None:
-            local_slot = sum(1 for slot in players[:position + 1]
-                             if isinstance(slot, dict) and slot.get("type") != "empty")
-    start = _as_int(locations.get(f"Multi{local_slot}")) if local_slot is not None else None
-    declaration = {
-        "source": "spawn.ini",
-        "player_count": _as_int(settings.get("PlayerCount")),
-        "side": _as_int(settings.get("Side")),
-        "color": _as_int(settings.get("Color")),
-        "credits": _as_int(settings.get("Credits")),
-        "game_speed": _as_int(settings.get("GameSpeed")),
-        "tech_level": _as_int(settings.get("TechLevel")),
-        "short_game": _as_bool(settings.get("ShortGame")),
-        "fog_of_war": _as_bool(settings.get("FogOfWar")),
-        "start_waypoint": start,
-    }
-    return declaration

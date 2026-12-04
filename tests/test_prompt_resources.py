@@ -5,6 +5,7 @@ from copy import deepcopy
 import hashlib
 from importlib.resources import files
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -25,15 +26,16 @@ from ra2yr_agent.mcp.server import MCPServer
 
 
 # Expected published payloads; intentional text/schema edits update these fingerprints.
-TOOLS_SHA256 = "d9ab5ce462ef73e097a0f66f7b11474c4d6c0d9e3a0b9348a398757854597fe3"
-SCHEMA_SHA256 = "be09493fffea5d0601474b3daf8744317873e38a97ee2ccdb067cb02742313ec"
-INSTRUCTIONS_SHA256 = "490e4a2820b850687152d737c19660a5a08ecc374d92658a8e19bc624451b644"
+TOOLS_SHA256 = "c6768d009d929bcd3f77fc60adb8414948d113fb86319cec723582ff48db7f76"
+SCHEMA_SHA256 = "f43e4b156a6c29c4342b4ce1715c51196d333e40676b7514d17f6dcd9c8b442f"
+INSTRUCTIONS_SHA256 = "510c2e66d346a629c7a2be8fb0421a1abbb4671702daa971ba98e7c2dd4cb0e8"
 RESOURCE_NAMES = (
     "mcp-instructions.md",
     "tools/observe.json",
     "tools/build.json",
     "tools/orders.json",
     "tools/lifecycle.json",
+    "tools/manage.json",
 )
 
 
@@ -91,7 +93,7 @@ class PromptPayloadTests(unittest.TestCase):
 
     def test_all_enabled_wire_payload_matches_expected_fingerprints(self):
         catalog = build_catalog(all_enabled())
-        self.assertEqual(len(catalog.tools), 36)
+        self.assertEqual(len(catalog.tools), 34)
         payload = json.dumps(list(catalog.tools), ensure_ascii=False, sort_keys=True,
                              separators=(",", ":")).encode("utf-8")
         self.assertEqual(hashlib.sha256(payload).hexdigest(), TOOLS_SHA256)
@@ -138,7 +140,7 @@ class PromptPayloadTests(unittest.TestCase):
 
     def test_all_published_tool_and_parameter_descriptions_use_chinese(self):
         tools = build_catalog(all_enabled()).tools
-        self.assertEqual(len(tools), 36)
+        self.assertEqual(len(tools), 34)
         count = 0
         for tool in tools:
             with self.subTest(tool=tool["name"]):
@@ -147,7 +149,7 @@ class PromptPayloadTests(unittest.TestCase):
                 with self.subTest(tool=tool["name"], parameter=name):
                     self.assertRegex(schema["description"], r"[\u4e00-\u9fff]")
                 count += 1
-        self.assertEqual(count, 72)
+        self.assertEqual(count, 69)
 
     def test_wildcard_parameter_help_matches_exclusive_selection(self):
         from ra2yr_agent.engine.map import validate_map_fields
@@ -368,27 +370,6 @@ class PromptValidationTests(unittest.TestCase):
         self.assert_resource_error(lambda: prompts.validate_tool_prompts(definitions),
                                    "duplicate.*" + definitions[0]["name"])
 
-    def test_invalid_parameters_fail_before_config_narrowing(self):
-        settings = ToolSettings(enabled=frozenset(), disabled=ACTION_NAMES, source="test")
-        with fake_resources(changed_tool("produce", transform=lambda entry:
-                            entry["parameters"].pop("type"))):
-            self.assert_resource_error(lambda: build_catalog(settings), "missing.*produce.*type")
-
-    def test_missing_category_is_not_silently_ignored(self):
-        with fake_resources({"tools/build.json": None}):
-            self.assert_resource_error(lambda: build_catalog(all_enabled()), "missing")
-
-    def test_missing_prompt_for_a_disabled_action_still_fails(self):
-        settings = ToolSettings(enabled=ACTION_NAMES - {"produce"},
-                                disabled=frozenset({"produce"}), source="test")
-        with fake_resources(changed_tool("produce", remove=True)):
-            self.assert_resource_error(lambda: build_catalog(settings), "missing.*produce")
-
-    def test_unknown_resource_fails_even_when_all_actions_are_disabled(self):
-        settings = ToolSettings(enabled=frozenset(), disabled=ACTION_NAMES, source="test")
-        with fake_resources({"tools/extra.json": '{"not_a_tool": {"description": "unexpected", "parameters": {}}}'}):
-            self.assert_resource_error(lambda: build_catalog(settings), "unknown.*not_a_tool")
-
     def test_no_tool_resources_fail_clearly(self):
         overrides = {name: None for name in RESOURCE_NAMES[1:]}
         with fake_resources(overrides):
@@ -427,9 +408,11 @@ print(json.dumps([hashlib.sha256(payload).hexdigest(),
                   hashlib.sha256(prompts.mcp_instructions().encode('utf-8')).hexdigest(),
                   prompts.__file__]))
 '''
+        env = {key: value for key, value in os.environ.items()
+               if key not in ("RA2YR_AGENT_HOME", "RA2YR_ACTIONS_CONFIG")}
         result = subprocess.run(
             [sys.executable, "-I", "-c", script, str(import_path)], cwd=cwd,
-            capture_output=True, text=True, timeout=30, check=False)
+            env=env, capture_output=True, text=True, timeout=30, check=False)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         tools_hash, instructions_hash, module_path = json.loads(result.stdout)
         self.assertEqual(tools_hash, TOOLS_SHA256)

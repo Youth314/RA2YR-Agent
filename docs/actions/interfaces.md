@@ -8,7 +8,7 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 
 ### `get_game_info()`
 
-返回对局阶段、帧号和公开玩家名单。玩家项含 `house_id`、`name`、`country_id`、`alive`、`defeated`、`current_player`、`superweapons`；出生位置、颜色、队伍当前恒为 `null` 并列入 `unavailable_fields`。名单包含中立与特殊 House，不能据此统计参赛人数。
+返回对局阶段、帧号和公开玩家名单。玩家项含 `house_id`、`name`、`country_id`、`alive`、`defeated`、`current_player`、`start_credits`、`is_human_player`、`superweapons`；出生位置、颜色、队伍当前恒为 `null` 并列入 `unavailable_fields`。名单包含中立与特殊 House，不能据此统计参赛人数。
 
 `superweapons` 是每个玩家持有的超级武器与支援技能列表，每项含 `type`（0–11）和 `id`。本机玩家还返回 `charged`、`on_hold`、`charge_remaining_frames`、`recharge_frames`；其他玩家暂不返回充能详情，避免暴露敌方支援技能的隐藏冷却。引擎在 `SuperWeaponType` 里把「超级武器」和「支援技能」当作同一类东西，伞兵、侦察机、电力护盾都在其中。
 
@@ -18,7 +18,7 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 
 ### `get_player_state()`
 
-只返回本机玩家的身份与经济：`house_id`、`name`、`country_id`、`money`、`power.output`、`power.drain`、`defeated`。未进入对局时 `player` 为 `null`，不是错误。
+只返回本机玩家的身份与经济：`house_id`、`name`、`country_id`、`money`、`power.output`、`power.drain`、`start_credits`、`is_human_player`、`defeated`。未进入对局时 `player` 为 `null`，不是错误。
 
 ### `query_units(...)` 与 `query_buildings(...)`
 
@@ -29,7 +29,8 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 - `type_name_zh` 只对单位提供；建筑不返回该字段，请求它会报错。
 - `visible=false` 的行是曾观测、当前不可见的最后状态，可能已被摧毁，不能当作实时数据。
 - `visible` 是当前能否看到（地图格的绘制状态），不等于“已探索”：未探索但仍在视野内的对象会以 `visible=true` 返回。建筑按任一实际占地格判断，`position` 仍是中心格，可能仍在未探索区。
-- 建筑多 `garrison` 字段，单位多 `mission`、`veterancy`；投影不适用的字段会报错。
+- 建筑多 `garrison` 字段，单位多 `mission`、`veterancy`、`deployed`、`deploying`；投影不适用的字段会报错。
+- 敌方内部状态不返回：`mission`、`veterancy`、`passengers`、`garrison`、`being_repaired`、`is_primary_factory` 对非本机对象为 `null`；`health`、`weapon`、`position` 等外形可见信息保留。`deployed`/`deploying` 来自 `UnitClass`，步兵恒为 `false`；`undeploying` 引擎未导出。
 - 建筑另可点名 `being_repaired`，表示引擎当前的维修状态；它不在默认字段集里，需要 `fields=["being_repaired"]` 或 `fields=["*"]` 才会返回。它表示「正在修」，不是玩家把开关拨到了开：建筑满血后引擎会自行清除这个标记。
 - 建筑还可点名 `is_primary_factory`，表示这栋建筑当前是否是所在产线的主工厂；同样不在默认字段集里。
 - 单位可点名 `passengers`（`current` 载员数与 `maximum` 容量）和 `inside_transport`。载具用它判断还能不能装人；`inside_transport` 说明这个单位自己正待在别的载具里。已经上车的单位不再出现在可见列表里，但它的编号仍然保留，会话分组里标记为 `unobserved`；要看装了几个人读载具的 `passengers.current`。
@@ -51,7 +52,7 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 
 ### `list_buildable(*, include_unavailable=False, kind=None, line=None)`
 
-询问引擎当前可建造的类型，判定来自游戏自身 `CanBuild`。每项含 `type_id`、`type_name`、`kind`、`line`、`cost`、`tech_level`、`available`；`frame` 是最近一次观测帧，首次调用前尚未观测时为 0，判定本身由引擎实时查询。结果里的 `buildable` 是引擎当前可建造类型总数，`returned` 是本次筛选后的条目数；`include_unavailable=true` 会带上已解锁但暂时不可造的类型，只影响 `returned`。
+询问引擎当前可建造的类型，判定来自游戏自身 `CanBuild`。每项含 `type_id`、`type_name`、`kind`、`line`、`cost`、`tech_level`、`available`；`frame` 是本次查询前刷新到的帧；判定本身由引擎实时查询。结果里的 `buildable` 是引擎当前可建造类型总数，`returned` 是本次筛选后的条目数；`include_unavailable=true` 会带上已解锁但暂时不可造的类型，只影响 `returned`。
 
 产线取值：`structures`、`defense`、`infantry`、`vehicles`、`naval`、`aircraft`。不同产线并行推进，同一条产线内串行排队；`kind` 是显示分类，不能用来判断并行性。
 
@@ -175,3 +176,14 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 ## 由宿主管理的接口
 
 以下方法不需要 Action 调用，列出只为避免误用：`attach_game()`、`start_events()`、`close()`、`set_notice_sink()`。连接、事件接收和通知出口由 MCP 服务或独立调用方负责；Action 拿到的实例已经接好。
+
+## Action 管理
+
+`EnginePort.actions` 是每席位 Action 宿主，可能为 `None`。宿主接口：
+
+- `list(*, include_finished=False)`：实例列表；
+- `get(instance)`：单个实例；
+- `stop(instance)`：取消实例并级联子实例，幂等；
+- `start(action_id, payload=None)`：启动实例并立即返回。
+
+Action 内使用 `ctx.actions`，其 `start` 会自动把当前实例记为父实例。实例结果只保留可序列化摘要；运行中实例始终可见，已结束实例有保留上限。

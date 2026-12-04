@@ -54,19 +54,16 @@ export declare class Ra2yrConnection extends Service {
     private waitReady;
     /** Never replay a submitted call: a transport error can hide completed side effects. */
     private use;
-    /**
-     * Give up the host role on behalf of a session that was just disposed.
-     *
-     * Without this a closed host session keeps the role for the life of the MCP
-     * process, and every later host session is refused.
-     */
-    releaseHost(sessionId: string): void;
     /** Resolve once the child process answered `initialize`. */
     whenReady(): Promise<void>;
     /** Server instructions, empty until the connection is ready. */
     instructions(): string;
-    /** Tools the server listed at connect time. */
+    /** Latest tool list; refreshed when the server announces a change. */
     tools(): readonly Tool[];
+    /** Observe tool-list refreshes from the live server. */
+    onToolsChanged(listener: (tools: readonly Tool[]) => void): () => void;
+    /** Ask the server for its current tool list and notify listeners. */
+    refreshTools(): Promise<void>;
     /** Start-up failure, if any, so the tools row can report it instead of hanging. */
     get startupFailure(): unknown;
     /** Call one tool on behalf of a session. */

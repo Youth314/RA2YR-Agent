@@ -164,42 +164,37 @@ class BindingTest(unittest.TestCase):
         self.assertEqual(seat.index, 0)
         self.assertIsNone(displaced)
         self.assertEqual(seat.binding.holder, "session-1")
-        self.assertEqual(seat.binding.epoch, 1)
         self.assertNotEqual(fresh, first)
         self.assertIsNone(self.registry.seat_by_key(first))
         self.assertIs(self.registry.seat_by_key(fresh), seat)
         self.assertIs(self.registry.seat_of("session-1"), seat)
 
-    def test_a_transfer_displaces_the_previous_holder_and_bumps_the_epoch(self):
+    def test_a_transfer_displaces_the_previous_holder(self):
         _, first, _ = self.registry.claim(self.match.keys[0], "session-1")
         seat, second, displaced = self.registry.claim(first, "session-2")
 
         self.assertEqual(displaced, "session-1")
         self.assertEqual(seat.binding.holder, "session-2")
-        self.assertEqual(seat.binding.epoch, 2)
         self.assertIsNone(self.registry.seat_by_key(first))
         self.assertIsNone(self.registry.seat_of("session-1"))
         self.assertIs(self.registry.seat_of("session-2"), seat)
         self.assertIsNotNone(self.registry.seat_by_key(second))
+        self.assertEqual(self.registry.displaced("session-1")["reason"], "seat_taken_over")
+        self.assertEqual(self.registry.displaced("session-1")["seat_index"], 0)
 
     def test_reclaiming_own_seat_rotates_the_key_without_displacement(self):
         seat, first, _ = self.registry.claim(self.match.keys[0], "session-1")
-        for rotate in (False, True):
-            with self.subTest(host_rotated=rotate):
-                used = self.registry.issue_key(seat) if rotate else first
-                epoch = seat.binding.epoch
-                reclaimed, fresh, displaced = self.registry.claim(used, "session-1")
+        reclaimed, fresh, displaced = self.registry.claim(first, "session-1")
 
-                self.assertIs(reclaimed, seat)
-                self.assertIsNone(displaced)
-                self.assertEqual(seat.binding.holder, "session-1")
-                self.assertEqual(seat.binding.epoch, epoch + 1)
-                self.assertNotEqual(fresh, used)
-                self.assertIsNone(self.registry.seat_by_key(used))
-                self.assertIs(self.registry.seat_by_key(fresh), seat)
-                self.assertEqual(self.match.keys[0], fresh)
-                with self.assertRaisesRegex(MatchError, "unknown seat key"):
-                    self.registry.claim(used, "session-2")
+        self.assertIs(reclaimed, seat)
+        self.assertIsNone(displaced)
+        self.assertEqual(seat.binding.holder, "session-1")
+        self.assertNotEqual(fresh, first)
+        self.assertIsNone(self.registry.seat_by_key(first))
+        self.assertIs(self.registry.seat_by_key(fresh), seat)
+        self.assertEqual(self.match.keys[0], fresh)
+        with self.assertRaisesRegex(MatchError, "unknown seat key"):
+            self.registry.claim(first, "session-2")
 
     def test_unknown_keys_are_rejected(self):
         with self.assertRaisesRegex(MatchError, "unknown seat key"):
@@ -215,14 +210,13 @@ class BindingTest(unittest.TestCase):
         self.assertEqual(seat_b.binding.holder, "session-1")
         self.assertIs(self.registry.seat_of("session-1"), seat_b)
 
-    def test_rotation_and_audit(self):
-        seat, _, _ = self.registry.claim(self.match.keys[0], "session-1")
-        rotated = self.registry.issue_key(seat)
+    def test_a_successful_claim_clears_an_earlier_displacement(self):
+        _, first, _ = self.registry.claim(self.match.keys[0], "session-1")
+        self.registry.claim(first, "session-2")
+        self.assertIsNotNone(self.registry.displaced("session-1"))
 
-        self.assertIsNotNone(self.registry.seat_by_key(rotated))
-        self.assertEqual(seat.binding.holder, "session-1")
-        actions = [entry["action"] for entry in self.registry.audit()]
-        self.assertEqual(actions, ["claim", "rotate"])
+        self.registry.claim(self.match.keys[1], "session-1")
+        self.assertIsNone(self.registry.displaced("session-1"))
 
 
 class MatchLifecycleTest(unittest.TestCase):
@@ -234,7 +228,7 @@ class MatchLifecycleTest(unittest.TestCase):
         _instance(self.root, "a", 0, 14521, match=("a", "b"))
         _instance(self.root, "b", 1, 14522, match=("a", "b"))
 
-    def test_start_requires_every_agent_to_connect(self):
+    def test_start_does_not_require_connected_agents(self):
         class Manager:
             def __init__(self, target):
                 self.target = target
@@ -247,16 +241,29 @@ class MatchLifecycleTest(unittest.TestCase):
 
         registry = MatchRegistry(manager_factory=Manager)
         match = registry.create([self.root / "a", self.root / "b"])
-        with self.assertRaisesRegex(MatchError, "no connected agent"):
-            registry.start(match.id)
-        for seat in match.seats:
-            seat.binding.holder = "agent"
-        with self.assertRaisesRegex(MatchError, "no event stream"):
-            registry.start(match.id)
-        for seat in match.seats:
-            seat.stream_started = True
-        self.assertEqual([seat["state"] for seat in registry.start(match.id)["seats"]],
+        result = registry.start(match.id)
+        self.assertEqual(result["state"], "running")
+        self.assertTrue(result["running"])
+        self.assertEqual([seat["process"]["state"] for seat in result["seats"]],
                          ["running", "running"])
+        self.assertTrue(all(set(seat) == {"seat", "process"} for seat in result["seats"]))
+
+    def test_status_reports_processes_not_bindings(self):
+        class Manager:
+            def __init__(self, target):
+                self.running = Path(target).name == "a"
+
+            def status(self):
+                return ({"state": "running", "game": {"game_id": "g"}}
+                        if self.running else {"state": "stopped", "game": None})
+
+        registry = MatchRegistry(manager_factory=Manager)
+        match = registry.create([self.root / "a", self.root / "b"])
+        status = registry.status(match.id)["matches"][0]
+        self.assertEqual(status["state"], "partial")
+        self.assertEqual([seat["process"]["state"] for seat in status["seats"]],
+                         ["running", "stopped"])
+        self.assertEqual(status["seats"][0]["bound"], False)
 
     def test_start_reports_each_seat_and_survives_one_failure(self):
         class Manager:
@@ -276,9 +283,9 @@ class MatchLifecycleTest(unittest.TestCase):
         match = registry.create([self.root / "a", self.root / "b"])
         _ready(match)
         result = registry.start(match.id)
-        states = [seat["state"] for seat in result["seats"]]
+        states = [seat["process"]["state"] for seat in result["seats"]]
         self.assertEqual(states, ["running", "error"])
-        self.assertIn("boom", result["seats"][1]["message"])
+        self.assertIn("boom", result["seats"][1]["process"]["message"])
 
     def test_stop_reports_each_seat_and_survives_one_failure(self):
         class Manager:
@@ -378,7 +385,7 @@ class MatchLifecycleTest(unittest.TestCase):
         self.assertTrue(all(registry.seat_by_key(key) is None
                             for key in (first_key, second_key)))
         self.assertTrue(all(seat.binding.holder is None and not seat.binding.key_hash
-                            and not seat.binding.revoked and seat.binding.epoch == 0
+                            and not seat.binding.revoked
                             and not seat.binding.acquired_at for seat in match.seats))
 
 
@@ -390,13 +397,13 @@ class KeyLifecycleTest(unittest.TestCase):
         self.addCleanup(lambda: __import__("shutil").rmtree(self.root, ignore_errors=True))
         _instance(self.root, "a", 0, 14521)
 
-    def test_rotation_updates_the_handed_out_key(self):
+    def test_claim_updates_the_handed_out_key(self):
         registry = MatchRegistry(manager_factory=lambda target: None)
         match = registry.create([self.root / "a"])
         stale = match.key_of(match.seats[0])
-        fresh = registry.issue_key(match.seats[0])
+        registry.claim(stale, "session-a")
+        fresh = match.key_of(match.seats[0])
         self.assertNotEqual(stale, fresh)
-        self.assertEqual(match.key_of(match.seats[0]), fresh)
         self.assertIs(registry.seat_by_key(fresh), match.seats[0])
         self.assertIsNone(registry.seat_by_key(stale))
 
@@ -415,11 +422,60 @@ class KeyLifecycleTest(unittest.TestCase):
         match = registry.create([self.root / "a"])
         (self.root / "a" / "instance.json").write_text(json.dumps({
             "schema": 1, "seat": 0, "name": "Renamed", "port": 15000,
-            "udp_port": 1234, "seats": ["Renamed"], "player_count": 1,
+            "udp_port": 1234, "seats": ["a"], "player_count": 1,
         }))
         self.assertTrue(registry.refresh(match))
         self.assertEqual(match.seats[0].name, "Renamed")
         self.assertEqual(match.seats[0].port, 15000)
+
+    def test_reconcile_reports_a_configuration_change_without_mutating_keys(self):
+        manifest = self.root / "a" / "game-runtime-manifest.json"
+        manifest.write_text(json.dumps({
+            "files": [], "prepare_state": {"fingerprint": "old"}}))
+        registry = MatchRegistry(manager_factory=lambda target: None)
+        match = registry.create([self.root / "a"])
+        key = match.keys[0]
+        manifest.write_text(json.dumps({
+            "files": [], "prepare_state": {"fingerprint": "new"}}))
+        change = registry.reconcile(match)
+        self.assertTrue(change.changed)
+        self.assertTrue(change.configuration)
+        self.assertEqual(match.keys, [key])
+
+    def test_reconcile_keeps_keys_when_only_the_seat_port_moves(self):
+        registry = MatchRegistry(manager_factory=lambda target: None)
+        match = registry.create([self.root / "a"])
+        key = match.keys[0]
+        instance = self.root / "a" / "instance.json"
+        data = json.loads(instance.read_text())
+        data["port"] = 15000
+        instance.write_text(json.dumps(data))
+        change = registry.reconcile(match)
+        self.assertTrue(change.changed)
+        self.assertTrue(change.seats)
+        self.assertFalse(change.configuration)
+        self.assertEqual(match.seats[0].port, 15000)
+        self.assertEqual(match.keys, [key])
+
+    def test_a_modified_generated_file_is_refused_at_registration(self):
+        manifest = self.root / "a" / "game-runtime-manifest.json"
+        manifest.write_text(json.dumps({
+            "files": [{"file": "spawn.ini", "sha256": "0" * 64}]}))
+        registry = MatchRegistry(manager_factory=lambda target: None)
+        with self.assertRaisesRegex(MatchError, "modified after preparation"):
+            registry.create([self.root / "a"])
+
+    def test_reconcile_reports_a_player_list_change_as_configuration(self):
+        registry = MatchRegistry(manager_factory=lambda target: None)
+        match = registry.create([self.root / "a"])
+        instance = self.root / "a" / "instance.json"
+        data = json.loads(instance.read_text())
+        data["seats"] = ["a", "b"]
+        data["player_count"] = 2
+        instance.write_text(json.dumps(data))
+        change = registry.reconcile(match)
+        self.assertTrue(change.configuration)
+        self.assertEqual(len(match.seats), 1)
 
 
 class ConcurrentStartTest(unittest.TestCase):
@@ -450,7 +506,7 @@ class ConcurrentStartTest(unittest.TestCase):
         match = registry.create([self.root / "a", self.root / "b", self.root / "c"])
         _ready(match)
         result = registry.start(match.id)
-        self.assertEqual([seat["state"] for seat in result["seats"]],
+        self.assertEqual([seat["process"]["state"] for seat in result["seats"]],
                          ["running", "running", "running"])
 
     def test_one_failed_launch_does_not_cancel_the_others(self):
@@ -470,5 +526,5 @@ class ConcurrentStartTest(unittest.TestCase):
         match = registry.create([self.root / "a", self.root / "b", self.root / "c"])
         _ready(match)
         result = registry.start(match.id)
-        self.assertEqual([seat["state"] for seat in result["seats"]],
+        self.assertEqual([seat["process"]["state"] for seat in result["seats"]],
                          ["running", "error", "running"])

@@ -16,7 +16,7 @@ DSH bundle that connects the RA2YR MCP server and delivers its events to the gam
 | `url` / `headers` | — | Streamable HTTP 传输 |
 | `toolCallTimeoutMs` | 180000 | 单次工具调用超时 |
 | `maxPending` | 32 | 队列上限，达到即立即投递 |
-| `targetSession` | `''` | 投递目标；空则回退到成功调用 `connect_game` 的会话，多会话时建议显式指定 |
+| `targetSession` | `''` | 投递目标；空则回退到成功调用 `connect_seat` 的会话，多会话时建议显式指定 |
 
 ## 对战预设与工具收敛
 
@@ -107,7 +107,7 @@ bundle 的根入口同时提供一张设置页（`settings.section`，标题「R
 
 ## 目标会话
 
-`targetSession` 为空时，投递目标是**成功调用 `connect_game` 的那个会话**；子 agent 调用会把归属带过去。没有归属时事件留在队列里，连 `urgent` 也只入队，绑定归属时整队丢弃并记日志，因为连接之前的事实已经过期。
+`targetSession` 为空时，投递目标是**成功调用 `connect_seat` 的那个会话**；子 agent 调用会把归属带过去。没有归属时事件留在队列里，连 `urgent` 也只入队，绑定归属时整队丢弃并记日志，因为连接之前的事实已经过期。
 
 配置了 `targetSession` 时它优先于归属，用于固定到指定会话。
 

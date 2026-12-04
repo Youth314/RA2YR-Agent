@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import json
 import logging
 import sys
@@ -13,8 +14,14 @@ from threading import RLock
 from collections.abc import Mapping
 from typing import Any, TextIO
 
+from ra2yr_agent.actions.runtime import ActionRuntime, Trigger
 from ra2yr_agent.engine.ra2yrcpp.client import RA2YRCppError
+from ra2yr_agent.engine_port.errors import ActionError
 from ra2yr_agent.mcp.catalog import ToolCatalog, build_catalog
+from ra2yr_agent.mcp.errors import (ToolError, game_disconnected, match_ended,
+                                   seat_key_invalid, seat_not_bound, seat_taken_over,
+                                   seat_unknown)
+from ra2yr_agent.mcp.matches import MatchError
 from ra2yr_agent.mcp.presentation import readable_value
 from ra2yr_agent.prompts import mcp_instructions
 from ra2yr_agent.runtime import GameProcessError
@@ -31,7 +38,7 @@ CLIENT_META = "ra2yr/client"
 
 
 class MCPServer:
-    def __init__(self, engine_port: Any | None = None, game_manager: Any | None = None,
+    def __init__(self, engine_port: Any | None = None,
                  output: TextIO | None = None,
                  catalog: ToolCatalog | None = None,
                  registry: Any | None = None,
@@ -39,51 +46,14 @@ class MCPServer:
         self._engine_port = engine_port
         self._registry = registry
         self._config_path = config_path
-        self._game_manager = game_manager or self._registry_manager()
         self._output = output
         self._catalog = catalog or build_catalog()
         self._instructions = mcp_instructions()
         self._events_attached = False
         self._output_lock = RLock()
-
-    def _games(self) -> Any:
-        if self._game_manager is None:
-            from ra2yr_agent.runtime import GameProcessManager
-
-            self._game_manager = GameProcessManager(self._config_path)
-        return self._game_manager
-
-    def _registry_manager(self) -> Any | None:
-        """The manager of the only seat, so lifecycle tools need no config."""
-        if self._registry is None:
-            return None
-        seats = self._registry.seats()
-        return seats[0].manager if len(seats) == 1 else None
-
-    def _legacy_manager(self, client: str | None = None) -> Any:
-        """The process manager the single-instance tools operate on.
-
-        A match may hold several seats and no single ``target_dir``, so those
-        tools cannot pick one implicitly; they say so instead of failing deep
-        inside the configuration loader.
-        """
-        manager = self._registry_manager()
-        if manager is not None:
-            return manager
-        if self._registry is not None:
-            seats = self._registry.seats()
-            if not seats:
-                if client is not None and self._registry.host == client:
-                    raise GameProcessError(
-                        "尚未注册任何席位；先调用 get_current_match 注册当前配置")
-                raise GameProcessError(
-                    "当前 MCP 还没有对局；等待主持会话注册配置并分配席位钥匙，"
-                    "再用 connect_seat 接管")
-            raise GameProcessError(
-                f"这场对局有 {len(seats)} 个席位，单实例工具"
-                "（start_game/stop_game/get_game_status/connect_game）不适用；"
-                "查看状态用 list_matches，控制进程用 start_match/stop_match")
-        return self._games()
+        self._runtimes: dict[int, ActionRuntime] = {}
+        self._runtime_lock = RLock()
+        self.action_timeout = 300.0
 
     @staticmethod
     def _client(params: Mapping[str, Any]) -> str | None:
@@ -99,35 +69,89 @@ class MCPServer:
         match_id = self._registry.match_of(seat) if self._registry is not None else ""
         holder = seat.binding.holder
         if holder is not None:
-            self._notify({**envelope, "target": holder, "epoch": seat.binding.epoch,
-                          "match": match_id})
+            self._notify({**envelope, "target": holder, "match": match_id})
         if envelope.get("notice") == "match_ended" and self._registry is not None:
             self._registry.mark_ended(seat)
 
-    def _seat_port(self, client: str | None) -> Any:
-        seats = self._registry.seats()
-        if not seats:
-            if client is not None and self._registry.host == client:
-                raise GameProcessError(
-                    "尚未注册任何席位；先调用 get_current_match 注册当前配置")
-            raise GameProcessError(
-                "当前 MCP 还没有对局；等待主持会话注册配置并分配席位钥匙，"
-                "再用 connect_seat 接管")
-        if client is None:
-            raise GameProcessError("the caller identity is missing; connect_seat needs it")
+    def _seat_context(self, client: str | None) -> dict[str, Any]:
+        """Identity fields shared by seat errors, from the binding or its displacement."""
+        if self._registry is None:
+            return {}
         seat = self._registry.seat_of(client)
         if seat is None:
-            raise GameProcessError(
-                "this session does not control a seat; "
-                "call connect_seat with a seat key first")
+            displaced = self._registry.displaced(client)
+            if displaced is None:
+                return {}
+            return {"match_id": displaced.get("match_id"),
+                    "seat_id": displaced.get("seat_id"),
+                    "seat_index": displaced.get("seat_index")}
+        return {"match_id": self._registry.match_of(seat),
+                "seat_id": getattr(seat.manager, "seat_id", None),
+                "seat_index": seat.index}
+
+    def _bound_seat(self, client: str | None) -> Any:
+        """Resolve a caller's bound seat without creating an engine connection."""
+        if self._registry is None:
+            return None
+        seats = self._registry.seats()
+        if not seats:
+            raise seat_unknown(
+                "当前 MCP 还没有对局；先调用 register_match 注册配置，再用 connect_seat 接管")
+        if client is None:
+            raise seat_not_bound("the caller identity is missing; connect_seat needs it")
+        seat = self._registry.seat_of(client)
+        if seat is None:
+            displaced = self._registry.displaced(client)
+            if displaced is not None:
+                raise seat_taken_over(
+                    "你的席位已被接管，密钥已换发。不要重试；向主持报告并停止该席位的操作。",
+                    match_id=displaced.get("match_id"),
+                    seat_id=displaced.get("seat_id"),
+                    seat_index=displaced.get("seat_index"))
+            raise seat_not_bound("当前会话还没有绑定席位；先调用 connect_seat。")
         match_id = self._registry.match_of(seat)
         match = self._registry.get(match_id)
         if seat.index in match.ended_seats:
-            raise GameProcessError(
-                "本席位所在对局已结束；等待主持或用户重开，可用 list_matches 查看状态")
+            self._close_runtime_for(seat)
+            raise match_ended(
+                "本席位所在对局已结束；等待主持或用户重开，可用 list_matches 查看状态",
+                match_id=match_id, seat_id=getattr(seat.manager, "seat_id", None),
+                seat_index=seat.index)
+        return seat
+
+    @staticmethod
+    def _seat_engine_ready(seat: Any) -> bool:
+        """Whether the MCP process record says the game reached its service port."""
+        try:
+            status = seat.manager.status()
+        except Exception:  # noqa: BLE001 - an unreadable process is simply not ready
+            return False
+        game = status.get("game") if isinstance(status, Mapping) else None
+        return (isinstance(status, Mapping) and status.get("state") == "running"
+                and isinstance(game, Mapping) and bool(game.get("engine_ready")))
+
+    def _require_game_for_action(self, client: str | None) -> None:
+        """Stop gameplay Actions before they touch a non-running engine."""
+        seat = self._bound_seat(client)
+        if seat is None or self._seat_engine_ready(seat):
+            return
+        # Keep the error on the same structured surface as ActionError: the
+        # model should wait/start the match, not treat a stopped game as a
+        # disconnected transport or retry the shortcut.
+        raise ToolError(
+            "not_in_game",
+            "this seat has no game in a match yet; start the match and wait for in_game "
+            "before calling gameplay Actions",
+            retryable=True, action="start_match", **self._seat_context(client))
+
+    def _seat_port(self, client: str | None) -> Any:
+        seat = self._bound_seat(client)
+        if seat is None:
+            raise seat_unknown(
+                "当前 MCP 还没有对局；先调用 register_match 注册配置，再用 connect_seat 接管")
         port = self._registry.engine(seat)
         port.set_notice_sink(lambda envelope, seat=seat: self._notify_seat(seat, envelope))
-        self._catalog.install(port)
+        self._runtime_for(port)
         start = getattr(port, "start_events", None)
         if callable(start):
             start()
@@ -154,8 +178,8 @@ class MCPServer:
         else:
             self._engine_port.set_notice_sink(self._notify)
         if not self._events_attached:
-            # Actions own the decision to notify; the catalog only wires them.
-            self._catalog.install(self._engine_port)
+            # Actions own the decision to notify; the runtime wires them.
+            self._runtime_for(self._engine_port)
             self._events_attached = True
             start = getattr(self._engine_port, "start_events", None)
             if callable(start):
@@ -199,8 +223,12 @@ class MCPServer:
         return {"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": message}}
 
     @staticmethod
-    def _tool_error(message: str) -> dict[str, Any]:
-        return {"content": [{"type": "text", "text": message}], "isError": True}
+    def _tool_error(error: str | ToolError) -> dict[str, Any]:
+        if isinstance(error, ToolError):
+            return {"content": [{"type": "text",
+                                  "text": f"{error.code}: {error.message}"}],
+                    "structuredContent": error.structured(), "isError": True}
+        return {"content": [{"type": "text", "text": error}], "isError": True}
 
     def handle(self, message: Any) -> dict[str, Any] | None:
         if not isinstance(message, Mapping) or message.get("jsonrpc") != "2.0":
@@ -226,7 +254,7 @@ class MCPServer:
                     return self._error(request_id, -32602, "unsupported MCP protocol version")
                 result = {
                     "protocolVersion": version,
-                    "capabilities": {"tools": {"listChanged": False}, "logging": {}},
+                    "capabilities": {"tools": {"listChanged": True}, "logging": {}},
                     "serverInfo": {"name": "ra2yr-observation", "version": "0.1.0"},
                     "instructions": self._instructions,
                 }
@@ -280,94 +308,195 @@ class MCPServer:
         definition = next(tool for tool in self._catalog.tools if tool["name"] == name)
         arguments = params.get("arguments", {})
         if not isinstance(arguments, Mapping):
-            return self._tool_error("arguments must be an object")
+            return self._tool_error(ToolError(
+                "invalid_arguments", "arguments must be an object",
+                retryable=False, action="fix_arguments"))
         schema = definition["inputSchema"]
         unknown = set(arguments) - schema.get("properties", {}).keys()
         if unknown and schema.get("additionalProperties", True) is False:
-            return self._tool_error("unsupported argument(s): " + ", ".join(sorted(unknown)))
+            return self._tool_error(ToolError(
+                "invalid_arguments",
+                "unsupported argument(s): " + ", ".join(sorted(unknown)),
+                retryable=False, action="fix_arguments"))
         missing = set(definition["inputSchema"].get("required", ())) - arguments.keys()
         if missing:
-            return self._tool_error("missing argument(s): " + ", ".join(sorted(missing)))
+            return self._tool_error(ToolError(
+                "invalid_arguments", "missing argument(s): " + ", ".join(sorted(missing)),
+                retryable=False, action="fix_arguments"))
         client = self._client(params)
         if action is None:
             try:
                 value = self._lifecycle(name, arguments, client)
-            except (ValueError, GameProcessError, RA2YRCppError) as exc:
+            except ToolError as exc:
+                return self._tool_error(exc)
+            except MatchError as exc:
+                if name == "connect_seat":
+                    return self._tool_error(seat_key_invalid(str(exc)))
+                return self._tool_error(str(exc))
+            except RA2YRCppError as exc:
+                if isinstance(exc.__cause__, OSError):
+                    return self._tool_error(
+                        game_disconnected(str(exc), **self._seat_context(client)))
+                return self._tool_error(str(exc))
+            except (ValueError, GameProcessError) as exc:
                 return self._tool_error(str(exc))
             except Exception as error:  # noqa: BLE001 - keep the stream alive
                 logging.getLogger(__name__).exception("game process operation failed")
                 return self._tool_error(f"game process operation failed: {type(error).__name__}")
         else:
+            port = runtime = future = None
             try:
                 if action.validate is not None:
                     action.validate(arguments)
-                value = readable_value(action.invoke(self._port(client), arguments))
-            except (ValueError, GameProcessError, RA2YRCppError) as exc:
+                if getattr(action, "requires_game", True):
+                    self._require_game_for_action(client)
+                port = self._port(client)
+                runtime = self._runtime_for(port)
+                if getattr(action, "background", False):
+                    value = runtime.start(action.identity, dict(arguments), trigger="tool")
+                else:
+                    future = runtime.invoke(action, Trigger("tool", dict(arguments)))
+                    value = readable_value(future.result(timeout=self.action_timeout))
+                    # A stopped sync Action cannot be interrupted mid-thread; it
+                    # finishes with no value, which must not look like success.
+                    instance_id = getattr(future, "instance_id", None)
+                    if instance_id is not None:
+                        try:
+                            stopped = runtime.get(instance_id)["state"] == "cancelled"
+                        except KeyError:
+                            stopped = False
+                        if stopped:
+                            raise ToolError(
+                                "cancelled", "the action instance was stopped",
+                                retryable=False, action="stop",
+                                **self._seat_context(client))
+            except TimeoutError:
+                if future is not None and getattr(future, "instance_id", None) and runtime is not None:
+                    runtime.stop(future.instance_id)
+                return self._tool_error(f"action {name} did not finish within "
+                                        f"{self.action_timeout:g}s")
+            except concurrent.futures.CancelledError:
+                return self._tool_error(ToolError(
+                    "cancelled", "the action instance was stopped", retryable=False,
+                    action="stop", **self._seat_context(client)))
+            except ToolError as exc:
+                return self._tool_error(exc)
+            except RA2YRCppError as exc:
+                if isinstance(exc.__cause__, OSError):
+                    if port is not None:
+                        self._cancel_runtime_for_port(port)
+                    return self._tool_error(
+                        game_disconnected(str(exc), **self._seat_context(client)))
+                return self._tool_error(ToolError(
+                    "command_failed", str(exc), retryable=False, action="stop",
+                    **self._seat_context(client)))
+            except ActionError as exc:
+                return self._tool_error(ToolError(
+                    exc.code, str(exc), retryable=exc.retryable, action=exc.action,
+                    **self._seat_context(client)))
+            except GameProcessError as exc:
                 return self._tool_error(str(exc))
+            except ValueError as exc:
+                return self._tool_error(ToolError(
+                    "invalid_arguments", str(exc), retryable=False,
+                    action="fix_arguments", **self._seat_context(client)))
             except Exception:
                 return self._tool_error("game operation failed")
-        return {
+        result = {
             "content": [{"type": "text", "text": json.dumps(value, ensure_ascii=False, separators=(",", ":"))}],
-            "structuredContent": value,
             "isError": False,
         }
+        # structuredContent is a record in the MCP schema; a list or scalar would
+        # make strict clients reject the whole result.
+        if isinstance(value, Mapping):
+            result["structuredContent"] = value
+        return result
 
-    #: Operations only the host session may start.
-    HOST_ONLY = frozenset({"get_current_match", "start_match", "stop_match",
-                           "rotate_seat", "start_game", "stop_game", "connect_game"})
+    def _runtime_for(self, port: Any) -> ActionRuntime:
+        runtime = getattr(port, "action_runtime", None)
+        if runtime is not None and not runtime._closed:
+            return runtime
+        key = id(port)
+        with self._runtime_lock:
+            runtime = getattr(port, "action_runtime", None)
+            if runtime is not None and not runtime._closed:
+                return runtime
+            runtime = ActionRuntime(port, self._catalog.actions.values())
+            runtime.launch()
+            attach = getattr(port, "attach_action_host", None)
+            if callable(attach):
+                attach(runtime)
+            try:
+                port.action_runtime = runtime
+            except (AttributeError, TypeError):
+                pass
+            self._runtimes[key] = runtime
+            return runtime
 
-    def _require_host(self, client: str | None) -> None:
-        if client is None and self._registry is not None and self._registry.matches():
-            raise GameProcessError(
-                "生命周期工具需要调用方身份；本进程已有对局，无法把匿名调用当作主持")
-        """Lifecycle changes belong to the host; the first caller becomes it."""
-        if self._registry is None or client is None:
-            return
-        self._registry.claim_host(client)
+    def _drop_runtime(self, port: Any) -> None:
+        """Detach and stop one port's loop; id(port) reuse cannot revive it."""
+        with self._runtime_lock:
+            runtime = getattr(port, "action_runtime", None)
+            if runtime is None:
+                runtime = self._runtimes.pop(id(port), None)
+            else:
+                self._runtimes.pop(id(port), None)
+            try:
+                port.action_runtime = None
+            except (AttributeError, TypeError):
+                pass
+        detach = getattr(port, "attach_action_host", None)
+        if callable(detach):
+            detach(None)
+        if runtime is not None:
+            runtime.close()
+
+    def _cancel_runtime_for_port(self, port: Any) -> None:
+        """Stop this seat's loop after a transport failure; the next call recreates it."""
+        self._drop_runtime(port)
+
+    def _close_runtime_for(self, seat: Any) -> None:
+        """Stop the previous holder's loop before a takeover or after a match ends."""
+        port = getattr(seat, "engine", None)
+        if port is not None:
+            self._drop_runtime(port)
+
+    def _close_runtimes(self) -> None:
+        with self._runtime_lock:
+            runtimes, self._runtimes = list(self._runtimes.values()), {}
+        for runtime in runtimes:
+            port = getattr(runtime, "port", None)
+            detach = getattr(port, "attach_action_host", None)
+            if callable(detach):
+                detach(None)
+            runtime.close()
+
+    def close(self) -> None:
+        """Stop action loops and event subscriptions; safe to call twice."""
+        self._close_runtimes()
+        self._catalog.close()
+
+    def _reload_actions(self) -> dict[str, Any]:
+        """Rebuild the catalog; running instances keep their old code."""
+        catalog = build_catalog()
+        with self._runtime_lock:
+            runtimes = list(self._runtimes.values())
+        for runtime in runtimes:
+            runtime.replace_actions(catalog.actions.values())
+        self._catalog = catalog
+        self._write({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
+        return {"reloaded": True, "source": catalog.source,
+                "tools": [tool["name"] for tool in catalog.tools],
+                "disabled": sorted(catalog.disabled)}
 
     def _lifecycle(self, name: str, arguments: Mapping[str, Any],
                    client: str | None = None) -> dict[str, Any]:
+        if name == "reload_actions":
+            return self._reload_actions()
         if name == "connect_seat":
             return self._connect_seat(arguments, client)
-        if name == "release_host":
-            return self._release_host(client)
-        if name in ("get_current_match", "start_match", "stop_match", "rotate_seat",
-                    "list_matches"):
-            return self._match_lifecycle(name, arguments, client)
-        if name in self.HOST_ONLY:
-            self._require_host(client)
-        manager = self._legacy_manager(client)
-        if name == "start_game":
-            return manager.start()
-        if name == "get_game_status":
-            game_id = arguments.get("game_id")
-            if game_id is not None and (not isinstance(game_id, str) or not game_id):
-                raise ValueError("game_id must be a nonempty string")
-            return manager.status(game_id)
-        if name == "connect_game":
-            game_id = arguments.get("game_id")
-            if game_id is not None and (not isinstance(game_id, str) or not game_id):
-                raise ValueError("game_id must be a nonempty string")
-            status = manager.status(game_id)
-            if status.get("game") is None:
-                raise ValueError("no game is running; start it with start_game first")
-            return {**status, "connection": self._port(client).attach_game()}
-        game_id = arguments.get("game_id")
-        if not isinstance(game_id, str) or not game_id:
-            raise ValueError("game_id is required")
-        force = arguments.get("force", False)
-        if not isinstance(force, bool):
-            raise ValueError("force must be a boolean")
-        return manager.stop(game_id, force=force)
+        return self._match_lifecycle(name, arguments, client)
 
-    def _release_host(self, client: str | None) -> dict[str, Any]:
-        """Let the host step down, so a new session can take the role."""
-        if self._registry is None or self._registry.host is None:
-            return {"released": False, "host": None}
-        if client is None or self._registry.host != client:
-            raise GameProcessError("only the host session may release the host role")
-        self._registry.release_host()
-        return {"released": True, "host": None}
 
     def _current_config(self) -> dict[str, Any]:
         """The saved run config as written, including an ``instances`` list.
@@ -388,14 +517,10 @@ class MCPServer:
             raise GameProcessError(f"game config must be a JSON object: {path}")
         return data
 
-    def _current_match(self) -> dict[str, Any]:
-        """The match the saved configuration describes, with its seat keys.
-
-        Keys are only returned for seats that were never claimed: a claim
-        retires the key it used, and re-issuing one is what rotate_seat is for.
-        """
+    def _register_match(self) -> dict[str, Any]:
+        """Register the seats the saved configuration describes; no keys are returned."""
         from ra2yr_agent.runtime.instance import (agent_count, agent_udp_ports,
-                                                  match_instances)
+                                                  match_instances, seat_names)
 
         config = self._current_config()
         instances = match_instances(config)
@@ -407,25 +532,38 @@ class MCPServer:
                 f"目录有 {len(instances)} 个，但席位表有 {agents} 个 agent；两者必须一一对应")
         # A standalone directory is one seat of the match: its identity comes
         # from the declared seat, not from its position in the list.
-        from ra2yr_agent.runtime.instance import seat_names
-
         names = seat_names(config)
         udp_ports = agent_udp_ports(config)
-        spawn = config.get("spawn")
-        players = spawn.get("players") if isinstance(spawn, dict) else None
-        from ra2yr_agent.runtime.instance import spawn_declaration
         for item in instances:
             seat = item["seat"]
             self._check_instance(item, agents, names,
                                  udp_port=udp_ports[seat] if seat < len(udp_ports) else None)
         directories = [item["target_dir"] for item in instances]
         match = self._registry.current(directories)
+        changed = False
+        keys_rotated = False
         if match is not None:
             was_running = match.running
             running = self._registry.has_running_instances(match)
-            if was_running and not running:
+            if running:
+                change = self._registry.reconcile(match, apply=False)
+                if change.changed:
+                    raise GameProcessError(
+                        "prepared directories changed while the match is running; "
+                        "stop_match first")
+            elif was_running:
+                # A stopped match is retired; re-registering starts a fresh one
+                # so keys cannot be reused across two match runs.
                 self._registry.retire(match)
                 match = None
+            else:
+                change = self._registry.reconcile(match)
+                if change.configuration:
+                    self._registry.retire(match)
+                    match = None
+                    changed = True
+                else:
+                    changed = change.changed
         if match is None:
             # Directories are reusable only after every process in the previous
             # match has stopped; a changed slot list must not detach live seats.
@@ -441,22 +579,17 @@ class MCPServer:
             except ValueError as error:
                 raise GameProcessError(
                     f"{error}；先准备这些目录再取对局配置") from error
-        else:
-            # The directories may have been prepared again since registration.
-            self._registry.refresh(match)
-        seats = []
-        for seat in match.seats:
-            key = match.key_of(seat)
-            available = seat.binding.epoch == 0 and seat.binding.holder is None and bool(key)
-            seats.append({"seat": seat.index, "name": seat.name,
-                          "directory": str(seat.target), "port": seat.port,
-                          "bound": seat.binding.holder is not None,
-                          "key": key if available else None,
-                          "spawn": spawn_declaration(seat.target, seat.index, players),
-                          "prompt": None if not available
-                          else self._seat_prompt(seat.name, seat.index, key)})
-        return {"match": match.id, "name": match.name, "seats": seats,
-                "hint": "已被认领的席位不再返回钥匙；换发请用 rotate_seat"}
+            keys_rotated = True
+            changed = True
+        seats = [{"seat_index": seat.index,
+                  "seat_id": getattr(seat.manager, "seat_id", None),
+                  "name": seat.name,
+                  "directory": str(seat.target),
+                  "port": seat.port,
+                  "bound": seat.binding.holder is not None}
+                 for seat in match.seats]
+        return {"match_id": match.id, "name": match.name,
+                "changed": changed, "keys_rotated": keys_rotated, "seats": seats}
 
     @staticmethod
     def _agent_names(config: Mapping[str, Any]) -> list[str]:
@@ -466,12 +599,6 @@ class MCPServer:
             return []
         return [str(entry.get("name") or "") for entry in players
                 if isinstance(entry, dict) and entry.get("type", "computer") == "agent"]
-
-    @staticmethod
-    def _seat_prompt(name: str, index: int, key: str) -> str:
-        return (f"你是本轮对局的 {name}（{index} 号席位）。先用 connect_seat 接管这把钥匙：{key}。"
-                "接管成功后调用 get_game_info 与 get_player_state，确认自己的身份与当前帧号；"
-                "如果 stage 不是 in_game，等待并重复观测，不要据此判断玩家或单位状态。")
 
     @staticmethod
     def _check_instance(item: Mapping[str, Any], total: int, names: list[str], *,
@@ -528,62 +655,82 @@ class MCPServer:
         if self._registry is None:
             raise GameProcessError("no match registry is available in this process")
         if name == "list_matches":
-            return {"matches": [{"match": match.id, "name": match.name,
-                                 "seats": [seat.to_dict() for seat in match.seats]}
-                                for match in self._registry.matches()]}
-        self._require_host(client)
-        if name == "get_current_match":
-            return self._current_match()
-        match_id = arguments["match"]
+            return {"matches": self._registry.list_status()}
+        if name == "register_match":
+            return self._register_match()
+        if name == "get_seat_keys":
+            return self._seat_keys(self._match_for(arguments.get("match")))
+        match_id = arguments.get("match")
+        if not isinstance(match_id, str) or not match_id:
+            matches = self._registry.matches()
+            if len(matches) != 1:
+                raise ValueError("match is required when no single match is registered")
+            match_id = matches[0].id
         if name == "start_match":
             return self._registry.start(match_id)
         if name == "stop_match":
             force = arguments.get("force", False)
             if not isinstance(force, bool):
                 raise ValueError("force must be a boolean")
+            for seat in self._registry.get(match_id).seats:
+                self._close_runtime_for(seat)
             return self._registry.stop(match_id, force=force)
-        seat_index = arguments["seat"]
-        seat = next((seat for seat in self._registry.get(match_id).seats
-                     if seat.index == seat_index), None)
-        if seat is None:
-            raise ValueError(f"match {match_id} has no seat {seat_index}")
-        return {"match": match_id, "seat": seat.index,
-                "key": self._registry.issue_key(seat)}
+        raise GameProcessError(f"unknown lifecycle tool: {name}")
+
+    def _match_for(self, match_id: Any):
+        if match_id is None:
+            matches = self._registry.matches()
+            if len(matches) != 1:
+                raise ValueError("match is required when no single match is registered")
+            return matches[0]
+        if not isinstance(match_id, str) or not match_id:
+            raise ValueError("match must be a nonempty string")
+        return self._registry.get(match_id)
+
+    @staticmethod
+    def _seat_keys(match: Any) -> dict[str, Any]:
+        seats = []
+        for seat in match.seats:
+            seats.append({
+                "seat_index": seat.index,
+                "seat_id": getattr(seat.manager, "seat_id", None),
+                "name": seat.name,
+                "port": seat.port,
+                "bound": seat.binding.holder is not None,
+                "holder": seat.binding.holder,
+                "key": match.key_of(seat),
+            })
+        return {"match_id": match.id, "seats": seats}
 
     def _connect_seat(self, arguments: Mapping[str, Any], client: str | None) -> dict[str, Any]:
-        """Bind the caller to the seat its key opens, returning a fresh key."""
+        """Bind the caller to the seat its key opens; the key itself is not returned."""
         if self._registry is None:
             raise GameProcessError("no match is registered; a seat key cannot be used yet")
         if client is None:
             raise GameProcessError("the caller identity is missing; connect_seat needs it")
-        seat, key, displaced = self._registry.claim(arguments["key"], client)
-        if displaced is not None:
-            # The previous holder learns that it lost the seat instead of
-            # discovering it from a failed tool call later.
-            self._notify({"notice": "seat_lost", "urgent": True,
-                          "data": {"seat": seat.index, "name": seat.name,
-                                   "reason": "taken over"},
-                          "target": displaced, "epoch": seat.binding.epoch,
-                          "match": self._registry.match_of(seat)})
+        seat, _fresh, previous = self._registry.claim(arguments["key"], client)
+        if previous is not None:
+            self._close_runtime_for(seat)
         identity = self._start_seat_stream(seat)
-        return {"seat": seat.index, "name": seat.name, "match": self._registry.match_of(seat),
-                "key": key, "epoch": seat.binding.epoch, "displaced": displaced,
-                "directory": str(seat.target), "port": seat.port,
+        return {"match_id": self._registry.match_of(seat),
+                "seat_id": getattr(seat.manager, "seat_id", None),
+                "seat_index": seat.index,
                 "house_id": identity.get("house_id") if identity else None,
                 "country": identity.get("country") if identity else None,
                 "identity_note": None if identity else "game has not reached in_game yet"}
 
     def _start_seat_stream(self, seat: Any) -> dict[str, Any] | None:
         """Start this seat's receiver once and report the identity the game has."""
+        ready = self._seat_engine_ready(seat)
         try:
             port = self._registry.engine(seat)
             port.set_notice_sink(lambda envelope, seat=seat: self._notify_seat(seat, envelope))
-            self._catalog.install(port)
+            self._runtime_for(port)
             start = getattr(port, "start_events", None)
             if callable(start):
                 start()
             seat.stream_started = True
-            return self._seat_identity(port)
+            return self._seat_identity(port) if ready else None
         except Exception as exc:  # noqa: BLE001 - connecting must not depend on the game
             logging.getLogger(__name__).warning(
                 "could not start the seat event stream: %s", exc)
@@ -634,7 +781,7 @@ class MCPServer:
                 if callable(close):
                     close()
             finally:
-                self._catalog.close()
+                self.close()
                 close_registry = getattr(self._registry, "close", None)
                 if callable(close_registry):
                     close_registry()
@@ -667,7 +814,7 @@ def server_for_config(config_path=None) -> MCPServer:
         except (OSError, UnicodeError, json.JSONDecodeError):
             saved = None
         if isinstance(saved, dict) and _is_match_document(saved):
-            # A match file names every seat; get_current_match registers them
+            # A match file names every seat; register_match registers them
             # on demand so a directory that is not prepared yet cannot fail the
             # whole server at start-up.
             return MCPServer(registry=registry, config_path=config_path)

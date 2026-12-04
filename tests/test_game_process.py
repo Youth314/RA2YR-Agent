@@ -406,57 +406,17 @@ class ManagerTest(unittest.TestCase):
 
 
 class ServerLifecycleTests(unittest.TestCase):
-    class FakeManager:
-        def __init__(self):
-            self.calls = []
-
-        def start(self):
-            self.calls.append(("start",))
-            return {"state": "running", "game": {"game_id": "g1", "pid": 1}}
-
-        def status(self, game_id=None):
-            self.calls.append(("status", game_id))
-            return {"state": "running", "game": {"game_id": "g1", "pid": 1},
-                    "directory": "/tmp/x", "port": 14521}
-
-        def stop(self, game_id, *, force=False):
-            self.calls.append(("stop", game_id, force))
-            return {"game_id": game_id, "state": "stopped", "stopped": True,
-                    "forced": force}
-
-    def test_lifecycle_tools_are_listed(self):
-        server = MCPServer(engine_port=object(), game_manager=self.FakeManager())
+    def test_lifecycle_tools_are_the_match_set(self):
+        server = MCPServer(engine_port=object())
         listed = server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
         names = [tool["name"] for tool in listed["result"]["tools"]]
-        self.assertEqual(names[-5:],
-                         ["start_game", "get_game_status", "connect_seat",
-                          "connect_game", "stop_game"])
-
-    def test_lifecycle_calls_reach_the_manager(self):
-        fake = self.FakeManager()
-        server = MCPServer(engine_port=object(), game_manager=fake)
-        started = server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                                 "params": {"name": "start_game", "arguments": {}}})
-        self.assertFalse(started["result"]["isError"])
-        status = server.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
-                                "params": {"name": "get_game_status",
-                                           "arguments": {"game_id": "g1"}}})
-        self.assertEqual(status["result"]["structuredContent"]["port"], 14521)
-        stopped = server.handle({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
-                                 "params": {"name": "stop_game",
-                                            "arguments": {"game_id": "g1", "force": True}}})
-        self.assertTrue(stopped["result"]["structuredContent"]["forced"])
-        self.assertEqual(fake.calls, [("start",), ("status", "g1"), ("stop", "g1", True)])
-
-    def test_stop_game_requires_a_game_id_and_a_boolean_force(self):
-        server = MCPServer(engine_port=object(), game_manager=self.FakeManager())
-        missing = server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                                 "params": {"name": "stop_game", "arguments": {}}})
-        self.assertTrue(missing["result"]["isError"])
-        wrong = server.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
-                               "params": {"name": "stop_game",
-                                          "arguments": {"game_id": "g1", "force": "yes"}}})
-        self.assertTrue(wrong["result"]["isError"])
+        self.assertEqual(names[-7:],
+                         ["register_match", "get_seat_keys", "list_matches",
+                          "start_match", "stop_match", "reload_actions", "connect_seat"])
+        for removed in ("start_game", "stop_game", "get_game_status",
+                        "connect_game", "rotate_seat", "release_host",
+                        "get_current_match"):
+            self.assertNotIn(removed, names)
 
 
 if __name__ == "__main__":

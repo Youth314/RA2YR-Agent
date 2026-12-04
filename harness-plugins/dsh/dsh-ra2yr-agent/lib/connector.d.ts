@@ -19,8 +19,12 @@ export declare const CLIENT_META = "ra2yr/client";
 export interface OpenedConnection {
     /** Instructions the server published, already framed for the system prompt. */
     readonly instructions: string;
-    /** Tools the server listed at connect time. */
-    readonly tools: readonly Tool[];
+    /** Latest tool list; replaced in place when the server announces a change. */
+    tools: Tool[];
+    /** Observe tool-list refreshes; returns a stop function. */
+    onToolsChanged(listener: (tools: readonly Tool[]) => void): () => void;
+    /** Ask the server for its current list and notify listeners. */
+    refreshTools(): Promise<void>;
     /** Call one tool on behalf of a session. */
     call(name: string, args: unknown, agent: Agent | undefined, signal: AbortSignal | undefined): Promise<CallToolResult>;
     /** Call one tool on behalf of a session id that no longer has an Agent. */
@@ -36,12 +40,12 @@ export interface OpenedConnection {
  * Open the connection once.
  *
  * `notifications/message` params go straight to `onEvent`; a throwing handler
- * is logged instead of breaking the transport. A successful `connect_game`
- * reports the calling session to `onConnectGame`.
+ * is logged instead of breaking the transport. A successful `connect_seat`
+ * reports the calling session to `onSeatBound`, so its queue starts clean.
  * @param ctx - plugin context owning the child process.
  * @param config - resolved server config.
  * @param onEvent - receiver for each notification's params.
- * @param onConnectGame - receiver for the session that attached the game.
+ * @param onSeatBound - receiver for the session that bound a seat.
  * @returns the live connection handle.
  */
-export declare function open(ctx: Context, config: Config, onEvent: (params: unknown) => void, onConnectGame?: (agent: unknown) => void, onClose?: () => void, logger?: HostLogger): Promise<OpenedConnection>;
+export declare function open(ctx: Context, config: Config, onEvent: (params: unknown) => void, onSeatBound?: (agent: unknown) => void, onClose?: () => void, logger?: HostLogger): Promise<OpenedConnection>;
