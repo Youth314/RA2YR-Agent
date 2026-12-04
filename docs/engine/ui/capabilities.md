@@ -97,6 +97,75 @@
 | CAP-RALLY-01 | 设置集结点 | ACT-RALLY-01a | 选中建筑后左键点击地面 | 地面格 | RA2 p.25 | ? | 手册 | 可按住 Alt 再左键，避免误选单位；事件类型待确认 |
 | CAP-PRIMARY-01 | 设置主工厂 | ACT-PRIMARY-01a | 选中单个非主工厂后再次左键点击 | 己方工厂 | 实测 | ? | 实测 | 多选时不生效；光标显示为 deploy 图标 |
 
+## F5 超级武器
+
+| CAP | 能力 | ACT | 动作 | 目标 | 手册 | 事件 | 状态 | 备注 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| CAP-SUPER-01 | 选择超武 | ACT-SUPER-01a | 点击侧栏超武图标 | 已就绪超武 | 手册 | 无 | 待验证 | 设置当前超武，光标变化 |
+| CAP-SUPER-02 | 发射超武 | ACT-SUPER-02a | 选择后左键点击 | 地面格 | 手册 | SPECIAL_PLACE | 手册 | 核弹、铁幕、闪电风暴、心灵控制器、基因突变器、间谍机等 |
+| CAP-SUPER-02 | 发射超武 | ACT-SUPER-02b | 选择后左键点击 | 单位/区域 | 手册 | SPECIAL_PLACE | 待验证 | 部分超武以单位或区域为目标 |
+| CAP-SUPER-03 | 超时空传送 | ACT-SUPER-03a | 选中单位 → 点超武图标 → 点目标格 | 源单位 + 目标格 | 手册 | SPECIAL_PLACE ×2 | 手册 | 两段式，源与目标分别入队 |
+| CAP-SUPER-04 | 取消超武选择 | ACT-SUPER-04a | 右键点击 | — | 待验证 | 无 | 待验证 | |
+
+超武类型与目标（`SuperWeaponType` 枚举值）：
+
+| 类型 | 值 | 目标 |
+| --- | --- | --- |
+| Nuke | 0 | 地面格 |
+| IronCurtain | 1 | 地面格/区域 |
+| LightningStorm | 2 | 地面格 |
+| ChronoSphere | 3 | 源单位 + 目标格（两段） |
+| ChronoWarp | 4 | 源单位 + 目标格（两段） |
+| ParaDrop | 5 | 地面格 |
+| AmerParaDrop | 6 | 地面格 |
+| PsychicDominator | 7 | 地面格 |
+| SpyPlane | 8 | 地面格 |
+| GeneticMutator | 9 | 地面格 |
+| ForceShield | 10 | 待验证 |
+| PsychicReveal | 11 | 待验证 |
+
+## F6 侧栏生产
+
+| CAP | 能力 | ACT | 动作 | 目标 | 手册 | 事件 | 状态 | 备注 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| CAP-PROD-01 | 切换生产页签 | ACT-PROD-01a | Q/W/E/R | 建筑/防御/步兵/车辆页 | YR p.5 | 无 | 手册 | 页签本地切换 |
+| CAP-PROD-02 | 生产单位/建筑 | ACT-PROD-02a | 左键点击图标 | 可建造项 | RA2 p.22 | PRODUCE | 手册 | 连点排队 |
+| CAP-PROD-03 | 暂停生产 | ACT-PROD-03a | 右键点击当前项头像 | 当前生产项 | RA2 p.24 | SUSPEND | 手册 | |
+| CAP-PROD-04 | 恢复生产 | ACT-PROD-04a | 左键点击当前项头像 | 当前生产项 | RA2 p.24 | RESUME | 手册 | |
+| CAP-PROD-05 | 取消当前生产 | ACT-PROD-05a | 再次右键点击当前项头像 | 当前生产项 | RA2 p.24 | CANCEL_CURRENT | 手册 | 退款 |
+| CAP-PROD-06 | 移除排队项 | ACT-PROD-06a | 右键点击排队项 | 排队项 | 待验证 | REMOVE_QUEUED | 待验证 | |
+
+## F7 视角与小地图
+
+| CAP | 能力 | ACT | 动作 | 目标 | 手册 | 事件 | 状态 | 备注 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| CAP-CAM-01 | 雷达移动命令 | ACT-CAM-01a | 有选中时点击雷达 | 雷达格 | RA2 p.21 | MEGAMISSION | 手册 | 与左键移动同类 |
+| CAP-CAM-01 | 雷达镜头移动 | ACT-CAM-01b | 无选中时点击雷达 | 雷达格 | RA2 p.21 | 无 | 手册 | 本地镜头 |
+| CAP-CAM-02 | 拖动/边缘滚屏 | ACT-CAM-02a | 右键拖动/屏幕边缘 | — | RA2 p.20 | 无 | 实测 | 右键拖动已确认 |
+| CAP-CAM-03 | 跟随/回基地/事件跳转 | ACT-CAM-03a | F / H / Space | — | YR p.5–6 | 无 | 手册 | |
+| CAP-CAM-04 | 书签 | ACT-CAM-04a | Ctrl+F1–F4 创建，F1–F4 跳转 | — | YR p.6 | 无 | 手册 | |
+
+## F8 路径点与规划
+
+| CAP | 能力 | ACT | 动作 | 目标 | 手册 | 事件 | 状态 | 备注 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| CAP-WAYPOINT-01 | 设置路径点 | ACT-WAYPOINT-01a | 按住 Z + 点击若干点 + 松开 | 地面格 | RA2 p.32 | PLAN*/MEGAMISSION | 待验证 | 松开 Z 才开始移动 |
+| CAP-WAYPOINT-02 | 巡逻 | ACT-WAYPOINT-02a | 点击未占用节点 | 路径节点 | RA2 p.32 | PLAN* | 待验证 | 成环 |
+| CAP-WAYPOINT-03 | 删除路径点 | ACT-WAYPOINT-03a | 点按钮 → 点路径点 → DEL | 路径点 | RA2 p.33 | PLAN* | 待验证 | |
+| CAP-PLAN-01 | Planning Mode | ACT-PLAN-01a | 待验证 | — | YR p.12 | PLAN* | 待验证 | 与 Way Points 关系待确认 |
+
+## F9 会话与社交
+
+| CAP | 能力 | ACT | 动作 | 目标 | 手册 | 事件 | 状态 | 备注 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| CAP-ALLY-01 | 结盟 | ACT-ALLY-01a | 点击敌方单位 + A | 敌方单位/House | RA2 p.27 | ALLY? | 待验证 | 有方向，双方都要结 |
+| CAP-CHEER-01 | 欢呼 | ACT-CHEER-01a | C | — | YR p.5 | ALLCHEER? | 待验证 | |
+| CAP-BEACON-01 | 放置信标 | ACT-BEACON-01a | B → Enter 写字 → Enter | 地面格 | YR p.4 | PLACE_BEACON | 手册 | 命令已存在 |
+| CAP-BEACON-02 | 删除信标 | ACT-BEACON-02a | DEL | — | YR p.4 | REMOVE_BEACON | 手册 | |
+| CAP-CHAT-01 | 聊天 | ACT-CHAT-01a | Enter/Backspace/\ | — | YR p.4 | MESSAGE | 手册 | |
+| CAP-TAUNT-01 | 嘲讽 | ACT-TAUNT-01a | F5–F12 | — | YR p.6 | MESSAGE? | 手册 | |
+| CAP-DIPLO-01 | 外交界面 | ACT-DIPLO-01a | Tab | — | YR p.5 | 无 | 手册 | 本地对话框 |
+
 ## 覆盖范围
 
-当前收录 F1–F4。事件名对应引擎 `EventClass` 类型。
+当前收录 F1–F9。事件名对应引擎 `EventClass` 类型。
