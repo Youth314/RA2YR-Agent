@@ -26,8 +26,8 @@ from ra2yr_agent.mcp.server import MCPServer
 
 
 # Expected published payloads; intentional text/schema edits update these fingerprints.
-TOOLS_SHA256 = "37a3f82b62949cccb4831a1e6ad03f8f1db24d213c67b1084b4c8cbf067ca981"
-SCHEMA_SHA256 = "f43e4b156a6c29c4342b4ce1715c51196d333e40676b7514d17f6dcd9c8b442f"
+TOOLS_SHA256 = "5f17438e7a13d772988bfdeaafa3dbab7e85e07825534ed050e4536e2720b7f4"
+SCHEMA_SHA256 = "f780ceb6e72ad38036ad85f7d3f9086a1b8cf3b2a03cfb820e6ce276e48c0c1a"
 INSTRUCTIONS_SHA256 = "510c2e66d346a629c7a2be8fb0421a1abbb4671702daa971ba98e7c2dd4cb0e8"
 RESOURCE_NAMES = (
     "mcp-instructions.md",
@@ -93,7 +93,7 @@ class PromptPayloadTests(unittest.TestCase):
 
     def test_all_enabled_wire_payload_matches_expected_fingerprints(self):
         catalog = build_catalog(all_enabled())
-        self.assertEqual(len(catalog.tools), 34)
+        self.assertEqual(len(catalog.tools), 38)
         payload = json.dumps(list(catalog.tools), ensure_ascii=False, sort_keys=True,
                              separators=(",", ":")).encode("utf-8")
         self.assertEqual(hashlib.sha256(payload).hexdigest(), TOOLS_SHA256)
@@ -140,7 +140,7 @@ class PromptPayloadTests(unittest.TestCase):
 
     def test_all_published_tool_and_parameter_descriptions_use_chinese(self):
         tools = build_catalog(all_enabled()).tools
-        self.assertEqual(len(tools), 34)
+        self.assertEqual(len(tools), 38)
         count = 0
         for tool in tools:
             with self.subTest(tool=tool["name"]):
@@ -149,7 +149,7 @@ class PromptPayloadTests(unittest.TestCase):
                 with self.subTest(tool=tool["name"], parameter=name):
                     self.assertRegex(schema["description"], r"[\u4e00-\u9fff]")
                 count += 1
-        self.assertEqual(count, 69)
+        self.assertEqual(count, 78)
 
     def test_wildcard_parameter_help_matches_exclusive_selection(self):
         from ra2yr_agent.engine.map import validate_map_fields

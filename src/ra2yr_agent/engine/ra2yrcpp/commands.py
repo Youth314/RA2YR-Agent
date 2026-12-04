@@ -71,7 +71,7 @@ class RA2YRCppGameCommands:
                 "do not automatically retry")
 
     def set_rally_point(self, *, pointer: int, cell: tuple[int, int]) -> None:
-        """Ask the engine to move one factory's rally point; nothing reads it back."""
+        """Ask the engine to move one factory's rally point; the building's Focus is projected back as rally_point."""
         request = self.proto.commands_game.SetRallyPoint()
         request.object_address = pointer
         request.coordinates.x = cell[0] * CELL_SIZE + CELL_SIZE // 2
@@ -83,7 +83,7 @@ class RA2YRCppGameCommands:
                 "do not automatically retry")
 
     def launch_superweapon(self, *, superweapon: int, cell: tuple[int, int]) -> bool:
-        """Dispatch a power at a cell; the native return is not effect confirmation."""
+        """Dispatch a power at a cell; multiplayer only enqueues the event."""
         request = self.proto.commands_game.LaunchSuperweapon()
         request.superweapon = superweapon
         request.coordinates.x = cell[0] * CELL_SIZE + CELL_SIZE // 2
@@ -131,6 +131,39 @@ class RA2YRCppGameCommands:
             request.object_type.array_index = array_index
             request.object_type.type = abstract_type
         return self.async_client.execute(request)
+
+    def place_beacon(self, *, cell: tuple[int, int]) -> dict[str, Any]:
+        """Ask the engine to place one beacon; the receipt names the filled slot."""
+        request = self.proto.commands_game.PlaceBeacon()
+        request.coordinates.x = cell[0] * CELL_SIZE + CELL_SIZE // 2
+        request.coordinates.y = cell[1] * CELL_SIZE + CELL_SIZE // 2
+        response = self.async_client.execute(request)
+        if not response.submitted or response.slot < 0:
+            raise RA2YRCppError(
+                "beacon placement is unknown: missing game-loop receipt; "
+                "do not automatically retry")
+        return {"slot": int(response.slot)}
+
+    def remove_beacon(self, *, slot: int) -> None:
+        """Delete one beacon by slot; the engine removes the selected beacon."""
+        request = self.proto.commands_game.RemoveBeacon()
+        request.slot = slot
+        response = self.async_client.execute(request)
+        if not response.submitted:
+            raise RA2YRCppError(
+                "beacon removal is unknown: missing game-loop receipt; "
+                "do not automatically retry")
+
+    def set_beacon_text(self, *, slot: int, text: str) -> None:
+        """Replace one beacon's text; the engine broadcasts it to the other seats."""
+        request = self.proto.commands_game.SetBeaconText()
+        request.slot = slot
+        request.text = text
+        response = self.async_client.execute(request)
+        if not response.submitted:
+            raise RA2YRCppError(
+                "beacon text submission is unknown: missing game-loop receipt; "
+                "do not automatically retry")
 
     def place_query(self, *, house_pointer: int, type_pointer: int,
                     cells: Sequence[tuple[int, int]]) -> dict[str, Any]:

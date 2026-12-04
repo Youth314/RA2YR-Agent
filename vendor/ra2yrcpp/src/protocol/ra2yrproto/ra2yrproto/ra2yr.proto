@@ -231,6 +231,25 @@ message Controls {
   int32 current_sw_index = 4;
 }
 
+// One map beacon. The engine keeps at most three per player house in a global
+// manager object and broadcasts placements to every other seat; each client
+// stores its own copy, so this row is a local reading, not a server answer.
+message Beacon {
+  // Slot inside the owner's three beacon slots, 0..2. Slots are stable while
+  // the beacon exists and stay the only handle remove/set-text accept.
+  int32 slot = 1;
+  int32 cell_x = 2;
+  int32 cell_y = 3;
+  // Lepton height the engine stored for the icon, not a gameplay value.
+  int32 cell_z = 4;
+  // HouseClass::ArrayIndex of the owner.
+  int32 owner_index = 5;
+  bool mine = 6;
+  bool allied = 7;
+  // UTF-8 projection of the engine's 127-unit UTF-16 text; empty when unset.
+  string text = 8;
+}
+
 message Coordinates {
   int32 x = 1;
   int32 y = 2;
@@ -328,6 +347,13 @@ message Object {
   // false because MapClass/GetBuilding is unsafe during scenario loading; the
   // Python projection derives building visibility from the map cells instead.
   bool footprint_visible = 33;
+  // Building rally point as map cells, read from TechnoClass::Focus. Both are
+  // -1 when the engine holds no cell target. The engine applies a rally point
+  // through an asynchronous game event, so this can lag one frame; a factory
+  // may also create a default rally point, and units otherwise fall back to the
+  // exit cell, so -1 does not mean units stay put.
+  int32 rally_x = 34;
+  int32 rally_y = 35;
 }
 
 message Passenger {
@@ -656,6 +682,11 @@ message GameState {
   // Score screen totals; empty until the game builds them after a match.
   repeated MatchScore match_scores = 17;
   int32 match_scores_winner = 18;
+  // Beacons this client holds for every house, including enemy ones. Empty
+  // outside a multiplayer match, where the engine never creates beacons.
+  repeated Beacon beacons = 19;
+  // SessionClass::GameMode: 0 campaign, 3 LAN, 4 internet, 5 skirmish.
+  int32 game_mode = 20;
 }
 
 message MatchScore {

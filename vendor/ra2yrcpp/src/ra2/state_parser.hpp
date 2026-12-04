@@ -175,6 +175,9 @@ void parse_HouseClasses(ra2yrproto::ra2yr::GameState* G);
 //: Fill the score screen totals; empty until the game has built them.
 void parse_MatchScores(ra2yrproto::ra2yr::GameState* G);
 
+//: Fill the engine's beacons, including beacon rows owned by other houses.
+void parse_Beacons(ra2yrproto::ra2yr::GameState* G, ra2::abi::ABIGameMD* abi);
+
 ra2yrproto::ra2yr::ObjectTypeClass* find_type_class(
     gpb::RepeatedPtrField<ra2yrproto::ra2yr::ObjectTypeClass>* types,
     ra2yrproto::ra2yr::AbstractType rtti_id, int array_index);

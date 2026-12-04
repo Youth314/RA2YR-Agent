@@ -9,6 +9,9 @@ from __future__ import annotations
 CODES = frozenset({
     "invalid_arguments",
     "not_in_game",
+    "not_multiplayer",
+    "beacon_limit",
+    "unsupported_house",
     "type_unavailable",
     "target_unavailable",
     "no_usable_units",
@@ -19,6 +22,9 @@ CODES = frozenset({
 NEXT_ACTION = {
     "invalid_arguments": "fix_arguments",
     "not_in_game": "start_match",
+    "not_multiplayer": "stop",
+    "beacon_limit": "remove_beacon",
+    "unsupported_house": "stop",
     "type_unavailable": "query_buildable",
     "target_unavailable": "query_target",
     "no_usable_units": "query_units",

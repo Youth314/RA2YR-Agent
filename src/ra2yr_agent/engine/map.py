@@ -26,7 +26,7 @@ class LandType(IntEnum):
 #: Cell fields a caller may request, besides the always-present coordinates.
 MAP_FIELDS = frozenset({
     "land_type", "height", "level", "passability", "overlay_data",
-    "overlay_type_index", "tiberium_value", "radiation_level",
+    "overlay_type", "overlay_type_index", "tiberium_value", "radiation_level",
     "wall_owner_index", "shrouded", "visible", "shroud_state",
 })
 #: Short row: what the player sees at a glance.
@@ -78,15 +78,29 @@ def validate_map_fields(fields: Any) -> tuple[str, ...]:
     return tuple(dict.fromkeys(requested))
 
 
+def _overlay_type(cell: Any, overlay_types: Any) -> dict[str, Any] | None:
+    """Name the overlay on one cell from the type catalog, when it is known."""
+    index = getattr(cell, "overlay_type_index", None)
+    if (overlay_types is None or isinstance(index, bool)
+            or not isinstance(index, int) or index < 0):
+        return None
+    item = overlay_types.get(index)
+    if item is None:
+        return None
+    return {"id": getattr(item, "id", None), "name": getattr(item, "name", None)}
+
+
 def project_map_cells(map_data: Any, *, x: int, y: int, width: int, height: int,
-                      fields: tuple[str, ...]) -> dict[str, Any]:
+                      fields: tuple[str, ...],
+                      overlay_types: Any = None) -> dict[str, Any]:
     """Copy the requested rectangle out of one map snapshot.
 
     A shrouded cell is terrain the player has not explored: it keeps its
     coordinate and the shrouded flag, and every other field is null rather than
     invented. ``visible`` is the inverse of the same raw ``Mapped`` bit and
     describes the ground cell itself, not where an elevated object is drawn.
-    ``shroud_state`` stays a diagnostic counter.
+    ``shroud_state`` stays a diagnostic counter. ``overlay_type`` resolves the
+    raw overlay index through ``overlay_types`` when that catalog is supplied.
     """
     map_width, map_height = int(map_data.width), int(map_data.height)
     if x + width > map_width or y + height > map_height:
@@ -113,6 +127,8 @@ def project_map_cells(map_data: Any, *, x: int, y: int, width: int, height: int,
                     entry[name] = None
                 elif name == "land_type":
                     entry[name] = LandType(cell.land_type) if cell.land_type in LandType._value2member_map_ else None
+                elif name == "overlay_type":
+                    entry[name] = _overlay_type(cell, overlay_types)
                 else:
                     entry[name] = getattr(cell, name, None)
             cells.append(entry)

@@ -52,24 +52,62 @@ message SetRallyPoint {
 }
 
 // Fires one of the current player's single-target superweapons. Chronosphere
-// source and warp types must use LaunchChronosphere instead.
+// source and warp types must use LaunchChronosphere instead. Single-player
+// calls the native launch entry directly; multiplayer enqueues the engine's
+// SPECIAL_PLACE network event so every seat executes it on the same frame.
 message LaunchSuperweapon {
   // SuperWeaponType enum value, 0..11.
   int32 superweapon = 1;
   ra2yrproto.ra2yr.Coordinates coordinates = 2;
   bool submitted = 3;
-  // Whether the engine's own launch call reported success.
+  // Single-player: the native launch call returned. Multiplayer: the event was
+  // accepted into the outbound queue, not yet executed.
   bool launched = 4;
 }
 
-// Local single-human only. Both stages execute in one game-loop closure;
-// these receipts do not confirm that any objects were successfully teleported.
+// Single-player runs both native stages in one game-loop closure; multiplayer
+// queues the engine's two SPECIAL_PLACE events (source, then warp) so every
+// seat executes them on the same frame. These receipts do not confirm that any
+// objects were successfully teleported.
 message LaunchChronosphere {
   ra2yrproto.ra2yr.Coordinates source = 1;
   ra2yrproto.ra2yr.Coordinates destination = 2;
   bool submitted = 3;
-  // The source stored the requested cell and consumed its charged state.
+  // Single-player: the source stored the requested cell and consumed its
+  // charged state. Multiplayer: the source event was queued.
   bool source_activated = 4;
-  // The destination Fire_SW call returned; its native bool is not an outcome.
+  // Single-player: the destination Fire_SW call returned; its native bool is
+  // not an outcome. Multiplayer: the destination event was queued.
   bool destination_dispatched = 5;
+}
+
+// Places one beacon on a map cell for the local player. The engine keeps at
+// most three per house, broadcasts the placement to every other seat and lifts
+// it to a radar event on the receivers; single-player has no beacon neighbour,
+// so the native side refuses it.
+message PlaceBeacon {
+  ra2yrproto.ra2yr.Coordinates coordinates = 1;
+  bool submitted = 2;
+  // Result only: the slot the engine filled, 0..2. The native call has no
+  // return value and picks the first free slot itself.
+  int32 slot = 3;
+}
+
+// Removes one of the local player's beacons and broadcasts the removal. The
+// engine only deletes the beacon it has selected, so the native side selects
+// this slot first and then deletes the selection.
+message RemoveBeacon {
+  // Slot inside the caller's three beacon slots, 0..2.
+  int32 slot = 1;
+  bool submitted = 2;
+}
+
+// Replaces one of the local player's beacon texts and broadcasts it. The engine
+// stores 127 UTF-16 units; longer text is rejected instead of truncated.
+message SetBeaconText {
+  // Slot inside the caller's three beacon slots, 0..2.
+  int32 slot = 1;
+  // UTF-8 text; empty clears the message.
+  string text = 2;
+  bool submitted = 3;
 }

@@ -86,6 +86,12 @@ const EventEntry StateContext::add_event(const ra2yrproto::ra2yr::Event& ev,
                     .Location = ra2::coord_to_cell(e.location())};
   } else if (ev.has_sell_cell()) {
     E.Data.SellCell = {.Cell = ra2::coord_to_cell(ev.sell_cell().cell())};
+  } else if (ev.has_special_place()) {
+    // The engine's own superweapon UI sends this event; its executor resolves
+    // the ID against HouseClass::Supers and calls Fire_SW on every seat.
+    const auto& e = ev.special_place();
+    E.Data.SpecialPlace = {.ID = e.id(),
+                           .Location = ra2::coord_to_cell(e.location())};
   } else if (ev.has_target()) {
     const auto& tc = ev.target().whom();
     E.Data.Target.Whom.m_ID = tc.m_id();

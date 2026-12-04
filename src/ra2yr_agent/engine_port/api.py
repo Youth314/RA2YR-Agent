@@ -50,6 +50,13 @@ COMMAND_TIMEOUT = 6.0
 PRODUCTION_ACTIONS = ("suspend", "resume", "cancel_current", "remove_queued")
 MAX_COUNT = 64
 MAX_NOTICE_NAME = 64
+#: The engine keeps three beacons per player house and eight houses in total.
+BEACON_SLOTS = 3
+BEACON_HOUSES = 8
+#: Beacon text is a 127-unit UTF-16 string plus its terminator.
+BEACON_TEXT_LIMIT = 127
+#: Session modes in which the engine broadcasts beacons to the other seats.
+MULTIPLAYER_MODES = frozenset({"lan", "internet"})
 
 
 def _id_batch(ids: Any, field: str, noun: str) -> list[int]:
@@ -63,6 +70,24 @@ def _id_batch(ids: Any, field: str, noun: str) -> list[int]:
     if len(set(values)) != len(values):
         raise ValueError(f"{field} must be unique")
     return values
+
+
+def _validate_beacon_locator(slot: Any, cell_x: Any, cell_y: Any) -> None:
+    """A beacon is named by slot or by cell, never by both and never by half."""
+    if slot is not None:
+        if isinstance(slot, bool) or not isinstance(slot, int) \
+                or not 0 <= slot < BEACON_SLOTS:
+            raise ValueError(f"slot must be an integer from 0 to {BEACON_SLOTS - 1}")
+        if cell_x is not None or cell_y is not None:
+            raise ValueError("provide either slot or cell_x/cell_y, not both")
+        return
+    if (cell_x is None) != (cell_y is None):
+        raise ValueError("provide both cell_x and cell_y, or neither")
+    for value, name in ((cell_x, "cell_x"), (cell_y, "cell_y")):
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise ValueError(f"{name} must be a nonnegative integer cell index")
 
 
 #: How often the on-demand frame pump probes the game while someone waits.
@@ -104,6 +129,7 @@ class EnginePort:
         self._house_index = -1
         self._objects: dict[int, Any] = {}
         self._catalog: dict[int, dict[str, Any]] = {}
+        self._overlay_types: dict[int, Any] = {}
         self._factories: Any = ()
         self._map_data: Any = None
         self._map_size = (0, 0)
@@ -273,6 +299,7 @@ class EnginePort:
         self._player_state = {}
         self._objects = {}
         self._factories = ()
+        self._overlay_types = {}
         self._house_pointer = 0
         self._house_index = -1
         self._map_data = None
@@ -294,6 +321,17 @@ class EnginePort:
                                     "type_name": item.name}
                 for item in type_catalog if item.pointer_self
             }
+        overlay_types: dict[int, Any] = {}
+        for catalog in (getattr(state, "object_types", ()), type_catalog):
+            for item in catalog or ():
+                if getattr(item, "type", None) != 21:  # AbstractType::OVERLAYTYPE
+                    continue
+                array_index = getattr(item, "array_index", None)
+                if array_index is None:
+                    continue
+                overlay_types[int(array_index)] = item
+        if overlay_types:
+            self._overlay_types = overlay_types
 
     def refresh_state(self, *, force: bool = False) -> dict[str, Any]:
         with self._reader_lock:
@@ -850,7 +888,7 @@ class EnginePort:
         return {"building_id": building_id, "submitted": True}
 
     def set_rally_point(self, *, building_id: int, x: int, y: int) -> dict[str, Any]:
-        """Move one factory's rally point; the engine exposes no way to read it back."""
+        """Move one factory's rally point; query_buildings exposes the applied cell as rally_point."""
         if isinstance(building_id, bool) or not isinstance(building_id, int) or building_id < 0:
             raise ValueError("building_id must be a nonnegative integer")
         for value, name in ((x, "x"), (y, "y")):
@@ -908,7 +946,8 @@ class EnginePort:
         if entry is None:
             raise ValueError(f"the player does not hold superweapon {superweapon}")
         # Readiness may change after observation; the native command revalidates
-        # the live state. Fire_SW's fixed-true result only acknowledges dispatch.
+        # the live state. Single-player acknowledges the native call, multiplayer
+        # only acknowledges the queued event.
         try:
             dispatched = self._game_commands().launch_superweapon(
                 superweapon=superweapon, cell=(x, y))
@@ -946,6 +985,140 @@ class EnginePort:
                 "target": {"x": target_x, "y": target_y},
                 "submitted": True, **stages}
 
+    def _own_beacons(self) -> list[dict[str, Any]]:
+        """Beacons the local player owns, as the last refresh observed them."""
+        return [row for row in self._player_state.get("beacons") or ()
+                if row.get("mine")]
+
+    def _require_beacon_session(self) -> None:
+        """Beacons only make sense where the engine broadcasts them."""
+        if self._game_info.get("game_mode") not in MULTIPLAYER_MODES:
+            raise ActionError(
+                "not_multiplayer",
+                "beacons are only shared in LAN or internet matches; "
+                "campaign and skirmish have no other seat to show them",
+                retryable=False)
+
+    def _require_beacon_house(self) -> int:
+        """The engine stores beacon rows for house indices 0..7 only."""
+        house_id = self._player_row().get("house_id")
+        if not isinstance(house_id, int) or not 0 <= house_id < BEACON_HOUSES:
+            raise ActionError(
+                "unsupported_house",
+                f"house {house_id} has no beacon row; the engine keeps beacon "
+                f"slots for house indices 0 to {BEACON_HOUSES - 1} only",
+                retryable=False)
+        return house_id
+
+    def _resolve_beacon(self, slot: int | None, cell_x: int | None,
+                        cell_y: int | None) -> dict[str, Any]:
+        """Name one local beacon; the engine only addresses beacons by slot."""
+        own = self._own_beacons()
+        if slot is not None:
+            match = next((row for row in own if row.get("slot") == slot), None)
+            if match is None:
+                raise ActionError(
+                    "target_unavailable",
+                    f"no beacon of the local player in slot {slot}",
+                    retryable=True)
+            return match
+        if cell_x is not None:
+            matches = [row for row in own
+                       if row.get("cell_x") == cell_x and row.get("cell_y") == cell_y]
+            if not matches:
+                raise ActionError(
+                    "target_unavailable",
+                    f"no beacon of the local player on cell ({cell_x}, {cell_y})",
+                    retryable=True)
+            if len(matches) > 1:
+                raise ValueError(
+                    f"{len(matches)} local beacons share cell ({cell_x}, {cell_y}); "
+                    "pass slot instead")
+            return matches[0]
+        if not own:
+            raise ActionError("target_unavailable",
+                              "the local player has no beacons", retryable=True)
+        if len(own) > 1:
+            raise ValueError(
+                f"the local player has {len(own)} beacons; pass slot or cell")
+        return own[0]
+
+    def place_beacon(self, *, cell_x: int, cell_y: int) -> dict[str, Any]:
+        """Place one beacon on a map cell and return the slot the engine filled."""
+        for value, name in ((cell_x, "cell_x"), (cell_y, "cell_y")):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{name} must be a nonnegative integer cell index")
+        self.refresh_state(force=True)
+        if self._game_info["stage"] is not GameStage.IN_GAME:
+            raise ActionError("not_in_game", "no active match", retryable=True)
+        self._require_in_game()
+        # The engine only broadcasts beacons on the multiplayer path: elsewhere
+        # the object stays local and nobody else can ever see it.
+        self._require_beacon_session()
+        self._require_beacon_house()
+        # Three slots per house; the native call refuses silently when full.
+        if len(self._own_beacons()) >= BEACON_SLOTS:
+            raise ActionError(
+                "beacon_limit",
+                f"the local player already holds {BEACON_SLOTS} beacons; "
+                "remove one first",
+                retryable=False)
+        if not (cell_x < self._map_size[0] and cell_y < self._map_size[1]):
+            raise ValueError("beacon cell is outside the map")
+        try:
+            receipt = self._game_commands().place_beacon(cell=(cell_x, cell_y))
+        finally:
+            # Dispatch may change state even when its acknowledgement is lost.
+            self._pool_ready = False
+        return {"slot": int(receipt["slot"]), "cell_x": cell_x, "cell_y": cell_y,
+                "submitted": True}
+
+    def remove_beacon(self, *, slot: int | None = None, cell_x: int | None = None,
+                      cell_y: int | None = None) -> dict[str, Any]:
+        """Remove one beacon of the local player and tell the other seats."""
+        _validate_beacon_locator(slot, cell_x, cell_y)
+        self.refresh_state(force=True)
+        if self._game_info["stage"] is not GameStage.IN_GAME:
+            raise ActionError("not_in_game", "no active match", retryable=True)
+        self._require_in_game()
+        self._require_beacon_session()
+        self._require_beacon_house()
+        target = self._resolve_beacon(slot, cell_x, cell_y)
+        try:
+            self._game_commands().remove_beacon(slot=target["slot"])
+        finally:
+            self._pool_ready = False
+        return {"slot": target["slot"], "cell_x": target["cell_x"],
+                "cell_y": target["cell_y"], "submitted": True}
+
+    def set_beacon_text(self, *, text: str, slot: int | None = None,
+                        cell_x: int | None = None,
+                        cell_y: int | None = None) -> dict[str, Any]:
+        """Replace one beacon's text; allies see it once the engine broadcasts."""
+        if not isinstance(text, str):
+            raise ValueError("text must be a string")
+        units = len(text.encode("utf-16-le")) // 2
+        if units > BEACON_TEXT_LIMIT:
+            raise ValueError(
+                f"beacon text is {units} UTF-16 units; the engine keeps at most "
+                f"{BEACON_TEXT_LIMIT}")
+        if any(character in text for character in "\x00\r\n"):
+            raise ValueError("beacon text cannot contain NUL, CR or LF")
+        _validate_beacon_locator(slot, cell_x, cell_y)
+        self.refresh_state(force=True)
+        if self._game_info["stage"] is not GameStage.IN_GAME:
+            raise ActionError("not_in_game", "no active match", retryable=True)
+        self._require_in_game()
+        self._require_beacon_session()
+        self._require_beacon_house()
+        target = self._resolve_beacon(slot, cell_x, cell_y)
+        try:
+            self._game_commands().set_beacon_text(slot=target["slot"], text=text)
+        finally:
+            self._pool_ready = False
+        return {"slot": target["slot"], "cell_x": target["cell_x"],
+                "cell_y": target["cell_y"], "text": text, "submitted": True}
+
     def _player_row(self) -> dict[str, Any]:
         for house in self._game_info.get("players", ()):
             if house.get("current_player"):
@@ -968,7 +1141,8 @@ class EnginePort:
             raise QueryValidationError("map snapshot is not available yet")
         return {"frame": self._frame,
                 **project_map_cells(self._map_data, x=x, y=y, width=width,
-                                    height=height, fields=names)}
+                                    height=height, fields=names,
+                                    overlay_types=self._overlay_types)}
 
     def query_units(
         self, *, id: int | None = None, type_name: str | None = None,

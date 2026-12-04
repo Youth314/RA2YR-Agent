@@ -42,7 +42,13 @@ hook 在原指令执行后从 `ESI` 取工厂，筛选当前玩家、非空且�
 
 ## 单位损失
 
-`unit_lost` hook 位于 `0x4D98F8`，签名字节为 `51 B9 07 00 00 00`（6 字节，`push ecx; mov ecx,7`），回调从 `ESI` 读取单位。后续 `0x4D98FE` 调用 `RadarEventClass::Create`，成功分支引用 `EVA_UnitLost`。类型判定复用 ABI 的 `WhatAmI` 槽 11，再读取相应具体类的 Type；类型名称有界复制。不钩全局雷达入口，避免地图合成雷达提醒冒充损失。
+`unit_lost` hook 位于 `0x4D98F8`，签名字节为 `51 B9 07 00 00 00`（6 字节，`push ecx; mov ecx,7`），回调从 `ESI` 读取单位。后续 `0x4D98FE` 调用 `RadarEventClass::Create`，成功分支引用 `EVA_UnitLost`。类型判定复用 ABI 的 `WhatAmI` 槽 11，再读取相应具体类的 Type；类型名称有界复制。损失仍走专用 hook，不依赖全局雷达入口；全局雷达入口另行发布 `radar_event`，两者不互相替代。
+
+## 雷达事件
+
+`radar_event` hook 位于 `0x65FA70`（`RadarEventClass::Create`），签名字节为 `55 8B EC 83 E4 F8 83 EC 0C 53 56 57`（12 字节：`push ebp; mov ebp,esp; and esp,-8; sub esp,0xC; push ebx; push esi; push edi`）。`ECX` 是 `RadarEventType`，`CellStruct` 参数在 `[EBP+8]`；入口的 `and esp,-8` 会破坏 ESP，所以不能用 `ESP` 取参数。回调按枚举白名单只发布 5/8/9/10/11/12/13/14/15/16，其余类型由专用事件覆盖或仅由地图触发器产生。
+
+安装器在签名不匹配或 SSE/FXSAVE 不可用时跳过该 hook 并记录错误，雷达事件随之停用，不影响其他 hook。原生 `Create` 在 hook 之后才做同类型/距离去重，Python 解码层再按 8 帧/3 格窗口合并连续重复；读档路径直接构造雷达记录、不经过 `Create`，因此不会补报。
 
 ## 玩家失败
 

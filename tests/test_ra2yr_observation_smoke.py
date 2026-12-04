@@ -153,6 +153,8 @@ class ObservationSmokeTest(unittest.TestCase):
                           "set_primary_factory", "set_rally_point", "unload_building",
                           "launch_superweapon", "launch_chronosphere",
                           "set_group", "query_groups", "clear_group",
+                          "place_beacon", "remove_beacon", "set_beacon_text",
+                          "remove_all_beacons",
                           "register_match", "get_seat_keys", "list_matches", "start_match",
                           "stop_match", "reload_actions", "connect_seat"])
         self.assertEqual(responses[2]["result"], {})
@@ -244,6 +246,8 @@ class ObservationSmokeTest(unittest.TestCase):
                           "set_primary_factory", "set_rally_point", "unload_building",
                           "launch_superweapon", "launch_chronosphere",
                           "set_group", "query_groups", "clear_group",
+                          "place_beacon", "remove_beacon", "set_beacon_text",
+                          "remove_all_beacons",
                           "register_match", "get_seat_keys", "list_matches", "start_match",
                           "stop_match", "reload_actions", "connect_seat"])
         query_tool = next(tool for tool in tools["result"]["tools"]

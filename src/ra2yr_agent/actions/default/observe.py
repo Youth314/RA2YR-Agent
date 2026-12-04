@@ -71,7 +71,7 @@ ACTIONS = (
     ),
     Action(
         name="get_player_state",
-        description='只读取当前玩家的身份、资金和电力；未进入对局时 player=null。',
+        description='只读取当前玩家的身份、资金、电力与地图信标；未进入对局时 player=null。beacons 只包含自己与盟友的信标，slot 是删除或改字的句柄。',
         input_schema=_described(empty_object_schema(), {}),
         invoke=lambda port, arguments: port.get_player_state(),
     ),

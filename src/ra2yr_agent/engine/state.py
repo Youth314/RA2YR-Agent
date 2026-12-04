@@ -26,6 +26,10 @@ class Veterancy(IntEnum):
     ELITE = 2
 
 
+#: SessionClass::GameMode; unknown values stay null rather than guessing.
+GAME_MODES = {0: "campaign", 3: "lan", 4: "internet", 5: "skirmish"}
+
+
 class Mission(IntEnum):
     NONE = -1
     SLEEP = 0
@@ -69,6 +73,32 @@ def _enum_or_none(enum: type[IntEnum], value: int) -> IntEnum | None:
         return None
 
 
+def _beacons(state: Any) -> list[dict[str, Any]]:
+    """Beacons the local seat may act on: its own and its allies'.
+
+    Every client stores every beacon, including enemy ones the engine refuses to
+    draw, so an unfiltered list would leak positions the game hides.
+    """
+    rows = []
+    for item in getattr(state, "beacons", ()):
+        mine = bool(getattr(item, "mine", False))
+        allied = bool(getattr(item, "allied", False))
+        if not (mine or allied):
+            continue
+        rows.append({
+            "slot": item.slot,
+            "cell_x": item.cell_x,
+            "cell_y": item.cell_y,
+            "cell_z": item.cell_z,
+            "owner_index": item.owner_index,
+            "mine": mine,
+            "allied": allied,
+            # An empty string is a beacon without a message, not missing data.
+            "text": item.text,
+        })
+    return rows
+
+
 def _superweapons(house) -> list[dict[str, Any]]:
     """Project held powers, with charge details only for the local player."""
     rows = []
@@ -95,9 +125,11 @@ def project_state(
         raise QueryValidationError(f"unknown game stage: {state.stage}")
     game_info: dict[str, Any] = {
         "stage": stage, "frame": state.current_frame, "players": [],
+        "game_mode": GAME_MODES.get(getattr(state, "game_mode", 0)),
         "unavailable_fields": ["players.start_position", "players.start_cell", "players.color", "players.team"],
     }
-    player_state: dict[str, Any] = {"stage": stage, "frame": state.current_frame, "player": None}
+    player_state: dict[str, Any] = {"stage": stage, "frame": state.current_frame,
+                                    "player": None, "beacons": []}
     observed: list[tuple[int, str, dict[str, Any]]] = []
     if stage != GameStage.IN_GAME:
         game_info["match_scores"] = _match_scores(state)
@@ -133,6 +165,9 @@ def project_state(
         "is_human_player": bool(getattr(player, "is_human_player", False)),
         "defeated": player.defeated,
     }
+    # Beacons are per-seat UI state, so they belong to the local player block
+    # and not to the public house roster.
+    player_state["beacons"] = _beacons(state)
     houses = {house.self: house.array_index for house in state.houses if house.self}
     types = {item.pointer_self: item for item in type_catalog if item.pointer_self}
     types.update({item.pointer_self: item for item in state.object_types if item.pointer_self})
@@ -200,10 +235,20 @@ def project_state(
             }
             row["being_repaired"] = bool(obj.being_repaired)
             row["is_primary_factory"] = bool(obj.is_primary_factory)
+            # The engine keeps a building's rally point in TechnoClass::Focus
+            # and applies it through an asynchronous ARCHIVE event, so this read
+            # can lag the command by a frame. -1 means no cell focus, not "no
+            # rally point": a factory may create a default one on its own.
+            rally_x = getattr(obj, "rally_x", -1)
+            rally_y = getattr(obj, "rally_y", -1)
+            row["rally_point"] = (
+                {"x": rally_x, "y": rally_y}
+                if rally_x >= 0 and rally_y >= 0 else None)
             if row["is_mine"] is not True:
                 row["garrison"] = {"current": None, "maximum": None}
                 row["being_repaired"] = None
                 row["is_primary_factory"] = None
+                row["rally_point"] = None
         observed.append((obj.pointer_self, key, row))
     game_info["match_scores"] = _match_scores(state)
     return game_info, player_state, observed

@@ -41,6 +41,7 @@ u32 __cdecl harvester_under_attack(X86Regs* regs) noexcept;
 u32 __cdecl building_destroyed(X86Regs* regs) noexcept;
 u32 __cdecl superweapon_ready(X86Regs* regs) noexcept;
 u32 __cdecl superweapon_launched(X86Regs* regs) noexcept;
+u32 __cdecl radar_event_created(X86Regs* regs) noexcept;
 
 // Service-lifetime resources; scenario-specific state is reset at boundaries.
 class ServiceData {

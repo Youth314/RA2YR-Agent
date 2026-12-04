@@ -43,6 +43,43 @@ def validate_unit_selection(arguments: Mapping[str, Any]) -> None:
     require(has_ids != has_group, "provide exactly one of unit_ids or group")
 
 
+def validate_beacon_target(arguments: Mapping[str, Any]) -> None:
+    """A beacon is named by slot or by cell, never by both and never by half.
+
+    Leaving both out is allowed: the port accepts it only while the player holds
+    exactly one beacon.
+    """
+    has_slot = "slot" in arguments
+    has_cell = "cell_x" in arguments or "cell_y" in arguments
+    require(not (has_slot and has_cell),
+            "provide either slot or cell_x/cell_y, not both")
+    require(("cell_x" in arguments) == ("cell_y" in arguments),
+            "provide both cell_x and cell_y, or neither")
+
+
+def remove_all_beacons(port: Any, arguments: Mapping[str, Any]) -> dict[str, Any]:
+    """Delete every beacon the local player owns, one slot at a time.
+
+    Slots are the only stable handle, so each removal re-reads the row it names;
+    a failure stops the batch and reports the last error rather than retrying.
+    """
+
+    def own_rows() -> list[dict[str, Any]]:
+        rows = (port.get_player_state() or {}).get("beacons") or []
+        return sorted((row for row in rows if row.get("mine")),
+                      key=lambda row: row.get("slot", 0))
+
+    removed = []
+    for row in own_rows():
+        slot = row.get("slot")
+        if not isinstance(slot, int):
+            continue
+        receipt = port.remove_beacon(slot=slot)
+        removed.append({"slot": receipt["slot"], "cell_x": receipt["cell_x"],
+                        "cell_y": receipt["cell_y"]})
+    return {"removed": removed, "count": len(removed)}
+
+
 ACTIONS = (
     Action(
         name="order_units_to_cell",
@@ -141,7 +178,7 @@ ACTIONS = (
     ),
     Action(
         name="set_rally_point",
-        description='设置一座当前观测到且属于本机玩家的工厂的集结点。无法直接查询集结点状态，需要观察下一个出厂单位的去向来确认。',
+        description='设置一座当前观测到且属于本机玩家的工厂的集结点；可用 query_buildings 的 rally_point 回读（可能滞后一帧；null 表示未知，不等于没有集结点）。',
         input_schema=_described({
             "type": "object",
             "required": ["building_id", "x", "y"],
@@ -169,7 +206,7 @@ ACTIONS = (
     ),
     Action(
         name="launch_superweapon",
-        description='向地图格派发当前玩家的一项超级武器或支援技能，包括核弹、闪电风暴、铁幕、伞兵、侦察机和力场护盾。目标必须是地图格，不能是单位或建筑。能否发射由游戏判定，派发回执不代表效果已生效，需后续观测确认。',
+        description='向地图格派发当前玩家的一项超级武器或支援技能，包括核弹、闪电风暴、铁幕、伞兵、侦察机和力场护盾。目标必须是地图格，不能是单位或建筑。单人对局直接发射；联机对局按当前玩家的网络事件派发，各席位同帧执行。回执不代表效果已生效，需后续观测确认。',
         input_schema=_described({
             "type": "object",
             "required": ["superweapon", "x", "y"],
@@ -187,7 +224,7 @@ ACTIONS = (
     ),
     Action(
         name="launch_chronosphere",
-        description='在同一条命令中派发超时空传送的源区域和目标区域两阶段。仅支持本地单人对局。回执只确认阶段派发，不保证传送成功，需要随后观测单位位置。失败时可能已有部分操作派发，或提交结果未知，绝不自动重试。',
+        description='在同一条命令中派发超时空传送的源区域和目标区域两阶段。单人对局直接执行；联机对局按当前玩家的网络事件依次派发两阶段，各席位同帧执行。回执只确认阶段派发，不保证传送成功，需要随后观测单位位置。失败时可能已有部分操作派发，或提交结果未知，绝不自动重试。',
         input_schema=_described({
             "type": "object",
             "required": ["source_x", "source_y", "target_x", "target_y"],
@@ -234,5 +271,64 @@ ACTIONS = (
             "additionalProperties": False,
         }, {'name': '要移除的会话分组名称。'}),
         invoke=lambda port, arguments: port.clear_group(**dict(arguments)),
+    ),
+    Action(
+        name="place_beacon",
+        description='在当前玩家的地图格放置一个信标，返回引擎填入的 slot 与该格坐标。仅 LAN/Internet 对局可用：单人、战役和遭遇战没有其他席位能看到信标，会直接报错。每名玩家最多 3 个，满了要先删除。放置会广播给其他席位并触发接收方的雷达事件；回执只确认引擎已创建，盟友是否已看到要用 get_player_state 的 beacons 回读。',
+        input_schema=_described({
+            "type": "object",
+            "required": ["cell_x", "cell_y"],
+            "properties": {
+                "cell_x": {"type": "integer", "minimum": 0},
+                "cell_y": {"type": "integer", "minimum": 0},
+            },
+            "additionalProperties": False,
+        }, {'cell_x': '信标所在的地图格横坐标，不是引擎坐标。',
+ 'cell_y': '信标所在的地图格纵坐标，不是引擎坐标。'}),
+        invoke=lambda port, arguments: port.place_beacon(**dict(arguments)),
+    ),
+    Action(
+        name="remove_beacon",
+        description='删除当前玩家的一个信标并广播删除。用 slot 或 cell_x/cell_y 指定，二者互斥；都不给时只在玩家仅有一个信标时生效，有多个会要求改用 slot。只能删除自己的信标，别人的信标无法删除。删除后槽位立即释放，用 get_player_state 的 beacons 确认结果。',
+        input_schema=_described({
+            "type": "object",
+            "properties": {
+                "slot": {"type": "integer", "minimum": 0, "maximum": 2},
+                "cell_x": {"type": "integer", "minimum": 0},
+                "cell_y": {"type": "integer", "minimum": 0},
+            },
+            "additionalProperties": False,
+        }, {'slot': '要删除的信标槽位 0–2，来自 get_player_state 的 beacons[].slot。',
+ 'cell_x': '按位置指定时的地图格横坐标；该格必须恰好有 1 个自己的信标。',
+ 'cell_y': '按位置指定时的地图格纵坐标；该格必须恰好有 1 个自己的信标。'}),
+        validate=validate_beacon_target,
+        invoke=lambda port, arguments: port.remove_beacon(**dict(arguments)),
+    ),
+    Action(
+        name="set_beacon_text",
+        description='设置当前玩家的一个信标的文字并广播给其他席位。用 slot 或 cell_x/cell_y 指定，二者互斥；都不给时只在玩家仅有一个信标时生效。文字按 UTF-16 编码单元计数，上限 127，超出时整条命令报错而不是截断；空串表示清除文字，换行和 NUL 不允许。只能修改自己的信标。',
+        input_schema=_described({
+            "type": "object",
+            "required": ["text"],
+            "properties": {
+                "text": {"type": "string"},
+                "slot": {"type": "integer", "minimum": 0, "maximum": 2},
+                "cell_x": {"type": "integer", "minimum": 0},
+                "cell_y": {"type": "integer", "minimum": 0},
+            },
+            "additionalProperties": False,
+        }, {'text': '要显示的信标文字，可为空串表示清除；按 UTF-16 编码单元计数，最多 127 个。',
+ 'slot': '要修改的信标槽位 0–2，来自 get_player_state 的 beacons[].slot。',
+ 'cell_x': '按位置指定时的地图格横坐标；该格必须恰好有 1 个自己的信标。',
+ 'cell_y': '按位置指定时的地图格纵坐标；该格必须恰好有 1 个自己的信标。'}),
+        validate=validate_beacon_target,
+        invoke=lambda port, arguments: port.set_beacon_text(**dict(arguments)),
+    ),
+    Action(
+        name="remove_all_beacons",
+        description='删除当前玩家的全部信标（最多 3 个），逐个广播删除；没有自己的信标时返回空列表而不是报错。中途失败时可能已经删掉一部分，需要用 get_player_state 的 beacons 重新核对，不要整批重试。',
+        input_schema=_described({"type": "object", "properties": {},
+                                 "additionalProperties": False}, {}),
+        invoke=remove_all_beacons,
     ),
 )
