@@ -11,7 +11,7 @@ import logging
 import uuid
 from dataclasses import replace
 from pathlib import Path
-from threading import RLock
+from threading import Lock, RLock
 
 from ra2yr_agent.observability import record
 from ra2yr_agent.runtime import affinity, handoff
@@ -60,6 +60,8 @@ class GameProcessManager:
         self._instances: dict[str, GameInstance] = {}
         # Event-driven status checks may race explicit stop calls.
         self._instances_lock = RLock()
+        # handoff is read-modify-written from both the request and event threads.
+        self._handoff_lock = Lock()
         # Match context, supplied by the registry; standalone use leaves them empty.
         self.match_id: str | None = None
         self.seat_index: int | None = None
@@ -104,33 +106,34 @@ class GameProcessManager:
 
     def _write_handoff(self, target, *, pid, start_time, port, status) -> None:
         """Keep one record per process instance and reuse it after an MCP restart."""
-        try:
-            existing = handoff.read(target)
-        except GameProcessError:
-            existing = None
-        same = (existing is not None and existing["pid"] == pid
-                and (not existing["start_time"] or not start_time
-                     or existing["start_time"] == start_time))
-        match_id = self.match_id or (existing["match_id"] if same else None)
-        if match_id is None:
-            match_id = handoff.new_match_id()
-        seat_id = existing["seat_id"] if same else handoff.new_seat_id()
-        record = {
-            "schema": handoff.SCHEMA,
-            "match_id": match_id,
-            "seat_id": seat_id,
-            "seat_index": self.seat_index if self.seat_index is not None else 0,
-            "pid": pid,
-            "start_time": start_time or "",
-            "port": port,
-            "host": LOCALHOST,
-            "status": status,
-        }
-        if existing == record:
+        with self._handoff_lock:
+            try:
+                existing = handoff.read(target)
+            except GameProcessError:
+                existing = None
+            same = (existing is not None and existing["pid"] == pid
+                    and (not existing["start_time"] or not start_time
+                         or existing["start_time"] == start_time))
+            match_id = self.match_id or (existing["match_id"] if same else None)
+            if match_id is None:
+                match_id = handoff.new_match_id()
+            seat_id = existing["seat_id"] if same else handoff.new_seat_id()
+            record = {
+                "schema": handoff.SCHEMA,
+                "match_id": match_id,
+                "seat_id": seat_id,
+                "seat_index": self.seat_index if self.seat_index is not None else 0,
+                "pid": pid,
+                "start_time": start_time or "",
+                "port": port,
+                "host": LOCALHOST,
+                "status": status,
+            }
+            if existing == record:
+                self.match_id, self.seat_id = match_id, seat_id
+                return
+            handoff.write(target, record)
             self.match_id, self.seat_id = match_id, seat_id
-            return
-        handoff.write(target, record)
-        self.match_id, self.seat_id = match_id, seat_id
 
     def _forget_executable(self, executable):
         with self._instances_lock:

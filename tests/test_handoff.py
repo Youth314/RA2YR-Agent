@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -37,6 +38,25 @@ class HandoffFileTest(unittest.TestCase):
 
     def test_roundtrip_is_atomic_and_leaves_no_temporary(self):
         handoff.write(self.root, _record())
+        self.assertEqual(handoff.read(self.root), _record())
+        self.assertEqual([item.name for item in self.root.glob("*.tmp")], [])
+
+    def test_concurrent_writes_never_collide_on_the_temporary(self):
+        errors = []
+
+        def writer():
+            try:
+                for _ in range(25):
+                    handoff.write(self.root, _record())
+            except Exception as exc:  # noqa: BLE001 - reported below
+                errors.append(exc)
+
+        threads = [threading.Thread(target=writer) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(5)
+        self.assertEqual(errors, [])
         self.assertEqual(handoff.read(self.root), _record())
         self.assertEqual([item.name for item in self.root.glob("*.tmp")], [])
 

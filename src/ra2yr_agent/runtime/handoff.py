@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -68,7 +69,7 @@ def write(target, record: dict) -> None:
     validate(record)
     path = path_for(target)
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + f".{os.getpid()}.tmp")
+    temporary = path.with_name(path.name + f".{os.getpid()}.{uuid.uuid4().hex}.tmp")
     payload = json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
     try:
         temporary.write_text(payload, encoding="utf-8")
