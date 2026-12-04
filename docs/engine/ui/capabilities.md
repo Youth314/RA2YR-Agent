@@ -2,7 +2,7 @@
 
 本文件按“能力（CAP）→ 动作（ACT）”两级记录玩家在游戏界面上的操作能力，供 UI 动作层的接口设计、验证向量与旧路径迁移对照使用。清单描述游戏本身的能力与事件对应，不代表 UI 动作层已经实现。
 
-证据标记：**实测** 为游戏内确认；**手册** 为官方手册原文；**待验证** 为尚未确认。事件列是按现有引擎路径的预期，未经逐项捕获验证的在状态列标为待验证。手册页码指 Steam 版英文手册（RA2 与 Yuri's Revenge）。
+证据标记：**实测** 为在游戏内确认过行为，不表示已捕获事件或协议；**手册** 为官方手册原文；**待验证** 为尚未确认。事件列是按现有引擎路径的预期，未经逐项捕获验证的在状态列标为待验证。手册页码指 Steam 版英文手册（RA2 与 Yuri's Revenge）。
 
 ## 手册勘误
 
@@ -12,7 +12,7 @@
 | 攻击移动 | Ctrl+Shift + 左键移动到区域 | 实测；YR p.3 |
 | 守卫系列 | Ctrl+Alt 同时按 + 左键点击区域/单位/建筑 | 实测；YR p.5 |
 | 维修/出售 | 先按 K/L 进入模式，再点击目标 | 实测；YR p.6 |
-| 类型选择 | 选中单位后按 T；不支持双击单位全选同类型 | 实测；YR p.4 |
+| 类型选择 | T 按当前选中集判断：未覆盖屏内同类型时扩选屏内，已覆盖时扩选全图；不是连按或双击 | 实测；YR p.4 |
 | 全选 | P 选中屏内可攻击单位；屏内没有可攻击单位时（无论是否选中），单击直接全选全图；连按两次总是全图 | 实测；YR p.6 |
 | 轮换选择 | Y 在精英→老兵→新兵间轮换；U 按血量低→高轮换；无选中时对屏幕内单位轮换 | 实测 |
 | U 键 | YR 手册写作 “Page User”，实际为血量筛选；RA2 手册写作 “Cycle through health” | 实测；RA2 手册键盘表 |
@@ -30,8 +30,8 @@
 | CAP-SELECT-01 | 选择单位 | ACT-SELECT-01b | 左键点击 | 敌方单位/建筑 | RA2 p.23 | 无 | 实测 | 查看目标 |
 | CAP-SELECT-02 | 框选 | ACT-SELECT-02a | 左键拖框 | 矩形内单位 | RA2 p.23 | 无 | 手册 | |
 | CAP-SELECT-03 | 增删选 | ACT-SELECT-03a | Shift+左键点击 | 单位 | YR p.6 | 无 | 手册 | 已选中则移除 |
-| CAP-SELECT-04 | 类型选择 | ACT-SELECT-04a | 选中单位后按 T | 屏内同类型 | YR p.4 | 无 | 实测 | |
-| CAP-SELECT-04 | 类型选择 | ACT-SELECT-04b | 再按 T/双击按钮 | 全图同类型 | YR p.4 | 无 | 待验证 | 双击对象无效 |
+| CAP-SELECT-04 | 类型选择 | ACT-SELECT-04a | 按 T（选中未覆盖屏内同类型） | 屏内同类型 | YR p.4 | 无 | 实测 | |
+| CAP-SELECT-04 | 类型选择 | ACT-SELECT-04b | 按 T（选中已覆盖屏内同类型） | 全图同类型 | YR p.4 | 无 | 实测 | 不是连按或双击 |
 | CAP-SELECT-05 | 编队 | ACT-SELECT-05a | Ctrl+1–9 | — | YR p.3 | 无 | 手册 | 覆盖旧编队 |
 | CAP-SELECT-05 | 编队 | ACT-SELECT-05b | 1–9 | — | YR p.3 | 无 | 手册 | |
 | CAP-SELECT-05 | 编队 | ACT-SELECT-05c | 双击 1–9 | — | YR p.3 | 无 | 手册 | 视角居中 |
@@ -40,10 +40,10 @@
 | CAP-SELECT-06 | 全选可攻击单位 | ACT-SELECT-06c | P（单击，屏内无可攻击单位） | 全图可攻击单位 | YR p.6 | 无 | 实测 | 与选中集无关；屏内只有工程师等非可攻击单位时同样触发 |
 | CAP-SELECT-07 | 轮换选择 | ACT-SELECT-07a | Y | 选中集中的精英/老兵/新兵 | YR p.6 | 无 | 实测 | 精英→老兵→新兵循环 |
 | CAP-SELECT-07 | 轮换选择 | ACT-SELECT-07b | U | 选中集中的血量分档 | RA2 手册键盘表 | 无 | 实测 | 低→高；按绿/黄/红分档 |
-| CAP-SELECT-07 | 轮换选择 | ACT-SELECT-07c | Y（无选中时） | 屏内同类单位 | YR p.6 | 无 | 实测 | U 无选中时的行为待验证 |
+| CAP-SELECT-07 | 轮换选择 | ACT-SELECT-07c | Y/U（无选中时） | 屏内同类单位 | YR p.6 | 无 | 实测 | Y 与 U 同一逻辑 |
 | CAP-SELECT-08 | 单位导航 | ACT-SELECT-08a | M | 上一个单位 | YR p.6 | 无 | 待验证 | 按坐标选择，逻辑待确认 |
 | CAP-SELECT-08 | 单位导航 | ACT-SELECT-08b | N | 下一个单位 | YR p.6 | 无 | 待验证 | 同上 |
-| CAP-SELECT-09 | 取消选择 | ACT-SELECT-09a | 右键点击 | — | RA2 p.23 | 无 | 实测 | |
+| CAP-SELECT-09 | 取消选择/命令 | ACT-SELECT-09a | 右键点击 | — | RA2 p.23 | 无 | 实测 | 同时取消当前命令与选择 |
 
 ## F2 移动、攻击与单位动作
 
@@ -72,26 +72,29 @@
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | CAP-ENTER-01 | 进入维修厂 | ACT-ENTER-01a | 选中车辆后左键点击 | 己方维修厂 | RA2 p.28 | MEGAMISSION | 手册 | 光标变 enter |
 | CAP-ENTER-02 | 矿车回矿厂 | ACT-ENTER-02a | 选中矿车后左键点击 | 己方矿厂 | RA2 p.24 | MEGAMISSION | 手册 | |
-| CAP-ENTER-03 | 医院治疗 | ACT-ENTER-03a | 选中伤兵后左键点击 | 己方医院 | RA2 p.26 | MEGAMISSION | 手册 | |
+| CAP-ENTER-03 | 医院治疗 | ACT-ENTER-03a | 选中伤兵后左键点击 | 己方医院 | RA2 p.26 | MEGAMISSION | 待验证 | RA2 为进入治疗；YR 改为占领后全体己方步兵缓慢回血，进入能力是否保留待验证 |
 | CAP-ENTER-04 | 进驻民用建筑 | ACT-ENTER-04a | 选中步兵后左键点击 | 民用建筑 | RA2 p.27 | MEGAMISSION | 手册 | GI/Conscript |
 | CAP-ENTER-05 | 撤出驻军 | ACT-ENTER-05a | 点击部署光标 | 己方驻军建筑 | RA2 p.27 | ? | 待验证 | |
-| CAP-CAPTURE-01 | 工程师占领 | ACT-CAPTURE-01a | 选中工程师后左键点击 | 敌方/中立建筑 | RA2 p.27 | MEGAMISSION | 手册 | |
+| CAP-CAPTURE-01 | 工程师占领 | ACT-CAPTURE-01a | 选中工程师后左键点击 | 敌方/中立建筑 | RA2 p.27 | MEGAMISSION | 手册 | 部分建筑不可占领：多数防御建筑、超级武器、阵营特色建筑（矿石精炼器、工业工厂、复制中心）等 |
 | CAP-CAPTURE-02 | 工程师修桥 | ACT-CAPTURE-02a | 选中工程师后左键点击 | 桥头小屋 | RA2 p.27 | ? | 待验证 | |
 | CAP-SPY-01 | 间谍渗透 | ACT-SPY-01a | 选中间谍后左键点击 | 敌方建筑 | RA2 p.27 | MEGAMISSION | 手册 | 进入后触发对应效果 |
-| CAP-TRANSPORT-01 | 进入运输载具 | ACT-TRANSPORT-01a | 选中步兵后左键点击 | 己方运输载具 | 手册 | MEGAMISSION | 手册 | enter 光标 |
+| CAP-SPY-02 | 间谍伪装 | ACT-SPY-02a | 选中间谍后左键点击 | 任意步兵 | 手册未提 | ? | 实测 | 可伪装成敌方或中立步兵（市民、猴子、奶牛等） |
+| CAP-SPY-02 | 间谍伪装 | ACT-SPY-02b | Ctrl+左键点击 | 己方步兵 | 手册未提 | ? | 实测 | 强制伪装成己方单位 |
+| CAP-TRANSPORT-01 | 进入运输载具 | ACT-TRANSPORT-01a | 选中单位后左键点击 | 己方运输载具 | 手册 | MEGAMISSION | 手册 | 步兵与装甲单位均可进入运输船 |
 
 ## F4 建筑模式
 
 | CAP | 能力 | ACT | 动作 | 目标 | 手册 | 事件 | 状态 | 备注 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| CAP-REPAIR-01 | 维修建筑 | ACT-REPAIR-01a | 按 K 后点击 | 己方建筑 | YR p.6 | REPAIR | 实测 | 先进入维修模式 |
+| CAP-REPAIR-01 | 维修建筑 | ACT-REPAIR-01a | 按 K 后点击 | 己方建筑 | YR p.6 | REPAIR | 实测 | 不能先选建筑再按 K；点完不退出，右键退出 |
 | CAP-REPAIR-01 | 维修建筑 | ACT-REPAIR-01b | 点扳手按钮后点击 | 己方建筑 | RA2 p.21 | REPAIR | 手册 | 等价路径 |
-| CAP-SELL-01 | 出售建筑 | ACT-SELL-01a | 按 L 后点击 | 己方建筑 | YR p.6 | SELL | 实测 | 先进入出售模式 |
+| CAP-SELL-01 | 出售建筑 | ACT-SELL-01a | 按 L 后点击 | 己方建筑 | YR p.6 | SELL | 实测 | 不能先选建筑再按 L；点完不退出，右键退出 |
 | CAP-SELL-01 | 出售建筑 | ACT-SELL-01b | 点美元按钮后点击 | 己方建筑 | RA2 p.21 | SELL | 手册 | 等价路径 |
-| CAP-PLACE-01 | 放置建筑 | ACT-PLACE-01a | 点 READY 头像后点击地面 | 地面格 | RA2 p.25 | PLACE | 手册 | 占地格全绿才能放 |
+| CAP-PLACE-01 | 放置建筑 | ACT-PLACE-01a | 点 READY 头像后点击地面 | 地面格 | RA2 p.25 | PLACE | 手册 | 占地格全绿才能放；手上同时只能有一个建筑 |
 | CAP-PLACE-01 | 放置建筑 | ACT-PLACE-01b | 右键取消 | — | 待验证 | ? | 待验证 | |
-| CAP-RALLY-01 | 设置集结点 | ACT-RALLY-01a | 选中建筑后左键点击地面 | 地面格 | RA2 p.25 | ? | 手册 | 事件类型待确认 |
-| CAP-PRIMARY-01 | 设置主工厂 | ACT-PRIMARY-01a | 待确认 | 己方工厂 | 待验证 | ? | 待验证 | UI 入口待确认 |
+| CAP-PLACE-01 | 放置建筑 | ACT-PLACE-01c | Q/W/E/R 切页并拿取就绪建筑 | 就绪建筑 | YR p.5 | ? | 实测 | 有就绪建筑时直接进入放置；有时失效，条件待确认 |
+| CAP-RALLY-01 | 设置集结点 | ACT-RALLY-01a | 选中建筑后左键点击地面 | 地面格 | RA2 p.25 | ? | 手册 | 可按住 Alt 再左键，避免误选单位；事件类型待确认 |
+| CAP-PRIMARY-01 | 设置主工厂 | ACT-PRIMARY-01a | 选中非主工厂后再次左键点击 | 己方工厂 | 实测 | ? | 实测 | |
 
 ## 覆盖范围
 
