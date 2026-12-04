@@ -13,6 +13,10 @@
 | 守卫系列 | Ctrl+Alt 同时按 + 左键点击区域/单位/建筑 | 实测；YR p.5 |
 | 维修/出售 | 先按 K/L 进入模式，再点击目标 | 实测；YR p.6 |
 | 类型选择 | 选中单位后按 T；不支持双击单位全选同类型 | 实测；YR p.4 |
+| 全选 | P 选中屏内可攻击单位，双击选中全图；当前没有可攻击单位被选中时，按一次 P 全选全图 | 实测；YR p.6 |
+| 轮换选择 | Y 在精英→老兵→新兵间轮换；U 按血量低→高轮换；无选中时对屏幕内单位轮换 | 实测 |
+| U 键 | YR 手册写作 “Page User”，实际为血量筛选；RA2 手册写作 “Cycle through health” | 实测；RA2 手册键盘表 |
+| M/N | 按坐标选择，具体逻辑待确认 | 待验证；YR p.6 |
 | 电力开关 | 游戏中未发现该功能 | 实测 |
 | 结盟 | 有方向，A 对 B 结盟只影响 A 的敌我判断 | 待验证；RA2 p.27 |
 
@@ -31,21 +35,26 @@
 | CAP-SELECT-05 | 编队 | ACT-SELECT-05a | Ctrl+1–9 | — | YR p.3 | 无 | 手册 | 覆盖旧编队 |
 | CAP-SELECT-05 | 编队 | ACT-SELECT-05b | 1–9 | — | YR p.3 | 无 | 手册 | |
 | CAP-SELECT-05 | 编队 | ACT-SELECT-05c | 双击 1–9 | — | YR p.3 | 无 | 手册 | 视角居中 |
-| CAP-SELECT-06 | 全选/导航 | ACT-SELECT-06a | P | 全图己方单位 | YR p.6 | 无 | 手册 | |
-| CAP-SELECT-06 | 全选/导航 | ACT-SELECT-06b | M/N | 上/下一个单位 | YR p.6 | 无 | 手册 | |
-| CAP-SELECT-06 | 全选/导航 | ACT-SELECT-06c | Y | 老兵/精英 | YR p.6 | 无 | 手册 | |
-| CAP-SELECT-07 | 取消选择 | ACT-SELECT-07a | 右键点击 | — | RA2 p.23 | 无 | 实测 | |
+| CAP-SELECT-06 | 全选可攻击单位 | ACT-SELECT-06a | P（单击） | 屏内可攻击单位 | YR p.6 | 无 | 实测 | 工程师、MCV、运输船不被选中；筛选规则待确认 |
+| CAP-SELECT-06 | 全选可攻击单位 | ACT-SELECT-06b | P（连按两次） | 全图可攻击单位 | YR p.6 | 无 | 实测 | |
+| CAP-SELECT-06 | 全选可攻击单位 | ACT-SELECT-06c | P（无选中时） | 全图可攻击单位 | YR p.6 | 无 | 实测 | 选中集无可攻击单位时同样触发 |
+| CAP-SELECT-07 | 轮换选择 | ACT-SELECT-07a | Y | 选中集中的精英/老兵/新兵 | YR p.6 | 无 | 实测 | 精英→老兵→新兵循环 |
+| CAP-SELECT-07 | 轮换选择 | ACT-SELECT-07b | U | 选中集中的血量分档 | RA2 手册键盘表 | 无 | 实测 | 低→高；按绿/黄/红分档 |
+| CAP-SELECT-07 | 轮换选择 | ACT-SELECT-07c | Y（无选中时） | 屏内同类单位 | YR p.6 | 无 | 实测 | U 无选中时的行为待验证 |
+| CAP-SELECT-08 | 单位导航 | ACT-SELECT-08a | M | 上一个单位 | YR p.6 | 无 | 待验证 | 按坐标选择，逻辑待确认 |
+| CAP-SELECT-08 | 单位导航 | ACT-SELECT-08b | N | 下一个单位 | YR p.6 | 无 | 待验证 | 同上 |
+| CAP-SELECT-09 | 取消选择 | ACT-SELECT-09a | 右键点击 | — | RA2 p.23 | 无 | 实测 | |
 
 ## F2 移动、攻击与单位动作
 
 | CAP | 能力 | ACT | 动作 | 目标 | 手册 | 事件 | 状态 | 备注 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | CAP-MOVE-01 | 移动 | ACT-MOVE-01a | 左键点击 | 地面 | RA2 p.23 | MEGAMISSION | 实测 | 绿色/红色光标 |
-| CAP-ATTACK-01 | 攻击 | ACT-ATTACK-01a | 左键点击 | 敌方单位 | RA2 p.23 | MEGAMISSION | 实测 | |
-| CAP-ATTACK-01 | 攻击 | ACT-ATTACK-01b | 左键点击 | 敌方建筑 | RA2 p.23 | MEGAMISSION | 实测 | |
-| CAP-ATTACK-02 | 强制攻击 | ACT-ATTACK-02a | Ctrl+左键点击 | 地面 | RA2 p.3/p.29 | MEGAMISSION | 手册 | 桥、墙 |
-| CAP-ATTACK-02 | 强制攻击 | ACT-ATTACK-02b | Ctrl+左键点击 | 友方/中立对象 | RA2 p.3/p.29 | MEGAMISSION | 手册 | |
-| CAP-FORCEMOVE-01 | 强制移动 | ACT-FORCEMOVE-01a | Alt+左键点击 | 区域/单位 | YR p.3 | 待验证 | 待验证 | 碾压 |
+| CAP-ATTACK-01 | 攻击 | ACT-ATTACK-01a | 左键点击 | 敌方或中立单位 | RA2 p.23 | MEGAMISSION | 实测 | 无特殊操作的单位会直接攻击中立目标 |
+| CAP-ATTACK-01 | 攻击 | ACT-ATTACK-01b | 左键点击 | 敌方或中立建筑 | RA2 p.23 | MEGAMISSION | 实测 | 如灰熊坦克攻击未进驻的白色建筑 |
+| CAP-ATTACK-02 | 强制攻击 | ACT-ATTACK-02a | Ctrl+左键点击 | 地面 | RA2 p.3/p.29 | MEGAMISSION | 实测 | 普通围墙直接点击即可攻击，友方墙需 Ctrl |
+| CAP-ATTACK-02 | 强制攻击 | ACT-ATTACK-02b | Ctrl+左键点击 | 友方/中立对象 | RA2 p.3/p.29 | MEGAMISSION | 实测 | 友方墙需 Ctrl |
+| CAP-FORCEMOVE-01 | 强制移动 | ACT-FORCEMOVE-01a | Alt+左键点击 | 区域/单位 | YR p.3 | ? | 待验证 | 碾压 |
 | CAP-ATTACKMOVE-01 | 攻击移动 | ACT-ATTACKMOVE-01a | Ctrl+Shift+左键点击 | 区域 | YR p.3 | MEGAMISSION | 实测 | |
 | CAP-GUARD-01 | 守卫区域 | ACT-GUARD-01a | Ctrl+Alt+左键点击 | 区域 | YR p.5 | MEGAMISSION | 实测 | 到达后守卫 |
 | CAP-GUARD-02 | 护送单位 | ACT-GUARD-02a | Ctrl+Alt+左键点击 | 单位 | YR p.5 | MEGAMISSION | 实测 | |
@@ -55,7 +64,7 @@
 | CAP-SCATTER-01 | 散开 | ACT-SCATTER-01a | X | — | YR p.3 | SCATTER | 手册 | |
 | CAP-DEPLOY-01 | 部署 | ACT-DEPLOY-01a | D | 己方单位 | YR p.3 | DEPLOY | 手册 | |
 | CAP-DEPLOY-01 | 部署 | ACT-DEPLOY-01b | 点击部署光标 | 己方单位 | YR p.3 | DEPLOY | 手册 | |
-| CAP-DEPLOY-02 | 撤出驻军 | ACT-DEPLOY-02a | 点击部署光标 | 己方驻军建筑 | RA2 p.27 | 待验证 | 待验证 | |
+| CAP-DEPLOY-02 | 撤出驻军 | ACT-DEPLOY-02a | 点击部署光标 | 己方驻军建筑 | RA2 p.27 | ? | 待验证 | |
 
 ## 覆盖范围
 
