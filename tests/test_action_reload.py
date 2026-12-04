@@ -145,6 +145,16 @@ class ReloadTests(unittest.TestCase):
         self.assertTrue((defaults / "orders.py").is_file())
         self.assertIn("place_beacon", self.tool_names())
 
+    def test_sync_actions_restores_defaults_when_reload_fails(self):
+        defaults = self.home.root / "learning" / "actions" / "default"
+        marker = defaults / "previous-only.py"
+        marker.write_text("raise RuntimeError('previous')\n", encoding="utf-8")
+        with patch.object(self.server, "_reload_actions", side_effect=RuntimeError("boom")):
+            reply = self.sync()
+        self.assertTrue(reply["result"]["isError"])
+        self.assertTrue(marker.is_file())
+        self.assertFalse(list(defaults.parent.glob(".default-backup-*")))
+
     def test_sync_actions_requires_a_home(self):
         with patch.dict(os.environ, {"RA2YR_AGENT_HOME": ""}):
             reply = self.sync()

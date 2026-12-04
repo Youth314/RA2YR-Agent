@@ -5,8 +5,10 @@ from __future__ import annotations
 import concurrent.futures
 import json
 import logging
+import shutil
 import sys
 import time
+import uuid
 
 from ra2yr_agent.observability import record, trace_context
 from pathlib import Path
@@ -502,13 +504,23 @@ class MCPServer:
                 "defaults are used directly and there is nothing to sync")
         default = home.root / LEARNING_DIR / ACTIONS_DIR / DEFAULT_DIR
         seeded = not default.exists()
+        backup = default.with_name(f".default-backup-{uuid.uuid4().hex}")
+        if default.exists():
+            default.rename(backup)
         try:
             path = sync_defaults(home)
-        except (OSError, ValueError) as exc:
-            raise GameProcessError(f"cannot sync the default Actions: {exc}") from exc
-        # The synced files are only visible after a catalog rebuild; do both so a
-        # single host call makes the packaged defaults usable.
-        reloaded = self._reload_actions()
+            # The synced files are only visible after a catalog rebuild; do both so
+            # a single host call makes the packaged defaults usable. If the new
+            # default cannot be loaded, put the previous tree back.
+            reloaded = self._reload_actions()
+        except Exception:
+            if default.exists():
+                shutil.rmtree(default, ignore_errors=True)
+            if backup.exists():
+                backup.rename(default)
+            raise
+        if backup.exists():
+            shutil.rmtree(backup, ignore_errors=True)
         return {"synced": str(path), "seeded": seeded, "reloaded": True,
                 "tools": reloaded["tools"], "disabled": reloaded["disabled"]}
 
