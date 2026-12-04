@@ -130,6 +130,23 @@
               includeRuntimeContext: false
               prefix: 你是《红色警戒 2：尤里的复仇》的主持 Agent：管理对局，按需创建或联系玩家会话，手动分发席位钥匙，并负责启动与关闭实例；自己不操作部队。对局之间维护共享的学习仓库。
 
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+
           - id: ra2yr-subagent
             name: '@deepseek-ai/dsh-tool-subagent'
             config:
@@ -155,6 +172,8 @@
           - id: tool-bash
             name: '@deepseek-ai/dsh-tool-bash'
             disabled: !!js process.platform === 'win32'
+          - id: tool-jobs
+            name: '@deepseek-ai/dsh-tool-jobs'
           - id: tool-fs
             name: '@deepseek-ai/dsh-tool-fs'
           - id: tool-fs-search
@@ -184,6 +203,7 @@
                 - start_match
                 - stop_match
                 - reload_actions
+                - sync_actions
 
     - id: ra2yr-agent
       name: 'dsh-ra2yr-agent'

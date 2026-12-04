@@ -2,7 +2,7 @@
 
 本页说明 MCP 的对局、席位与进程生命周期工具。它们不经过 RA2YRCpp 协议、不发送游戏指令；观测与操作由 [EnginePort 游戏接口](../engine/README.md)提供。
 
-MCP 注册 7 个生命周期工具：`register_match`、`connect_seat`、`get_seat_keys`、`list_matches`、`start_match`、`stop_match`、`reload_actions`。
+MCP 注册 8 个生命周期工具：`register_match`、`connect_seat`、`get_seat_keys`、`list_matches`、`start_match`、`stop_match`、`reload_actions`、`sync_actions`。
 
 ## `register_match`
 
@@ -19,6 +19,10 @@ MCP 注册 7 个生命周期工具：`register_match`、`connect_seat`、`get_se
 ## `reload_actions`
 
 重新读取 `<home>/learning/actions` 下的默认与扩展 Action 文件以及 `<home>/learning/actions.json`，刷新 `tools/list` 并发送 `notifications/tools/list_changed`；不必重启 MCP。运行中的实例继续使用旧代码，新派发使用新目录。仅主持预设可见。Python 模块之外的代码变更仍需重启服务。
+
+## `sync_actions`
+
+把主仓打包的默认 Action 原子同步到 `<home>/learning/actions/default/`，保留用户入口与 `<home>/learning/actions.json` 开关，然后重建目录并发送 `notifications/tools/list_changed`，不必重启 MCP。需要设置 `RA2YR_AGENT_HOME`；未设置时返回错误，因为没有 HOME 时直接使用包内默认。同步失败时旧目录保持可用。仅主持预设可见。
 
 ## `get_seat_keys`
 

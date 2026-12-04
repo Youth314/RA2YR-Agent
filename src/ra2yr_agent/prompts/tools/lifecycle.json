@@ -33,7 +33,11 @@
     }
   },
   "reload_actions": {
-    "description": "重新读取 <home>/actions 下的默认与扩展 Action 文件及其开关，刷新 tools/list；不必重启 MCP。运行中的实例继续使用旧代码，新派发使用新目录。仅主持可使用。",
+    "description": "重新读取 <home>/learning/actions 下的默认与扩展 Action 文件及其开关，刷新 tools/list；不必重启 MCP。运行中的实例继续使用旧代码，新派发使用新目录。仅主持可使用。",
+    "parameters": {}
+  },
+  "sync_actions": {
+    "description": "把主仓打包的默认 Action 原子同步到 <home>/learning/actions/default/，保留用户入口与 actions.json 开关，并刷新 tools/list；不必重启 MCP。仅在设置 RA2YR_AGENT_HOME 时有意义。仅主持可使用。",
     "parameters": {}
   }
 }

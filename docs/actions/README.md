@@ -13,7 +13,7 @@ Action 是游戏操作工具的唯一入口：它自带名称、描述、参数 
 内置 Action 与扩展 Action 走同一个文件加载器：
 
 - 包内默认：`src/ra2yr_agent/actions/default/`；
-- 应用 HOME：`<home>/learning/actions/default/**/*.py`（框架管理，`sync_actions` 整体替换，自动扫描）与 `<home>/learning/actions.json` 的 `modules` 清单（用户维护）；
+- 应用 HOME：`<home>/learning/actions/default/**/*.py`（框架管理，主持的 `sync_actions` 工具整体替换，自动扫描）与 `<home>/learning/actions.json` 的 `modules` 清单（用户维护）；
 - 未设置 `RA2YR_AGENT_HOME` 时只加载包内默认；设置后 HOME 是唯一来源，`default` 缺失时用 `sync_actions` 播种，不回退包内副本；
 - 用户入口按普通 Python 包 `actions.<name>` 导入，只有 `modules` 里的文件会被执行和注册；helper、实验文件和未登记子目录不会自动加载，可用相对 import 共享；
 - 默认与入口模块都导出 `ACTION` 或 `ACTIONS`；`id` 全局唯一（含禁用项），工具名只在启用的工具之间唯一，禁用项允许重名。
@@ -60,7 +60,7 @@ ctx.actions.get(info["instance"])
 
 `prompts/tools/` 中保留的游戏工具 JSON 只是兼容校验镜像；加载器不再从它们取模型文本，扩展也不需要提供。`tool_description()`/`tool_input_schema()` 仍用于生命周期工具，读取 `lifecycle.json` 并缓存。
 
-修改 Action 文件或开关后，由主持调用 `reload_actions`；服务端重建目录、发送 `notifications/tools/list_changed`，插件重新注册工具。运行中的实例继续使用旧代码；核心 Python 代码变更仍需重启 MCP。
+修改 Action 文件或开关后，由主持调用 `reload_actions`；服务端重建目录、发送 `notifications/tools/list_changed`，插件重新注册工具。运行中的实例继续使用旧代码；核心 Python 代码变更仍需重启 MCP。默认动作更新用 `sync_actions`：它把包内默认原子同步到 HOME 的 `default/`，保留用户入口与开关，并自动刷新目录。
 
 修改文本后重新生成 [catalog.md](catalog.md)，不要手工编辑生成文件；可在仓库根目录运行 `python3 scripts/gen_action_docs.py --check` 检查目录是否同步。
 
