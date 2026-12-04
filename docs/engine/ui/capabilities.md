@@ -135,6 +135,7 @@
 | CAP-PROD-05 | 取消当前生产 | ACT-PROD-05a | 再次右键点击当前项头像 | 当前生产项 | RA2 p.24 | CANCEL_CURRENT | 手册 | 退款 |
 | CAP-PROD-06 | 移除排队项 | ACT-PROD-06a | 右键点击排队项 | 排队项 | 待验证 | REMOVE_QUEUED | 待验证 | 逐个移除 |
 | CAP-PROD-07 | 取消就绪建筑 | ACT-PROD-07a | 右键点击就绪建筑图标 | 就绪建筑 | 实测 | CANCEL_CURRENT? | 实测 | 取消并退款；已消耗的时间不返还 |
+| CAP-PROD-08 | 取消全部排队 | ACT-PROD-08a | 暂停后 Shift+右键 | 当前生产队列 | 实测 | ABANDON_ALL（46） | 实测 | 清空排队 |
 
 ## F7 视角与小地图
 
@@ -161,7 +162,7 @@
 
 | CAP | 能力 | ACT | 动作 | 目标 | 手册 | 事件 | 状态 | 备注 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| CAP-ALLY-01 | 结盟 | ACT-ALLY-01a | 点击敌方单位 + A | 敌方单位/House | RA2 p.27 | ALLY? | 待多人实测 | 有方向，双方都要结；需两实例对局验证快捷键 |
+| CAP-ALLY-01 | 结盟 | ACT-ALLY-01a | 点击敌方单位 + A | 敌方单位/House | RA2 p.27 | ALLY? | 待多人实测 | 有方向，双方都要结；两实例测试未生效，但双方同为 team 0，需不同队伍或 3 人局重测 |
 | CAP-CHEER-01 | 欢呼 | ACT-CHEER-01a | C | — | YR p.5 | ALLCHEER? | 待验证 | |
 | CAP-BEACON-01 | 放置信标 | ACT-BEACON-01a | B → Enter 写字 → Enter | 地面格 | YR p.4 | PLACE_BEACON | 手册 | 命令已存在 |
 | CAP-BEACON-02 | 选中信标 | ACT-BEACON-02a | 左键点击信标 | 已放置信标 | 实测 | 无 | 实测 | 编辑/删除前必须先选中 |
