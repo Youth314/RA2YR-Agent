@@ -1,17 +1,17 @@
 {
   "list_buildable": {
-    "description": "查询当前玩家的可建造类型及其可用状态。结果里的 buildable 是引擎当前可建造类型总数，returned 是本次筛选后的条目数；frame 是本次查询前刷新到的帧；判定本身由引擎实时查询。",
+    "description": "查询当前玩家的可建造类型及其可用状态。结果里的 buildable 是引擎当前可建造类型总数，returned 是本次筛选后的条目数；frame 是本次查询前刷新到的帧；判定本身由引擎实时查询。永久不可造或前置/科技等级未满足的类型不会返回。",
     "parameters": {
-      "include_unavailable": "是否同时返回已解锁但暂时不可建造的类型；返回项的 available 表示当前能否建造，该参数只影响 returned 的条目。",
+      "include_unavailable": "是否同时返回已解锁但暂时不可建造的类型；永久不可造的类型不会返回；返回项的 available 表示当前能否建造，该参数只影响 returned 的条目。",
       "kind": "按类型分类筛选；省略或为 null 时不限制分类。分类不代表产线，不能据此判断生产能否并行。",
       "line": "按生产线筛选；省略或为 null 时不限制产线。"
     }
   },
   "produce": {
-    "description": "为当前玩家提交一种类型的生产请求，接受后即返回，不等待生产完成。不同产线并行推进，同一产线内逐项排队，单位排在该产线已有物品之后。建筑一次只生产一个，放置后产线才能开始生产下一座。用 get_production_state 跟踪进度，用 list_buildable 查询可接受的类型。",
+    "description": "为当前玩家提交一种类型的生产请求，接受后即返回，不等待生产完成。不同产线并行推进，同一产线内逐项排队，单位排在该产线已有物品之后。建筑一次只生产一个，放置后产线才能开始生产下一座。用 get_production_state 跟踪进度，用 list_buildable 查询可接受的类型。类型不在列表时，接口无法判断是名字错误还是前置/科技等级未满足。",
     "parameters": {
       "type": "要生产的类型标识或名称，取自 list_buildable。",
-      "count": "请求生产的数量；建筑只能请求一座。实际接受数量可能少于请求数量，应检查回执。"
+      "count": "请求生产的数量；建筑只能请求一座。confirmed 是引擎接受的数量，不表示资金足够或生产完成；资金不足由产线 on_hold 表现。"
     }
   },
   "place_query": {
@@ -30,12 +30,10 @@
     }
   },
   "control_production": {
-    "description": "控制当前玩家的一条产线，并返回更新后的产线状态。cancel_current 要求存在在产物品；remove_queued 必须指定 type，只作用于队列。",
+    "description": "控制当前玩家的一条产线，并返回更新后的产线状态。cancel_current 要求存在在产物品；suspend/resume 针对在产物品，重复同向调用不会反转。多人对局通过引擎网络事件同步。",
     "parameters": {
-      "action": "产线操作：suspend 暂停在产物品，resume 恢复生产，cancel_current 取消在产物品，remove_queued 移除排队物品。",
-      "line": "要操作的生产线。",
-      "type": "要从队列移除的类型标识或名称，仅供 remove_queued 使用。",
-      "count": "从队列移除指定类型的数量，仅供 remove_queued 使用。"
+      "action": "产线操作：suspend 暂停在产物品，resume 恢复生产，cancel_current 取消在产物品；多人通过引擎网络事件同步。",
+      "line": "要操作的生产线。"
     }
   }
 }

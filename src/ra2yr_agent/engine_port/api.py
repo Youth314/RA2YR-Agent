@@ -10,16 +10,17 @@ import time
 from collections.abc import Callable, Sequence
 from copy import deepcopy
 from typing import Any
-from threading import Condition, RLock, Thread
+from threading import Condition, Lock, RLock, Thread
 
 from ..engine.buildable import (KINDS, LINE_NAMES, LINES, project_buildable,
                                 readable_entries)
 from ..engine.map import (project_map_cells, validate_map_area,
                           validate_map_fields)
-from ..engine.object_pool import ObjectPool, validate_query
+from ..engine.object_pool import ObjectPool, normalize_owner, validate_query
 from ..engine.observations import UNIT_TYPES, QueryValidationError
-from ..engine.production import (BUILDING_LINES, MAX_PLACE_CELLS, find_type,
+from ..engine.production import (BUILDING_LINES, MAX_PLACE_CELLS,
                                  project_production)
+from ..engine.type_lookup import TYPE_ID, TYPE_NAME, select_type
 from ..engine.state import GameStage, project_state
 from ..engine.ra2yrcpp.client import RA2YRCppClient, RA2YRCppError
 from ..engine.ra2yrcpp.commands import RA2YRCppGameCommands
@@ -47,7 +48,7 @@ def connect_settings(*, host: str | None = None, port: int | None = None,
 
 #: How long a command may wait for the engine to show its effect.
 COMMAND_TIMEOUT = 6.0
-PRODUCTION_ACTIONS = ("suspend", "resume", "cancel_current", "remove_queued")
+PRODUCTION_ACTIONS = ("suspend", "resume", "cancel_current")
 MAX_COUNT = 64
 MAX_NOTICE_NAME = 64
 #: The engine keeps three beacons per player house and eight houses in total.
@@ -141,6 +142,9 @@ class EnginePort:
         self._connection = "unknown"
         self._action_host: Any | None = None
         self._reader_lock = RLock()
+        # Production control is a read-modify-write over the same line; tool
+        # calls and Actions may arrive from different threads.
+        self._production_lock = Lock()
         self._frame_lock = Condition()
         self._frame_waiters = 0
         self._frame_pump: Thread | None = None
@@ -454,14 +458,29 @@ class EnginePort:
                 retryable=True)
 
     def _resolve_type(self, requested: str) -> dict[str, Any]:
-        """Look the type up in the engine's own buildable list."""
+        """Look the type up in the engine's own buildable list.
+
+        The list omits permanently unbuildable types even with
+        ``include_unavailable``; a missing entry therefore cannot distinguish a
+        wrong name from unmet prerequisites or tech level.
+        """
         with self._reader_lock:
             response = self._reader.list_buildable(include_unavailable=True)
-        item = find_type(readable_entries(response), requested)
-        if item is None:
+        matches = select_type(readable_entries(response), requested,
+                              fields=(TYPE_ID, TYPE_NAME))
+        if not matches:
             raise ValueError(
-                f'unknown type "{requested}"; list_buildable reports what this player can build')
-        return item
+                f'"{requested}" is not in this player\'s current buildable list; '
+                "check the name, or whether its prerequisites and tech level are "
+                "met; list_buildable(include_unavailable=true) omits permanently "
+                "unbuildable types")
+        if len(matches) > 1:
+            candidates = ", ".join(
+                sorted(str(item.get(TYPE_ID) or item.get(TYPE_NAME))
+                       for item in matches))
+            raise ValueError(
+                f'type "{requested}" is ambiguous ({candidates}); use a type_id')
+        return matches[0]
 
     def _line_row(self, line: str) -> dict[str, Any]:
         return next(row for row in self._production_rows() if row["line"] == line)
@@ -476,8 +495,9 @@ class EnginePort:
         if not item["available"]:
             raise ActionError(
                 "type_unavailable",
-                f'"{item["type_id"]}" is temporarily unavailable to the engine '
-                "(prerequisites, build limit, or funds)",
+                f'"{item["type_id"]}" is temporarily unavailable to the engine; '
+                "the engine decides the reason (build limit, power, or another "
+                "production restriction)",
                 retryable=True)
         if item["kind"] == "building":
             if count != 1:
@@ -615,42 +635,48 @@ class EnginePort:
             time.sleep(0.2)
         return False
 
-    def control_production(self, *, action: str, line: str,
-                           type: str | None = None, count: int = 1) -> dict[str, Any]:
-        """Pause, resume, cancel, or drop queued items on one production line."""
+    def control_production(self, *, action: str, line: str) -> dict[str, Any]:
+        """Pause, resume, or cancel the item in production on one line."""
         if action not in PRODUCTION_ACTIONS:
             raise ValueError("action must be one of: " + ", ".join(PRODUCTION_ACTIONS))
         if line not in LINES:
             raise ValueError("line must be one of: " + ", ".join(LINES))
-        if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= MAX_COUNT:
-            raise ValueError(f"count must be an integer from 1 to {MAX_COUNT}")
-        self.refresh_state()
-        self._require_in_game()
-        arguments: dict[str, Any] = {"action": action, "line": line, "count": count}
-        if action == "remove_queued":
-            if type is None:
-                raise ValueError("remove_queued needs the type to drop")
-            item = self._resolve_type(type)
-            arguments.update(pointer=item["pointer_self"],
-                             array_index=item["array_index"],
-                             abstract_type=item["abstract_type"])
-        elif action == "cancel_current":
-            if type is not None:
-                raise ValueError("cancel_current does not take a type")
-            current = self._line_row(line)["current"]
+        with self._production_lock:
+            self.refresh_state()
+            self._require_in_game()
+            row = self._line_row(line)
+            current = row["current"]
             if current is None:
                 raise ValueError(f"the {line} line is not building anything")
+            desired = action == "suspend"
+            if action in ("suspend", "resume"):
+                if row["ready_to_place"]:
+                    raise ValueError(
+                        f"the {line} line has a completed building waiting for placement")
+                if bool(row["paused"]) == desired:
+                    return {**row, "changed": False}
             item = self._resolve_type(current["type_id"] or current["type_name"])
-            arguments.update(pointer=item["pointer_self"],
-                             array_index=item["array_index"],
-                             abstract_type=item["abstract_type"])
-        elif type is not None:
-            raise ValueError(f"{action} does not take a type")
-        response = self._game_commands().production_control(**arguments)
-        time.sleep(0.3)
-        self.refresh_state(force=True)
-        row = self._line_row(line)
-        return {**row, "changed": bool(response.changed)}
+            arguments = {"action": action, "line": line,
+                         "pointer": item["pointer_self"],
+                         "array_index": item["array_index"],
+                         "abstract_type": item["abstract_type"]}
+            response = self._game_commands().production_control(**arguments)
+            # The engine applies Suspend/Abandon as a network event on a later
+            # frame; wait for the observed state so the next call is not made
+            # against a stale factory.
+            deadline = time.monotonic() + 2.0
+            while True:
+                time.sleep(0.1)
+                self.refresh_state(force=True)
+                row = self._line_row(line)
+                if action not in ("suspend", "resume") or bool(row["paused"]) == desired:
+                    break
+                if time.monotonic() >= deadline:
+                    break
+            changed = bool(response.changed)
+            if action in ("suspend", "resume"):
+                changed = bool(row["paused"]) == desired
+            return {**row, "changed": changed}
 
     def order_units_to_cell(self, *, unit_ids: Sequence[int] | None = None,
                             group: object = None, action: str,
@@ -750,15 +776,28 @@ class EnginePort:
             raise ActionError("cell_unavailable", "destination cell is outside the map",
                               retryable=True)
         try:
-            self._game_commands().unit_order(pointers=pointers, action=action,
-                                             target_pointer=target,
-                                             cell=None if action == "enter" else cell)
+            dispatched = self._game_commands().unit_order(
+                pointers=pointers, action=action, target_pointer=target,
+                cell=None if action == "enter" else cell, allow_partial=True)
         except RA2YRCppError as exc:
             raise ActionError("command_failed", str(exc), retryable=False) from exc
         finally:
             # Dispatch may change state even when its acknowledgement is lost.
             self._pool_ready = False
-        receipt = {"action": action, "unit_ids": ids, "submitted": True,
+        rejected = set(dispatched.get("rejected", ())) if dispatched else set()
+        accepted: list[int] = []
+        for object_id, pointer in zip(ids, pointers):
+            if pointer in rejected:
+                # The unit vanished between this seat's snapshot and the game
+                # loop. Keep the reason generic: the snapshot cannot prove why.
+                skipped.append({"id": object_id, "state": self._pool.state(object_id),
+                                "reason": self._skip_reason(object_id)})
+                continue
+            accepted.append(object_id)
+        if not accepted:
+            raise ActionError("no_usable_units", self._no_usable_units(skipped),
+                              retryable=True)
+        receipt = {"action": action, "unit_ids": accepted, "submitted": True,
                    "requested": requested, "skipped": skipped}
         if name is not None:
             receipt["group"] = name
@@ -1150,6 +1189,7 @@ class EnginePort:
         fields: Sequence[str] | None = None,
     ) -> dict[str, Any]:
         """Refresh if needed, then query unit dictionaries in the shared pool."""
+        owner = normalize_owner(owner)
         validate_query(id, type_name, owner, visible, fields)
         self.refresh_state()
         return self._pool.query_units(id=id, type_name=type_name, owner=owner,
@@ -1161,6 +1201,7 @@ class EnginePort:
         fields: Sequence[str] | None = None,
     ) -> dict[str, Any]:
         """Refresh if needed, then query building dictionaries including garrison."""
+        owner = normalize_owner(owner)
         validate_query(id, type_name, owner, visible, fields, kind="buildings")
         self.refresh_state()
         return self._pool.query_buildings(id=id, type_name=type_name, owner=owner,

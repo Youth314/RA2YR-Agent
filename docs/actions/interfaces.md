@@ -30,6 +30,8 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 
 - `id` 是本实例分配的不透明观测 ID，单位与建筑共用同一编号空间。
 - `type_id` 是规则 ID（如 `GAPOWR`），与 `list_buildable` 返回的 `type_id` 同名可比对；`type_name` 是显示名。
+- `type_name` 过滤接受 `type_id`、英文显示名和单位中文名，大小写不敏感；优先级为 `type_id` > 英文名 > 中文名。中文名可能对应多个类型，此时返回全部匹配项。
+- `owner` 过滤的 House 编号可写整数或纯数字字符串（工具调用层可能把 `0` 写成 `"0"`）；两者等价，推荐整数。
 - `type_name_zh` 只对单位提供；建筑不返回该字段，请求它会报错。
 - `visible=false` 的行是曾观测、当前不可见的最后状态，可能已被摧毁，不能当作实时数据。
 - 对象可见性使用原生 `Mapped` 位并复现地形高度投影；不能直接拿对象地面格判断。己方 MCV 也可能位于高于地面的格，查询会按投影后的格判定。
@@ -57,9 +59,13 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 
 ## 生产
 
+生产与放置接口的 `type` 接受 `type_id` 或英文显示名，大小写不敏感；英文名歧义时报错，建议使用 `type_id`；中文名只用于查询过滤。
+
 ### `list_buildable(*, include_unavailable=False, kind=None, line=None)`
 
-询问引擎当前可建造的类型，判定来自游戏自身 `CanBuild`。每项含 `type_id`、`type_name`、`kind`、`line`、`cost`、`tech_level`、`available`；`frame` 是本次查询前刷新到的帧；判定本身由引擎实时查询。结果里的 `buildable` 是引擎当前可建造类型总数，`returned` 是本次筛选后的条目数；`include_unavailable=true` 会带上已解锁但暂时不可造的类型，只影响 `returned`。
+询问引擎当前可建造的类型，判定来自游戏自身 `CanBuild`。每项含 `type_id`、`type_name`、`kind`、`line`、`cost`、`tech_level`、`available`；`frame` 是本次查询前刷新到的帧；判定本身由引擎实时查询。结果里的 `buildable` 是引擎当前可建造类型总数，`returned` 是本次筛选后的条目数；`include_unavailable=true` 会带上已解锁但暂时不可造的类型，只影响 `returned`。永久不可造或前置/科技等级未满足的类型不会出现在结果里，即使 `include_unavailable=true`；`produce` 无法从该列表区分名字错误与前置未满足。
+
+`available` 是引擎 `CanBuild` 的原始判定，不是本接口按已建数量自行统计；`BuildLimit` 达上限、当前生产状态或其他引擎条件都可能让它为 `false`。`BuildLimit` 为负数时表示可亲手建造的绝对次数（如 `-1` 等于一次），不是无限制；未设置时才是引擎默认的极大值。
 
 产线取值：`structures`、`defense`、`infantry`、`vehicles`、`naval`、`aircraft`。不同产线并行推进，同一条产线内串行排队；`kind` 是显示分类，不能用来判断并行性。
 
@@ -69,7 +75,7 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 
 ### `produce(*, type, count=1)`
 
-提交生产请求，返回 `line`、`type_id`、`type_name`、`requested`、`confirmed`、`cost_each`。`confirmed` 是引擎实际接受的条数，资金不足时可能小于 `requested`。建筑一次只能造一个，`count` 必须为 1，产线已有在产物时再下单会被拒绝。`count` 上限 64。
+提交生产请求，返回 `line`、`type_id`、`type_name`、`requested`、`confirmed`、`cost_each`。`confirmed` 是引擎实际接受的条数；只要命令没有报错就与 `requested` 相同，不代表资金足够或生产能够完成。资金不足不会在提交时拒绝，而会由产线 `on_hold` 和 `production_out_of_funds` 事件表现；需要资金策略时，由调用方用 `cost_each` 与 `get_player_state().money` 自行判断。建筑一次只能造一个，`count` 必须为 1，产线已有在产物时再下单会被拒绝。`count` 上限 64。
 
 ### `place_query(*, type, cells)`
 
@@ -79,9 +85,9 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 
 在指定地图格放置已完工的建筑，返回 `type_id`、`type_name`、`cell`、`position`、`placed`。坐标必填，不做自动选址；整块占地由引擎判定。该格不可放时直接报错，并给出三项逐格判定。
 
-### `control_production(*, action, line, type=None, count=1)`
+### `control_production(*, action, line)`
 
-单条产线控制：`suspend`、`resume`、`cancel_current`、`remove_queued`。`cancel_current` 要求该产线确实在产，不需要 `type`；`remove_queued` 必须给出 `type`，只作用于队列。返回该产线最新状态并附带 `changed`。
+单条产线控制：`suspend`、`resume`、`cancel_current`，都要求该产线确实在产。`suspend`/`resume` 重复同向调用不会反转，已完成待放置的建筑不能暂停或恢复。多人对局通过引擎网络事件提交：`cancel_current` 使用 `Abandon`，`suspend`/`resume` 使用 `Suspend`，不再直接修改本地工厂。返回该产线最新状态并附带 `changed`。
 
 ## 单位命令
 
@@ -95,8 +101,8 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 
 - `unit_ids` 来自 `query_units`，必须非空、无重复；源必须当前可见、存活、在地图上，且属于本机玩家。
 - `attack_ground` 攻击指定的地图格本身，用于格上没有可选目标时；它和 `attack` 走同一个任务，区别只在目标是格子而不是对象。
-- 命令下发前会强制刷新并重新核对身份；所有 ID 都解析成功后才发送。
-- 批次里个别单位失效不会再拖垮整条命令：能下令的单位照常下发，回执的 `requested` 是请求数、`unit_ids` 是实际下发数，`skipped` 列出被跳过的单位和原因（`destroyed`、`out_of_sight`、`not_a_unit`、`not_owned`、`unavailable`）。全部失效时命令报错而不下发。
+- 命令下发前会强制刷新并重新核对身份；Python 侧解析失败的 ID 直接跳过，其余仍作为同一批发送。
+- 批次里个别单位失效不会再拖垮整条命令：能下令的单位照常下发，回执的 `requested` 是请求数、`unit_ids` 是实际下发数，`skipped` 列出被跳过的单位和原因（`destroyed`、`out_of_sight`、`not_a_unit`、`not_owned`、`unavailable`）。快照后、引擎执行前失效的单位由引擎逐个补入 `skipped`，原因通常为 `unavailable`；全部失效时命令报错而不下发。目标在执行时失效仍会让整条命令失败。
 - `submitted=true` 只表示游戏循环完成下令处理，不表示到达、命中和任务成功。
 - 命令是 fire-and-forget：不等待结果、不自动重试。提交结果未知时不要整批重发。
 - `capture` 与 `repair` 都走工程师进入建筑的原生任务，实际效果由引擎判定。驻军一座民房同样属于 `capture`：把目标变为我方与驻军是同一个原生任务，目标类型不同，结果不同。
@@ -106,7 +112,7 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 - 让采矿单位去某格采矿用 `move` 或 `attack_move` 都可以：到达时脚下有矿就自动进入 `HARVEST(10)`，与下发的是哪个移动任务无关；两者差别只在途中遇敌是否交战。
 - 采矿单位的任务值可判断它在做什么：`10` 采矿、`7` 进入矿场、`16` 卸货、`5` 已脱离采矿。正常循环不会出现 `5`，出现它表示被打断、找不到矿或路被堵。
 - `stop` 下发原生空闲事件，与界面停止指令同源；它是任务层面的停止，不保证正在进行的部署或进入动作立即中断。
-- 引擎拒绝一次下令时会返回失败，命令因此报错而不是伪装成已受理。
+- 引擎拒绝整条命令（action、目标、目的地）时会返回失败，命令因此报错而不是伪装成已受理；被逐项跳过的源单位通过 `skipped` 报告。
 
 ## 会话分组
 
@@ -131,7 +137,7 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 
 ### `set_building_repair(*, building_ids, on)`
 
-设置本机建筑的维修目标状态，`on` 必须是布尔值，返回 `on`、`building_ids`、`submitted`。离线/单人对局使用原生显式维修开关；多人对局通过同步 `REPAIR` toggle 事件实现，不会直接写本地维修位。多人模式下，引擎按当前维修位和队列中同目标 toggle 的奇偶性决定是否入队，因此重复提交相同目标状态不会反转；建筑必须唯一、在地图上且归本机所有，`building_ids` 的其余校验同 `sell_buildings`。`submitted=true` 表示游戏循环已接受命令/事件，不代表维修或扣款已完成；需后续观测 `being_repaired`、生命值和资金。建筑满血后维修会自行结束。若发送后连接中断或回执未知，不要盲目重发 toggle；先重新读取状态再判断。
+设置本机建筑的维修目标状态，`on` 必须是布尔值，返回 `on`、`building_ids`、`submitted`。离线/单人对局使用原生显式维修开关；多人对局通过同步 `REPAIR` toggle 事件实现，不会直接写本地维修位。多人模式下，引擎按当前维修位和队列中同目标 toggle 的奇偶性决定是否入队，因此重复提交相同目标状态不会反转；建筑必须唯一、在地图上且归本机所有，`building_ids` 的其余校验同 `sell_buildings`。`submitted=true` 表示游戏循环已接受命令/事件，不代表维修或扣款已完成；需后续观测 `being_repaired`、生命值和资金。维修扣款和资金不足时引擎如何停修不由本接口建模；`being_repaired` 只表示引擎当前维修位，不是玩家开关，也不解释停止原因；`production_out_of_funds` 是工厂产线事件，不能用来推断建筑维修。需要检测“维修是否卡住”的学习 Action 应自行采样 `being_repaired`、生命值和资金。建筑满血后维修会自行结束。若发送后连接中断或回执未知，不要盲目重发 toggle；先重新读取状态再判断。
 
 ### `set_primary_factory(*, building_id)`
 

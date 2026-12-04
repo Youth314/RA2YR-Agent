@@ -12,6 +12,7 @@
 
 #include <fmt/core.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <map>
 #include <stdexcept>
@@ -112,18 +113,37 @@ int produce(ra2::abi::ABIGameMD* abi, ra2::StateContext* ctx,
   return count;
 }
 
+void add_production_event(ra2::StateContext* ctx,
+                          ra2yrproto::ra2yr::NetworkEvent kind,
+                          TechnoTypeClass* item, u32 frame_delay) {
+  ra2yrproto::ra2yr::Event E;
+  E.set_event_type(kind);
+  auto* P = E.mutable_production();
+  P->set_heap_id(item->GetArrayIndex());
+  P->set_rtti_id(static_cast<i32>(item->WhatAmI()));
+  P->set_is_naval(item->Naval ? 1 : 0);
+  (void)ctx->add_event(E, frame_delay, false, false);
+}
+
 bool control(ra2::abi::ABIGameMD* abi, ra2::StateContext* ctx,
              const ProductionControl& A) {
   auto* H = current_house();
   switch (A.action()) {
     case ProductionControl::ACTION_SUSPEND:
-      return ra2::abi::FactoryClass_Suspend::call(abi, require_factory(H, A.line()),
-                                                  true);
-    case ProductionControl::ACTION_RESUME:
-      // A manual unsuspend toggles the factory back into the suspended state,
-      // so resuming has to use the non-manual path.
-      return ra2::abi::FactoryClass_Unsuspend::call(
-          abi, require_factory(H, A.line()), false);
+    case ProductionControl::ACTION_RESUME: {
+      auto* F = require_factory(H, A.line());
+      const bool want_suspended = A.action() == ProductionControl::ACTION_SUSPEND;
+      if (F->IsSuspended == want_suspended) {
+        return false;
+      }
+      auto* item = require_type(ctx, A.object_type());
+      // Suspend is a network event: the engine applies the toggle on every
+      // seat. Calling FactoryClass::Suspend directly would only change this
+      // client and desync the match.
+      add_production_event(ctx, ra2yrproto::ra2yr::NETWORK_EVENT_Suspend,
+                            item, 1);
+      return true;
+    }
     case ProductionControl::ACTION_CANCEL_CURRENT: {
       // Abandoning through the engine's own event keeps the factory usable and
       // restarts a queued item; the direct call leaves it suspended for good.
@@ -137,16 +157,6 @@ bool control(ra2::abi::ABIGameMD* abi, ra2::StateContext* ctx,
       P->set_is_naval(item->Naval ? 1 : 0);
       (void)ctx->add_event(E, 1, false, false);
       return true;
-    }
-    case ProductionControl::ACTION_REMOVE_QUEUED: {
-      auto* F = require_factory(H, A.line());
-      auto* item = require_type(ctx, A.object_type());
-      bool changed = false;
-      const int count = item_count(A);
-      for (int i = 0; i < count; i++) {
-        changed |= ra2::abi::FactoryClass_RemoveOneFromQueue::call(abi, F, item);
-      }
-      return changed;
     }
     default:
       throw std::runtime_error("unsupported action");

@@ -11,8 +11,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from ra2yr_agent.engine.buildable import LINES, readable_entries
-from ra2yr_agent.engine.production import (PRODUCTION_STEPS, find_type,
-                                           project_production, type_key)
+from ra2yr_agent.engine.production import PRODUCTION_STEPS, project_production
 from ra2yr_agent.engine_port import EnginePort, GameStage
 
 HOUSE = 0xA0
@@ -105,20 +104,7 @@ class ProjectionTests(unittest.TestCase):
         self.assertTrue(row["on_hold"])
 
 
-class LookupTests(unittest.TestCase):
-    def test_type_lookup_accepts_id_or_name_in_any_case(self):
-        item = {"type_id": "GAPOWR", "type_name": "Allied Power Plant"}
-        self.assertEqual(find_type([item], "gapowr"), item)
-        self.assertEqual(find_type([item], "allied power plant"), item)
-        self.assertIsNone(find_type([item], "GAPILE"))
-
-    def test_empty_type_is_rejected(self):
-        with self.assertRaisesRegex(ValueError, "nonempty"):
-            find_type([], "  ")
-
-    def test_type_key_skips_missing_spellings(self):
-        self.assertEqual(type_key({"type_id": "GAPOWR", "type_name": None}), ("gapowr",))
-
+class BuildableEntryTests(unittest.TestCase):
     def test_buildable_entries_keep_engine_references(self):
         entry = NS(type=7, array_index=3, pointer_self=99, id="GAPOWR",
                    name="Allied Power Plant", cost=800, tech_level=1, can_build=1, line=1)
@@ -129,6 +115,7 @@ class CommandStub:
     def __init__(self):
         self.calls = []
         self.place_query_result = None
+        self.on_production = None
 
     def read_value(self, field):
         # The engine drops the finished object from the factory once placed.
@@ -148,6 +135,8 @@ class CommandStub:
 
     def production_control(self, **kwargs):
         self.calls.append(kwargs)
+        if self.on_production is not None:
+            self.on_production(kwargs)
         return NS(accepted=kwargs.get("count", 1), changed=True)
 
     def place_query(self, **kwargs):
@@ -213,10 +202,34 @@ class PortCommandTests(unittest.TestCase):
             port.produce(type="GGI")
         self.assertEqual(commands.calls, [])
 
-    def test_unknown_types_name_the_discovery_tool(self):
+    def test_unknown_types_name_the_discovery_tool_and_its_limit(self):
         port, _ = self.make_port()
-        with self.assertRaisesRegex(ValueError, "list_buildable"):
+        with self.assertRaisesRegex(ValueError,
+                                    "prerequisites.*include_unavailable"):
             port.produce(type="NOPE")
+
+    def test_ambiguous_display_name_requires_a_type_id(self):
+        commands = CommandStub()
+        entries = [
+            NS(type=7, array_index=1, pointer_self=900, id="GAPOWR",
+               name="Same Name", cost=800, tech_level=1, can_build=1, line=1),
+            NS(type=7, array_index=2, pointer_self=901, id="GAPILE",
+               name="Same Name", cost=500, tech_level=1, can_build=1, line=1),
+        ]
+        commands.list_buildable = lambda **kwargs: NS(
+            entries=entries, buildable_count=2, result_house_unique_id=1,
+            include_unavailable=True, house_unique_id=0)
+        port = EnginePort(reader=commands, commands=commands)
+        port._house_pointer = HOUSE
+        port._game_info = {"stage": GameStage.IN_GAME}
+        port._objects = {}
+        port._factories = []
+        port._catalog = {}
+        port.refresh_state = lambda **kwargs: None
+        with self.assertRaisesRegex(ValueError, "ambiguous"):
+            port.produce(type="Same Name")
+        port.produce(type="GAPILE")
+        self.assertEqual(commands.calls[-1]["pointer"], 901)
 
     def test_placement_uses_the_chosen_cell(self):
         objects = {500: obj(500, 900, x=2560, y=5120)}
@@ -286,17 +299,27 @@ class PortCommandTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             port.place_building(type="GAPOWR")
 
-    def test_remove_queued_passes_the_type_reference(self):
-        port, commands = self.make_port()
-        result = port.control_production(action="remove_queued", line="infantry",
-                                         type="GI", count=2)
-        self.assertTrue(result["changed"])
+    def test_suspend_is_idempotent_and_addresses_the_current_item(self):
+        objects = {500: obj(500, 901, object_type=1)}
+        types = catalog((901, "GII", "GI"))
+        factory_obj = factory(3, object_pointer=500, timer=12)
+        port, commands = self.make_port([factory_obj], objects, types)
+        commands.on_production = lambda kwargs: setattr(
+            factory_obj, "is_suspended", kwargs["action"] == "suspend")
+        first = port.control_production(action="suspend", line="infantry")
+        self.assertTrue(first["changed"])
+        self.assertTrue(first["paused"])
         self.assertEqual(commands.calls[0]["pointer"], 901)
-        self.assertEqual(commands.calls[0]["count"], 2)
+        second = port.control_production(action="suspend", line="infantry")
+        self.assertFalse(second["changed"])
+        self.assertEqual(len(commands.calls), 1)
+        resumed = port.control_production(action="resume", line="infantry")
+        self.assertTrue(resumed["changed"])
+        self.assertFalse(resumed["paused"])
 
-    def test_control_actions_reject_extra_types_and_unknown_actions(self):
+    def test_control_actions_reject_unknown_actions_and_extra_arguments(self):
         port, _ = self.make_port()
-        with self.assertRaisesRegex(ValueError, "does not take a type"):
+        with self.assertRaises(TypeError):
             port.control_production(action="suspend", line="infantry", type="GI")
         with self.assertRaisesRegex(ValueError, "action must be one of"):
             port.control_production(action="abandon", line="infantry")

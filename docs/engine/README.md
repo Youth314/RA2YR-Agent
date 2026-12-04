@@ -8,6 +8,8 @@
 
 先按[游戏侧运行环境](../runtime/README.md)构建并准备游戏副本，再从仓库根目录运行 `python3 scripts/run_mcp.py` 启动 stdio MCP 服务；也可设置 `PYTHONPATH=src` 并运行 `python3 -m ra2yr_agent.mcp.server`。服务默认向本机 `127.0.0.1:14521` 发送二进制 protobuf HTTP 请求。`RA2YR_HOST`、`RA2YR_PORT`、`RA2YR_TIMEOUT` 可覆盖连接参数；主机必须是 loopback 地址。默认生成绑定来自 `build/game-runtime/engine/src/protocol`，`RA2YR_PROTOCOL_PATH` 可指定包含绑定的其他目录。
 
+原生 DLL 与 Python 绑定必须来自同一次构建；旧 DLL 缺少新增字段时，protobuf 的默认值会被当作真实值（例如集结点 `(0,0)`、`game_mode` 变成 `campaign`），不要混用版本。
+
 ## 修改接口时
 
 修改 EnginePort 的方法、参数、返回结构或错误约定时，同步更新[调用接口文档](../actions/interfaces.md)，并检查本机学习仓库中的扩展 Action。学习仓库独立于主仓 Git，主仓 CI 不会自动覆盖其代码；本地校验与测试方式见[学习工作区](../learning/README.md#创建和验证扩展)。

@@ -34,6 +34,8 @@ HARVESTER_FIELDS = (*ATTACK_FIELDS, "kind")
 DESTROYED_FIELDS = ATTACK_FIELDS
 #: An own superweapon or skill that just finished charging.
 SUPERWEAPON_FIELDS = ("house_id", "type", "id")
+#: The radar event that names a superweapon's effect cell.
+SUPERWEAPON_ACTIVATED_FIELDS = ("cell_x", "cell_y")
 
 
 def _plain(value: Any, field: str) -> Any:
@@ -102,6 +104,19 @@ def on_superweapon_ready(port: Any, event: Mapping[str, Any]) -> None:
 
 def on_superweapon_launched(port: Any, event: Mapping[str, Any]) -> None:
     _notify(port, event, SUPERWEAPON_FIELDS)
+
+
+def on_superweapon_activated(port: Any, event: Mapping[str, Any]) -> None:
+    """Forward the radar event that names where a superweapon took effect."""
+    data = event.get("data")
+    data = data if isinstance(data, Mapping) else {}
+    if _plain(data.get("type"), "type") != 13:
+        return
+    port.notify_agent(
+        notice="superweapon_activated",
+        data={key: _plain(data[key], key)
+              for key in SUPERWEAPON_ACTIVATED_FIELDS if key in data},
+        frame=event.get("frame"))
 
 
 ACTION = Action(
@@ -178,5 +193,11 @@ ACTIONS = (
         description="Notify the model when any player fires a superweapon; the target is not known yet.",
         events=("superweapon_launched",),
         on_event=on_superweapon_launched,
+    ),
+    Action(
+        name="superweapon_activated",
+        description="Notify the model when a superweapon effect lands, with the target cell.",
+        events=("radar_event",),
+        on_event=on_superweapon_activated,
     ),
 )

@@ -242,6 +242,9 @@ class EventActionTests(unittest.TestCase):
     def test_missing_fields_and_non_mapping_payloads_still_notify(self):
         port, _ = self.install()
         for action in EVENT_ACTIONS:
+            if action.name == "superweapon_activated":
+                # This handler needs type 13; its payload contract is covered below.
+                continue
             for name in action.events:
                 for payload in ({}, None, [], "invalid"):
                     with self.subTest(event=name, payload=payload):
@@ -250,12 +253,32 @@ class EventActionTests(unittest.TestCase):
                         self.assertEqual(self.sent[-1]["notice"], name)
                         self.assertIs(self.sent[-1]["urgent"], name == "match_ended")
 
+    def test_superweapon_activated_notice_carries_target_cell(self):
+        port, _ = self.install()
+        self.deliver(port, "radar_event", {"type": 13.0, "cell_x": 12.0,
+                                           "cell_y": 30.0,
+                                           "name": "superweapon_activated"})
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(self.sent[0]["notice"], "superweapon_activated")
+        self.assertEqual(self.sent[0]["data"],
+                         {"cell_x": 12, "cell_y": 30})
+        self.assertEqual(self.sent[0]["frame"], 4321)
+        self.deliver(port, "radar_event", {"type": 12.0, "cell_x": 1.0,
+                                           "cell_y": 2.0, "name": "superweapon_detected"})
+        self.assertEqual(len(self.sent), 1)
+        port, _ = self.install(disabled=("superweapon_activated",))
+        self.deliver(port, "radar_event", {"type": 13.0, "cell_x": 12.0,
+                                           "cell_y": 30.0})
+        self.assertEqual(self.sent, [])
+
     def test_each_disabled_action_stops_only_its_own_notices(self):
         for disabled in EVENT_ACTIONS:
             with self.subTest(action=disabled.name):
                 port, _ = self.install(disabled=(disabled.name,))
                 expected = []
                 for action in EVENT_ACTIONS:
+                    if action.name == "superweapon_activated":
+                        continue
                     for name in action.events:
                         self.deliver(port, name, {})
                         if action is not disabled:

@@ -89,22 +89,3 @@ def project_production(factories: Any, objects: Mapping[int, Any],
         row["ready_to_place"] = bool(
             name in BUILDING_LINES and factory.object and factory.completed)
     return [rows[name] for name in LINES]
-
-
-def type_key(entry: Mapping[str, Any] | None) -> tuple[str, ...]:
-    """Accepted spellings of one type: the INI id and the display name."""
-    if entry is None:
-        return ()
-    return tuple(value.lower() for value in
-                 (entry.get("type_id"), entry.get("type_name")) if value)
-
-
-def find_type(items: Any, requested: str) -> Mapping[str, Any] | None:
-    """Find the requested type by INI id or display name, case-insensitively."""
-    if not isinstance(requested, str) or not requested.strip():
-        raise ValueError("type must be a nonempty string")
-    needle = requested.strip().lower()
-    for item in items:
-        if needle in type_key(item):
-            return item
-    return None

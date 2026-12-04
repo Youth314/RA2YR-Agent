@@ -21,8 +21,8 @@
 
 ## Action 参数映射
 
-- `query_units` / `query_buildings` 的 `type_name` 参数按观测结果中的 `type_name` 精确匹配；不能用 `type_id` 代替。
-- `list_buildable` 返回 `type_id` 和 `type_name`。`produce.type` / `place_building.type` 可按类型 ID 或建造列表中的类型名解析，且不区分大小写；优先使用已核实的 `type_id`。
+- `query_units` / `query_buildings` 的 `type_name` 参数接受规则 ID、英文显示名和单位中文名，大小写不敏感；优先级为 `type_id` > 英文名 > 中文名，中文名可能命中多个类型。
+- `list_buildable` 返回 `type_id` 和 `type_name`。`produce.type` / `place_building.type` 可按类型 ID 或建造列表中的英文类型名解析，且不区分大小写；英文名歧义时会报错，优先使用已核实的 `type_id`；中文名只用于查询过滤。
 - 建筑观测投影会规范化少数英文显示名；建造列表名称不保证与规范化后的观测名相同。因此 `type_name` 可用于查询，不应未经核对就当作生产/放置参数。
 - 类型 ID 和名称都应从对应版本规则/运行数据获取。规则版本未知时应标为 `待核`，不得用别的 Mod 或社区快照猜补。
 

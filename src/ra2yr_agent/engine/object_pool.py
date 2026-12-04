@@ -8,6 +8,8 @@ import heapq
 from typing import Any
 
 from .observations import QueryValidationError
+from .type_lookup import (TYPE_ID, TYPE_NAME, TYPE_NAME_ZH,
+                          select_type_indices)
 
 
 UNIT_FIELDS = frozenset({
@@ -31,10 +33,18 @@ DEFAULT_BUILDING_FIELDS = ("id", "type_id", "type_name", "is_mine", "health",
 ALL_FIELDS = "*"
 
 
+def normalize_owner(owner: int | str | None) -> int | str | None:
+    """Accept a decimal string because some tool layers stringify numbers."""
+    if isinstance(owner, str) and owner != "self" and owner.isdecimal():
+        return int(owner)
+    return owner
+
+
 def validate_query(
     id: int | None, type_name: str | None, owner: int | str | None,
     visible: bool | None, fields: Sequence[str] | None, *, kind: str = "units",
 ) -> tuple[str, ...] | None:
+    owner = normalize_owner(owner)
     if id is not None and (isinstance(id, bool) or not isinstance(id, int) or id < 0):
         raise QueryValidationError("id must be a nonnegative integer or null")
     if type_name is not None and (not isinstance(type_name, str) or not type_name.strip()):
@@ -212,6 +222,7 @@ class ObjectPool:
     def _query(self, kind: str, id: int | None, type_name: str | None,
                owner: int | str | None, visible: bool | None,
                fields: Sequence[str] | None) -> dict[str, Any]:
+        owner = normalize_owner(owner)
         selected = validate_query(id, type_name, owner, visible, fields, kind=kind)
         if owner == "self":
             owner = self.player_id
@@ -222,7 +233,7 @@ class ObjectPool:
                 raise ValueError(
                     f"id {id} belongs to {other}; query it with query_{other} instead")
         slots = self._by_id.values() if id is None else (() if id not in self._by_id else (self._by_id[id],))
-        matches = []
+        candidates: list[tuple[dict[str, Any], dict[str, Any]]] = []
         for slot in slots:
             record = self._slots[slot]
             row = record["data"]
@@ -232,8 +243,16 @@ class ObjectPool:
                 continue
             if owner is not None and row["owner_house_id"] != owner:
                 continue
-            if type_name is not None and row["type_name"] != type_name:
-                continue
+            candidates.append((record, row))
+        if type_name is not None:
+            type_fields = ((TYPE_ID, TYPE_NAME, TYPE_NAME_ZH)
+                           if kind == "units" else (TYPE_ID, TYPE_NAME))
+            rows = [row for _record, row in candidates]
+            keep = set(select_type_indices(rows, type_name, fields=type_fields))
+            candidates = [item for index, item in enumerate(candidates)
+                          if index in keep]
+        matches = []
+        for _record, row in candidates:
             data = deepcopy(row if selected is None else {field: row[field] for field in selected})
             if kind == "units" and "target" in data:
                 data["target"] = self._resolve_target(data["target"])

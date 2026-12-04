@@ -38,7 +38,7 @@ WRITES = {
     "unload_building": (lambda p, a: p.unload_building(**a), set(), {"building_id": "buildings"}),
     "redeploy_building": (lambda p, a: p.redeploy_building(**a), {"x", "y"}, {"building_id": "buildings"}),
     "produce": (lambda p, a: p.produce(**a), {"type", "count"}, {}),
-    "control_production": (lambda p, a: p.control_production(**a), {"action", "line", "type"}, {}),
+    "control_production": (lambda p, a: p.control_production(**a), {"action", "line"}, {}),
     "place_building": (lambda p, a: p.place_building(**a), {"type", "x", "y"}, {}),
     "set_group": (lambda p, a: p.set_group(**a), {"name"}, {"unit_ids": "units"}),
     "clear_group": (lambda p, a: p.clear_group(**a), {"name"}, set()),

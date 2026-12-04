@@ -4,7 +4,7 @@
 
 RA2YRCpp 通过同一监听端口的独立 WebSocket 路径 `/events` 主动推送事件；原命令连接与 HTTP 请求协议不变。此路径只接收服务端推送，不创建命令结果队列，客户端发送应用消息会被关闭，普通 HTTP 请求返回 426。Python 使用独立接收线程，不轮询状态、不与命令 socket 竞争读取；EnginePort 和 MCP 的使用方式见[事件发送](../actions/interfaces.md#事件与通知)。
 
-游戏侧事件进入 EnginePort 的事件流；可信 Python 使用者可通过 `EnginePort.subscribe_events` 接收原始事件。MCP 服务只把登记在 `actions/` 中的事件处理 Action 接入通知路径，是否通知模型由该 Action 决定。当前游戏侧事件包括[工厂产物完成](#工厂产物完成)、[低电力与资金暂停](#低电力与资金暂停)、[己方遭袭与建筑损失](#己方遭袭与建筑损失)、[技能就绪](#技能就绪)、[技能发射](#技能发射)、[己方单位损失](#己方单位损失)、[玩家失败](#玩家失败)和[对局生命周期](#对局生命周期)。C++ hook 调用 `InstrumentationService::publish_event(const ra2yrproto::GameEvent&)`；发布者负责正确的帧号、所属玩家过滤、业务去重和可 JSON 表达的有限数据。不得把内部全图情报不加过滤地公开给模型。`publish_event` 返回 `true` 只表示进入本地队列，不表示任何订阅者已经收到。各事件 hook 的二进制位置、签名和安装约束见[实现边界](event-hooks.md)。
+游戏侧事件进入 EnginePort 的事件流；可信 Python 使用者可通过 `EnginePort.subscribe_events` 接收原始事件。MCP 服务只把登记在 `actions/` 中的事件处理 Action 接入通知路径，是否通知模型由该 Action 决定。当前游戏侧事件包括[工厂产物完成](#工厂产物完成)、[低电力与资金暂停](#低电力与资金暂停)、[己方遭袭与建筑损失](#己方遭袭与建筑损失)、[技能就绪](#技能就绪)、[技能发射](#技能发射)、[雷达事件](#雷达事件)、[己方单位损失](#己方单位损失)、[玩家失败](#玩家失败)和[对局生命周期](#对局生命周期)。C++ hook 调用 `InstrumentationService::publish_event(const ra2yrproto::GameEvent&)`；发布者负责正确的帧号、所属玩家过滤、业务去重和可 JSON 表达的有限数据。不得把内部全图情报不加过滤地公开给模型。`publish_event` 返回 `true` 只表示进入本地队列，不表示任何订阅者已经收到。各事件 hook 的二进制位置、签名和安装约束见[实现边界](event-hooks.md)。
 
 ```cpp
 ra2yrproto::GameEvent event;
@@ -69,7 +69,7 @@ service->publish_event(event);
 | `production_out_of_funds` | 本机某条产线因资金不足暂停 | `house_id`、`line`、`paused=true`，产品已知时附 `type_id`、`type_name` |
 | `production_funds_restored` | 该产线恢复生产 | 同上，`paused=false` |
 
-低电力判定与 `get_player_state` 的 `power` 字段同源（`PowerOutput < PowerDrain` 且耗电非零），描述供需不足，不等于所有断电特效。`production_out_of_funds` 对应工厂 `OnHold`，即引擎在资金不足时自动暂停、资金恢复后继续，与 `get_production_state` 的 `on_hold` 同源；它不是余额阈值判断，阈值与提醒方式由订阅事件的 Action 决定。
+低电力判定与 `get_player_state` 的 `power` 字段同源（`PowerOutput < PowerDrain` 且耗电非零），描述供需不足，不等于所有断电特效。`production_out_of_funds` 对应工厂 `OnHold`，即引擎在资金不足时自动暂停、资金恢复后继续，与 `get_production_state` 的 `on_hold` 同源；它不是余额阈值判断，阈值与提醒方式由订阅事件的 Action 决定。该事件只对应工厂产线，不表示建筑维修因资金停止。
 
 两个方向的通知分别由 `low_power` 与 `production_out_of_funds` 处理器产生，都按非紧急投递；禁用对应 Action 即不再通知模型。
 
@@ -147,6 +147,8 @@ hook 地址、签名字节和类型读取细节见[单位损失 hook](event-hook
 | `ally_base_attacked` | 16 | 盟友基地被攻击 |
 
 `data` 为 `type`、`cell_x`、`cell_y` 和可读的 `name`。`type` 是引擎枚举值，`name` 是上表的名字；未知类型不带 `name`。
+
+`actions/default/events.py` 的 `superweapon_activated` 处理器只把 type 13 转成模型通知，字段为 `cell_x`、`cell_y`；其他雷达类型仍只进入原始事件流。`superweapon_launched` 仍不带目标格。
 
 投递范围按类型不同：8（载具在维修厂修好）和 14（桥修复）只发给完成操作的玩家，12 只发给敌方，13 发给所有玩家，9 和 10 在双方都发（渗透方与被渗透方、占领方与被占领方同帧收到）；11 只发给同阵营，放信标的人自己也不收。占领中立或科技建筑不会产生 10，游戏只播 EVA，需要另查建筑归属确认结果。以上范围是实机观测结果，消费方不应假设所有雷达事件都会送到每个客户端。
 

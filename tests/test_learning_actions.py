@@ -202,7 +202,9 @@ ACTION = Action(name="income_probe", description="收入探针。", input_schema
         definition = next(tool for tool in catalog.tools if tool["name"] == "extra")
         self.assertEqual(definition["_meta"], {"ra2yr_extension": True})
         self.assertIn("extra", catalog.actions)
-        self.assertEqual(len(catalog.tools), len(ACTIONS) - 12 + 1 + len(LIFECYCLE_NAMES))
+        event_handlers = sum(1 for action in ACTIONS if action.handles_events)
+        self.assertEqual(len(catalog.tools),
+                         len(ACTIONS) - event_handlers + 1 + len(LIFECYCLE_NAMES))
 
     def test_catalog_applies_the_action_tree_switch(self):
         sync_defaults(self.home)
