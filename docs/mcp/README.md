@@ -19,7 +19,7 @@ Action 工具清单以 [catalog.md](../actions/catalog.md) 为准；完整工具
 ## 传输约定
 
 - JSON-RPC 2.0 over stdio，一行一条消息；stdout 只放协议消息，调试信息走 stderr。
-- 成功结果的 `content[0].text` 是压缩 JSON，`structuredContent` 是同一份值。
+- 成功结果的 `content[0].text` 是压缩 JSON；record 结果另带同值的 `structuredContent`，list/scalar 结果只保证文本。
 - 未知参数与缺少必填参数直接报工具错误，不静默忽略。
 - 工具调用失败统一为 `isError: true`，`content[0].text` 给可读原因；这不是任务执行结果。
 - 观测类工具返回的 `frame` 是本次观测帧号，连续调用可能跨帧，不能当作原子快照。
