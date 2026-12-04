@@ -357,6 +357,19 @@ class MCPServer:
                 else:
                     future = runtime.invoke(action, Trigger("tool", dict(arguments)))
                     value = readable_value(future.result(timeout=self.action_timeout))
+                    # A stopped sync Action cannot be interrupted mid-thread; it
+                    # finishes with no value, which must not look like success.
+                    instance_id = getattr(future, "instance_id", None)
+                    if instance_id is not None:
+                        try:
+                            stopped = runtime.get(instance_id)["state"] == "cancelled"
+                        except KeyError:
+                            stopped = False
+                        if stopped:
+                            raise ToolError(
+                                "cancelled", "the action instance was stopped",
+                                retryable=False, action="stop",
+                                **self._seat_context(client))
             except TimeoutError:
                 if future is not None and getattr(future, "instance_id", None) and runtime is not None:
                     runtime.stop(future.instance_id)
@@ -389,11 +402,15 @@ class MCPServer:
                     action="fix_arguments", **self._seat_context(client)))
             except Exception:
                 return self._tool_error("game operation failed")
-        return {
+        result = {
             "content": [{"type": "text", "text": json.dumps(value, ensure_ascii=False, separators=(",", ":"))}],
-            "structuredContent": value,
             "isError": False,
         }
+        # structuredContent is a record in the MCP schema; a list or scalar would
+        # make strict clients reject the whole result.
+        if isinstance(value, Mapping):
+            result["structuredContent"] = value
+        return result
 
     def _runtime_for(self, port: Any) -> ActionRuntime:
         runtime = getattr(port, "action_runtime", None)
