@@ -41,11 +41,15 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     return
   }
 
-  const disposers: (() => void)[] = []
+  type Definition = ReturnType<typeof createMcpToolDefinition>
+  let published: { definitions: Definition[]; disposers: (() => void)[] } = {
+    definitions: [], disposers: [],
+  }
   let stopped = false
 
-  const disposeTools = (): void => {
-    while (disposers.length > 0) disposers.pop()?.()
+  const disposePublished = (): void => {
+    for (const dispose of published.disposers) dispose()
+    published = { definitions: [], disposers: [] }
   }
 
   /** Publish the current list; called once at start and on every refresh. */
@@ -64,18 +68,29 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         connection.call(tool.name, args, execution.agent, execution.signal),
     }))
     // The registry rejects a duplicate name, so the previous generation must be
-    // gone before the replacement is inserted: a refresh republishes the whole
-    // face, and keeping the old tools would make the first insert throw.
-    disposeTools()
-    const next: (() => void)[] = []
+    // gone before the replacement is inserted. Keep its definitions so a failed
+    // registration can put the old face back instead of leaving zero tools.
+    const previous = published
+    for (const dispose of previous.disposers) dispose()
+    published = { definitions, disposers: [] }
     try {
-      for (const definition of definitions) next.push(ctx.tools.register(definition))
+      published.disposers = definitions.map(definition => ctx.tools.register(definition))
     } catch (error: unknown) {
-      for (const dispose of next) dispose()
-      ctx.logger.error(`dsh-ra2yr-agent(${config.serverName}): tool registration failed: ${String(error)}`)
-      return
+      for (const dispose of published.disposers) dispose()
+      published = { definitions: [], disposers: [] }
+      try {
+        published = {
+          definitions: previous.definitions,
+          disposers: previous.definitions.map(definition => ctx.tools.register(definition)),
+        }
+      } catch (restoreError: unknown) {
+        ctx.logger.error(
+          `dsh-ra2yr-agent(${config.serverName}): tool refresh failed and the previous ` +
+          `generation could not be restored: ${String(restoreError)}`)
+      }
+      ctx.logger.error(
+        `dsh-ra2yr-agent(${config.serverName}): tool registration failed: ${String(error)}`)
     }
-    disposers.push(...next)
   }
 
   for (const missing of config.tools.filter(name => !connection.tools().some(tool => tool.name === name))) {
@@ -92,7 +107,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   ctx.effect(() => () => {
     stopped = true
     stopListening()
-    disposeTools()
+    disposePublished()
   }, 'ra2yr-tools.registry')
 
   // Server instructions belong in the system prompt, as the stock bridge does.

@@ -35,11 +35,14 @@ export async function apply(ctx, config) {
         ctx.logger.error(`dsh-ra2yr-agent(${config.serverName}): no game tools published: ${String(error)}`);
         return;
     }
-    const disposers = [];
+    let published = {
+        definitions: [], disposers: [],
+    };
     let stopped = false;
-    const disposeTools = () => {
-        while (disposers.length > 0)
-            disposers.pop()?.();
+    const disposePublished = () => {
+        for (const dispose of published.disposers)
+            dispose();
+        published = { definitions: [], disposers: [] };
     };
     /** Publish the current list; called once at start and on every refresh. */
     const publish = () => {
@@ -57,21 +60,31 @@ export async function apply(ctx, config) {
             call: (args, execution) => connection.call(tool.name, args, execution.agent, execution.signal),
         }));
         // The registry rejects a duplicate name, so the previous generation must be
-        // gone before the replacement is inserted: a refresh republishes the whole
-        // face, and keeping the old tools would make the first insert throw.
-        disposeTools();
-        const next = [];
+        // gone before the replacement is inserted. Keep its definitions so a failed
+        // registration can put the old face back instead of leaving zero tools.
+        const previous = published;
+        for (const dispose of previous.disposers)
+            dispose();
+        published = { definitions, disposers: [] };
         try {
-            for (const definition of definitions)
-                next.push(ctx.tools.register(definition));
+            published.disposers = definitions.map(definition => ctx.tools.register(definition));
         }
         catch (error) {
-            for (const dispose of next)
+            for (const dispose of published.disposers)
                 dispose();
+            published = { definitions: [], disposers: [] };
+            try {
+                published = {
+                    definitions: previous.definitions,
+                    disposers: previous.definitions.map(definition => ctx.tools.register(definition)),
+                };
+            }
+            catch (restoreError) {
+                ctx.logger.error(`dsh-ra2yr-agent(${config.serverName}): tool refresh failed and the previous ` +
+                    `generation could not be restored: ${String(restoreError)}`);
+            }
             ctx.logger.error(`dsh-ra2yr-agent(${config.serverName}): tool registration failed: ${String(error)}`);
-            return;
         }
-        disposers.push(...next);
     };
     for (const missing of config.tools.filter(name => !connection.tools().some(tool => tool.name === name))) {
         ctx.logger.warn(`dsh-ra2yr-agent(${config.serverName}): no such tool ${missing}`);
@@ -87,7 +100,7 @@ export async function apply(ctx, config) {
     ctx.effect(() => () => {
         stopped = true;
         stopListening();
-        disposeTools();
+        disposePublished();
     }, 'ra2yr-tools.registry');
     // Server instructions belong in the system prompt, as the stock bridge does.
     ctx.effect(() => ctx.systemPrompt.section({

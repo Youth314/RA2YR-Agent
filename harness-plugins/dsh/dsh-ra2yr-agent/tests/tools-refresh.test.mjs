@@ -58,3 +58,39 @@ test('a refresh republishes the whole tool face without duplicate-name failures'
     ['mcp__ra2yr__first', 'mcp__ra2yr__second'],
     'the refreshed face replaces the old one and adds the new tool')
 })
+
+test('a failed refresh restores the previous tool face instead of leaving zero tools', async () => {
+  const registered = new Map()
+  let notify = () => {}
+  const tools = [{ name: 'first', description: 'first', inputSchema: { type: 'object' } }]
+  const connection = {
+    whenReady: async () => {},
+    tools: () => tools,
+    onToolsChanged: listener => { notify = listener; return () => {} },
+    instructions: () => '',
+    call: async () => ({ content: [] }),
+  }
+  const errors = []
+  const ctx = {
+    ra2yrConnection: connection,
+    tools: {
+      register(definition) {
+        if (definition.name.includes('second')) throw new Error('registry refused second')
+        if (registered.has(definition.name)) throw new Error(`duplicate tool ${definition.name}`)
+        registered.set(definition.name, definition)
+        return () => { registered.delete(definition.name) }
+      },
+    },
+    effect: callback => { callback(); return () => {} },
+    systemPrompt: { section: () => () => {}, getSectionOrder: () => 0 },
+    logger: { error: message => errors.push(message), warn() {} },
+  }
+  await apply(ctx, {
+    serverName: 'ra2yr', tools: [], includeExtensions: true, failOnStartupError: false,
+  })
+  tools.push({ name: 'second', description: 'second', inputSchema: { type: 'object' } })
+  notify(tools)
+  assert.deepEqual([...registered.keys()], ['mcp__ra2yr__first'],
+    'the previous generation is registered again after the failed refresh')
+  assert.equal(errors.length > 0, true)
+})
