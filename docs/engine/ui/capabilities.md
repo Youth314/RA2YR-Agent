@@ -66,6 +66,33 @@
 | CAP-DEPLOY-01 | 部署 | ACT-DEPLOY-01b | 点击部署光标 | 己方单位 | YR p.3 | DEPLOY | 手册 | |
 | CAP-DEPLOY-02 | 撤出驻军 | ACT-DEPLOY-02a | 点击部署光标 | 己方驻军建筑 | RA2 p.27 | ? | 待验证 | |
 
+## F3 进入与占领
+
+| CAP | 能力 | ACT | 动作 | 目标 | 手册 | 事件 | 状态 | 备注 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| CAP-ENTER-01 | 进入维修厂 | ACT-ENTER-01a | 选中车辆后左键点击 | 己方维修厂 | RA2 p.28 | MEGAMISSION | 手册 | 光标变 enter |
+| CAP-ENTER-02 | 矿车回矿厂 | ACT-ENTER-02a | 选中矿车后左键点击 | 己方矿厂 | RA2 p.24 | MEGAMISSION | 手册 | |
+| CAP-ENTER-03 | 医院治疗 | ACT-ENTER-03a | 选中伤兵后左键点击 | 己方医院 | RA2 p.26 | MEGAMISSION | 手册 | |
+| CAP-ENTER-04 | 进驻民用建筑 | ACT-ENTER-04a | 选中步兵后左键点击 | 民用建筑 | RA2 p.27 | MEGAMISSION | 手册 | GI/Conscript |
+| CAP-ENTER-05 | 撤出驻军 | ACT-ENTER-05a | 点击部署光标 | 己方驻军建筑 | RA2 p.27 | ? | 待验证 | |
+| CAP-CAPTURE-01 | 工程师占领 | ACT-CAPTURE-01a | 选中工程师后左键点击 | 敌方/中立建筑 | RA2 p.27 | MEGAMISSION | 手册 | |
+| CAP-CAPTURE-02 | 工程师修桥 | ACT-CAPTURE-02a | 选中工程师后左键点击 | 桥头小屋 | RA2 p.27 | ? | 待验证 | |
+| CAP-SPY-01 | 间谍渗透 | ACT-SPY-01a | 选中间谍后左键点击 | 敌方建筑 | RA2 p.27 | MEGAMISSION | 手册 | 进入后触发对应效果 |
+| CAP-TRANSPORT-01 | 进入运输载具 | ACT-TRANSPORT-01a | 选中步兵后左键点击 | 己方运输载具 | 手册 | MEGAMISSION | 手册 | enter 光标 |
+
+## F4 建筑模式
+
+| CAP | 能力 | ACT | 动作 | 目标 | 手册 | 事件 | 状态 | 备注 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| CAP-REPAIR-01 | 维修建筑 | ACT-REPAIR-01a | 按 K 后点击 | 己方建筑 | YR p.6 | REPAIR | 实测 | 先进入维修模式 |
+| CAP-REPAIR-01 | 维修建筑 | ACT-REPAIR-01b | 点扳手按钮后点击 | 己方建筑 | RA2 p.21 | REPAIR | 手册 | 等价路径 |
+| CAP-SELL-01 | 出售建筑 | ACT-SELL-01a | 按 L 后点击 | 己方建筑 | YR p.6 | SELL | 实测 | 先进入出售模式 |
+| CAP-SELL-01 | 出售建筑 | ACT-SELL-01b | 点美元按钮后点击 | 己方建筑 | RA2 p.21 | SELL | 手册 | 等价路径 |
+| CAP-PLACE-01 | 放置建筑 | ACT-PLACE-01a | 点 READY 头像后点击地面 | 地面格 | RA2 p.25 | PLACE | 手册 | 占地格全绿才能放 |
+| CAP-PLACE-01 | 放置建筑 | ACT-PLACE-01b | 右键取消 | — | 待验证 | ? | 待验证 | |
+| CAP-RALLY-01 | 设置集结点 | ACT-RALLY-01a | 选中建筑后左键点击地面 | 地面格 | RA2 p.25 | ? | 手册 | 事件类型待确认 |
+| CAP-PRIMARY-01 | 设置主工厂 | ACT-PRIMARY-01a | 待确认 | 己方工厂 | 待验证 | ? | 待验证 | UI 入口待确认 |
+
 ## 覆盖范围
 
-当前收录 F1、F2。事件名对应引擎 `EventClass` 类型。
+当前收录 F1–F4。事件名对应引擎 `EventClass` 类型。
