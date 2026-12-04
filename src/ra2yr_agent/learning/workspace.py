@@ -132,6 +132,7 @@ def initialize_learning(home: AgentHome, *, repo: Path = REPO_ROOT) -> list[str]
         env = {key: value for key, value in os.environ.items()
                if key not in {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"}}
         subprocess.run([git, "init", "--initial-branch=main", str(root)],
-                       env=env, check=True, capture_output=True, text=True)
+                       env=env, check=True, capture_output=True, text=True,
+                       stdin=subprocess.DEVNULL)
         messages.append(f"initialized Git repository {root}; commit changes manually")
     return messages

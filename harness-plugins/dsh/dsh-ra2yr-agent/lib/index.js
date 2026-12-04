@@ -119,7 +119,8 @@ export function apply(ctx, config) {
         }
         return undefined;
     });
-    // Run before agent-instructions.ensure so first-turn baseline is learning's.
+    // Fallback: the assembly hook above normally commits the directory before
+    // this runs, and this keeps a step that skipped assembly consistent.
     ctx.on('agent/pre-step', async (payload, next) => {
         const agent = payload.agent;
         reconcileMask(agent);
@@ -209,12 +210,25 @@ export function apply(ctx, config) {
         const preset = composed(agent);
         if (preset !== config.presetId && preset !== config.hostPresetId)
             return next();
+        // The prompt is assembled before `agent/pre-step`, so a switch there would
+        // leave this assembly — and any cwd-dependent baseline — on the old
+        // directory. Commit the room's directory before the other hooks run.
+        const workspace = learningWorkspace();
+        if (workspace.root !== undefined
+            && ctx.workingDirectory.get(agent.session) !== workspace.root) {
+            try {
+                await ctx.workingDirectory.set(agent, workspace.root, context.signal);
+            }
+            catch (error) {
+                ctx.logger.warn(`dsh-ra2yr-agent: could not switch the room to the learning workspace: ${String(error)}`);
+            }
+        }
         const upstream = await next();
         // The host keeps its maintenance tool guidance; both roles still exclude the
         // profile's unrelated plugin sections.
         const kept = preset === config.hostPresetId ? config.hostKeepSections : config.keepSections;
         return { ...upstream, sections: selectSections(upstream.sections, kept) };
-    });
+    }, { prepend: true });
     // The settings page reads through DSH's authenticated /api bridge: a route
     // here inherits the browser session auth the carrier already enforces, so the
     // page needs no separate credential and no Remote code generation.

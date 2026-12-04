@@ -12,7 +12,7 @@ const plugin = dirname(dirname(fileURLToPath(import.meta.url)))
 const installed = path => import(pathToFileURL(join(dshRoot, path)).href)
 const options = { skip: !dshRoot && 'run through build.mjs test --dsh-root <checkout>' }
 const prefix = 'mcp__ra2yr__'
-const lifecycle = [`${prefix}connect_game`, `${prefix}start_game`, `${prefix}disconnect_game`]
+const lifecycle = [`${prefix}connect_seat`, `${prefix}start_match`, `${prefix}stop_match`]
 const gameplay = [`${prefix}query_units`, `${prefix}move_units`]
 const retrieval = ['read', 'read_image', 'glob', 'grep']
 const editing = ['bash', 'write', 'edit', 'skill']
@@ -126,12 +126,25 @@ test('role masks show editing and web tools to the host but not to the player', 
   for (const name of [...editing, ...web, 'spawn_player']) {
     assert.equal(h.names(player.agent).includes(name), false, `player must not see ${name}`)
   }
-  assert.equal(h.names(player.agent).includes(`${prefix}start_game`), false,
+  assert.equal(h.names(player.agent).includes(`${prefix}start_match`), false,
     'host lifecycle tools stay out of the player preset')
 
   // Another preset is not narrowed at all.
   assert.deepEqual(h.names(standard.agent), sorted([...standardSurface, 'spawn_player']))
   assert.ok(h.names(standard.agent).includes('bash'))
+})
+
+test('a tool registered after the mask becomes visible without a restart', options, async t => {
+  const h = await mount(t)
+  const player = await h.agent('refresh-player', 'ra2yr')
+  h.policy.reconcileAll()
+  const fresh = `${prefix}neutral_building_scan`
+  assert.equal(h.names(player.agent).includes(fresh), false)
+
+  // `reload_actions` re-publishes the server list into the preset scope; the
+  // registry's tools/change must recompute the mask snapshot.
+  h.register(h.presets.get('ra2yr').scope.ctx, fresh)
+  assert.equal(h.names(player.agent).includes(fresh), true)
 })
 
 test('the host executes write and web tools; the player is refused by the guard', options, async t => {

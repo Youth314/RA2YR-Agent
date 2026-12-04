@@ -82,11 +82,11 @@ test('workspace requires explicit native HOME, initialized marker and real direc
 })
 
 test('extension selection unions tagged MCP metadata with static names; hosts remain static', () => {
-  const available = [{ name: 'produce' }, { name: 'start_game' },
+  const available = [{ name: 'produce' }, { name: 'start_match' },
     { name: 'extension', _meta: { ra2yr_extension: true } },
     { name: 'false_tag', _meta: { ra2yr_extension: 'true' } }, { name: 'plain' }]
   assert.deepEqual(selectTools(available, ['produce'], true).map(t => t.name), ['produce', 'extension'])
-  assert.deepEqual(selectTools(available, ['start_game'], false).map(t => t.name), ['start_game'])
+  assert.deepEqual(selectTools(available, ['start_match'], false).map(t => t.name), ['start_match'])
   assert.deepEqual(selectTools(available, [], false), available)
   assert.deepEqual(selectTools(available, ['extension'], true).map(t => t.name), ['extension'])
 })
@@ -285,8 +285,13 @@ test('root adapter sets the learning cwd before baseline and guards each role wi
   const assemble = events.find(event => event.name === 'system-prompt/assemble')
   const sections = [{ name: 'harness:identity' }, { name: 'mcp:ra2yr' },
     { name: 'codegraph:excerpt' }, { name: 'tool:web_search' }, { name: 'tool:bash' }]
+  // Assembly runs before `agent/pre-step`, so it must commit the directory
+  // itself; the callback stands in for the other assembly hooks.
+  cwds.set(playerSession.id, '/main-project')
+  let assembledCwd
   const playerPrompt = await assemble.callback({}, { agent: playerAgent },
-    async () => ({ sections }))
+    async () => { assembledCwd = cwds.get(playerSession.id); return { sections } })
+  assert.equal(assembledCwd, root, 'assembly must already run in learning')
   assert.deepEqual(playerPrompt.sections.map(section => section.name), ['harness:identity', 'mcp:ra2yr'])
   const hostPrompt = await assemble.callback({}, { agent: replacementHost },
     async () => ({ sections }))

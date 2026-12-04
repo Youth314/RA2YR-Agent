@@ -3,7 +3,7 @@ export function slotsMatchMap(slots, waypoints) {
     if (waypoints.length === 0)
         return true;
     return slots.every((slot, index) => slot.type === 'empty'
-        || (index < waypoints.length && waypoints.includes(slot.start)));
+        || (index < waypoints.length && slot.start !== null && waypoints.includes(slot.start)));
 }
 /** Explicit user action: clear overflow seats and assign the remaining map starts. */
 export function fitSlotsToMap(slots, waypoints) {

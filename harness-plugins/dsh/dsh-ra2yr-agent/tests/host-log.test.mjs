@@ -15,7 +15,7 @@ const fixture = (options = {}) => {
   const directory = join(home, 'logs', logger.context.run_id, logger.context.seat, logger.context.instance_id)
   return { root, home, logger, directory, warnings: () => warnings }
 }
-const event = (extra = {}) => ({ component: 'host', phase: 'command.start', command: 'connect_game',
+const event = (extra = {}) => ({ component: 'host', phase: 'command.start', command: 'connect_seat',
   trace_id: 'trace-test', result: 'started', ...extra })
 const records = async logger => (await logger.export()).jsonl.trim().split('\n').filter(Boolean).map(line => JSON.parse(line))
 
@@ -45,7 +45,7 @@ test('events are asynchronously written as bounded, UTC and monotonic versioned 
   assert.equal(record.build_id, 'build-test')
   assert.equal(record.process_id, process.pid)
   assert.equal(record.trace_id, 'trace-test')
-  assert.equal(record.command, 'connect_game')
+  assert.equal(record.command, 'connect_seat')
   const text = readFileSync(join(directory, 'host.jsonl'), 'utf8')
   assert.equal(text.includes('NEVER_PERSIST_SECRET'), false)
   assert.ok(Buffer.byteLength(text) <= 4096)
