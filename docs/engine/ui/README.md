@@ -8,6 +8,7 @@
 - [捕获字段](capture-fields.md)：每条记录各字段的含义、来源和当前可靠性。
 - [UI Context 字段](ui-context.md)：纯 UI Context 的完整字段集合。
 - [UI 输入层结构](ui-input-layers.md)：玩家输入经过的层级、推荐边界和记录/重放策略。
+- [L2 决策读取](decide-action-reads.md)：`DecideAction` 实际读取的参数、全局和对象字段。
 - [能力清单](capabilities.md)：`CAP-*` / `ACT-*` 两级，含手册依据与实测状态。
 - [边界记录](boundaries.md)：每个能力实际调用的引擎入口、输入输出与 no-go。
 

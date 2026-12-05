@@ -80,7 +80,7 @@ L4 的代码是引擎实现细节，语义可能与玩家看到的不一致：
 
 ## 记录 L2 决策依据
 
-记录的是 `DecideAction` 做判断时看到的东西，而不是它的返回值：
+记录的是 `DecideAction` 做判断时看到的东西，而不是它的返回值。具体读取清单见[L2 决策读取](decide-action-reads.md)。
 
 - `click.cell` / `click.object`：L1 解析出的点击目标；
 - `selection`：当前选中对象 ID；
