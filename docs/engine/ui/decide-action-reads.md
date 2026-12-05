@@ -19,14 +19,14 @@ Action DecideAction(const CellStruct& cell, ObjectClass* object, DWORD unknown);
 | `[esp+0x2c]` | 第三个参数，传入值未解码 | 高（地址）/低（语义） |
 | `0xA83D4C` | `HouseClass::CurrentPlayer` | 高 |
 | `CurrentPlayer+0x30` | 当前玩家 House 的某个 ID/索引 | 中 |
-| `0x880990` | 非零时直接返回 0，疑似“正在放置建筑”指针 | 中 |
-| `0x880998` | 模式字节，影响 Action 0xA/0xF | 中 |
-| `0x880999` | 模式字节，影响 Action 0xC/0xE | 中 |
-| `0x88099A` | 模式字节，影响 Action 0x22 | 中 |
-| `0x88099B` | 模式字节，进入路径点/规划分支 | 中 |
-| `0x88099C` | 模式字节，Action 0x3C（PlaceBeacon=60） | 高 |
+| `0x880990` | `CurrentBuildingType`，非零时直接返回 0（正在放置建筑） | 高 |
+| `0x880998` | `RepairMode`，影响 Action 0xA/0xF | 高（偏移）/待实测（Action 语义） |
+| `0x880999` | `SellMode`，影响 Action 0xC/0xE | 高（偏移）/待实测（Action 语义） |
+| `0x88099A` | `PowerToggleMode`，影响 Action 0x22 | 高（偏移）/待实测（Action 语义） |
+| `0x88099B` | `PlanningMode`，进入路径点/规划分支 | 高 |
+| `0x88099C` | `PlaceBeaconMode`，Action 0x3C（PlaceBeacon=60） | 高 |
 | `0x8809A0` | 当前超武槽 `CurrentSWTypeIndex`，非 -1 时调用超武类型 vtable | 高 |
-| `0x8809A4` | 非零时 Action 0x30（DragWaypoint=48） | 中 |
+| `0x8809A4` | `unknown_11BC`，非零时 Action 0x30（DragWaypoint=48） | 高（偏移）/低（语义） |
 | `0xA8EC08` / `0xA8EC0C` | 两个强制键绑定值 | 中 |
 | `0x87F770` | `InputManagerClass::Instance`，用于 `IsKeyPressed`（`0x54F5C0`） | 高 |
 | `0xA8ECC8` | 入口处的全局开关，非零走特殊分支 | 低 |
@@ -88,7 +88,8 @@ L2 决策依据至少包括：
 
 ## 待核对
 
-- `0x880998`—`0x88099C`、`0x8809A4` 对应的 `DisplayClass` 字段名；
+- `RepairMode`/`SellMode`/`PowerToggleMode` 分支产出的 Action 值与枚举名不一致，需要按能力组实测确认；
+- `0x8809A4`（`unknown_11BC`）的语义；
 - `0x5023B0`、`0x431090`、`0x763BA0` 的准确语义；
 - 目标对象各布尔偏移的含义；
 - 第三个参数 `unknown` 的用途。
