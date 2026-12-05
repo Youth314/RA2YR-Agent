@@ -14,7 +14,7 @@
 | 字段 | 用途 | 原因 | 目标 |
 | --- | --- | --- | --- |
 | `frame` | 记录/重放时的游戏帧 | L2 依赖当前游戏状态 | 拒绝过期重放、给日志排序 |
-| `seq` | 一次手势内的序号 | 一次操作可能拆成多条记录 | 归组、去重 |
+| `capture_seq` | 捕获端单调序号，不是游戏字段 | 一次操作可能拆成多条记录；便于排序和排查 | 归组、排序；不用于游戏侧同帧合并/去重 |
 | `origin` | `human` / `synthetic` / `capture` | 区分真人操作与注入 | 过滤录制数据、审计 |
 | `player_house` | 当前玩家 House 索引 | L2 读 `CurrentPlayer`，目标解析依赖玩家 | 在正确席位重放 |
 | `form` | 调用形态 | 游戏有多个 UI 入口 | 一个 `oneof` 分派 |
@@ -32,12 +32,12 @@
 | `modes.beacon` | 信标模式 | L2 的 `PlaceBeaconMode` 分支 | 重放信标放置 |
 | `modes.super_index` | 当前超武槽 | L2 在 `CurrentSWTypeIndex != -1` 时调用超武类型 vtable | 重放超武发射 |
 | `modes.unknown_11bc` | 未知模式字段 | L2 非零时返回 `DragWaypoint` | 待能力组确认 |
-| `keys.ctrl` | Ctrl 状态 | 选择、伪装、守卫组合依赖 | 复现组合键 |
-| `keys.alt` | Alt 状态 | 强制移动、集结点防误选 | 复现组合键 |
-| `keys.shift` | Shift 状态 | 增删选、攻击移动、排队 | 复现组合键 |
-| `keys.force_fire` | 强制攻击键 | L2 直接读 `InputManagerClass` | 复现强制攻击 |
-| `keys.force_move` | 强制移动键 | L2 直接读 | 复现强制移动 |
-| `keys.force_select` | 强制选择键 | `InputManagerClass` 提供 | 复现强制选择 |
+| `keys.ctrl` | Ctrl 状态 | L2 未直接读取；选择/伪装/守卫等入口可能使用 | 复现组合语义（待确认入口） |
+| `keys.alt` | Alt 状态 | L2 未直接读取；强制移动/集结点等入口可能使用 | 复现组合语义（待确认入口） |
+| `keys.shift` | Shift 状态 | L2 未直接读取；增删选/攻击移动/排队等入口可能使用 | 复现组合语义（待确认入口） |
+| `keys.force_fire` | 强制攻击键（`KeyForceFire1/2`） | L2 **未**直接读取；由其他入口处理 | 复现强制攻击（待定位） |
+| `keys.force_move` | 强制移动键（`KeyForceMove1/2`） | L2 **未**直接读取；由其他入口处理 | 复现强制移动（待定位） |
+| `keys.force_select` | 强制选择键（`KeyForceSelect1/2`） | L2 直接通过 `InputManagerClass` 读取 | 复现该键语义（行为待确认） |
 | `target.cell` | 点击格 | L2 参数；地面/区域/放置/路径点都用 | 重放地面目标 |
 | `target.object` | 点击对象引用 | L2 参数；对象目标用 | 重放对象目标 |
 

@@ -27,8 +27,8 @@ Action DecideAction(const CellStruct& cell, ObjectClass* object, DWORD unknown);
 | `0x88099C` | `PlaceBeaconMode`，Action 0x3C（PlaceBeacon=60） | 高 |
 | `0x8809A0` | 当前超武槽 `CurrentSWTypeIndex`，非 -1 时调用超武类型 vtable | 高 |
 | `0x8809A4` | `unknown_11BC`，非零时 Action 0x30（DragWaypoint=48） | 高（偏移）/低（语义） |
-| `0xA8EC08` / `0xA8EC0C` | 两个强制键绑定值 | 中 |
-| `0x87F770` | `InputManagerClass::Instance`，用于 `IsKeyPressed`（`0x54F5C0`） | 高 |
+| `0xA8EC08` / `0xA8EC0C` | `GameOptionsClass::KeyForceSelect1/2`，L2 直接检查 | 高 |
+| `0x87F770` | `InputManagerClass::Instance`，用于 `IsKeyPressed`（`0x54F5C0`），只用于 `KeyForceSelect1/2` | 高 |
 | `0xA8ECC8` | 入口处的全局开关，非零走特殊分支 | 低 |
 | `0xA8ED6B` | 另一个全局开关 | 低 |
 | `0xB056C0` | cell 高度/lepton 换算常量 | 中 |
