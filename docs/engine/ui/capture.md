@@ -4,61 +4,58 @@
 
 ## 目标
 
-把玩家的一次键鼠操作记录成一条可复现的上下文：输入、区域、Action/命令、目标、选中集、模式、引擎结果。用这些记录把能力清单里的 `CAP`/`ACT` 对应到具体上下文组合。
+把玩家的一次键鼠操作记录成可复现的上下文：输入、Action/命令、目标、选中集、模式和引擎结果。用这些记录把能力清单里的 `CAP`/`ACT` 对应到具体上下文组合。
 
 ## 锚点
 
-| 锚点 | 用途 |
+| 地址 | 用途 |
 | --- | --- |
-| `DecideAction` 返回 | 点击被判定成哪个 Action |
-| `CellClickedAction` / `ObjectClickedAction` 入口 | Action、cell、目标对象、调用点 |
-| `CommandClass::Execute` | 命令名、WWKey、选中集 |
-| `EventClass` 入队 | 引擎最终生成的事件，仅作结果对照 |
+| `0x4D7DCC` | Action 分派点，记录 Action、对象、辅助寄存器 |
+| `0x6FFBE0` | `ClickMission` 结果，记录 mission、target、cell |
+| `0x6FFE00` | `ClickEvent` 结果，记录 event |
 
-首版只覆盖 F2 与 S/X/D；F3/F4 后续扩展。`ProcessClickCoords` 可选，默认不记，避免鼠标移动噪音。
+`0x4D7DCC` 的 hook 覆盖 6 字节（`lea` + `cmp`）；小于 6 字节会破坏相邻指令。
+
+## 开关
+
+- 环境变量 `RA2YRCPP_UI_CAPTURE=1`，或
+- 游戏目录存在标记文件 `ui-capture.on`。
+
+默认关闭。标记文件在进程启动时读取一次，增删后需重启游戏。输出到 `ui-capture.jsonl`，追加写、逐行 flush。
 
 ## 记录格式
 
-JSON Lines，一行一条：
-
 ```json
-{"seq":12,"frame":12345,"kind":"action","input":{"button":"left","modifiers":["ctrl"]},"region":"tactical","action":"Attack","target":{"kind":"object","id":42},"cell":null,"selection":[17,23],"mode":{"sell":false,"repair":false,"planning":false},"command":null,"result":[{"event":"MEGAMISSION","mission":"Attack"}],"caller":"0x4D8105"}
+{"t":325503625,"kind":"action","action":1,"object":345375008,"aux":14731656}
+{"t":325503625,"kind":"mission","object":345375008,"mission":2,"target":0,"cell":329563824,"nearest":329563824,"caller":5079607}
+{"t":325504437,"kind":"event","object":345375008,"event":6,"caller":7540465}
 ```
 
 字段：
 
-- `seq`：单调递增；
-- `frame`：游戏帧；
-- `kind`：`action` / `command` / `mark` / `result`；
-- `input`：按键或鼠标按钮、修饰键；
-- `region`：`tactical` / `sidebar` / `minimap` / `other`；
-- `action`：Action 名（点击类）；
-- `command`：命令名（键盘类）；
-- `target`：`object` / `cell` / `none`；
-- `selection`：对象 ID 列表（不是地址）；
-- `mode`：当前 UI 模式；
-- `result`：引擎生成的事件摘要；
-- `caller`：调用点地址，仅用于定位代码。
+- `t`：`GetTickCount` 毫秒；
+- `kind`：`action` / `mission` / `event`；
+- `action`：Action 值（点击类）；
+- `mission` / `event`：引擎内部结果；
+- `object`：被操作对象指针；
+- `aux` / `target` / `cell` / `nearest`：目标相关指针；
+- `caller`：内部调用点，仅用于定位代码。
 
-## 分段
+## 已验证
 
-首版用 `mark` 记录分段：调试命令或保留键写入 `{"kind":"mark","label":"move"}`。在标记不可用前，按“一次操作、间隔数秒”的方式分段。
+- 合成移动记录到 `mission=2`；
+- 真实移动记录到 `action=1` 和 `mission=2`；
+- S 记录到 `event=6`（IDLE）；
+- 默认关闭时不影响游戏；`0x4D7DCC` 的 hook 尺寸修正后无崩溃。
 
-## 开关
+## 当前限制
 
-- 环境变量 `RA2YRCPP_UI_CAPTURE=1` 才启用；默认关闭。
-- 输出到 `RA2YRCPP_UI_CAPTURE_PATH`，默认 `ui-capture.jsonl`。
-- 文件追加写、逐行 flush；不在游戏循环里做阻塞 IO。
+- 还没有记录选中集和 UI 模式；
+- 还没有 `mark` 分段记录；
+- 捕获的是引擎内部结果，执行层仍只传 Action + 上下文，不调用这些内部函数。
 
-## 验证
+## 下一步
 
-1. 默认关闭时与未注入版本行为一致。
-2. 已知移动/停止各操作一次，日志出现对应 `action`/`command` 和 `result`。
-3. 真人点击 vs 合成调用记录一致（字段按该能力要求对比）。
-4. 连续操作不造成明显卡顿；文件大小有上限或轮转。
-
-## 非目标
-
-- 不记录全量原始输入；
-- 不把捕获日志当作执行入口；
-- 不用 `ClickMission`/`ClickEvent` 反推执行路径，只把它们作为引擎结果证据。
+1. 增加选中集与模式快照；
+2. 增加 `mark` 记录；
+3. 按能力清单分组捕获，填充边界记录。
