@@ -57,11 +57,11 @@ Action DecideAction(const CellStruct& cell, ObjectClass* object, DWORD unknown);
 | --- | --- | --- |
 | `0x565730` | 坐标 → `CellClass*`（按 256 lepton 换算） | 高 |
 | `0x5657A0` | `CellStruct` → `CellClass*`（`y*512+x`） | 高 |
-| `0x5023B0` | `CurrentPlayer` + cell，返回对象/建筑 | 中 |
-| `0x502460` | 配合上一结果做 House/对象判断 | 低 |
-| `0x431090` | 用 `0x89C3B0` 和坐标做区域/可见性检查 | 低 |
+| `0x5023B0` | 扫描 `CurrentPlayer` 的对象列表，找 cell 上的对象 | 高 |
+| `0x502460` | 按对象/House 继续筛选 | 中 |
+| `0x431090` | 用 `0x89C3B0` 和坐标做空间/对象拾取 | 中 |
 | `0x50B6F0` | `HouseClass::IsCurrentPlayer` | 高 |
-| `0x4870D0` | 目标可攻击/可选判定 | 低 |
+| `0x4870D0` | 读取 `CellClass+0x7C` 的 House 占用计数 | 高 |
 | `0x5090F0` | 全局条件检查 | 低 |
 | `0x763BA0` | House 关系判断（疑似结盟/敌对） | 低 |
 | `0x578460` | 路径点/规划检查 | 中 |
