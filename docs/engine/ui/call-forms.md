@@ -171,7 +171,8 @@ message UiCall {
 - 鼠标 `Click` 与雷达点击是否共用入口；
 - 侧栏生产的实际入口和参数；
 - 超武选择/发射的入口；
-- `CommandClass::Execute` 的派发点：已找到命令名查找表（`0x8427D0`/`0x6CFEE0`）和命令指针（`0xB0C1B8` 等），但尚未确认 Execute 调用点；
+- `CommandClass::Execute`：已定位到 `0x533F50`，按名字遍历 `CommandClass::Array`，调用 `GetName`（vtable+4）匹配后执行 `Execute(WWKey=0)`（vtable+0x20）；调用示例是 `SidebarUp/Down`，带修饰键的热键路径仍待确认；
+- 侧栏生产：`FactoryClass::DemandProduction`（`0x4C9C70`）、`Suspend`（`0x4C9E60`）、`Unsuspend`（`0x4C9EA0`）、`AbandonProduction`（`0x4C9FF0`）、`RemoveOneFromQueue`（`0x4CA620`）；侧栏 UI 调用点在 `0x4FA5D1`、`0x4FA9A5`、`0x4FA628` 一带，具体入口仍待确认；
 - 路径点模式的实际入口；
 - 镜头/书签/跟随是否值得进入同一 proto；
 - F9 的能力清单。

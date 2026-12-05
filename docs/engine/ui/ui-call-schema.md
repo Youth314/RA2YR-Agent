@@ -68,7 +68,7 @@
 | `force_fire` | `KeyForceFire1/2`（`0xA8EC00/0xA8EC04`） | 否 |
 | `force_move` | `KeyForceMove1/2`（`0xA8EBF8/0xA8EBFC`） | 否 |
 
-`0x4E17xx` 会把三种 force 键聚合成位掩码：`0x1=select`、`0x2=fire`、`0x4=move`。`CommandClass` 的具体派发入口尚未定位。
+`0x4E17xx` 会把三种 force 键聚合成位掩码：`0x1=select`、`0x2=fire`、`0x4=move`。`CommandClass::Execute` 的按名派发已定位在 `0x533F50`，当前调用传 `WWKey=0`；带修饰键的路径待确认。
 
 ## 形态字段
 
