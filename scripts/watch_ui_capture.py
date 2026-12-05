@@ -52,21 +52,42 @@ def name(table: dict[int, str], value: object) -> str:
     return f"{table.get(number, '?')}({number})"
 
 
+def mods_text(record: dict) -> str:
+    value = record.get("mods") or {}
+    active = [key for key in ("ctrl", "alt", "shift") if value.get(key)]
+    return "+".join(active) if active else "-"
+
+
+def selection_text(record: dict) -> str:
+    value = record.get("selection")
+    if not value:
+        return "-"
+    return ",".join(str(item) for item in value)
+
+
 def describe(record: dict) -> str:
     kind = record.get("kind")
+    frame = record.get("frame", "?")
+    mods = mods_text(record)
+    selection = selection_text(record)
     if kind == "action":
-        return (f"ACTION  {name(ACTIONS, record.get('action'))} "
-                f"obj={record.get('object')} aux={record.get('aux')}")
+        return (f"frame={frame} ACTION  {name(ACTIONS, record.get('action'))} "
+                f"obj={record.get('object')} aux={record.get('aux')} "
+                f"mods={mods} selection=[{selection}]")
     if kind == "mission":
-        return (f"MISSION {name(MISSIONS, record.get('mission'))} "
-                f"obj={record.get('object')} target={record.get('target')} "
-                f"cell={record.get('cell')} nearest={record.get('nearest')} "
-                f"caller={record.get('caller')}")
+        x = record.get("cell_x", "?")
+        y = record.get("cell_y", "?")
+        return (f"frame={frame} MISSION {name(MISSIONS, record.get('mission'))} "
+                f"source={record.get('source')} target_id={record.get('target_id')} "
+                f"cell=({x},{y}) target={record.get('target')} "
+                f"nearest={record.get('nearest')} mods={mods} "
+                f"selection=[{selection}] caller={record.get('caller')}")
     if kind == "event":
-        return (f"EVENT   {name(EVENTS, record.get('event'))} "
-                f"obj={record.get('object')} caller={record.get('caller')}")
+        return (f"frame={frame} EVENT   {name(EVENTS, record.get('event'))} "
+                f"obj={record.get('object')} mods={mods} "
+                f"selection=[{selection}] caller={record.get('caller')}")
     if kind == "mark":
-        return f"MARK    {record.get('label', '')}"
+        return f"frame={frame} MARK    {record.get('label', '')}"
     return json.dumps(record, ensure_ascii=False, sort_keys=True)
 
 
