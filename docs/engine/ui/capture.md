@@ -48,6 +48,14 @@
 - S 记录到 `event=6`（IDLE）；
 - 默认关闭时不影响游戏；`0x4D7DCC` 的 hook 尺寸修正后无崩溃。
 
+## 实时查看
+
+```bash
+python3 scripts/watch_ui_capture.py --path /mnt/d/Games/ra2yr-instances/inst-1/ui-capture.jsonl
+```
+
+默认只打印新记录；加 `--from-start` 会先打印已有内容。每条记录会解码成 `ACTION` / `MISSION` / `EVENT` 一行，便于操作时即时对照。
+
 ## 当前限制
 
 - 还没有记录选中集和 UI 模式；
