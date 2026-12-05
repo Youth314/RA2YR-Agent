@@ -1,5 +1,7 @@
 # DecideAction 读取内容
 
+> 注意：玩家鼠标点击不直接调用本函数；玩家路径是 `0x4D7D50` → 对象 vtable `+0x70`。本文件只记录 `DecideAction` 这条被 AI/其他路径使用的入口。
+
 本文件记录 `DisplayClass::DecideAction`（`0x692610`）实际读取的参数、全局和对象字段。用于确定 L2 决策依据；不确定处标为待核对。
 
 ## 函数
