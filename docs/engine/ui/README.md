@@ -1,0 +1,9 @@
+# UI 动作层
+
+本目录记录 UI 动作层的执行边界、能力清单和验证结果。
+
+- [执行约定](conventions.md)：只传 Action + 上下文，由引擎决定 mission/event；`ClickMission`/`ClickEvent` 只用于观察，不作为执行入口。
+- [能力清单](capabilities.md)：`CAP-*` / `ACT-*` 两级，含手册依据与实测状态。
+- [边界记录](boundaries.md)：每个能力实际调用的引擎入口、输入输出与 no-go。
+
+新增或修改 UI 动作前先读[执行约定](conventions.md)；不确定的入口用静态/动态验证确认，不靠猜测。
