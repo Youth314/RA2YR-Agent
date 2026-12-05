@@ -2,6 +2,19 @@
 
 本文件解释 `ui-capture.jsonl` 每条记录的字段含义、来源和当前可靠性。执行边界见[执行约定](conventions.md)。
 
+## 字段层次
+
+| 层 | 字段 | 用途 |
+| --- | --- | --- |
+| `input` | 尚未捕获：鼠标键、屏幕区域、原始点击目标 | 执行层输入 |
+| `state` | `mods`、`selection`、`frame` | 上下文快照 |
+| `ui_action` | `action`、`object`、`aux` | `DecideAction` 之后的 UI 决策 |
+| `engine_result` | `mission`、`event`、`target`、`cell`、`nearest`、`caller` | 引擎处理后的调用，仅用于验证 |
+| `derived` | `target_id`、`target_rtti`、`cell_x/y`、`nearest_x/y` | 从引擎结果解码 |
+| `meta` | `t`、`kind` | 采集元数据 |
+
+执行层只使用 `input`、`state` 和 `ui_action`；`engine_result` 不作为输入，也不能拿来构造请求。
+
 ## 三类记录
 
 一次点击可能产生多条记录：
