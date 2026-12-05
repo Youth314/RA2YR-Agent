@@ -72,6 +72,18 @@ GScreenClass::GetInputAndUpdate / Update
 | CAP-DEPLOY-01 | D / 部署光标 | Self_Deploy(4) / 命令 | 命令处理器或部署光标处理 | 选中集 | DEPLOY（event 9） | 待验证：命令入口 |
 | CAP-DEPLOY-02 | 部署光标点驻军建筑 | Self_Deploy(4)? | 待验证 | 选中建筑 | 待验证 | 待验证 |
 
+## 命令上下文（G1 进行中）
+
+S/X/D/G/K/L 不是鼠标 Action，入口是 `CommandClass`：
+
+- `CommandClass::Array`（`0x87F658`）保存命令对象；`GetName()` 返回命令名；
+- 命令通过虚函数 `Execute(WWKey eInput)` 执行；`WWKey` 是键与修饰键的位标志（Shift/Ctrl/Alt/Release/VirtualKey）。
+- 二进制中存在 `Stop`、`Scatter`、`Deploy`、`Guard`、`GuardArea`、`Repair`、`Sell` 等命令名字符串。
+
+执行层应：按命令名找到命令对象 → 调用 `Execute` → 由引擎决定发 `ClickEvent` 还是 mission；**不直接调 `ClickEvent`**。
+
+待验证：`Execute` 的 vtable 索引；`WWKey` 对合成调用应传什么值；命令对象按名字查找是否稳定；S/X/D/G/K/L 各自对应的命令名。
+
 ## 现有代码的偏差
 
 `UnitOrder` 现在用 `ClickMission(Mission_Move/Attack/AttackMove)` 直接发 mission，属于**处理后的调用**，不是新的边界模型。它可能和 UI 行为不一致，例如攻击移动：UI 实测内部是 `Mission_Move`，而 `UnitOrder` 发 `Mission_AttackMove`。迁移时不能把这条旧路径当作新执行层的范本。
