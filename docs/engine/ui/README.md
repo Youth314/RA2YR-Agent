@@ -10,6 +10,7 @@
 - [UI 输入层结构](ui-input-layers.md)：玩家输入经过的层级、推荐边界和记录/重放策略。
 - [L2 决策读取](decide-action-reads.md)：`DecideAction` 实际读取的参数、全局和对象字段。
 - [UI 调用形态](call-forms.md)：按游戏入口归类的形态，以及能力清单到形态的映射。
+- [UI 调用字段](ui-call-schema.md)：`UiCall` 字段的用途、原因与目标。
 - [能力清单](capabilities.md)：`CAP-*` / `ACT-*` 两级，含手册依据与实测状态。
 - [边界记录](boundaries.md)：每个能力实际调用的引擎入口、输入输出与 no-go。
 

@@ -163,7 +163,7 @@ message UiCall {
 }
 ```
 
-能力表只填 `form + context + 校验`，不新增消息类型。
+能力表只填 `form + context + 校验`，不新增消息类型。字段级说明见[UI 调用字段](ui-call-schema.md)。
 
 ## 待确认
 
