@@ -1,6 +1,6 @@
 # UiCapture 字段说明
 
-本文件解释 `ui-capture.jsonl` 每条记录的字段含义、来源和当前可靠性。执行边界见[执行约定](conventions.md)。
+本文件解释 `ui-capture.jsonl` 每条记录的字段含义、来源和当前可靠性。纯 UI Context 的完整字段集合见[UI Context 字段](ui-context.md)。执行边界见[执行约定](conventions.md)。
 
 ## 字段层次
 

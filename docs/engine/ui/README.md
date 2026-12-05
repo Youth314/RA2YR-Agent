@@ -6,6 +6,7 @@
 - [功能流程](process.md)：G0 能力清单 → G1 边界 → G2 proto → G3 C++ → G4 验证 → G5 API → G6 actions → G7 清理。
 - [上下文捕获](capture.md)：UiCapture 的 schema、锚点、分段与验证方式。
 - [捕获字段](capture-fields.md)：每条记录各字段的含义、来源和当前可靠性。
+- [UI Context 字段](ui-context.md)：纯 UI Context 的完整字段集合。
 - [能力清单](capabilities.md)：`CAP-*` / `ACT-*` 两级，含手册依据与实测状态。
 - [边界记录](boundaries.md)：每个能力实际调用的引擎入口、输入输出与 no-go。
 
