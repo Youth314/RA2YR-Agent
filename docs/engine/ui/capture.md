@@ -1,6 +1,6 @@
 # UI 上下文捕获（UiCapture）
 
-本文件定义 UI 上下文捕获的 schema、锚点和验证方式。捕获只用于观察和测绘，不作为执行入口；执行仍遵循[执行约定](conventions.md)。
+本文件定义 UI 上下文捕获的 schema、锚点和验证方式。捕获只用于观察和测绘，不作为执行入口；执行仍遵循[执行约定](conventions.md)。字段含义见[字段说明](capture-fields.md)。
 
 ## 目标
 
