@@ -58,6 +58,18 @@
 | `in_limbo` | 是否离场 | 避免对已消失对象操作 | 错误处理 |
 | `is_dead` | 是否死亡 | 同上 | 错误处理 |
 
+
+## 键状态来源
+
+| 状态 | 游戏来源 | 是否 L2 直接读取 |
+| --- | --- | --- |
+| Ctrl/Alt/Shift | 输入处理 `0x54F200` 把 VK 0x10/0x11/0x12 编码成 `WWKey` 位 `0x100/0x200/0x400` | 否 |
+| `force_select` | `KeyForceSelect1/2`（`0xA8EC08/0xA8EC0C`） | 是 |
+| `force_fire` | `KeyForceFire1/2`（`0xA8EC00/0xA8EC04`） | 否 |
+| `force_move` | `KeyForceMove1/2`（`0xA8EBF8/0xA8EBFC`） | 否 |
+
+`0x4E17xx` 会把三种 force 键聚合成位掩码：`0x1=select`、`0x2=fire`、`0x4=move`。`CommandClass` 的具体派发入口尚未定位。
+
 ## 形态字段
 
 ### Select
