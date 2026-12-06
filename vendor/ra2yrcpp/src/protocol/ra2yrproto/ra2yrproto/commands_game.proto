@@ -174,3 +174,15 @@ message UiSidebarTab {
   // Result only: the request was evaluated.
   bool submitted = 2;
 }
+
+// Starts placement for a completed building and dispatches the placement
+// click through DisplayClass::LeftMouseButtonUp.
+message UiPlaceBuilding {
+  uint32 object_address = 1;
+  int32 cell_x = 2;
+  int32 cell_y = 3;
+  // Result only: the request was evaluated.
+  bool submitted = 4;
+  // Result only: the placement UI was invoked.
+  bool placed = 5;
+}

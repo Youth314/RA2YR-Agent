@@ -38,6 +38,7 @@ ASYNC_COMMAND_TYPES = frozenset(
         "ra2yrproto.commands.UiCommand",
         "ra2yrproto.commands.UiRightClick",
         "ra2yrproto.commands.UiSidebarTab",
+        "ra2yrproto.commands.UiPlaceBuilding",
         "ra2yrproto.commands.UnitOrder",
     }
 )

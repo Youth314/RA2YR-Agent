@@ -58,6 +58,20 @@ class RA2YRCppGameCommands:
         return {"rejected": [int(address) for address in
                              getattr(response, "rejected_addresses", ())]}
 
+    def ui_place_building(self, *, object_address: int,
+                          cell: tuple[int, int]) -> dict[str, Any]:
+        """Start placement and dispatch the placement click through the UI."""
+        request = self.proto.commands_game.UiPlaceBuilding(
+            object_address=int(object_address), cell_x=int(cell[0]),
+            cell_y=int(cell[1]))
+        response = self.async_client.execute(request)
+        if not response.submitted:
+            raise RA2YRCppError(
+                "UI placement submission is unknown: missing game-loop "
+                "receipt; do not automatically retry")
+        return {"submitted": bool(response.submitted),
+                "placed": bool(response.placed)}
+
     def ui_sidebar_tab(self, *, tab: int) -> dict[str, Any]:
         """Switch the sidebar's active tab through the game UI."""
         request = self.proto.commands_game.UiSidebarTab(tab=int(tab))

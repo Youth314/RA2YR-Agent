@@ -701,6 +701,29 @@ class EnginePort:
         self._require_in_game()
         return self._game_commands().ui_command(name="").get("available", [])
 
+    def ui_place_building(self, *, type: str,
+                          cell: tuple[int, int]) -> dict[str, Any]:
+        """Start placement for a completed building and click its cell."""
+        if (not isinstance(cell, tuple) or len(cell) != 2 or
+                any(isinstance(v, bool) or not isinstance(v, int) or v < 0
+                    for v in cell)):
+            raise ValueError("cell must be a nonnegative (x, y) tuple")
+        self.refresh_state(force=True)
+        if self._game_info["stage"] is not GameStage.IN_GAME:
+            raise ActionError("not_in_game", "no active match", retryable=True)
+        self._require_in_game()
+        item = self._resolve_type(type)
+        if item["kind"] != "building":
+            raise ValueError(f'"{item["type_id"]}" is not a building')
+        factory = self._ready_factory(item)
+        if factory is None:
+            raise ActionError(
+                "command_failed",
+                f'no completed "{item["type_id"]}" is waiting to be placed',
+                retryable=True)
+        return self._game_commands().ui_place_building(
+            object_address=factory.object, cell=cell)
+
     def ui_sidebar_tab(self, *, tab: int) -> dict[str, Any]:
         """Switch the sidebar's active tab through the game UI."""
         if isinstance(tab, bool) or not isinstance(tab, int) or not 0 <= tab <= 3:

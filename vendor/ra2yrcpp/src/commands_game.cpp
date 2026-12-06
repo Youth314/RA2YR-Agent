@@ -1352,6 +1352,60 @@ auto ui_sidebar_tab() {
   });
 }
 
+
+auto ui_place_building() {
+  return get_async_cmd<ra2yrproto::commands::UiPlaceBuilding>([](auto* Q) {
+    auto args = Q->command_data();
+    auto* command = Q->c;
+
+    get_gameloop_command(Q, [args, command](auto* cb) {
+      auto* display = DisplayClass::Instance.get();
+      if (display == nullptr) {
+        throw std::runtime_error("no display instance");
+      }
+      if (args.cell_x() < 0 || args.cell_x() > 32767 ||
+          args.cell_y() < 0 || args.cell_y() > 32767) {
+        throw std::runtime_error("cell coordinates do not fit CellStruct");
+      }
+      auto* ctx = cb->get_state_context();
+      const auto* player = ctx->current_player();
+      if (player == nullptr) {
+        throw std::runtime_error("no local player house");
+      }
+      const auto* factory = ctx->find_factory([&](const auto& v) {
+        return v.object() == args.object_address();
+      });
+      if (factory == nullptr) {
+        throw std::runtime_error("completed building has no factory");
+      }
+      using BeginPlaceFn = bool(__thiscall*)(void*, void*, void*);
+      const bool begun = reinterpret_cast<BeginPlaceFn>(0x4FB840)(
+          reinterpret_cast<void*>(player->self()),
+          reinterpret_cast<void*>(factory->object()),
+          reinterpret_cast<void*>(args.object_address()));
+      if (!begun) {
+        throw std::runtime_error("cannot begin building placement");
+      }
+      CellStruct cell{};
+      cell.X = static_cast<short>(args.cell_x());
+      cell.Y = static_cast<short>(args.cell_y());
+      auto* bytes = reinterpret_cast<unsigned char*>(display);
+      *reinterpret_cast<CellStruct*>(bytes + 0x1174) = cell;
+      bytes[0x1180] = 1;
+      bytes[0x1181] = 1;
+      const CoordStruct coord = CellClass::Cell2Coord(cell);
+      using LeftUpFn = void(__thiscall*)(
+          void*, const CoordStruct*, const CellStruct*, void*, int, unsigned);
+      reinterpret_cast<LeftUpFn>(0x4AB9B0)(
+          display, &coord, &cell, nullptr, 0, 0);
+      auto result = args;
+      result.set_placed(true);
+      result.set_submitted(true);
+      command->command_data()->M.PackFrom(result);
+    });
+  });
+}
+
 std::map<std::string, ra2yrcpp::command::iservice_cmd::handler_t>
 ra2yrcpp::commands_game::get_commands() {
   return {
@@ -1370,6 +1424,7 @@ ra2yrcpp::commands_game::get_commands() {
       ui_select(),           //
       ui_command(),          //
       ui_right_click(),      //
-      ui_sidebar_tab()       //
+      ui_sidebar_tab(),      //
+      ui_place_building()    //
   };
 }
