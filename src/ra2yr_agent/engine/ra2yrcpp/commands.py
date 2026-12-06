@@ -58,6 +58,29 @@ class RA2YRCppGameCommands:
         return {"rejected": [int(address) for address in
                              getattr(response, "rejected_addresses", ())]}
 
+    def ui_click_up(self, *, cell: tuple[int, int],
+                    object_address: int | None = None,
+                    action: int = 0) -> dict[str, Any]:
+        """Dispatch a direct LeftMouseButtonUp click at a cell/object."""
+        request = self.proto.commands_game.UiClickUp(
+            cell_x=int(cell[0]), cell_y=int(cell[1]), action=int(action))
+        if object_address is not None:
+            request.has_object = True
+            request.object_address = int(object_address)
+        response = self.async_client.execute(request)
+        if not response.submitted:
+            raise RA2YRCppError(
+                "click-up submission is unknown: missing game-loop receipt; "
+                "do not automatically retry")
+        return {"submitted": bool(response.submitted),
+                "clicked": bool(response.clicked)}
+
+    def ui_key_debug(self) -> dict[str, Any]:
+        """Read the six force-key VK slots and the override mode."""
+        request = self.proto.commands_game.UiKeyDebug()
+        response = self.async_client.execute(request)
+        return {"vk": list(response.vk), "mode": int(response.mode)}
+
     def ui_sidebar_cameo(self, *, tab: int, item_type: int = -1,
                          item_index: int = -1) -> dict[str, Any]:
         """List or click a sidebar cameo by AbstractType/ItemIndex."""
@@ -150,11 +173,11 @@ class RA2YRCppGameCommands:
 
     def ui_click(self, *, cell: tuple[int, int],
                  object_address: int | None = None,
-                 modifiers: int = 0) -> dict[str, Any]:
+                 modifiers: int = 0, action: int = 0) -> dict[str, Any]:
         """Dispatch one resolved click (cell plus optional object)."""
         request = self.proto.commands_game.UiClick(
             cell_x=int(cell[0]), cell_y=int(cell[1]),
-            modifiers=int(modifiers))
+            modifiers=int(modifiers), action=int(action))
         if object_address is not None:
             request.has_object = True
             request.object_address = int(object_address)
@@ -169,16 +192,16 @@ class RA2YRCppGameCommands:
         }
 
     def ui_click_cell(self, *, x: int, y: int,
-                      modifiers: int = 0) -> dict[str, Any]:
+                      modifiers: int = 0, action: int = 0) -> dict[str, Any]:
         """Dispatch a ground click through the game UI handler."""
-        return self.ui_click(cell=(x, y), modifiers=modifiers)
+        return self.ui_click(cell=(x, y), modifiers=modifiers, action=action)
 
     def ui_click_object(self, *, object_address: int,
                         cell: tuple[int, int],
-                        modifiers: int = 0) -> dict[str, Any]:
+                        modifiers: int = 0, action: int = 0) -> dict[str, Any]:
         """Dispatch an object click through the game UI handler."""
         return self.ui_click(cell=cell, object_address=object_address,
-                             modifiers=modifiers)
+                             modifiers=modifiers, action=action)
 
     def set_building_repair(self, *, pointers: Sequence[int], on: bool) -> None:
         """Apply an explicit repair state; healing and billing continue afterwards."""

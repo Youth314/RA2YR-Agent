@@ -41,6 +41,8 @@ ASYNC_COMMAND_TYPES = frozenset(
         "ra2yrproto.commands.UiPlaceBuilding",
         "ra2yrproto.commands.UiSuperweapon",
         "ra2yrproto.commands.UiSidebarCameo",
+        "ra2yrproto.commands.UiKeyDebug",
+        "ra2yrproto.commands.UiClickUp",
         "ra2yrproto.commands.UnitOrder",
     }
 )

@@ -134,6 +134,8 @@ message UiClick {
   bool submitted = 6;
   // Result only: the UI handler was invoked.
   bool clicked = 7;
+  // Optional Action argument for dispatch; 0 = Move.
+  uint32 action = 8;
 }
 
 // Applies an exact selection set through the game's own Select/Deselect
@@ -211,4 +213,21 @@ message UiSidebarCameo {
   bool clicked = 5;
   // Result only: "type:index" list when item_type is negative.
   repeated string available = 6;
+}
+
+// Read-only debug view of the six force-key VK slots.
+message UiKeyDebug {
+  repeated uint32 vk = 1;
+  uint32 mode = 2;
+}
+
+// Direct LeftMouseButtonUp path for mode-sensitive clicks.
+message UiClickUp {
+  int32 cell_x = 1;
+  int32 cell_y = 2;
+  bool has_object = 3;
+  uint32 object_address = 4;
+  uint32 action = 5;
+  bool submitted = 6;
+  bool clicked = 7;
 }
