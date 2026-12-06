@@ -210,7 +210,7 @@ class RA2YRCppGameCommands:
 
     def ui_click_cell(self, *, x: int, y: int,
                       modifiers: int = 0, action: int = 0,
-                      decide: bool = False) -> dict[str, Any]:
+                      decide: bool = True) -> dict[str, Any]:
         """Dispatch a ground click through the game UI handler."""
         return self.ui_click(cell=(x, y), modifiers=modifiers, action=action,
                              decide=decide)
@@ -218,7 +218,7 @@ class RA2YRCppGameCommands:
     def ui_click_object(self, *, object_address: int,
                         cell: tuple[int, int],
                         modifiers: int = 0, action: int = 0,
-                        decide: bool = False) -> dict[str, Any]:
+                        decide: bool = True) -> dict[str, Any]:
         """Dispatch an object click through the game UI handler."""
         return self.ui_click(cell=cell, object_address=object_address,
                              modifiers=modifiers, action=action, decide=decide)

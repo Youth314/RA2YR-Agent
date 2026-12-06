@@ -680,7 +680,7 @@ class EnginePort:
 
     def ui_click_cell(self, *, x: int, y: int,
                       modifiers: int = 0, action: int = 0,
-                      decide: bool = False) -> dict[str, Any]:
+                      decide: bool = True) -> dict[str, Any]:
         """Dispatch a ground click through the game UI handler at a map cell."""
         for value, name in ((x, "x"), (y, "y")):
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
@@ -719,9 +719,8 @@ class EnginePort:
     def ui_area_guard(self, *, cell: tuple[int, int],
                        target_id: int | None = None) -> dict[str, Any]:
         """Issue an area-guard click with real Ctrl+Alt held."""
-        address = None if target_id is None else self._pool.resolve_address(target_id)
-        return self._game_commands().ui_area_guard(
-            cell=cell, object_address=address)
+        return self.ui_click_cell(x=cell[0], y=cell[1], modifiers=3,
+                                  decide=True)
 
     def ui_key_debug(self) -> dict[str, Any]:
         """Read the force-key VK slots for diagnosing modifier mapping."""
@@ -833,7 +832,7 @@ class EnginePort:
     def ui_click_object(self, *, object_id: int,
                         cell: tuple[int, int] | None = None,
                         modifiers: int = 0, action: int = 0,
-                        decide: bool = False) -> dict[str, Any]:
+                        decide: bool = True) -> dict[str, Any]:
         """Dispatch a left-click on an observed object through the UI handler."""
         if isinstance(object_id, bool) or not isinstance(object_id, int) or object_id < 0:
             raise ValueError("object_id must be a nonnegative integer")

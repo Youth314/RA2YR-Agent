@@ -1224,19 +1224,6 @@ auto ui_click() {
         command->command_data()->M.PackFrom(result);
         return;
       }
-      if (target != nullptr &&
-          (display_bytes[0x11B0] || display_bytes[0x11B1])) {
-        const int mode_action = display_bytes[0x11B0] ? 0xA : 0xC;
-        const CoordStruct coord = CellClass::Cell2Coord(cell);
-        using LeftUpFn = void(__thiscall*)(
-            void*, const CoordStruct*, const CellStruct*, void*, int, unsigned);
-        reinterpret_cast<LeftUpFn>(0x4AB9B0)(
-            display, &coord, &cell, target, mode_action, 0);
-        result.set_clicked(true);
-        result.set_submitted(true);
-        command->command_data()->M.PackFrom(result);
-        return;
-      }
       using ClickFn = void(__thiscall*)(
           void*, ObjectClass*, CellStruct, Action);
       reinterpret_cast<ClickFn>(0x4AE750)(
@@ -1698,7 +1685,14 @@ auto ui_area_guard() {
       try {
         using ClickFn = void(__thiscall*)(
             void*, ObjectClass*, CellStruct, Action);
-        reinterpret_cast<ClickFn>(0x4AE750)(display, target, cell, Action::Move);
+        using DecideFn = int(__thiscall*)(void*, const CellStruct*, void*, unsigned);
+        const int action = reinterpret_cast<DecideFn>(0x692610)(
+            display, &cell, target, 0);
+        using LeftUpFn = void(__thiscall*)(
+            void*, const CoordStruct*, const CellStruct*, void*, int, unsigned);
+        const CoordStruct coord = CellClass::Cell2Coord(cell);
+        reinterpret_cast<LeftUpFn>(0x4AB9B0)(
+            display, &coord, &cell, target, action, 0);
       } catch (...) {
         table[VK_CONTROL] = old_ctrl;
         table[VK_MENU] = old_alt;
