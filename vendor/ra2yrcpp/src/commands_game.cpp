@@ -1308,6 +1308,27 @@ auto ui_command() {
   });
 }
 
+
+auto ui_right_click() {
+  return get_async_cmd<ra2yrproto::commands::UiRightClick>([](auto* Q) {
+    auto args = Q->command_data();
+    auto* command = Q->c;
+
+    get_gameloop_command(Q, [args, command](auto* cb) {
+      auto* display = DisplayClass::Instance.get();
+      if (display == nullptr) {
+        throw std::runtime_error("no display instance");
+      }
+      using RightClickFn = void(__thiscall*)(void*, unsigned);
+      reinterpret_cast<RightClickFn>(0x693840)(display, 0);
+      auto result = args;
+      result.set_clicked(true);
+      result.set_submitted(true);
+      command->command_data()->M.PackFrom(result);
+    });
+  });
+}
+
 std::map<std::string, ra2yrcpp::command::iservice_cmd::handler_t>
 ra2yrcpp::commands_game::get_commands() {
   return {
@@ -1324,6 +1345,7 @@ ra2yrcpp::commands_game::get_commands() {
       set_beacon_text(),     //
       ui_click(),            //
       ui_select(),           //
-      ui_command()           //
+      ui_command(),          //
+      ui_right_click()       //
   };
 }

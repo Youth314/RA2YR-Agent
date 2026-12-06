@@ -157,3 +157,11 @@ message UiCommand {
   // Result only: available command names when name is empty.
   repeated string available = 4;
 }
+
+// Dispatches a right-click through DisplayClass::RightMouseButtonUp.
+message UiRightClick {
+  // Result only: the request was evaluated.
+  bool submitted = 1;
+  // Result only: the UI handler was invoked.
+  bool clicked = 2;
+}

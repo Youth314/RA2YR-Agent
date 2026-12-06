@@ -58,6 +58,17 @@ class RA2YRCppGameCommands:
         return {"rejected": [int(address) for address in
                              getattr(response, "rejected_addresses", ())]}
 
+    def ui_right_click(self) -> dict[str, Any]:
+        """Dispatch a right-click through the game UI handler."""
+        request = self.proto.commands_game.UiRightClick()
+        response = self.async_client.execute(request)
+        if not response.submitted:
+            raise RA2YRCppError(
+                "UI right-click submission is unknown: missing game-loop "
+                "receipt; do not automatically retry")
+        return {"submitted": bool(response.submitted),
+                "clicked": bool(response.clicked)}
+
     def ui_command(self, *, name: str) -> dict[str, Any]:
         """Execute a named game CommandClass through its normal path."""
         request = self.proto.commands_game.UiCommand(name=str(name))

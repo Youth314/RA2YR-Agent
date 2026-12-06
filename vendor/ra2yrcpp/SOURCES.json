@@ -36727,7 +36727,7 @@
       "component": "."
     },
     "src/commands_game.cpp": {
-      "sha256": "1d4625e5cf0183d37ae2020eef6c90953e14ff10ee8df74d5005ee57d3a64eb7",
+      "sha256": "02687f0d9283c90e7cd39a73d0095280096c111035bb096b0365590a8308bbca",
       "git_blob": "8f894f69b8721e3b386e2a7e10a3b68c4a662e83",
       "mode": "100644",
       "source_path": "src/commands_game.cpp",
@@ -37000,7 +37000,7 @@
       "component": "src/protocol/ra2yrproto"
     },
     "src/protocol/ra2yrproto/ra2yrproto/commands_game.proto": {
-      "sha256": "3f5cd2594e774c5d1ff935305b264fa8271b7887a59a05197dcc163146285208",
+      "sha256": "7b05379efd271f9fb533ae370646b2c1a0b024f37010566c851a4c2a8c55db56",
       "git_blob": "a829b389caf267458aa4e399c4963166df75aec0",
       "mode": "100644",
       "source_path": "ra2yrproto/commands_game.proto",
@@ -37547,7 +37547,7 @@
       "reason": "Declare the production control commands"
     },
     "src/commands_game.cpp": {
-      "sha256": "1d4625e5cf0183d37ae2020eef6c90953e14ff10ee8df74d5005ee57d3a64eb7",
+      "sha256": "02687f0d9283c90e7cd39a73d0095280096c111035bb096b0365590a8308bbca",
       "reason": "Pass target objects through for attack/capture/repair, dispatch guard as Area_Guard, stop as the idle event, attack_ground on a cell, protect a friendly target, repack a building through its cell-click slot, enqueue multiplayer repair as a standard REPAIR OutList event using verified UniqueID/Abstract RTTI, preserve explicit single-player repair, enqueue multiplayer superweapon launch as a standard SPECIAL_PLACE OutList event while keeping direct single-player dispatch, queue the two Chronosphere stages as ordered SPECIAL_PLACE events in multiplayer, and name the out-of-map destination error, and place, remove and retitle beacons through the manager's select-then-act path, and report per-source rejections for partial unit order batches"
     },
     "src/ra2/state_context.cpp": {
@@ -37560,7 +37560,7 @@
       "reason": "Define repair toggle parity and object target identity for offline regression"
     },
     "src/protocol/ra2yrproto/ra2yrproto/commands_game.proto": {
-      "sha256": "3f5cd2594e774c5d1ff935305b264fa8271b7887a59a05197dcc163146285208",
+      "sha256": "7b05379efd271f9fb533ae370646b2c1a0b024f37010566c851a4c2a8c55db56",
       "reason": "Add two-cell Chronosphere command with explicit stage receipts and record the single-player direct or multiplayer enqueue semantics for both superweapon and Chronosphere receipts, and add the beacon place, remove and set-text commands, and add partial unit-order rejection results"
     },
     "src/command/command_manager.hpp": {
