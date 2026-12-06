@@ -192,8 +192,10 @@ message UiSuperweapon {
   int32 index = 1;
   int32 cell_x = 2;
   int32 cell_y = 3;
+  bool has_object = 4;
+  uint32 object_address = 5;
   // Result only: the request was evaluated.
-  bool submitted = 4;
+  bool submitted = 6;
   // Result only: an action was produced and the target click was dispatched.
-  bool fired = 5;
+  bool fired = 7;
 }

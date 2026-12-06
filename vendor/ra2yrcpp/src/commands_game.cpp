@@ -1430,6 +1430,21 @@ auto ui_superweapon() {
           args.cell_y() < 0 || args.cell_y() > 32767) {
         throw std::runtime_error("cell coordinates do not fit CellStruct");
       }
+      ObjectClass* target = nullptr;
+      if (args.has_object()) {
+        auto* array = TechnoClass::Array.get();
+        for (int i = 0; i < array->Count; ++i) {
+          auto* object = array->GetItem(i);
+          if (object != nullptr &&
+              reinterpret_cast<unsigned>(object) == args.object_address()) {
+            target = object;
+            break;
+          }
+        }
+        if (target == nullptr) {
+          throw std::runtime_error("superweapon target is not available");
+        }
+      }
       auto* bytes = reinterpret_cast<unsigned char*>(display);
       *reinterpret_cast<int*>(bytes + 0x11B8) = args.index();
       bytes[0x11B0] = 0;
@@ -1444,14 +1459,14 @@ auto ui_superweapon() {
       const CoordStruct coord = CellClass::Cell2Coord(cell);
       using DecideFn = int(__thiscall*)(void*, const CellStruct*, void*, unsigned);
       const int action = reinterpret_cast<DecideFn>(0x692610)(
-          display, &cell, nullptr, 0);
+          display, &cell, target, 0);
       if (action == 0) {
         throw std::runtime_error("superweapon has no action for this target");
       }
       using LeftUpFn = void(__thiscall*)(
           void*, const CoordStruct*, const CellStruct*, void*, int, unsigned);
       reinterpret_cast<LeftUpFn>(0x4AB9B0)(
-          display, &coord, &cell, nullptr, action, 0);
+          display, &coord, &cell, target, action, 0);
       *reinterpret_cast<int*>(bytes + 0x11B8) = -1;
       auto result = args;
       result.set_fired(true);

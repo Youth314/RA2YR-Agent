@@ -58,11 +58,14 @@ class RA2YRCppGameCommands:
         return {"rejected": [int(address) for address in
                              getattr(response, "rejected_addresses", ())]}
 
-    def ui_superweapon(self, *, index: int,
-                       cell: tuple[int, int]) -> dict[str, Any]:
+    def ui_superweapon(self, *, index: int, cell: tuple[int, int],
+                       object_address: int | None = None) -> dict[str, Any]:
         """Click a SuperWeaponType target; index is the 0..11 type enum."""
         request = self.proto.commands_game.UiSuperweapon(
             index=int(index), cell_x=int(cell[0]), cell_y=int(cell[1]))
+        if object_address is not None:
+            request.has_object = True
+            request.object_address = int(object_address)
         response = self.async_client.execute(request)
         if not response.submitted:
             raise RA2YRCppError(
