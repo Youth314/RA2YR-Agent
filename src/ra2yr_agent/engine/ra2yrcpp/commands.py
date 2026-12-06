@@ -82,10 +82,12 @@ class RA2YRCppGameCommands:
         return {"vk": list(response.vk), "mode": int(response.mode)}
 
     def ui_sidebar_cameo(self, *, tab: int, item_type: int = -1,
-                         item_index: int = -1) -> dict[str, Any]:
+                         item_index: int = -1, right_click: bool = False,
+                         shift: bool = False) -> dict[str, Any]:
         """List or click a sidebar cameo by AbstractType/ItemIndex."""
         request = self.proto.commands_game.UiSidebarCameo(
-            tab=int(tab), item_type=int(item_type), item_index=int(item_index))
+            tab=int(tab), item_type=int(item_type), item_index=int(item_index),
+            right_click=bool(right_click), shift=bool(shift))
         response = self.async_client.execute(request)
         if not response.submitted:
             raise RA2YRCppError(

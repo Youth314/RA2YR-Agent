@@ -728,7 +728,8 @@ class EnginePort:
             tab=tab, item_type=-1, item_index=-1).get("available", [])
 
     def ui_sidebar_cameo(self, *, tab: int, item_type: int,
-                         item_index: int) -> dict[str, Any]:
+                         item_index: int, right_click: bool = False,
+                         shift: bool = False) -> dict[str, Any]:
         """Click one sidebar cameo selected by AbstractType/ItemIndex."""
         for value, name in ((tab, "tab"), (item_type, "item_type"),
                             (item_index, "item_index")):
@@ -737,7 +738,8 @@ class EnginePort:
         self.refresh_state(force=True)
         self._require_in_game()
         return self._game_commands().ui_sidebar_cameo(
-            tab=tab, item_type=item_type, item_index=item_index)
+            tab=tab, item_type=item_type, item_index=item_index,
+            right_click=right_click, shift=shift)
 
     def ui_superweapon(self, *, index: int, cell: tuple[int, int],
                        target_id: int | None = None) -> dict[str, Any]:

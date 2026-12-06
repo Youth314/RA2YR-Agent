@@ -213,6 +213,10 @@ message UiSidebarCameo {
   bool clicked = 5;
   // Result only: "type:index" list when item_type is negative.
   repeated string available = 6;
+  // Right-click the cameo instead of starting production.
+  bool right_click = 7;
+  // Hold Shift for the action (used by cancel-all).
+  bool shift = 8;
 }
 
 // Read-only debug view of the six force-key VK slots.

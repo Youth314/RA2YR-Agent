@@ -1540,10 +1540,14 @@ auto ui_sidebar_cameo() {
       using ActionFn = bool(__thiscall*)(void*, unsigned, unsigned*, unsigned);
       unsigned key = 0;
       auto action = reinterpret_cast<ActionFn>(0x6AAD00);
-      const bool clicked = action(match, 0x1u, &key, 0u);
-      // Real mouse input sends a matching left-up after left-press; without
-      // it the cameo can keep its pressed visual state until a redraw.
-      action(match, 0x8u, &key, 0u);
+      const unsigned flags = args.right_click() ? 0x10u : 0x1u;
+      const unsigned modifier = args.shift() ? 1u : 0u;
+      const bool clicked = action(match, flags, &key, modifier);
+      if (!args.right_click()) {
+        // Real mouse input sends a matching left-up after left-press; without
+        // it the cameo can keep its pressed visual state until a redraw.
+        action(match, 0x8u, &key, 0u);
+      }
       result.set_clicked(clicked);
       result.set_submitted(true);
       command->command_data()->M.PackFrom(result);
