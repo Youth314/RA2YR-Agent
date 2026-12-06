@@ -25,6 +25,7 @@
 | CAP-SUPER-02 / ACT-SUPER-02b | 超武对对象发射 | `ui_superweapon(index, cell, target_id)` | ForceShield 对己方 CY 实际消耗并进入 `on_hold` | cell-only 不会消耗 ForceShield |
 | CAP-GUARD-01 / ACT-GUARD-01a | 守卫区域（Ctrl+Alt） | `ui_click_up(..., modifiers=3, decide=True)` / `ui_click_cell(..., decide=True)` | GI 对兵营旁 cell 进入守卫；由 `DecideAction` 计算 action | 需要 `decide=True`，不要硬编码 action |
 | CAP-SPY-02 / ACT-SPY-02b | 强制伪装成己方步兵 | `ui_select(spy)` + `ui_click_object(own_infantry, modifiers=1)` | Spy 对己方警犬伪装成功；捕获 `force_fire=true` | 目标是步兵；目标类型需允许伪装 |
+| CAP-RALLY-01 / ACT-RALLY-01a | 设置集结点 | `ui_select(barracks)` + `ui_click_cell(ground)` | 集结点与移动到该格的 GI 重合；引擎把 Move 执行层转为集结点 | 不需要传 action |
 | CAP-REPAIR-01 / ACT-REPAIR-01a | 维修建筑 | `ToggleRepair` + `ui_click_object` | 受损兵营 437→500，实际回血；高层路由内部用 Action 0xA | — |
 | CAP-SELL-01 / ACT-SELL-01a | 出售建筑 | `ToggleSell` + `ui_click_object` | 电厂消失，资金 +400；内部用 Action 0xC | — |
 | CAP-PROD-03 / ACT-PROD-03a | 暂停生产 | `ui_sidebar_cameo(..., right_click=True)` | 当前 Power Plant 进入 `paused=true` | — |
