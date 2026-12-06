@@ -71,10 +71,15 @@ class RA2YRCppGameCommands:
             "clicked": bool(response.clicked),
         }
 
-    def ui_click_object(self, *, object_address: int) -> dict[str, Any]:
+    def ui_click_object(self, *, object_address: int,
+                        cell: tuple[int, int] | None = None) -> dict[str, Any]:
         """Dispatch a left-click on an object through the game UI handler."""
         request = self.proto.commands_game.UiClickObject(
             object_address=int(object_address))
+        if cell is not None:
+            request.has_cell = True
+            request.cell_x = int(cell[0])
+            request.cell_y = int(cell[1])
         response = self.async_client.execute(request)
         if not response.submitted:
             raise RA2YRCppError(

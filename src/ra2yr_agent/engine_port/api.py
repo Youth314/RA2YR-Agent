@@ -691,16 +691,23 @@ class EnginePort:
             raise ValueError("cell coordinates must fit a signed 16-bit CellStruct")
         return self._game_commands().ui_click_cell(x=x, y=y)
 
-    def ui_click_object(self, *, object_id: int) -> dict[str, Any]:
+    def ui_click_object(self, *, object_id: int,
+                        cell: tuple[int, int] | None = None) -> dict[str, Any]:
         """Dispatch a left-click on an observed object through the UI handler."""
         if isinstance(object_id, bool) or not isinstance(object_id, int) or object_id < 0:
             raise ValueError("object_id must be a nonnegative integer")
+        if cell is not None:
+            if (not isinstance(cell, tuple) or len(cell) != 2 or
+                    any(isinstance(v, bool) or not isinstance(v, int) or v < 0
+                        for v in cell)):
+                raise ValueError("cell must be a nonnegative (x, y) tuple")
         self.refresh_state(force=True)
         if self._game_info["stage"] is not GameStage.IN_GAME:
             raise ActionError("not_in_game", "no active match", retryable=True)
         self._require_in_game()
         address = self._pool.resolve_address(object_id)
-        return self._game_commands().ui_click_object(object_address=address)
+        return self._game_commands().ui_click_object(
+            object_address=address, cell=cell)
 
     def order_units_to_cell(self, *, unit_ids: Sequence[int] | None = None,
                             group: object = None, action: str,

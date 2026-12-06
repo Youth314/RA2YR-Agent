@@ -135,8 +135,12 @@ message UiClickCell {
 // Dispatches a left-click on an object through the game's own UI handler.
 message UiClickObject {
   uint32 object_address = 1;
+  // Optional click cell; when absent the object's location cell is used.
+  bool has_cell = 2;
+  int32 cell_x = 3;
+  int32 cell_y = 4;
   // Result only: the request was evaluated.
-  bool submitted = 2;
+  bool submitted = 5;
   // Result only: the UI handler was invoked.
-  bool clicked = 3;
+  bool clicked = 6;
 }

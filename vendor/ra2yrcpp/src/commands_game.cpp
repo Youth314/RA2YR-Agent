@@ -1160,7 +1160,17 @@ auto ui_click_object() {
       if (target == nullptr) {
         throw std::runtime_error("target object is not available");
       }
-      const CellStruct cell = CellClass::Coord2Cell(target->Location);
+      CellStruct cell{};
+      if (args.has_cell()) {
+        if (args.cell_x() < 0 || args.cell_x() > 32767 ||
+            args.cell_y() < 0 || args.cell_y() > 32767) {
+          throw std::runtime_error("cell coordinates do not fit CellStruct");
+        }
+        cell.X = static_cast<short>(args.cell_x());
+        cell.Y = static_cast<short>(args.cell_y());
+      } else {
+        cell = CellClass::Coord2Cell(target->Location);
+      }
       auto result = args;
       using ClickFn = void(__thiscall*)(
           void*, ObjectClass*, CellStruct, Action);
