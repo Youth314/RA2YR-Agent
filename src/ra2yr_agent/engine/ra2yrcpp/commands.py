@@ -75,6 +75,18 @@ class RA2YRCppGameCommands:
         return {"submitted": bool(response.submitted),
                 "clicked": bool(response.clicked)}
 
+    def ui_area_guard(self, *, cell: tuple[int, int],
+                       object_address: int | None = None) -> dict[str, Any]:
+        """Issue an area-guard click with real Ctrl+Alt held."""
+        request = self.proto.commands_game.UiAreaGuard(
+            cell_x=int(cell[0]), cell_y=int(cell[1]))
+        if object_address is not None:
+            request.has_object = True
+            request.object_address = int(object_address)
+        response = self.async_client.execute(request)
+        return {"submitted": bool(response.submitted),
+                "clicked": bool(response.clicked)}
+
     def ui_key_debug(self) -> dict[str, Any]:
         """Read the six force-key VK slots and the override mode."""
         request = self.proto.commands_game.UiKeyDebug()

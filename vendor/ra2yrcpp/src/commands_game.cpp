@@ -1617,6 +1617,54 @@ auto ui_click_up() {
   });
 }
 
+
+auto ui_area_guard() {
+  return get_async_cmd<ra2yrproto::commands::UiAreaGuard>([](auto* Q) {
+    auto args = Q->command_data();
+    auto* command = Q->c;
+    get_gameloop_command(Q, [args, command](auto* cb) {
+      auto* display = DisplayClass::Instance.get();
+      if (display == nullptr) {
+        throw std::runtime_error("no display instance");
+      }
+      if (args.cell_x() < 0 || args.cell_x() > 32767 ||
+          args.cell_y() < 0 || args.cell_y() > 32767) {
+        throw std::runtime_error("cell coordinates do not fit CellStruct");
+      }
+      ObjectClass* target = nullptr;
+      if (args.has_object()) {
+        auto* array = TechnoClass::Array.get();
+        for (int i = 0; i < array->Count; ++i) {
+          auto* object = array->GetItem(i);
+          if (object != nullptr &&
+              reinterpret_cast<unsigned>(object) == args.object_address()) {
+            target = object;
+            break;
+          }
+        }
+        if (target == nullptr) {
+          throw std::runtime_error("target object is not available");
+        }
+      }
+      CellStruct cell{};
+      cell.X = static_cast<short>(args.cell_x());
+      cell.Y = static_cast<short>(args.cell_y());
+      keybd_event(VK_CONTROL, 0, 0, 0);
+      keybd_event(VK_MENU, 0, 0, 0);
+      Sleep(30);
+      using ClickFn = void(__thiscall*)(
+          void*, ObjectClass*, CellStruct, Action);
+      reinterpret_cast<ClickFn>(0x4AE750)(display, target, cell, Action::Move);
+      keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0);
+      keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, 0);
+      auto result = args;
+      result.set_clicked(true);
+      result.set_submitted(true);
+      command->command_data()->M.PackFrom(result);
+    });
+  });
+}
+
 std::map<std::string, ra2yrcpp::command::iservice_cmd::handler_t>
 ra2yrcpp::commands_game::get_commands() {
   return {
@@ -1640,6 +1688,7 @@ ra2yrcpp::commands_game::get_commands() {
       ui_superweapon(),      //
       ui_sidebar_cameo(),    //
       ui_key_debug(),        //
-      ui_click_up()          //
+      ui_click_up(),         //
+      ui_area_guard()        //
   };
 }

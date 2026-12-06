@@ -712,6 +712,13 @@ class EnginePort:
         return self._game_commands().ui_click_up(
             cell=cell, object_address=address, action=action)
 
+    def ui_area_guard(self, *, cell: tuple[int, int],
+                       target_id: int | None = None) -> dict[str, Any]:
+        """Issue an area-guard click with real Ctrl+Alt held."""
+        address = None if target_id is None else self._pool.resolve_address(target_id)
+        return self._game_commands().ui_area_guard(
+            cell=cell, object_address=address)
+
     def ui_key_debug(self) -> dict[str, Any]:
         """Read the force-key VK slots for diagnosing modifier mapping."""
         self.refresh_state(force=True)

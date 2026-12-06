@@ -235,3 +235,13 @@ message UiClickUp {
   bool submitted = 6;
   bool clicked = 7;
 }
+
+// Area-guard click with real Ctrl+Alt key state.
+message UiAreaGuard {
+  int32 cell_x = 1;
+  int32 cell_y = 2;
+  bool has_object = 3;
+  uint32 object_address = 4;
+  bool submitted = 5;
+  bool clicked = 6;
+}
