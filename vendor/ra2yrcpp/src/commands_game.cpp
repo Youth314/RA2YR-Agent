@@ -1329,6 +1329,29 @@ auto ui_right_click() {
   });
 }
 
+
+auto ui_sidebar_tab() {
+  return get_async_cmd<ra2yrproto::commands::UiSidebarTab>([](auto* Q) {
+    auto args = Q->command_data();
+    auto* command = Q->c;
+
+    get_gameloop_command(Q, [args, command](auto* cb) {
+      if (args.tab() < 0 || args.tab() > 3) {
+        throw std::runtime_error("sidebar tab must be 0..3");
+      }
+      auto* display = DisplayClass::Instance.get();
+      if (display == nullptr) {
+        throw std::runtime_error("no display instance");
+      }
+      using SetTabFn = void(__thiscall*)(void*, int);
+      reinterpret_cast<SetTabFn>(0x6A7590)(display, args.tab());
+      auto result = args;
+      result.set_submitted(true);
+      command->command_data()->M.PackFrom(result);
+    });
+  });
+}
+
 std::map<std::string, ra2yrcpp::command::iservice_cmd::handler_t>
 ra2yrcpp::commands_game::get_commands() {
   return {
@@ -1346,6 +1369,7 @@ ra2yrcpp::commands_game::get_commands() {
       ui_click(),            //
       ui_select(),           //
       ui_command(),          //
-      ui_right_click()       //
+      ui_right_click(),      //
+      ui_sidebar_tab()       //
   };
 }

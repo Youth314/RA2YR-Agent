@@ -58,6 +58,16 @@ class RA2YRCppGameCommands:
         return {"rejected": [int(address) for address in
                              getattr(response, "rejected_addresses", ())]}
 
+    def ui_sidebar_tab(self, *, tab: int) -> dict[str, Any]:
+        """Switch the sidebar's active tab through the game UI."""
+        request = self.proto.commands_game.UiSidebarTab(tab=int(tab))
+        response = self.async_client.execute(request)
+        if not response.submitted:
+            raise RA2YRCppError(
+                "UI sidebar-tab submission is unknown: missing game-loop "
+                "receipt; do not automatically retry")
+        return {"submitted": bool(response.submitted)}
+
     def ui_right_click(self) -> dict[str, Any]:
         """Dispatch a right-click through the game UI handler."""
         request = self.proto.commands_game.UiRightClick()

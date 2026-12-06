@@ -701,6 +701,16 @@ class EnginePort:
         self._require_in_game()
         return self._game_commands().ui_command(name="").get("available", [])
 
+    def ui_sidebar_tab(self, *, tab: int) -> dict[str, Any]:
+        """Switch the sidebar's active tab through the game UI."""
+        if isinstance(tab, bool) or not isinstance(tab, int) or not 0 <= tab <= 3:
+            raise ValueError("tab must be an integer in 0..3")
+        self.refresh_state(force=True)
+        if self._game_info["stage"] is not GameStage.IN_GAME:
+            raise ActionError("not_in_game", "no active match", retryable=True)
+        self._require_in_game()
+        return self._game_commands().ui_sidebar_tab(tab=tab)
+
     def ui_right_click(self) -> dict[str, Any]:
         """Dispatch a right-click through the game UI handler."""
         self.refresh_state(force=True)

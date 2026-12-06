@@ -167,3 +167,10 @@ message UiRightClick {
   // Result only: the UI handler was invoked.
   bool clicked = 2;
 }
+
+// Switches the sidebar's active tab through SidebarClass::SetActiveTab.
+message UiSidebarTab {
+  int32 tab = 1;
+  // Result only: the request was evaluated.
+  bool submitted = 2;
+}
