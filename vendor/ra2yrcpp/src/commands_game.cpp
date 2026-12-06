@@ -1405,11 +1405,28 @@ auto ui_place_building() {
       if (!begun) {
         throw std::runtime_error("cannot begin building placement");
       }
+      if (args.begin_only()) {
+        CellStruct cell{};
+        cell.X = static_cast<short>(args.cell_x());
+        cell.Y = static_cast<short>(args.cell_y());
+        auto* bytes = reinterpret_cast<unsigned char*>(display);
+        *reinterpret_cast<CellStruct*>(bytes + 0x1174) = cell;
+        *reinterpret_cast<short*>(bytes + 0x1178) = 0;
+        *reinterpret_cast<short*>(bytes + 0x117A) = 0;
+        bytes[0x1180] = 1;
+        bytes[0x1181] = 1;
+        auto result = args;
+        result.set_submitted(true);
+        command->command_data()->M.PackFrom(result);
+        return;
+      }
       CellStruct cell{};
       cell.X = static_cast<short>(args.cell_x());
       cell.Y = static_cast<short>(args.cell_y());
       auto* bytes = reinterpret_cast<unsigned char*>(display);
       *reinterpret_cast<CellStruct*>(bytes + 0x1174) = cell;
+      *reinterpret_cast<short*>(bytes + 0x1178) = 0;
+      *reinterpret_cast<short*>(bytes + 0x117A) = 0;
       bytes[0x1180] = 1;
       bytes[0x1181] = 1;
       const CoordStruct coord = CellClass::Cell2Coord(cell);

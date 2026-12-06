@@ -20,7 +20,7 @@
 | CAP-SCATTER-01 / ACT-SCATTER-01a | 散开 | `ui_command(name="ScatterObject")` | GI 连续 5 次执行，间隔 1 秒，全部正常 | — |
 | CAP-DEPLOY-01 / ACT-DEPLOY-01a | 部署/收起 | `ui_command(name="DeployObject")` | IFV 有部署反应；GI 展开、再次执行收起 | — |
 | CAP-PROD-02 / ACT-PROD-02a | 点击侧栏 cameo 开始生产 | `ui_sidebar_cameo(tab, item_type, item_index)` | 点击 `7:0` 后 Power Plant 进入生产，进度 `5/54` | 图标可能短暂消失后重绘；只实现左键开始生产 |
-| CAP-PLACE-01 / ACT-PLACE-01a | 放置已生产建筑 | `ui_place_building(type, cell)` | Power Plant、Barracks、Refinery、War Factory、AFCHQ、Battle Lab、SpySat、Chrono Sphere 等实际出现 | 3×3 地基于目标 cell 有偏移；当前光标可能影响位置 |
+| CAP-PLACE-01 / ACT-PLACE-01a | 放置已生产建筑 | `ui_place_building(type, cell)` | Power Plant 精确落在指定 `(93,134)`，未受光标影响；生产线清空 | 仍在同一游戏循环内完成 Begin→偏移清零→LeftUp |
 | CAP-SUPER-02 / ACT-SUPER-02a | 超武对地发射 | `ui_superweapon(index, cell)` | LightningStorm、AmericanParaDrop 实际消耗并进入冷却 | index 是 SuperWeaponType 枚举，不是列表下标 |
 | CAP-SUPER-02 / ACT-SUPER-02b | 超武对对象发射 | `ui_superweapon(index, cell, target_id)` | ForceShield 对己方 CY 实际消耗并进入 `on_hold` | cell-only 不会消耗 ForceShield |
 | CAP-GUARD-01 / ACT-GUARD-01a | 守卫区域（Ctrl+Alt） | `ui_click_up(..., modifiers=3, decide=True)` / `ui_click_cell(..., decide=True)` | GI 对兵营旁 cell 进入守卫；由 `DecideAction` 计算 action | 需要 `decide=True`，不要硬编码 action |
