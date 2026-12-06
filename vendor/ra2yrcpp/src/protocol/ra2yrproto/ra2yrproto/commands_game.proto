@@ -146,3 +146,14 @@ message UiSelect {
   // accepted by the game.
   bool changed = 3;
 }
+
+// Executes a named game CommandClass through its normal Execute path.
+message UiCommand {
+  string name = 1;
+  // Result only: the request was evaluated.
+  bool submitted = 2;
+  // Result only: a matching command was found and executed.
+  bool executed = 3;
+  // Result only: available command names when name is empty.
+  repeated string available = 4;
+}

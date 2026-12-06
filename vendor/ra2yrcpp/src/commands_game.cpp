@@ -17,6 +17,7 @@
 
 #include <SessionClass.h>
 #include <DisplayClass.h>
+#include <CommandClass.h>
 #include <TechnoClass.h>
 
 #include <fmt/core.h>
@@ -1259,6 +1260,54 @@ auto ui_select() {
   });
 }
 
+
+auto ui_command() {
+  return get_async_cmd<ra2yrproto::commands::UiCommand>([](auto* Q) {
+    auto args = Q->command_data();
+    auto* command = Q->c;
+
+    get_gameloop_command(Q, [args, command](auto* cb) {
+      using GetNameFn = const char*(__thiscall*)(const void*);
+      using ExecuteFn = void(__thiscall*)(const void*, int);
+      auto* commands = CommandClass::Array.get();
+      CommandClass* match = nullptr;
+      auto result = args;
+      for (int i = 0; i < commands->Count; ++i) {
+        auto* candidate = commands->GetItem(i);
+        if (candidate == nullptr) {
+          continue;
+        }
+        const auto* vtable = *reinterpret_cast<void* const* const*>(candidate);
+        auto get_name = reinterpret_cast<GetNameFn>(vtable[1]);
+        const char* name = get_name(candidate);
+        if (name == nullptr) {
+          continue;
+        }
+        if (args.name().empty()) {
+          result.add_available(name);
+        } else if (args.name() == name) {
+          match = candidate;
+          break;
+        }
+      }
+      if (args.name().empty()) {
+        result.set_submitted(true);
+        command->command_data()->M.PackFrom(result);
+        return;
+      }
+      if (match == nullptr) {
+        throw std::runtime_error("unknown UI command");
+      }
+      const auto* vtable = *reinterpret_cast<void* const* const*>(match);
+      auto execute = reinterpret_cast<ExecuteFn>(vtable[8]);
+      execute(match, 0);
+      result.set_executed(true);
+      result.set_submitted(true);
+      command->command_data()->M.PackFrom(result);
+    });
+  });
+}
+
 std::map<std::string, ra2yrcpp::command::iservice_cmd::handler_t>
 ra2yrcpp::commands_game::get_commands() {
   return {
@@ -1274,6 +1323,7 @@ ra2yrcpp::commands_game::get_commands() {
       remove_beacon(),       //
       set_beacon_text(),     //
       ui_click(),            //
-      ui_select()            //
+      ui_select(),           //
+      ui_command()           //
   };
 }

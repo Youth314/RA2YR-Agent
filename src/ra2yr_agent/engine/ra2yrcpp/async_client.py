@@ -35,6 +35,7 @@ ASYNC_COMMAND_TYPES = frozenset(
         "ra2yrproto.commands.SetRallyPoint",
         "ra2yrproto.commands.UiClick",
         "ra2yrproto.commands.UiSelect",
+        "ra2yrproto.commands.UiCommand",
         "ra2yrproto.commands.UnitOrder",
     }
 )

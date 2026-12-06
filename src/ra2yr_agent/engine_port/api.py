@@ -693,6 +693,24 @@ class EnginePort:
         return self._game_commands().ui_click_cell(x=x, y=y,
                                                    modifiers=modifiers)
 
+    def ui_commands(self) -> list[str]:
+        """List the game command names available to UiCommand."""
+        self.refresh_state(force=True)
+        if self._game_info["stage"] is not GameStage.IN_GAME:
+            raise ActionError("not_in_game", "no active match", retryable=True)
+        self._require_in_game()
+        return self._game_commands().ui_command(name="").get("available", [])
+
+    def ui_command(self, *, name: str) -> dict[str, Any]:
+        """Execute a named game command through its normal UI path."""
+        if not isinstance(name, str) or not name:
+            raise ValueError("name must be a nonempty string")
+        self.refresh_state(force=True)
+        if self._game_info["stage"] is not GameStage.IN_GAME:
+            raise ActionError("not_in_game", "no active match", retryable=True)
+        self._require_in_game()
+        return self._game_commands().ui_command(name=name)
+
     def ui_select(self, *object_ids: int) -> dict[str, Any]:
         """Apply an exact selection set through the game UI primitives."""
         self.refresh_state(force=True)
