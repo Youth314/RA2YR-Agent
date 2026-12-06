@@ -17,6 +17,7 @@
 
 #include <SessionClass.h>
 #include <DisplayClass.h>
+#include <TechnoClass.h>
 
 #include <fmt/core.h>
 
@@ -1135,6 +1136,43 @@ auto ui_click_cell() {
   });
 }
 
+
+auto ui_click_object() {
+  return get_async_cmd<ra2yrproto::commands::UiClickObject>([](auto* Q) {
+    auto args = Q->command_data();
+    auto* command = Q->c;
+
+    get_gameloop_command(Q, [args, command](auto* cb) {
+      auto* display = DisplayClass::Instance.get();
+      if (display == nullptr) {
+        throw std::runtime_error("no display instance");
+      }
+      TechnoClass* target = nullptr;
+      auto* array = TechnoClass::Array.get();
+      for (int i = 0; i < array->Count; ++i) {
+        auto* object = array->GetItem(i);
+        if (object != nullptr &&
+            reinterpret_cast<unsigned>(object) == args.object_address()) {
+          target = object;
+          break;
+        }
+      }
+      if (target == nullptr) {
+        throw std::runtime_error("target object is not available");
+      }
+      const CellStruct cell = CellClass::Coord2Cell(target->Location);
+      auto result = args;
+      using ClickFn = void(__thiscall*)(
+          void*, ObjectClass*, CellStruct, Action);
+      reinterpret_cast<ClickFn>(0x4AE750)(
+          display, target, cell, Action::Move);
+      result.set_clicked(true);
+      result.set_submitted(true);
+      command->command_data()->M.PackFrom(result);
+    });
+  });
+}
+
 std::map<std::string, ra2yrcpp::command::iservice_cmd::handler_t>
 ra2yrcpp::commands_game::get_commands() {
   return {
@@ -1149,6 +1187,7 @@ ra2yrcpp::commands_game::get_commands() {
       place_beacon(),        //
       remove_beacon(),       //
       set_beacon_text(),     //
-      ui_click_cell()        //
+      ui_click_cell(),       //
+      ui_click_object()      //
   };
 }

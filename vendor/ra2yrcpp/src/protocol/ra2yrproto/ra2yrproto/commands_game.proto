@@ -131,3 +131,12 @@ message UiClickCell {
   // Result only: the UI handler was invoked.
   bool clicked = 4;
 }
+
+// Dispatches a left-click on an object through the game's own UI handler.
+message UiClickObject {
+  uint32 object_address = 1;
+  // Result only: the request was evaluated.
+  bool submitted = 2;
+  // Result only: the UI handler was invoked.
+  bool clicked = 3;
+}

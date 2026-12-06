@@ -71,6 +71,20 @@ class RA2YRCppGameCommands:
             "clicked": bool(response.clicked),
         }
 
+    def ui_click_object(self, *, object_address: int) -> dict[str, Any]:
+        """Dispatch a left-click on an object through the game UI handler."""
+        request = self.proto.commands_game.UiClickObject(
+            object_address=int(object_address))
+        response = self.async_client.execute(request)
+        if not response.submitted:
+            raise RA2YRCppError(
+                "UI object click submission is unknown: missing game-loop "
+                "receipt; do not automatically retry")
+        return {
+            "submitted": bool(response.submitted),
+            "clicked": bool(response.clicked),
+        }
+
     def set_building_repair(self, *, pointers: Sequence[int], on: bool) -> None:
         """Apply an explicit repair state; healing and billing continue afterwards."""
         request = self.proto.commands_game.BuildingRepair()
