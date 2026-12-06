@@ -19,10 +19,12 @@
 | `ModeToggle` | 维修/出售/规划/信标按钮或热键 | 模式 + 开关 | F4、F8 |
 | `Place` | `0x4FB840(CurrentPlayer, factory, building)` → `0x4AB9B0` | 已完成建筑 + 目标 cell | F4 放置 |
 | `Superweapon` | `0x692610` 取 Action → `0x4AB9B0` | SuperWeaponType（0..11）+ 目标 cell/object | F5 |
-| `Sidebar` | `0x6A7590` 页签切换；cameo `0x6AAD00` 待验证 | 页签 + 项目 + 操作 + 队列 | F6 |
+| `Sidebar` | `0x6A7590` 页签切换 | 页签 | F6 |
 | `Camera` | `GScreenClass`/`DisplayClass`/小地图 | 区域 + cell/像素 + 跟随/书签 | F7 |
 | `Waypoint` | 规划模式 + 点击 | 模式 + 路径点 + 每点任务 | F8 |
 | `Social` | 聊天/外交/信标 UI | House/频道/消息/信标 | F9 |
+
+侧栏 cameo（建造图标）暂不暴露：`0x6AAD00` 的参数/入口未验证，直接调用会破坏侧栏状态并崩溃。侧栏目前只提供页签切换；生产/放置走已实现的 `Produce`/`Place` 形态。
 
 ## F1 选择
 
