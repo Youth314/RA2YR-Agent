@@ -1300,7 +1300,7 @@ auto ui_command() {
       }
       const auto* vtable = *reinterpret_cast<void* const* const*>(match);
       auto execute = reinterpret_cast<ExecuteFn>(vtable[8]);
-      execute(match, 0);
+      execute(match, static_cast<int>(args.wwkey()));
       result.set_executed(true);
       result.set_submitted(true);
       command->command_data()->M.PackFrom(result);

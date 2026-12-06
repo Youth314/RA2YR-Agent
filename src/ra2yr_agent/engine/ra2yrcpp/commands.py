@@ -69,9 +69,10 @@ class RA2YRCppGameCommands:
         return {"submitted": bool(response.submitted),
                 "clicked": bool(response.clicked)}
 
-    def ui_command(self, *, name: str) -> dict[str, Any]:
+    def ui_command(self, *, name: str, wwkey: int = 0) -> dict[str, Any]:
         """Execute a named game CommandClass through its normal path."""
-        request = self.proto.commands_game.UiCommand(name=str(name))
+        request = self.proto.commands_game.UiCommand(
+            name=str(name), wwkey=int(wwkey))
         response = self.async_client.execute(request)
         if not response.submitted:
             raise RA2YRCppError(
