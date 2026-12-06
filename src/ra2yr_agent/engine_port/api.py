@@ -706,6 +706,16 @@ class EnginePort:
             raise ActionError("not_in_game", "no active match", retryable=True)
         self._require_in_game()
         address = self._pool.resolve_address(object_id)
+        if cell is None:
+            row = self.query_units(id=object_id, fields=["position"])["units"]
+            if not row:
+                row = self.query_buildings(id=object_id, fields=["position"])["buildings"]
+            if not row:
+                raise ActionError("target_unavailable",
+                                  f"object {object_id} has no observed cell",
+                                  retryable=True)
+            position = row[0]["position"]
+            cell = (int(position["cell_x"]), int(position["cell_y"]))
         return self._game_commands().ui_click_object(
             object_address=address, cell=cell)
 

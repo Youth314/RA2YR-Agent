@@ -33,8 +33,7 @@ ASYNC_COMMAND_TYPES = frozenset(
         "ra2yrproto.commands.SetBeaconText",
         "ra2yrproto.commands.SetPrimaryFactory",
         "ra2yrproto.commands.SetRallyPoint",
-        "ra2yrproto.commands.UiClickCell",
-        "ra2yrproto.commands.UiClickObject",
+        "ra2yrproto.commands.UiClick",
         "ra2yrproto.commands.UnitOrder",
     }
 )

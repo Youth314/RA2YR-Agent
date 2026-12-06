@@ -58,9 +58,14 @@ class RA2YRCppGameCommands:
         return {"rejected": [int(address) for address in
                              getattr(response, "rejected_addresses", ())]}
 
-    def ui_click_cell(self, *, x: int, y: int) -> dict[str, Any]:
-        """Dispatch a left-click at a map cell through the game UI handler."""
-        request = self.proto.commands_game.UiClickCell(x=int(x), y=int(y))
+    def ui_click(self, *, cell: tuple[int, int],
+                 object_address: int | None = None) -> dict[str, Any]:
+        """Dispatch one resolved click (cell plus optional object)."""
+        request = self.proto.commands_game.UiClick(
+            cell_x=int(cell[0]), cell_y=int(cell[1]))
+        if object_address is not None:
+            request.has_object = True
+            request.object_address = int(object_address)
         response = self.async_client.execute(request)
         if not response.submitted:
             raise RA2YRCppError(
@@ -71,24 +76,14 @@ class RA2YRCppGameCommands:
             "clicked": bool(response.clicked),
         }
 
+    def ui_click_cell(self, *, x: int, y: int) -> dict[str, Any]:
+        """Dispatch a ground click through the game UI handler."""
+        return self.ui_click(cell=(x, y))
+
     def ui_click_object(self, *, object_address: int,
-                        cell: tuple[int, int] | None = None) -> dict[str, Any]:
-        """Dispatch a left-click on an object through the game UI handler."""
-        request = self.proto.commands_game.UiClickObject(
-            object_address=int(object_address))
-        if cell is not None:
-            request.has_cell = True
-            request.cell_x = int(cell[0])
-            request.cell_y = int(cell[1])
-        response = self.async_client.execute(request)
-        if not response.submitted:
-            raise RA2YRCppError(
-                "UI object click submission is unknown: missing game-loop "
-                "receipt; do not automatically retry")
-        return {
-            "submitted": bool(response.submitted),
-            "clicked": bool(response.clicked),
-        }
+                        cell: tuple[int, int]) -> dict[str, Any]:
+        """Dispatch an object click through the game UI handler."""
+        return self.ui_click(cell=cell, object_address=object_address)
 
     def set_building_repair(self, *, pointers: Sequence[int], on: bool) -> None:
         """Apply an explicit repair state; healing and billing continue afterwards."""

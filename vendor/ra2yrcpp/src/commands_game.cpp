@@ -1107,8 +1107,8 @@ auto set_beacon_text() {
 }
 
 
-auto ui_click_cell() {
-  return get_async_cmd<ra2yrproto::commands::UiClickCell>([](auto* Q) {
+auto ui_click() {
+  return get_async_cmd<ra2yrproto::commands::UiClick>([](auto* Q) {
     auto args = Q->command_data();
     auto* command = Q->c;
 
@@ -1117,60 +1117,30 @@ auto ui_click_cell() {
       if (display == nullptr) {
         throw std::runtime_error("no display instance");
       }
-      if (args.x() < 0 || args.x() > 32767 || args.y() < 0 ||
-          args.y() > 32767) {
+      if (args.cell_x() < 0 || args.cell_x() > 32767 ||
+          args.cell_y() < 0 || args.cell_y() > 32767) {
         throw std::runtime_error("cell coordinates do not fit CellStruct");
       }
       CellStruct cell{};
-      cell.X = static_cast<short>(args.x());
-      cell.Y = static_cast<short>(args.y());
-      auto result = args;
-      using ClickFn = void(__thiscall*)(
-          void*, ObjectClass*, CellStruct, Action);
-      reinterpret_cast<ClickFn>(0x4AE750)(
-          display, nullptr, cell, Action::Move);
-      result.set_clicked(true);
-      result.set_submitted(true);
-      command->command_data()->M.PackFrom(result);
-    });
-  });
-}
+      cell.X = static_cast<short>(args.cell_x());
+      cell.Y = static_cast<short>(args.cell_y());
 
-
-auto ui_click_object() {
-  return get_async_cmd<ra2yrproto::commands::UiClickObject>([](auto* Q) {
-    auto args = Q->command_data();
-    auto* command = Q->c;
-
-    get_gameloop_command(Q, [args, command](auto* cb) {
-      auto* display = DisplayClass::Instance.get();
-      if (display == nullptr) {
-        throw std::runtime_error("no display instance");
-      }
-      TechnoClass* target = nullptr;
-      auto* array = TechnoClass::Array.get();
-      for (int i = 0; i < array->Count; ++i) {
-        auto* object = array->GetItem(i);
-        if (object != nullptr &&
-            reinterpret_cast<unsigned>(object) == args.object_address()) {
-          target = object;
-          break;
+      ObjectClass* target = nullptr;
+      if (args.has_object()) {
+        auto* array = TechnoClass::Array.get();
+        for (int i = 0; i < array->Count; ++i) {
+          auto* object = array->GetItem(i);
+          if (object != nullptr &&
+              reinterpret_cast<unsigned>(object) == args.object_address()) {
+            target = object;
+            break;
+          }
+        }
+        if (target == nullptr) {
+          throw std::runtime_error("target object is not available");
         }
       }
-      if (target == nullptr) {
-        throw std::runtime_error("target object is not available");
-      }
-      CellStruct cell{};
-      if (args.has_cell()) {
-        if (args.cell_x() < 0 || args.cell_x() > 32767 ||
-            args.cell_y() < 0 || args.cell_y() > 32767) {
-          throw std::runtime_error("cell coordinates do not fit CellStruct");
-        }
-        cell.X = static_cast<short>(args.cell_x());
-        cell.Y = static_cast<short>(args.cell_y());
-      } else {
-        cell = CellClass::Coord2Cell(target->Location);
-      }
+
       auto result = args;
       using ClickFn = void(__thiscall*)(
           void*, ObjectClass*, CellStruct, Action);
@@ -1197,7 +1167,6 @@ ra2yrcpp::commands_game::get_commands() {
       place_beacon(),        //
       remove_beacon(),       //
       set_beacon_text(),     //
-      ui_click_cell(),       //
-      ui_click_object()      //
+      ui_click()             //
   };
 }

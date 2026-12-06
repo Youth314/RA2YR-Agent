@@ -120,25 +120,14 @@ message SetBeaconText {
   bool submitted = 3;
 }
 
-// Dispatches a left-click at a map cell through the game's own UI handler.
-// The cell is not limited to the current viewport; visibility and target
-// validation remain the game's responsibility.
-message UiClickCell {
-  int32 x = 1;
-  int32 y = 2;
-  // Result only: the request was evaluated.
-  bool submitted = 3;
-  // Result only: the UI handler was invoked.
-  bool clicked = 4;
-}
-
-// Dispatches a left-click on an object through the game's own UI handler.
-message UiClickObject {
-  uint32 object_address = 1;
-  // Optional click cell; when absent the object's location cell is used.
-  bool has_cell = 2;
-  int32 cell_x = 3;
-  int32 cell_y = 4;
+// Dispatches one resolved left-click through the game's own UI handler.
+// The cell is always recorded; object_address is set only when raw input
+// resolved to an object.
+message UiClick {
+  int32 cell_x = 1;
+  int32 cell_y = 2;
+  bool has_object = 3;
+  uint32 object_address = 4;
   // Result only: the request was evaluated.
   bool submitted = 5;
   // Result only: the UI handler was invoked.
