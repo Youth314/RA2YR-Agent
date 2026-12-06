@@ -796,9 +796,13 @@ class EnginePort:
         self._require_in_game()
         address = self._pool.resolve_address(object_id)
         if cell is None:
-            row = self.query_units(id=object_id, fields=["position"])["units"]
-            if not row:
+            kind = self._pool.kind_of(object_id)
+            if kind == "units":
+                row = self.query_units(id=object_id, fields=["position"])["units"]
+            elif kind == "buildings":
                 row = self.query_buildings(id=object_id, fields=["position"])["buildings"]
+            else:
+                row = []
             if not row:
                 raise ActionError("target_unavailable",
                                   f"object {object_id} has no observed cell",
