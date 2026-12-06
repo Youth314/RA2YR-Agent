@@ -1,0 +1,34 @@
+# UI 动作验证记录
+
+本文件只记录已在游戏内确认过实际效果的能力，以及确认时的入口与限制。能力本身的手册依据与事件归并见[能力清单](capabilities.md)和[UI 调用形态](call-forms.md)。
+
+## 已确认
+
+| CAP / ACT | 操作 | 调用 | 确认依据 | 限制 |
+| --- | --- | --- | --- | --- |
+| CAP-SELECT-01 / ACT-SELECT-01a | 选择己方单位 | `ui_select(id)` | GI 出现正常选中效果 | — |
+| CAP-SELECT-01 / ACT-SELECT-01b | 选择敌方单位 | `ui_select(id)` | 敌方 IFV 出现正常选中/查看效果 | — |
+| CAP-SELECT-03 / ACT-SELECT-03a | 增选、删选结果 | `ui_select(*ids)` | 两个 GI 增选、删回一个的视觉效果正确 | 直接设置选中集，不模拟 Shift 点击手势 |
+| CAP-SELECT-09 / ACT-SELECT-09a | 右键取消选择/命令 | `ui_right_click()` | 选中集与当前模式被清除 | — |
+| CAP-MOVE-01 / ACT-MOVE-01a | 移动到地面 | `ui_click_cell(x, y)` | 超时空军团兵实际移动到目标/最近可走格 | 建筑占地等不可走格可能不移动 |
+| CAP-FORCEMOVE-01 / ACT-FORCEMOVE-01a | 强制移动 | `ui_click_cell(x, y, modifiers=2)`、`ui_click_object(id, cell, modifiers=2)` | GI 对建筑格停在最近可走格；超时空军团兵对 CY 对象正常移动 | 对象目标可能停在建筑外围 |
+| CAP-ATTACK-01 / ACT-ATTACK-01a | 攻击敌方单位 | `ui_select(id)`、`ui_click_object(target, cell)` | 我方 GGI 与敌方 GGI 实际交战，敌方生命从 100 降到 5 | — |
+| CAP-ATTACK-02 / ACT-ATTACK-02b | 强制攻击友方对象 | `ui_click_object(id, cell, modifiers=1)` | GI 对己方 CY 实际开火；捕获 `force_fire=true`、`force_move=false` | 需要可写 `pKey` 等捕获约束不涉及本接口 |
+| CAP-ATTACKMOVE-01 / ACT-ATTACKMOVE-01a | 攻击移动 | `ui_click_cell(x, y, modifiers=5)` | Prism Tank 以攻击移动姿态到达狗旁 `(100,106)` | 目标是己方单位时只验证姿态与移动 |
+| CAP-GUARD-04 / ACT-GUARD-04a | 原地守卫 | `ui_command(name="GuardObject")` | IFV 进入原地守卫状态 | — |
+| CAP-STOP-01 / ACT-STOP-01a | 停止 | `ui_command(name="StopObject")` | 用户确认 IFV 停止行为正常 | 位置采样受移动/到达影响，未作为独立判定 |
+| CAP-SCATTER-01 / ACT-SCATTER-01a | 散开 | `ui_command(name="ScatterObject")` | GI 连续 5 次执行，间隔 1 秒，全部正常 | — |
+| CAP-DEPLOY-01 / ACT-DEPLOY-01a | 部署/收起 | `ui_command(name="DeployObject")` | IFV 有部署反应；GI 展开、再次执行收起 | — |
+| CAP-PROD-02 / ACT-PROD-02a | 点击侧栏 cameo 开始生产 | `ui_sidebar_cameo(tab, item_type, item_index)` | 点击 `7:0` 后 Power Plant 进入生产，进度 `5/54` | 图标可能短暂消失后重绘；只实现左键开始生产 |
+| CAP-PLACE-01 / ACT-PLACE-01a | 放置已生产建筑 | `ui_place_building(type, cell)` | Power Plant、Barracks、Refinery、War Factory、AFCHQ、Battle Lab、SpySat、Chrono Sphere 等实际出现 | 3×3 地基于目标 cell 有偏移；当前光标可能影响位置 |
+| CAP-SUPER-02 / ACT-SUPER-02a | 超武对地发射 | `ui_superweapon(index, cell)` | LightningStorm、AmericanParaDrop 实际消耗并进入冷却 | index 是 SuperWeaponType 枚举，不是列表下标 |
+| CAP-SUPER-02 / ACT-SUPER-02b | 超武对对象发射 | `ui_superweapon(index, cell, target_id)` | ForceShield 对己方 CY 实际消耗并进入 `on_hold` | cell-only 不会消耗 ForceShield |
+
+## 未确认或存在限制
+
+- 框选、Shift 增删选手势、编队持久化未实现；`UiSelect` 只覆盖选中集结果。
+- Ctrl+Alt 守卫区域当前会被引擎识别成攻击移动，尚未修正。
+- 放置位置可能受当前光标 cell 影响，尚未做原子化光标覆盖。
+- 侧栏 cameo 的按压/重绘路径仍可能与真实鼠标点击有差异。
+- 超武只确认 LightningStorm、AmericanParaDrop、ForceShield；ChronoSphere 两段式和其他超武未确认。
+- 多选批量、联机同步、所有建筑/防御/海军的放置未系统验证。

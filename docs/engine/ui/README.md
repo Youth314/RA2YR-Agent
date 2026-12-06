@@ -12,6 +12,7 @@
 - [UI 调用形态](call-forms.md)：按游戏入口归类的形态，以及能力清单到形态的映射。
 - [UI 调用字段](ui-call-schema.md)：`UiCall` 字段的用途、原因与目标。
 - [能力清单](capabilities.md)：`CAP-*` / `ACT-*` 两级，含手册依据与实测状态。
+- [验证记录](verification.md)：已确认的 UI 动作、调用方式、依据与限制。
 - [边界记录](boundaries.md)：每个能力实际调用的引擎入口、输入输出与 no-go。
 
 新增或修改 UI 动作前先读[执行约定](conventions.md)；不确定的入口用静态/动态验证确认，不靠猜测。
