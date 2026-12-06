@@ -18,7 +18,7 @@
 | `Command` | `CommandClass::Execute` | 命令名（如 `StopObject`、`ScatterObject`、`DeployObject`、`GuardObject`）+ 选中集 | F2 的 S/X/D/G，F4 的 K/L |
 | `ModeToggle` | 维修/出售/规划/信标按钮或热键 | 模式 + 开关 | F4、F8 |
 | `Place` | `0x4FB840(CurrentPlayer, factory, building)` → `0x4AB9B0` | 已完成建筑 + 目标 cell | F4 放置 |
-| `Superweapon` | 侧栏选择 + 点击发射 | 超武槽 + 阶段 + 目标 + 选中集 | F5 |
+| `Superweapon` | `0x692610` 取 Action → `0x4AB9B0` | SuperWeaponType（0..11）+ 目标 cell/object | F5 |
 | `Sidebar` | `0x6A7590` 页签切换；cameo `0x6AAD00` 待验证 | 页签 + 项目 + 操作 + 队列 | F6 |
 | `Camera` | `GScreenClass`/`DisplayClass`/小地图 | 区域 + cell/像素 + 跟随/书签 | F7 |
 | `Waypoint` | 规划模式 + 点击 | 模式 + 路径点 + 每点任务 | F8 |
