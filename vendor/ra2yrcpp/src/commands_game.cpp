@@ -1208,6 +1208,8 @@ auto ui_click() {
 
       auto result = args;
       ScopedForceKeys force_keys(args.modifiers());
+      auto* display_bytes = reinterpret_cast<unsigned char*>(display);
+      *reinterpret_cast<CellStruct*>(display_bytes + 0x1174) = cell;
       using ClickFn = void(__thiscall*)(
           void*, ObjectClass*, CellStruct, Action);
       reinterpret_cast<ClickFn>(0x4AE750)(
@@ -1649,14 +1651,29 @@ auto ui_area_guard() {
       CellStruct cell{};
       cell.X = static_cast<short>(args.cell_x());
       cell.Y = static_cast<short>(args.cell_y());
-      keybd_event(VK_CONTROL, 0, 0, 0);
-      keybd_event(VK_MENU, 0, 0, 0);
-      Sleep(30);
-      using ClickFn = void(__thiscall*)(
-          void*, ObjectClass*, CellStruct, Action);
-      reinterpret_cast<ClickFn>(0x4AE750)(display, target, cell, Action::Move);
-      keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0);
-      keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, 0);
+      auto* mode = reinterpret_cast<unsigned*>(0xAA0444);
+      if (*mode != 0) {
+        throw std::runtime_error("key override is already active");
+      }
+      auto* table = reinterpret_cast<unsigned short*>(0xAA0168);
+      const unsigned short old_ctrl = table[VK_CONTROL];
+      const unsigned short old_alt = table[VK_MENU];
+      *mode = 1;
+      table[VK_CONTROL] = 0x8000;
+      table[VK_MENU] = 0x8000;
+      try {
+        using ClickFn = void(__thiscall*)(
+            void*, ObjectClass*, CellStruct, Action);
+        reinterpret_cast<ClickFn>(0x4AE750)(display, target, cell, Action::Move);
+      } catch (...) {
+        table[VK_CONTROL] = old_ctrl;
+        table[VK_MENU] = old_alt;
+        *mode = 0;
+        throw;
+      }
+      table[VK_CONTROL] = old_ctrl;
+      table[VK_MENU] = old_alt;
+      *mode = 0;
       auto result = args;
       result.set_clicked(true);
       result.set_submitted(true);
