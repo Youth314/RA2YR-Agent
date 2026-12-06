@@ -701,6 +701,21 @@ class EnginePort:
         self._require_in_game()
         return self._game_commands().ui_command(name="").get("available", [])
 
+    def ui_superweapon(self, *, index: int,
+                       cell: tuple[int, int]) -> dict[str, Any]:
+        """Click a SuperWeaponType target; index is the 0..11 type enum."""
+        if isinstance(index, bool) or not isinstance(index, int) or index < 0:
+            raise ValueError("index must be a nonnegative integer")
+        if (not isinstance(cell, tuple) or len(cell) != 2 or
+                any(isinstance(v, bool) or not isinstance(v, int) or v < 0
+                    for v in cell)):
+            raise ValueError("cell must be a nonnegative (x, y) tuple")
+        self.refresh_state(force=True)
+        if self._game_info["stage"] is not GameStage.IN_GAME:
+            raise ActionError("not_in_game", "no active match", retryable=True)
+        self._require_in_game()
+        return self._game_commands().ui_superweapon(index=index, cell=cell)
+
     def ui_place_building(self, *, type: str,
                           cell: tuple[int, int]) -> dict[str, Any]:
         """Start placement for a completed building and click its cell."""

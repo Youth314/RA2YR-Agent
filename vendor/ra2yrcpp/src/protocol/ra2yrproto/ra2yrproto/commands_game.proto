@@ -186,3 +186,14 @@ message UiPlaceBuilding {
   // Result only: the placement UI was invoked.
   bool placed = 5;
 }
+
+// Selects a superweapon slot and dispatches a target click through the UI.
+message UiSuperweapon {
+  int32 index = 1;
+  int32 cell_x = 2;
+  int32 cell_y = 3;
+  // Result only: the request was evaluated.
+  bool submitted = 4;
+  // Result only: an action was produced and the target click was dispatched.
+  bool fired = 5;
+}

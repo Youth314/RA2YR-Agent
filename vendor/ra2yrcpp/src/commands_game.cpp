@@ -1406,6 +1406,61 @@ auto ui_place_building() {
   });
 }
 
+
+auto ui_superweapon() {
+  return get_async_cmd<ra2yrproto::commands::UiSuperweapon>([](auto* Q) {
+    auto args = Q->command_data();
+    auto* command = Q->c;
+
+    get_gameloop_command(Q, [args, command](auto* cb) {
+      auto* display = DisplayClass::Instance.get();
+      if (display == nullptr) {
+        throw std::runtime_error("no display instance");
+      }
+      auto* player = *reinterpret_cast<HouseClass**>(0xA83D4C);
+      if (player == nullptr) {
+        throw std::runtime_error("no local player house");
+      }
+      const int count = *reinterpret_cast<int*>(
+          reinterpret_cast<unsigned char*>(player) + 0x264);
+      if (args.index() < 0 || args.index() >= count) {
+        throw std::runtime_error("superweapon index is out of range");
+      }
+      if (args.cell_x() < 0 || args.cell_x() > 32767 ||
+          args.cell_y() < 0 || args.cell_y() > 32767) {
+        throw std::runtime_error("cell coordinates do not fit CellStruct");
+      }
+      auto* bytes = reinterpret_cast<unsigned char*>(display);
+      *reinterpret_cast<int*>(bytes + 0x11B8) = args.index();
+      bytes[0x11B0] = 0;
+      bytes[0x11B1] = 0;
+      bytes[0x11B2] = 0;
+      bytes[0x11B3] = 0;
+      bytes[0x11B4] = 0;
+
+      CellStruct cell{};
+      cell.X = static_cast<short>(args.cell_x());
+      cell.Y = static_cast<short>(args.cell_y());
+      const CoordStruct coord = CellClass::Cell2Coord(cell);
+      using DecideFn = int(__thiscall*)(void*, const CellStruct*, void*, unsigned);
+      const int action = reinterpret_cast<DecideFn>(0x692610)(
+          display, &cell, nullptr, 0);
+      if (action == 0) {
+        throw std::runtime_error("superweapon has no action for this target");
+      }
+      using LeftUpFn = void(__thiscall*)(
+          void*, const CoordStruct*, const CellStruct*, void*, int, unsigned);
+      reinterpret_cast<LeftUpFn>(0x4AB9B0)(
+          display, &coord, &cell, nullptr, action, 0);
+      *reinterpret_cast<int*>(bytes + 0x11B8) = -1;
+      auto result = args;
+      result.set_fired(true);
+      result.set_submitted(true);
+      command->command_data()->M.PackFrom(result);
+    });
+  });
+}
+
 std::map<std::string, ra2yrcpp::command::iservice_cmd::handler_t>
 ra2yrcpp::commands_game::get_commands() {
   return {
@@ -1425,6 +1480,7 @@ ra2yrcpp::commands_game::get_commands() {
       ui_command(),          //
       ui_right_click(),      //
       ui_sidebar_tab(),      //
-      ui_place_building()    //
+      ui_place_building(),   //
+      ui_superweapon()       //
   };
 }

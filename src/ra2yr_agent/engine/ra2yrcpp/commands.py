@@ -58,6 +58,19 @@ class RA2YRCppGameCommands:
         return {"rejected": [int(address) for address in
                              getattr(response, "rejected_addresses", ())]}
 
+    def ui_superweapon(self, *, index: int,
+                       cell: tuple[int, int]) -> dict[str, Any]:
+        """Click a SuperWeaponType target; index is the 0..11 type enum."""
+        request = self.proto.commands_game.UiSuperweapon(
+            index=int(index), cell_x=int(cell[0]), cell_y=int(cell[1]))
+        response = self.async_client.execute(request)
+        if not response.submitted:
+            raise RA2YRCppError(
+                "UI superweapon submission is unknown: missing game-loop "
+                "receipt; do not automatically retry")
+        return {"submitted": bool(response.submitted),
+                "fired": bool(response.fired)}
+
     def ui_place_building(self, *, object_address: int,
                           cell: tuple[int, int]) -> dict[str, Any]:
         """Start placement and dispatch the placement click through the UI."""
