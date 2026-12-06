@@ -678,6 +678,19 @@ class EnginePort:
                 changed = bool(row["paused"]) == desired
             return {**row, "changed": changed}
 
+    def ui_click_cell(self, *, x: int, y: int) -> dict[str, Any]:
+        """Dispatch a ground click through the game UI handler at a map cell."""
+        for value, name in ((x, "x"), (y, "y")):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{name} must be a nonnegative integer cell index")
+        self.refresh_state(force=True)
+        if self._game_info["stage"] is not GameStage.IN_GAME:
+            raise ActionError("not_in_game", "no active match", retryable=True)
+        self._require_in_game()
+        if x > 32767 or y > 32767:
+            raise ValueError("cell coordinates must fit a signed 16-bit CellStruct")
+        return self._game_commands().ui_click_cell(x=x, y=y)
+
     def order_units_to_cell(self, *, unit_ids: Sequence[int] | None = None,
                             group: object = None, action: str,
                             x: int, y: int) -> dict[str, Any]:

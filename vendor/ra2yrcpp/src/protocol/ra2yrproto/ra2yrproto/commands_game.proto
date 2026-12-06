@@ -119,3 +119,15 @@ message SetBeaconText {
   string text = 2;
   bool submitted = 3;
 }
+
+// Dispatches a left-click at a map cell through the game's own UI handler.
+// The cell is not limited to the current viewport; visibility and target
+// validation remain the game's responsibility.
+message UiClickCell {
+  int32 x = 1;
+  int32 y = 2;
+  // Result only: the request was evaluated.
+  bool submitted = 3;
+  // Result only: the UI handler was invoked.
+  bool clicked = 4;
+}

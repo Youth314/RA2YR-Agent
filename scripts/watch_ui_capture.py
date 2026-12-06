@@ -34,6 +34,7 @@ MISSIONS = {
     21: "Rescue", 22: "Missile", 23: "Harmless", 24: "Open", 25: "Patrol",
     26: "ParadropApproach", 27: "ParadropOverfly", 28: "Wait", 29: "AttackMove",
 }
+RTTI = {1: "unit", 2: "aircraft", 6: "building", 15: "infantry"}
 EVENTS = {
     1: "POWERON", 2: "POWEROFF", 3: "ALLY", 4: "MEGAMISSION",
     5: "MEGAMISSION_F", 6: "IDLE", 7: "SCATTER", 8: "DESTRUCT", 9: "DEPLOY",
@@ -70,6 +71,17 @@ def describe(record: dict) -> str:
     frame = record.get("frame", "?")
     mods = mods_text(record)
     selection = selection_text(record)
+    if kind == "click":
+        cell = record.get("cell") or {}
+        target = record.get("target")
+        if isinstance(target, dict):
+            target_text = (f"id={target.get('unique_id')}"
+                           if target.get("valid") else
+                           f"ptr={target.get('ptr')} invalid={target.get('error')}")
+        else:
+            target_text = "ground"
+        return (f"frame={frame} CLICK   cell=({cell.get('x')},{cell.get('y')}) "
+                f"target={target_text} mods={mods} selection=[{selection}]")
     if kind == "action":
         return (f"frame={frame} ACTION  {name(ACTIONS, record.get('action'))} "
                 f"obj={record.get('object')} aux={record.get('aux')} "
@@ -77,10 +89,15 @@ def describe(record: dict) -> str:
     if kind == "mission":
         x = record.get("cell_x", "?")
         y = record.get("cell_y", "?")
+        nx = record.get("nearest_x", "?")
+        ny = record.get("nearest_y", "?")
+        rtti = record.get("target_rtti", 0)
+        target_kind = record.get("source")
+        if rtti:
+            target_kind = f"{target_kind}:{RTTI.get(rtti, rtti)}"
         return (f"frame={frame} MISSION {name(MISSIONS, record.get('mission'))} "
-                f"source={record.get('source')} target_id={record.get('target_id')} "
-                f"cell=({x},{y}) target={record.get('target')} "
-                f"nearest={record.get('nearest')} mods={mods} "
+                f"target={target_kind} target_id={record.get('target_id')} "
+                f"cell=({x},{y}) nearest=({nx},{ny}) mods={mods} "
                 f"selection=[{selection}] caller={record.get('caller')}")
     if kind == "event":
         return (f"frame={frame} EVENT   {name(EVENTS, record.get('event'))} "

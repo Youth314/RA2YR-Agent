@@ -58,6 +58,19 @@ class RA2YRCppGameCommands:
         return {"rejected": [int(address) for address in
                              getattr(response, "rejected_addresses", ())]}
 
+    def ui_click_cell(self, *, x: int, y: int) -> dict[str, Any]:
+        """Dispatch a left-click at a map cell through the game UI handler."""
+        request = self.proto.commands_game.UiClickCell(x=int(x), y=int(y))
+        response = self.async_client.execute(request)
+        if not response.submitted:
+            raise RA2YRCppError(
+                "UI click submission is unknown: missing game-loop receipt; "
+                "do not automatically retry")
+        return {
+            "submitted": bool(response.submitted),
+            "clicked": bool(response.clicked),
+        }
+
     def set_building_repair(self, *, pointers: Sequence[int], on: bool) -> None:
         """Apply an explicit repair state; healing and billing continue afterwards."""
         request = self.proto.commands_game.BuildingRepair()
