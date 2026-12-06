@@ -14,8 +14,8 @@
 | 形态 | 游戏入口 | 输入 | 覆盖 |
 | --- | --- | --- | --- |
 | `Select` | 选择 UI + 编队/类型/轮换键 | 对象集合/类型/编队/筛选/框选 | F1 |
-| `Click` | `ProcessClickCoords` → `DecideAction` → `LeftMouseButtonUp` | cell 或对象引用 + 修饰键 + 模式 + 选中集 | F2、F3、部分 F4/F5/F7/F8 |
-| `Command` | `CommandClass::Execute` | 命令 ID + 选中集 + 模式 | F2 的 S/X/D/G，F4 的 K/L |
+| `Click` | `0x4AE750(target, cell, action)` | cell 或对象引用 + 修饰键 + 选中集 | F2、F3、部分 F4/F5/F7/F8 |
+| `Command` | `CommandClass::Execute` | 命令名（如 `StopObject`、`ScatterObject`、`DeployObject`、`GuardObject`）+ 选中集 | F2 的 S/X/D/G，F4 的 K/L |
 | `ModeToggle` | 维修/出售/规划/信标按钮或热键 | 模式 + 开关 | F4、F8 |
 | `Place` | 建筑放置 UI | 建筑类型 + cell/占地 + 修饰键 | F4 放置 |
 | `Superweapon` | 侧栏选择 + 点击发射 | 超武槽 + 阶段 + 目标 + 选中集 | F5 |
