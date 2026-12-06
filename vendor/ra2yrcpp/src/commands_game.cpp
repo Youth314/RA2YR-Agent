@@ -1107,6 +1107,67 @@ auto set_beacon_text() {
 }
 
 
+
+namespace {
+
+class ScopedForceKeys {
+ public:
+  explicit ScopedForceKeys(unsigned modifiers) {
+    if (modifiers == 0) {
+      return;
+    }
+    auto* mode = reinterpret_cast<unsigned*>(0xAA0444);
+    if (*mode != 0) {
+      throw std::runtime_error(
+          "keyboard recording/replay mode blocks forced modifiers");
+    }
+    old_mode_ = *mode;
+    *mode = 1;
+    active_ = true;
+
+    // Ctrl = force fire, Alt = force move, Shift = force select.
+    const unsigned pairs[] = {0xA8EC00, 0xA8EBF8, 0xA8EC08};
+    const unsigned bits[] = {1u, 2u, 4u};
+    for (unsigned group = 0; group < 3; ++group) {
+      if ((modifiers & bits[group]) == 0) {
+        continue;
+      }
+      for (unsigned offset = 0; offset < 2; ++offset) {
+        const auto address = pairs[group] + offset * 4;
+        const unsigned vk = *reinterpret_cast<unsigned*>(address);
+        auto* entry = reinterpret_cast<unsigned short*>(0xAA0168 + vk * 2);
+        saved_[saved_count_] = {entry, *entry};
+        ++saved_count_;
+        *entry = 0x8000;
+      }
+    }
+  }
+
+  ~ScopedForceKeys() {
+    for (unsigned i = 0; i < saved_count_; ++i) {
+      *saved_[i].entry = saved_[i].value;
+    }
+    if (active_) {
+      *reinterpret_cast<unsigned*>(0xAA0444) = old_mode_;
+    }
+  }
+
+  ScopedForceKeys(const ScopedForceKeys&) = delete;
+  ScopedForceKeys& operator=(const ScopedForceKeys&) = delete;
+
+ private:
+  struct Saved {
+    unsigned short* entry;
+    unsigned short value;
+  };
+  Saved saved_[6]{};
+  unsigned saved_count_ = 0;
+  unsigned old_mode_ = 0;
+  bool active_ = false;
+};
+
+}  // namespace
+
 auto ui_click() {
   return get_async_cmd<ra2yrproto::commands::UiClick>([](auto* Q) {
     auto args = Q->command_data();
@@ -1142,6 +1203,7 @@ auto ui_click() {
       }
 
       auto result = args;
+      ScopedForceKeys force_keys(args.modifiers());
       using ClickFn = void(__thiscall*)(
           void*, ObjectClass*, CellStruct, Action);
       reinterpret_cast<ClickFn>(0x4AE750)(

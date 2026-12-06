@@ -678,7 +678,8 @@ class EnginePort:
                 changed = bool(row["paused"]) == desired
             return {**row, "changed": changed}
 
-    def ui_click_cell(self, *, x: int, y: int) -> dict[str, Any]:
+    def ui_click_cell(self, *, x: int, y: int,
+                      modifiers: int = 0) -> dict[str, Any]:
         """Dispatch a ground click through the game UI handler at a map cell."""
         for value, name in ((x, "x"), (y, "y")):
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
@@ -689,7 +690,8 @@ class EnginePort:
         self._require_in_game()
         if x > 32767 or y > 32767:
             raise ValueError("cell coordinates must fit a signed 16-bit CellStruct")
-        return self._game_commands().ui_click_cell(x=x, y=y)
+        return self._game_commands().ui_click_cell(x=x, y=y,
+                                                   modifiers=modifiers)
 
     def ui_select(self, *object_ids: int) -> dict[str, Any]:
         """Apply an exact selection set through the game UI primitives."""
@@ -702,7 +704,8 @@ class EnginePort:
         return self._game_commands().ui_select(object_addresses=addresses)
 
     def ui_click_object(self, *, object_id: int,
-                        cell: tuple[int, int] | None = None) -> dict[str, Any]:
+                        cell: tuple[int, int] | None = None,
+                        modifiers: int = 0) -> dict[str, Any]:
         """Dispatch a left-click on an observed object through the UI handler."""
         if isinstance(object_id, bool) or not isinstance(object_id, int) or object_id < 0:
             raise ValueError("object_id must be a nonnegative integer")
@@ -727,7 +730,7 @@ class EnginePort:
             position = row[0]["position"]
             cell = (int(position["cell_x"]), int(position["cell_y"]))
         return self._game_commands().ui_click_object(
-            object_address=address, cell=cell)
+            object_address=address, cell=cell, modifiers=modifiers)
 
     def order_units_to_cell(self, *, unit_ids: Sequence[int] | None = None,
                             group: object = None, action: str,

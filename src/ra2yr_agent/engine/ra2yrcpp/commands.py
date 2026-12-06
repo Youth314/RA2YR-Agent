@@ -71,10 +71,12 @@ class RA2YRCppGameCommands:
                 "changed": bool(response.changed)}
 
     def ui_click(self, *, cell: tuple[int, int],
-                 object_address: int | None = None) -> dict[str, Any]:
+                 object_address: int | None = None,
+                 modifiers: int = 0) -> dict[str, Any]:
         """Dispatch one resolved click (cell plus optional object)."""
         request = self.proto.commands_game.UiClick(
-            cell_x=int(cell[0]), cell_y=int(cell[1]))
+            cell_x=int(cell[0]), cell_y=int(cell[1]),
+            modifiers=int(modifiers))
         if object_address is not None:
             request.has_object = True
             request.object_address = int(object_address)
@@ -88,14 +90,17 @@ class RA2YRCppGameCommands:
             "clicked": bool(response.clicked),
         }
 
-    def ui_click_cell(self, *, x: int, y: int) -> dict[str, Any]:
+    def ui_click_cell(self, *, x: int, y: int,
+                      modifiers: int = 0) -> dict[str, Any]:
         """Dispatch a ground click through the game UI handler."""
-        return self.ui_click(cell=(x, y))
+        return self.ui_click(cell=(x, y), modifiers=modifiers)
 
     def ui_click_object(self, *, object_address: int,
-                        cell: tuple[int, int]) -> dict[str, Any]:
+                        cell: tuple[int, int],
+                        modifiers: int = 0) -> dict[str, Any]:
         """Dispatch an object click through the game UI handler."""
-        return self.ui_click(cell=cell, object_address=object_address)
+        return self.ui_click(cell=cell, object_address=object_address,
+                             modifiers=modifiers)
 
     def set_building_repair(self, *, pointers: Sequence[int], on: bool) -> None:
         """Apply an explicit repair state; healing and billing continue afterwards."""

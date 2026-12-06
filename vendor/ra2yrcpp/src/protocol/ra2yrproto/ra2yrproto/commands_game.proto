@@ -128,10 +128,12 @@ message UiClick {
   int32 cell_y = 2;
   bool has_object = 3;
   uint32 object_address = 4;
+  // UI modifier bits: 1=Ctrl, 2=Alt, 4=Shift.
+  uint32 modifiers = 5;
   // Result only: the request was evaluated.
-  bool submitted = 5;
+  bool submitted = 6;
   // Result only: the UI handler was invoked.
-  bool clicked = 6;
+  bool clicked = 7;
 }
 
 // Applies an exact selection set through the game's own Select/Deselect
