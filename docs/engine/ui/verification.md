@@ -23,6 +23,8 @@
 | CAP-PLACE-01 / ACT-PLACE-01a | 放置已生产建筑 | `ui_place_building(type, cell)` | Power Plant、Barracks、Refinery、War Factory、AFCHQ、Battle Lab、SpySat、Chrono Sphere 等实际出现 | 3×3 地基于目标 cell 有偏移；当前光标可能影响位置 |
 | CAP-SUPER-02 / ACT-SUPER-02a | 超武对地发射 | `ui_superweapon(index, cell)` | LightningStorm、AmericanParaDrop 实际消耗并进入冷却 | index 是 SuperWeaponType 枚举，不是列表下标 |
 | CAP-SUPER-02 / ACT-SUPER-02b | 超武对对象发射 | `ui_superweapon(index, cell, target_id)` | ForceShield 对己方 CY 实际消耗并进入 `on_hold` | cell-only 不会消耗 ForceShield |
+| CAP-REPAIR-01 / ACT-REPAIR-01a | 维修建筑 | `ToggleRepair` + `ui_click_object` | 受损兵营 437→500，实际回血；高层路由内部用 Action 0xA | — |
+| CAP-SELL-01 / ACT-SELL-01a | 出售建筑 | `ToggleSell` + `ui_click_object` | 电厂消失，资金 +400；内部用 Action 0xC | — |
 | CAP-PROD-03 / ACT-PROD-03a | 暂停生产 | `ui_sidebar_cameo(..., right_click=True)` | 当前 Power Plant 进入 `paused=true` | — |
 | CAP-PROD-04 / ACT-PROD-04a | 恢复生产 | `ui_sidebar_cameo(...)` | 当前项恢复 `paused=false` | — |
 | CAP-PROD-05 / ACT-PROD-05a | 取消当前生产 | 右键当前 cameo 两次 | 生产线清空 | — |
@@ -35,7 +37,7 @@
 - Ctrl+Alt 守卫区域当前会被引擎识别成攻击移动，尚未修正。
 - 放置位置可能受当前光标 cell 影响，尚未做原子化光标覆盖。
 - 侧栏 cameo 的按压/重绘路径仍可能与真实鼠标点击有差异；右键暂停/恢复/取消已通过。
-- 维修、变卖模式点击仍未触发；已排除 action 参数与 `Display+0x1174` cell，同步疑与真实光标/上层输入有关。
+- 维修/变卖已通过 `0x4AB9B0` 的 Action 0xA/0xC 触发，并由 `UiClick` 自动路由。
 - Ctrl+Alt 守卫仍是普通移动；`keybd_event` 和 VK 表注入都没有让动作判定看到真实 Ctrl/Alt。
 - 超武只确认 LightningStorm、AmericanParaDrop、ForceShield；ChronoSphere 两段式和其他超武未确认。
 - 多选批量、联机同步、所有建筑/防御/海军的放置未系统验证。
