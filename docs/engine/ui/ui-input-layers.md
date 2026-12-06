@@ -24,16 +24,17 @@
                             │
 ┌───────────────────────────▼──────────────────────────────────┐
 │ L2 UI 决策（记录边界）                                        │
-│ 玩家点击：LeftMouseButtonUp(0x4AAE90)                         │
-│   遍历对象，调用对象 vtable +0x70 计算 Action                   │
-│   再经 0x738910 → CellClickedAction(0x4D7D50) 执行             │
+│ 玩家点击：0x4AB9B0 → 0x4AE750                                  │
+│   0x4AE750(ObjectClass* target, CellStruct cell, Action)       │
+│   遍历 CurrentObjects，调对象 vtable +0x70 计算 Action          │
+│   再调 CellClickedAction(0x4D7D50) 执行                         │
 │ 注意：DecideAction(0x692610) 主要被 AI/其他路径调用，不是玩家路径 │
 └───────────────────────────┬──────────────────────────────────┘
                             │
 ┌───────────────────────────▼──────────────────────────────────┐
 │ L3 UI 处理器（执行边界）                                      │
-│ DisplayClass::LeftMouseButtonUp(coords, cell, object, action) │
-│ DisplayClass::RightMouseButtonUp(...)                         │
+│ 0x4AE750(target, cell, action) 地面/对象点击派发                │
+│ CellClickedAction(0x4D7D50) / ObjectClickedAction(0x4D74E0)    │
 │ CommandClass::Execute(WWKey)                                  │
 │ 玩家点击/按键真正走的 UI 处理函数                              │
 └───────────────────────────┬──────────────────────────────────┘
@@ -64,9 +65,8 @@
 | --- | --- | --- | --- | --- |
 | L0 | `GScreenClass::Update` | 键码、鼠标坐标 | 原始输入分发 | 只观察，不重放 |
 | L1 | `ProcessClickCoords` | 屏幕点 | 屏幕 → cell/object | 解析目标 |
-| L2 | `DecideAction` | cell/object | 返回 Action | 让游戏决定动作 |
-| L3 | `LeftMouseButtonUp` | coords/cell/object/Action | 执行一次左键点击的 UI 效果 | 重放点击 |
-| L3 | `RightMouseButtonUp` | 参数待确认 | 右键取消/滚动 | 重放右键 |
+| L2 | `0x4AE750` | target/cell/action | 遍历选中集，调对象 `+0x70` 得 Action | 重放点击 |
+| L3 | `CellClickedAction` / `ObjectClickedAction` | Action/target/cell | 执行一次点击的 UI 效果 | 由 L2 调用 |
 | L3 | `CommandClass::Execute` | `WWKey` | 执行键盘命令 | 重放热键 |
 | L4 | `ClickMission` / `ClickEvent` | 内部参数 | 引擎下单/事件 | 不使用 |
 
@@ -82,7 +82,7 @@ L4 的代码是引擎实现细节，语义可能与玩家看到的不一致：
 
 ## 记录 L2 决策依据
 
-记录的是 `DecideAction` 做判断时看到的东西，而不是它的返回值。具体读取清单见[L2 决策读取](decide-action-reads.md)。
+记录的是 `0x4AE750`/对象 `+0x70` 做判断时看到的东西，而不是它的返回值。
 
 - `click.cell` / `click.object`：L1 解析出的点击目标；
 - `selection`：当前选中对象 ID；
@@ -94,20 +94,22 @@ L4 的代码是引擎实现细节，语义可能与玩家看到的不一致：
 - `target`：目标对象 ID（不记录伪装的“显示类型”，让游戏在重放时自己解析）；
 - `frame`：过期检查。
 
-`DecideAction` 的返回值 Action 只是中间产物，不进入记录。
+对象 `+0x70` 返回的 Action 只是中间产物，不进入记录。
 
 ## 重放方式
 
 1. 恢复记录中的选中集、模式和玩家状态；
-2. 用同样的 `cell`/`object` 调用 `DecideAction`；
-3. 把返回的 Action 交给 `LeftMouseButtonUp` 执行；
+2. 地面点击调用 `0x4AE750(nullptr, cell, Action::Move)`；
+3. 对象点击调用 `0x4AE750(target, cell, Action::Move)`，由对象 `+0x74` 重新计算动作；
 4. 用状态变化验证实际效果。
 
-对外可以封装成一个 `ClickDecision(context)`，不暴露 Action。这样重放的是“决策依据”，不是“决策结果”。
+`0x4AE750` 会把 cell 夹进当前战术视图，且 `CellClickedAction` 会拒绝视野外目标；因此远处 cell 需要先移动镜头，或由上层显式提供 `FocusCell`。
+
+对外可以封装成一个 `ClickCell(context)`/`ClickObject(context)`，不暴露 Action。这样重放的是“决策依据”，不是“决策结果”。
 
 ## 自动降级与对象差异
 
-游戏会对非法/不支持的组合自动降级（例如 MCV 的攻击移动退化为移动），并按对象类型走不同的点击处理实现。调用底层 `Action`/`CellClickedAction` 会绕过这层降级和校验，需要自行补规则；因此重放应尽量停在 `LeftMouseButtonUp` 这类上层 UI 入口，让游戏自己决定降级和拒绝。
+游戏会对非法/不支持的组合自动降级（例如 MCV 的攻击移动退化为移动），并按对象类型走不同的点击处理实现。调用底层 `Action`/`CellClickedAction` 会绕过这层降级和校验，需要自行补规则；因此重放应停在 `0x4AE750` 这类上层 UI 入口，让游戏自己决定降级和拒绝。
 
 ## 边界
 
