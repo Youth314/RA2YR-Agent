@@ -23,6 +23,7 @@
 | CAP-PLACE-01 / ACT-PLACE-01a | 放置已生产建筑 | `ui_place_building(type, cell)` | Power Plant、Barracks、Refinery、War Factory、AFCHQ、Battle Lab、SpySat、Chrono Sphere 等实际出现 | 3×3 地基于目标 cell 有偏移；当前光标可能影响位置 |
 | CAP-SUPER-02 / ACT-SUPER-02a | 超武对地发射 | `ui_superweapon(index, cell)` | LightningStorm、AmericanParaDrop 实际消耗并进入冷却 | index 是 SuperWeaponType 枚举，不是列表下标 |
 | CAP-SUPER-02 / ACT-SUPER-02b | 超武对对象发射 | `ui_superweapon(index, cell, target_id)` | ForceShield 对己方 CY 实际消耗并进入 `on_hold` | cell-only 不会消耗 ForceShield |
+| CAP-GUARD-01 / ACT-GUARD-01a | 守卫区域（Ctrl+Alt） | `ui_click_up(..., modifiers=3, decide=True)` / `ui_click_cell(..., decide=True)` | GI 对兵营旁 cell 进入守卫；由 `DecideAction` 计算 action | 需要 `decide=True`，不要硬编码 action |
 | CAP-SPY-02 / ACT-SPY-02b | 强制伪装成己方步兵 | `ui_select(spy)` + `ui_click_object(own_infantry, modifiers=1)` | Spy 对己方警犬伪装成功；捕获 `force_fire=true` | 目标是步兵；目标类型需允许伪装 |
 | CAP-REPAIR-01 / ACT-REPAIR-01a | 维修建筑 | `ToggleRepair` + `ui_click_object` | 受损兵营 437→500，实际回血；高层路由内部用 Action 0xA | — |
 | CAP-SELL-01 / ACT-SELL-01a | 出售建筑 | `ToggleSell` + `ui_click_object` | 电厂消失，资金 +400；内部用 Action 0xC | — |
@@ -39,7 +40,7 @@
 - 放置位置可能受当前光标 cell 影响，尚未做原子化光标覆盖。
 - 侧栏 cameo 的按压/重绘路径仍可能与真实鼠标点击有差异；右键暂停/恢复/取消已通过。
 - 维修/变卖已通过 `0x4AB9B0` 的 Action 0xA/0xC 触发，并由 `UiClick` 自动路由。
-- Ctrl+Alt 守卫仍是普通移动；`keybd_event` 和 VK 表注入都没有让动作判定看到真实 Ctrl/Alt。
+- Ctrl+Alt 守卫已通过 `DecideAction + DecideAction` 决策路径；不要硬编码 action。
 - 间谍 Ctrl 强制伪装已通过（对己方警犬）。
 - 超武只确认 LightningStorm、AmericanParaDrop、ForceShield；ChronoSphere 两段式和其他超武未确认。
 - 多选批量、联机同步、所有建筑/防御/海军的放置未系统验证。

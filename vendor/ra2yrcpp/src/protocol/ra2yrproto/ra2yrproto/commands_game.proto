@@ -136,6 +136,8 @@ message UiClick {
   bool clicked = 7;
   // Optional Action argument for dispatch; 0 = Move.
   uint32 action = 8;
+  // Let the game's DecideAction compute the action from current state.
+  bool decide = 9;
 }
 
 // Applies an exact selection set through the game's own Select/Deselect
@@ -234,6 +236,10 @@ message UiClickUp {
   uint32 action = 5;
   bool submitted = 6;
   bool clicked = 7;
+  // UI modifier bits: 1=Ctrl, 2=Alt, 4=Shift.
+  uint32 modifiers = 8;
+  // Let the game's DecideAction compute the action from current state.
+  bool decide = 9;
 }
 
 // Area-guard click with real Ctrl+Alt key state.

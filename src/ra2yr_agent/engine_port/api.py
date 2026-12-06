@@ -679,7 +679,8 @@ class EnginePort:
             return {**row, "changed": changed}
 
     def ui_click_cell(self, *, x: int, y: int,
-                      modifiers: int = 0, action: int = 0) -> dict[str, Any]:
+                      modifiers: int = 0, action: int = 0,
+                      decide: bool = False) -> dict[str, Any]:
         """Dispatch a ground click through the game UI handler at a map cell."""
         for value, name in ((x, "x"), (y, "y")):
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
@@ -692,7 +693,8 @@ class EnginePort:
             raise ValueError("cell coordinates must fit a signed 16-bit CellStruct")
         return self._game_commands().ui_click_cell(x=x, y=y,
                                                    modifiers=modifiers,
-                                                   action=action)
+                                                   action=action,
+                                                   decide=decide)
 
     def ui_commands(self) -> list[str]:
         """List the game command names available to UiCommand."""
@@ -704,13 +706,15 @@ class EnginePort:
 
     def ui_click_up(self, *, cell: tuple[int, int],
                     target_id: int | None = None,
-                    action: int = 0) -> dict[str, Any]:
+                    action: int = 0, modifiers: int = 0,
+                    decide: bool = False) -> dict[str, Any]:
         """Dispatch a direct LeftMouseButtonUp click at a cell/object."""
         if not isinstance(cell, tuple) or len(cell) != 2:
             raise ValueError("cell must be a (x, y) tuple")
         address = None if target_id is None else self._pool.resolve_address(target_id)
         return self._game_commands().ui_click_up(
-            cell=cell, object_address=address, action=action)
+            cell=cell, object_address=address, action=action,
+            modifiers=modifiers, decide=decide)
 
     def ui_area_guard(self, *, cell: tuple[int, int],
                        target_id: int | None = None) -> dict[str, Any]:
@@ -828,7 +832,8 @@ class EnginePort:
 
     def ui_click_object(self, *, object_id: int,
                         cell: tuple[int, int] | None = None,
-                        modifiers: int = 0, action: int = 0) -> dict[str, Any]:
+                        modifiers: int = 0, action: int = 0,
+                        decide: bool = False) -> dict[str, Any]:
         """Dispatch a left-click on an observed object through the UI handler."""
         if isinstance(object_id, bool) or not isinstance(object_id, int) or object_id < 0:
             raise ValueError("object_id must be a nonnegative integer")
@@ -858,7 +863,7 @@ class EnginePort:
             cell = (int(position["cell_x"]), int(position["cell_y"]))
         return self._game_commands().ui_click_object(
             object_address=address, cell=cell, modifiers=modifiers,
-            action=action)
+            action=action, decide=decide)
 
     def order_units_to_cell(self, *, unit_ids: Sequence[int] | None = None,
                             group: object = None, action: str,

@@ -1210,6 +1210,20 @@ auto ui_click() {
       ScopedForceKeys force_keys(args.modifiers());
       auto* display_bytes = reinterpret_cast<unsigned char*>(display);
       *reinterpret_cast<CellStruct*>(display_bytes + 0x1174) = cell;
+      if (args.decide()) {
+        const CoordStruct coord = CellClass::Cell2Coord(cell);
+        using DecideFn = int(__thiscall*)(void*, const CellStruct*, void*, unsigned);
+        const int action = reinterpret_cast<DecideFn>(0x692610)(
+            display, &cell, target, 0);
+        using LeftUpFn = void(__thiscall*)(
+            void*, const CoordStruct*, const CellStruct*, void*, int, unsigned);
+        reinterpret_cast<LeftUpFn>(0x4AB9B0)(
+            display, &coord, &cell, target, action, 0);
+        result.set_clicked(true);
+        result.set_submitted(true);
+        command->command_data()->M.PackFrom(result);
+        return;
+      }
       if (target != nullptr &&
           (display_bytes[0x11B0] || display_bytes[0x11B1])) {
         const int mode_action = display_bytes[0x11B0] ? 0xA : 0xC;
@@ -1620,10 +1634,17 @@ auto ui_click_up() {
       cell.X = static_cast<short>(args.cell_x());
       cell.Y = static_cast<short>(args.cell_y());
       const CoordStruct coord = CellClass::Cell2Coord(cell);
+      int action = static_cast<int>(args.action());
+      ScopedForceKeys force_keys(args.modifiers());
+      if (args.decide()) {
+        using DecideFn = int(__thiscall*)(void*, const CellStruct*, void*, unsigned);
+        action = reinterpret_cast<DecideFn>(0x692610)(
+            display, &cell, target, 0);
+      }
       using LeftUpFn = void(__thiscall*)(
           void*, const CoordStruct*, const CellStruct*, void*, int, unsigned);
       reinterpret_cast<LeftUpFn>(0x4AB9B0)(
-          display, &coord, &cell, target, static_cast<int>(args.action()), 0);
+          display, &coord, &cell, target, action, 0);
       auto result = args;
       result.set_clicked(true);
       result.set_submitted(true);
