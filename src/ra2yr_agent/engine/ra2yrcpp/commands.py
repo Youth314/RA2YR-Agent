@@ -58,6 +58,18 @@ class RA2YRCppGameCommands:
         return {"rejected": [int(address) for address in
                              getattr(response, "rejected_addresses", ())]}
 
+    def ui_select(self, *, object_addresses: Sequence[int]) -> dict[str, Any]:
+        """Apply an exact selection set through the game UI primitives."""
+        request = self.proto.commands_game.UiSelect()
+        request.object_addresses.extend(int(v) for v in object_addresses)
+        response = self.async_client.execute(request)
+        if not response.submitted:
+            raise RA2YRCppError(
+                "UI selection submission is unknown: missing game-loop "
+                "receipt; do not automatically retry")
+        return {"submitted": bool(response.submitted),
+                "changed": bool(response.changed)}
+
     def ui_click(self, *, cell: tuple[int, int],
                  object_address: int | None = None) -> dict[str, Any]:
         """Dispatch one resolved click (cell plus optional object)."""

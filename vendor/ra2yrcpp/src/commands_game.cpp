@@ -1153,6 +1153,50 @@ auto ui_click() {
   });
 }
 
+
+auto ui_select() {
+  return get_async_cmd<ra2yrproto::commands::UiSelect>([](auto* Q) {
+    auto args = Q->command_data();
+    auto* command = Q->c;
+
+    get_gameloop_command(Q, [args, command](auto* cb) {
+      using SelectFn = bool(__thiscall*)(void*);
+      using DeselectFn = void(__thiscall*)(void*);
+      auto select = reinterpret_cast<SelectFn>(0x5F4520);
+      auto deselect = reinterpret_cast<DeselectFn>(0x5F44A0);
+
+      std::set<unsigned> wanted;
+      for (const auto address : args.object_addresses()) {
+        wanted.insert(address);
+      }
+
+      bool changed = true;
+      auto* array = TechnoClass::Array.get();
+      for (int i = 0; i < array->Count; ++i) {
+        auto* object = array->GetItem(i);
+        if (object == nullptr) {
+          continue;
+        }
+        const unsigned address = reinterpret_cast<unsigned>(object);
+        const bool should_select = wanted.count(address) != 0;
+        if (should_select && !object->IsSelected) {
+          if (object->Owner == nullptr) {
+            changed = false;
+          } else if (!select(object)) {
+            changed = false;
+          }
+        } else if (!should_select && object->IsSelected) {
+          deselect(object);
+        }
+      }
+      auto result = args;
+      result.set_changed(changed);
+      result.set_submitted(true);
+      command->command_data()->M.PackFrom(result);
+    });
+  });
+}
+
 std::map<std::string, ra2yrcpp::command::iservice_cmd::handler_t>
 ra2yrcpp::commands_game::get_commands() {
   return {
@@ -1167,6 +1211,7 @@ ra2yrcpp::commands_game::get_commands() {
       place_beacon(),        //
       remove_beacon(),       //
       set_beacon_text(),     //
-      ui_click()             //
+      ui_click(),            //
+      ui_select()            //
   };
 }

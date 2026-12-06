@@ -133,3 +133,14 @@ message UiClick {
   // Result only: the UI handler was invoked.
   bool clicked = 6;
 }
+
+// Applies an exact selection set through the game's own Select/Deselect
+// primitives. An empty list clears the current selection.
+message UiSelect {
+  repeated uint32 object_addresses = 1;
+  // Result only: the request was evaluated.
+  bool submitted = 2;
+  // Result only: every requested selection state was already correct or
+  // accepted by the game.
+  bool changed = 3;
+}

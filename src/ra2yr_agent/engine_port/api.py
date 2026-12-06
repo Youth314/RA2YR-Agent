@@ -691,6 +691,16 @@ class EnginePort:
             raise ValueError("cell coordinates must fit a signed 16-bit CellStruct")
         return self._game_commands().ui_click_cell(x=x, y=y)
 
+    def ui_select(self, *object_ids: int) -> dict[str, Any]:
+        """Apply an exact selection set through the game UI primitives."""
+        self.refresh_state(force=True)
+        if self._game_info["stage"] is not GameStage.IN_GAME:
+            raise ActionError("not_in_game", "no active match", retryable=True)
+        self._require_in_game()
+        addresses = [self._pool.resolve_address(object_id)
+                     for object_id in object_ids]
+        return self._game_commands().ui_select(object_addresses=addresses)
+
     def ui_click_object(self, *, object_id: int,
                         cell: tuple[int, int] | None = None) -> dict[str, Any]:
         """Dispatch a left-click on an observed object through the UI handler."""
