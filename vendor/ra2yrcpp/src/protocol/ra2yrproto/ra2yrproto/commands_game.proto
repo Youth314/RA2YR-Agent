@@ -199,3 +199,16 @@ message UiSuperweapon {
   // Result only: an action was produced and the target click was dispatched.
   bool fired = 7;
 }
+
+// Enumerates or clicks a sidebar cameo by AbstractType/ItemIndex.
+message UiSidebarCameo {
+  int32 tab = 1;
+  int32 item_type = 2;
+  int32 item_index = 3;
+  // Result only: the request was evaluated.
+  bool submitted = 4;
+  // Result only: CameoClass::Action accepted the request.
+  bool clicked = 5;
+  // Result only: "type:index" list when item_type is negative.
+  repeated string available = 6;
+}

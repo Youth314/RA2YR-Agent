@@ -701,6 +701,27 @@ class EnginePort:
         self._require_in_game()
         return self._game_commands().ui_command(name="").get("available", [])
 
+    def ui_sidebar_cameos(self, *, tab: int) -> list[str]:
+        """List the cameos on a sidebar tab as "type:index"."""
+        if isinstance(tab, bool) or not isinstance(tab, int) or not 0 <= tab <= 3:
+            raise ValueError("tab must be an integer in 0..3")
+        self.refresh_state(force=True)
+        self._require_in_game()
+        return self._game_commands().ui_sidebar_cameo(
+            tab=tab, item_type=-1, item_index=-1).get("available", [])
+
+    def ui_sidebar_cameo(self, *, tab: int, item_type: int,
+                         item_index: int) -> dict[str, Any]:
+        """Click one sidebar cameo selected by AbstractType/ItemIndex."""
+        for value, name in ((tab, "tab"), (item_type, "item_type"),
+                            (item_index, "item_index")):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{name} must be a nonnegative integer")
+        self.refresh_state(force=True)
+        self._require_in_game()
+        return self._game_commands().ui_sidebar_cameo(
+            tab=tab, item_type=item_type, item_index=item_index)
+
     def ui_superweapon(self, *, index: int, cell: tuple[int, int],
                        target_id: int | None = None) -> dict[str, Any]:
         """Click a SuperWeaponType target; index is the 0..11 type enum."""

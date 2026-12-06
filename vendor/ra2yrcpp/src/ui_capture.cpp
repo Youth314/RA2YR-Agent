@@ -75,6 +75,9 @@ bool force_key(int address) {
   auto* input = *reinterpret_cast<void**>(0x87F770);
   auto is_pressed = reinterpret_cast<IsKeyPressedFn>(0x54F5C0);
   const u32 key = *reinterpret_cast<u32*>(address);
+  if (key == 0 || key > 255) {
+    return false;
+  }
   return input != nullptr && is_pressed(input, static_cast<int>(key));
 }
 

@@ -1136,6 +1136,9 @@ class ScopedForceKeys {
       for (unsigned offset = 0; offset < 2; ++offset) {
         const auto address = pairs[group] + offset * 4;
         const unsigned vk = *reinterpret_cast<unsigned*>(address);
+        if (vk == 0 || vk > 255) {
+          continue;
+        }
         auto* entry = reinterpret_cast<unsigned short*>(0xAA0168 + vk * 2);
         saved_[saved_count_] = {entry, *entry};
         ++saved_count_;
@@ -1476,6 +1479,75 @@ auto ui_superweapon() {
   });
 }
 
+
+auto ui_sidebar_cameo() {
+  return get_async_cmd<ra2yrproto::commands::UiSidebarCameo>([](auto* Q) {
+    auto args = Q->command_data();
+    auto* command = Q->c;
+
+    get_gameloop_command(Q, [args, command](auto* cb) {
+      if (args.tab() < 0 || args.tab() > 3) {
+        throw std::runtime_error("sidebar tab must be 0..3");
+      }
+      auto* display = DisplayClass::Instance.get();
+      if (display == nullptr) {
+        throw std::runtime_error("no display instance");
+      }
+      using SetTabFn = void(__thiscall*)(void*, int);
+      reinterpret_cast<SetTabFn>(0x6A7590)(display, args.tab());
+
+      auto* base = reinterpret_cast<unsigned char*>(0xB07E80);
+      auto* wanted_parent = reinterpret_cast<unsigned char*>(display) +
+                            0x1544 + args.tab() * 0xF94;
+      void* match = nullptr;
+      auto result = args;
+      for (int i = 0; i < 0xF0; ++i) {
+        auto* cameo = base + i * 0x38;
+        if (*reinterpret_cast<unsigned*>(cameo) != 0x7F2FCCu) {
+          continue;
+        }
+        auto* parent = *reinterpret_cast<unsigned char**>(cameo + 0x2C);
+        if (parent != wanted_parent) {
+          continue;
+        }
+        const int row = *reinterpret_cast<int*>(parent + 0x44);
+        const int pos = *reinterpret_cast<int*>(cameo + 0x30);
+        const int idx = pos + row * 2;
+        const int count = *reinterpret_cast<int*>(parent + 0x54);
+        if (idx < 0 || idx >= count) {
+          continue;
+        }
+        auto* build_type = parent + 0x58 + idx * 0x34;
+        const int item_index = *reinterpret_cast<int*>(build_type);
+        const int item_type = *reinterpret_cast<int*>(build_type + 4);
+        if (args.item_type() < 0) {
+          result.add_available(std::to_string(item_type) + ":" +
+                               std::to_string(item_index));
+        } else if (item_type == args.item_type() &&
+                   item_index == args.item_index()) {
+          match = cameo;
+          break;
+        }
+      }
+      if (args.item_type() < 0) {
+        result.set_submitted(true);
+        command->command_data()->M.PackFrom(result);
+        return;
+      }
+      if (match == nullptr) {
+        throw std::runtime_error("sidebar cameo is not available");
+      }
+      using ActionFn = bool(__thiscall*)(void*, unsigned, unsigned*, unsigned);
+      unsigned key = 0;
+      const bool clicked = reinterpret_cast<ActionFn>(0x6AAD00)(
+          match, 0x1u, &key, 0u);
+      result.set_clicked(clicked);
+      result.set_submitted(true);
+      command->command_data()->M.PackFrom(result);
+    });
+  });
+}
+
 std::map<std::string, ra2yrcpp::command::iservice_cmd::handler_t>
 ra2yrcpp::commands_game::get_commands() {
   return {
@@ -1496,6 +1568,7 @@ ra2yrcpp::commands_game::get_commands() {
       ui_right_click(),      //
       ui_sidebar_tab(),      //
       ui_place_building(),   //
-      ui_superweapon()       //
+      ui_superweapon(),      //
+      ui_sidebar_cameo()     //
   };
 }

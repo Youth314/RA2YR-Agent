@@ -58,6 +58,20 @@ class RA2YRCppGameCommands:
         return {"rejected": [int(address) for address in
                              getattr(response, "rejected_addresses", ())]}
 
+    def ui_sidebar_cameo(self, *, tab: int, item_type: int = -1,
+                         item_index: int = -1) -> dict[str, Any]:
+        """List or click a sidebar cameo by AbstractType/ItemIndex."""
+        request = self.proto.commands_game.UiSidebarCameo(
+            tab=int(tab), item_type=int(item_type), item_index=int(item_index))
+        response = self.async_client.execute(request)
+        if not response.submitted:
+            raise RA2YRCppError(
+                "sidebar cameo submission is unknown: missing game-loop "
+                "receipt; do not automatically retry")
+        return {"submitted": bool(response.submitted),
+                "clicked": bool(response.clicked),
+                "available": list(response.available)}
+
     def ui_superweapon(self, *, index: int, cell: tuple[int, int],
                        object_address: int | None = None) -> dict[str, Any]:
         """Click a SuperWeaponType target; index is the 0..11 type enum."""
