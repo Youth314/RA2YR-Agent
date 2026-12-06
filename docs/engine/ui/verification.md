@@ -31,6 +31,7 @@
 | CAP-PROD-03 / ACT-PROD-03a | 暂停生产 | `ui_sidebar_cameo(..., right_click=True)` | 当前 Power Plant 进入 `paused=true` | — |
 | CAP-PROD-04 / ACT-PROD-04a | 恢复生产 | `ui_sidebar_cameo(...)` | 当前项恢复 `paused=false` | — |
 | CAP-PROD-05 / ACT-PROD-05a | 取消当前生产 | 右键当前 cameo 两次 | 生产线清空 | — |
+| CAP-PROD-06 / ACT-PROD-06a | 移除排队项 | `ui_sidebar_cameo(..., right_click=True)` | GI queue count 2→1→0；随后左键恢复当前项 | 右键同 cameo 会同时暂停当前项 |
 | CAP-PROD-07 / ACT-PROD-07a | 取消就绪建筑 | 右键就绪 cameo | 就绪项清空并退款 | — |
 | CAP-PROD-08 / ACT-PROD-08a | 取消全部排队 | `ui_sidebar_cameo(..., right_click=True, shift=True)` | 当前与队列清空 | 排队项移除（PROD-06）未单独验证 |
 
