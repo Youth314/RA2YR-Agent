@@ -59,6 +59,10 @@
 | `is_dead` | 是否死亡 | 同上 | 错误处理 |
 
 
+## 对象 ID 生命周期
+
+Python 侧 `object_id` 是观察池快照的句柄，不是跨帧稳定的游戏指针。对象死亡、离场或池重排后，同一 `object_id` 可能过期或指向新对象；调用前必须 `refresh_state(force=True)` 并重新 `query_units`/`query_buildings`，不要跨帧缓存 ID。`resolve_address` 对未知/过期 ID 抛 `QueryValidationError`，调用方应重新查询，而不是重试旧 ID。
+
 ## 键状态来源
 
 | 状态 | 游戏来源 | 是否 L2 直接读取 |
