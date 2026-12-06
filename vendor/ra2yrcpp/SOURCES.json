@@ -36727,7 +36727,7 @@
       "component": "."
     },
     "src/commands_game.cpp": {
-      "sha256": "97abf58ba3de560dbc96b67c857aeefd220d7a12313b1a4e7c94fc220e1f2641",
+      "sha256": "f8b5f21134df23d87e1c2c5ec5b23685c1ae4cce1492188c135f36fb61b46d0f",
       "git_blob": "8f894f69b8721e3b386e2a7e10a3b68c4a662e83",
       "mode": "100644",
       "source_path": "src/commands_game.cpp",
@@ -37547,7 +37547,7 @@
       "reason": "Declare the production control commands"
     },
     "src/commands_game.cpp": {
-      "sha256": "97abf58ba3de560dbc96b67c857aeefd220d7a12313b1a4e7c94fc220e1f2641",
+      "sha256": "f8b5f21134df23d87e1c2c5ec5b23685c1ae4cce1492188c135f36fb61b46d0f",
       "reason": "Pass target objects through for attack/capture/repair, dispatch guard as Area_Guard, stop as the idle event, attack_ground on a cell, protect a friendly target, repack a building through its cell-click slot, enqueue multiplayer repair as a standard REPAIR OutList event using verified UniqueID/Abstract RTTI, preserve explicit single-player repair, enqueue multiplayer superweapon launch as a standard SPECIAL_PLACE OutList event while keeping direct single-player dispatch, queue the two Chronosphere stages as ordered SPECIAL_PLACE events in multiplayer, and name the out-of-map destination error, and place, remove and retitle beacons through the manager's select-then-act path, and report per-source rejections for partial unit order batches"
     },
     "src/ra2/state_context.cpp": {

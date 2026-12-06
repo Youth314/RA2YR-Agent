@@ -1682,6 +1682,7 @@ auto ui_area_guard() {
   });
 }
 
+
 std::map<std::string, ra2yrcpp::command::iservice_cmd::handler_t>
 ra2yrcpp::commands_game::get_commands() {
   return {
