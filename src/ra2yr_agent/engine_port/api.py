@@ -705,6 +705,14 @@ class EnginePort:
         """Apply one explicit UI mode through the game's own setter."""
         return self.ui_sequence([{"op": "set_mode", "mode": mode, "on": on}])
 
+    def ui_path_loop(self, cell: tuple[int, int]) -> dict[str, Any]:
+        """Close the planning path at an existing node cell."""
+        if (not isinstance(cell, tuple) or len(cell) != 2 or
+                any(isinstance(v, bool) or not isinstance(v, int) or v < 0
+                    for v in cell)):
+            raise ValueError("cell must be a nonnegative (x, y) tuple")
+        return self.ui_sequence([{"op": "path_loop", "cell": cell}])
+
     def ui_commands(self) -> list[str]:
         """List the game command names available to UiCommand."""
         self.refresh_state(force=True)

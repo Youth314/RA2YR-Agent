@@ -246,6 +246,14 @@ class RA2YRCppGameCommands:
                 item.set_modifiers.ctrl = bool(operation.get("ctrl"))
                 item.set_modifiers.alt = bool(operation.get("alt"))
                 item.set_modifiers.shift = bool(operation.get("shift"))
+            elif kind == "path_loop":
+                cell = operation.get("cell")
+                if (not isinstance(cell, tuple) or len(cell) != 2 or
+                        any(isinstance(v, bool) or not isinstance(v, int) or v < 0
+                            for v in cell)):
+                    raise ValueError(f"operation {index} needs a nonnegative cell")
+                item.path_loop.cell_x = int(cell[0])
+                item.path_loop.cell_y = int(cell[1])
             elif kind == "click":
                 cell = operation.get("cell")
                 if (not isinstance(cell, tuple) or len(cell) != 2 or

@@ -158,12 +158,18 @@ message UiSetModifiers {
   bool shift = 3;
 }
 
+message UiPathLoop {
+  int32 cell_x = 1;
+  int32 cell_y = 2;
+}
+
 message UiOperation {
   oneof op {
     UiSetSelection set_selection = 1;
     UiSetMode set_mode = 2;
     UiSetModifiers set_modifiers = 3;
     UiClick click = 4;
+    UiPathLoop path_loop = 5;
   }
 }
 

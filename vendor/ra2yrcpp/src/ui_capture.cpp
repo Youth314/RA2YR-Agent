@@ -324,3 +324,70 @@ DEFINE_HOOK(0x4AC700, UiModeProbe, 0x6) {
   emit(body);
   return 0;
 }
+
+
+DEFINE_HOOK(0x4AAE90, UiDownProbe, 0x8) {
+  if (!capture_enabled()) {
+    return 0;
+  }
+  auto* regs = reinterpret_cast<X86Regs*>(R);
+  const u32 a1 = stack_arg(regs, 0x4);
+  const u32 a2 = stack_arg(regs, 0x8);
+  const u32 a3 = stack_arg(regs, 0xC);
+  const u32 a4 = stack_arg(regs, 0x10);
+  const u32 a5 = stack_arg(regs, 0x14);
+  auto* display = reinterpret_cast<unsigned char*>(0x87F7E8);
+  char buffer[256];
+  std::snprintf(buffer, sizeof(buffer),
+                "\"kind\":\"down_probe\",\"a1\":%u,\"a2\":%u,\"a3\":%u,"
+                "\"a4\":%u,\"a5\":%u,\"planning\":%s",
+                a1, a2, a3, a4, a5, display[0x11B3] ? "true" : "false");
+  std::string body(buffer);
+  append_display_state(body, display);
+  emit(body);
+  return 0;
+}
+
+
+DEFINE_HOOK(0x54F5C0, UiKeyProbe, 0xB) {
+  if (!capture_enabled()) {
+    return 0;
+  }
+  auto* regs = reinterpret_cast<X86Regs*>(R);
+  const u32 key = stack_arg(regs, 0x4) & 0xFFu;
+  if (key != 0x5A) {
+    return 0;
+  }
+  static unsigned count = 0;
+  if (++count > 200) {
+    return 0;
+  }
+  const u32 caller = stack_arg(regs, 0x0);
+  char buffer[128];
+  std::snprintf(buffer, sizeof(buffer),
+                "\"kind\":\"key_probe\",\"key\":%u,\"caller\":%u", key, caller);
+  emit(buffer);
+  return 0;
+}
+
+
+DEFINE_HOOK(0x54F790, UiKeyboardProbe, 0x7) {
+  if (!capture_enabled()) {
+    return 0;
+  }
+  auto* regs = reinterpret_cast<X86Regs*>(R);
+  static unsigned count = 0;
+  if (++count > 100) {
+    return 0;
+  }
+  const u32 a1 = stack_arg(regs, 0x4);
+  const u32 a2 = stack_arg(regs, 0x8);
+  const u32 a3 = stack_arg(regs, 0xC);
+  const u32 a4 = stack_arg(regs, 0x10);
+  char buffer[160];
+  std::snprintf(buffer, sizeof(buffer),
+                "\"kind\":\"keyboard_probe\",\"a1\":%u,\"a2\":%u,"
+                "\"a3\":%u,\"a4\":%u", a1, a2, a3, a4);
+  emit(buffer);
+  return 0;
+}

@@ -1231,15 +1231,8 @@ void apply_mode(void* display, int mode, bool on) {
       break;
     }
     case ra2yrproto::commands::UI_MODE_WAYPOINT: {
-      using Fn = void(__thiscall*)(void*, int, int);
-      reinterpret_cast<Fn>(0x4AC700)(display, value, 0);
-      auto* bytes = reinterpret_cast<unsigned char*>(display);
-      auto* anchor = reinterpret_cast<unsigned*>(bytes + 0x11BC);
-      if (on) {
-        *anchor = reinterpret_cast<unsigned>(bytes + 0x11C0);
-      } else {
-        *anchor = 0;
-      }
+      using Fn = void(__stdcall*)(unsigned);
+      reinterpret_cast<Fn>(0x536750)(on ? 0x5Au : 0x85Au);
       break;
     }
     case ra2yrproto::commands::UI_MODE_BEACON: {
@@ -1257,12 +1250,6 @@ void dispatch_click(void* display, const CellStruct& cell, ObjectClass* target) 
   *reinterpret_cast<CellStruct*>(bytes + 0x1174) = cell;
   const CoordStruct coord = CellClass::Cell2Coord(cell);
   using DecideFn = int(__thiscall*)(void*, const CellStruct*, void*, unsigned);
-  const int down_action = reinterpret_cast<DecideFn>(0x692610)(
-      display, &cell, target, 1);
-  using LeftDownFn = void(__thiscall*)(
-      void*, const CellStruct*, void*, unsigned, int, unsigned);
-  reinterpret_cast<LeftDownFn>(0x4AAE90)(
-      display, &cell, target, 0, down_action, 0);
   const int action = reinterpret_cast<DecideFn>(0x692610)(
       display, &cell, target, 0);
   using LeftUpFn = void(__thiscall*)(
@@ -1271,6 +1258,36 @@ void dispatch_click(void* display, const CellStruct& cell, ObjectClass* target) 
       display, &coord, &cell, target, action, 0);
 }
 
+
+void* find_planning_node(const CellStruct& cell) {
+  auto* items = *reinterpret_cast<void***>(0xAC4B34);
+  const int count = *reinterpret_cast<int*>(0xAC4B40);
+  if (items == nullptr || count <= 0) {
+    return nullptr;
+  }
+  using CoordFn = void(__thiscall*)(void*, CoordStruct*);
+  for (int i = 0; i < count; ++i) {
+    void* node = items[i];
+    if (node == nullptr) {
+      continue;
+    }
+    CoordStruct coord{};
+    reinterpret_cast<CoordFn>(0x6343C0)(node, &coord);
+    if ((coord.X >> 8) == cell.X && (coord.Y >> 8) == cell.Y) {
+      return node;
+    }
+  }
+  return nullptr;
+}
+
+void loop_planning_path(const CellStruct& cell) {
+  void* node = find_planning_node(cell);
+  if (node == nullptr) {
+    throw std::runtime_error("no planning node at this cell");
+  }
+  *reinterpret_cast<void**>(0xAC4C38) = node;
+  reinterpret_cast<void(*)()>(0x63AD50)();
+}
 }  // namespace
 
 auto ui_click() {
@@ -1343,6 +1360,18 @@ auto ui_sequence() {
               if (op.set_modifiers().alt()) modifiers |= 2u;
               if (op.set_modifiers().shift()) modifiers |= 4u;
               break;
+            case ra2yrproto::commands::UiOperation::kPathLoop: {
+              const auto& loop = op.path_loop();
+              if (loop.cell_x() < 0 || loop.cell_x() > 32767 ||
+                  loop.cell_y() < 0 || loop.cell_y() > 32767) {
+                throw std::runtime_error("cell coordinates do not fit CellStruct");
+              }
+              CellStruct cell{};
+              cell.X = static_cast<short>(loop.cell_x());
+              cell.Y = static_cast<short>(loop.cell_y());
+              loop_planning_path(cell);
+              break;
+            }
             case ra2yrproto::commands::UiOperation::kClick: {
               const auto& click = op.click();
               if (click.cell_x() < 0 || click.cell_x() > 32767 ||
