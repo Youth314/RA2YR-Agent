@@ -189,13 +189,10 @@ class RA2YRCppGameCommands:
                 "changed": bool(response.changed)}
 
     def ui_click(self, *, cell: tuple[int, int],
-                 object_address: int | None = None,
-                 modifiers: int = 0, action: int = 0,
-                 decide: bool = False) -> dict[str, Any]:
-        """Dispatch one resolved click (cell plus optional object)."""
+                 object_address: int | None = None) -> dict[str, Any]:
+        """Dispatch one left click with an already resolved cell/object."""
         request = self.proto.commands_game.UiClick(
-            cell_x=int(cell[0]), cell_y=int(cell[1]),
-            modifiers=int(modifiers), action=int(action), decide=bool(decide))
+            cell_x=int(cell[0]), cell_y=int(cell[1]))
         if object_address is not None:
             request.has_object = True
             request.object_address = int(object_address)
@@ -209,20 +206,68 @@ class RA2YRCppGameCommands:
             "clicked": bool(response.clicked),
         }
 
-    def ui_click_cell(self, *, x: int, y: int,
-                      modifiers: int = 0, action: int = 0,
-                      decide: bool = True) -> dict[str, Any]:
+    def ui_click_cell(self, *, x: int, y: int) -> dict[str, Any]:
         """Dispatch a ground click through the game UI handler."""
-        return self.ui_click(cell=(x, y), modifiers=modifiers, action=action,
-                             decide=decide)
+        return self.ui_click(cell=(x, y))
 
     def ui_click_object(self, *, object_address: int,
-                        cell: tuple[int, int],
-                        modifiers: int = 0, action: int = 0,
-                        decide: bool = True) -> dict[str, Any]:
+                        cell: tuple[int, int]) -> dict[str, Any]:
         """Dispatch an object click through the game UI handler."""
-        return self.ui_click(cell=cell, object_address=object_address,
-                             modifiers=modifiers, action=action, decide=decide)
+        return self.ui_click(cell=cell, object_address=object_address)
+
+    def ui_sequence(self, *, operations: Sequence[dict[str, Any]]) -> dict[str, Any]:
+        """Apply explicit state operations and clicks in one game-loop turn."""
+        protos = self.proto.commands_game
+        modes = {
+            "repair": protos.UI_MODE_REPAIR,
+            "sell": protos.UI_MODE_SELL,
+            "power": protos.UI_MODE_POWER,
+            "waypoint": protos.UI_MODE_WAYPOINT,
+            "beacon": protos.UI_MODE_BEACON,
+        }
+        request = protos.UiSequence()
+        for index, operation in enumerate(operations):
+            if not isinstance(operation, dict):
+                raise ValueError(f"operation {index} must be an object")
+            kind = operation.get("op")
+            item = request.operations.add()
+            if kind == "set_selection":
+                addresses = operation.get("object_addresses")
+                if not isinstance(addresses, (list, tuple)):
+                    raise ValueError(f"operation {index} needs object_addresses")
+                item.set_selection.object_addresses.extend(int(v) for v in addresses)
+            elif kind == "set_mode":
+                name = operation.get("mode")
+                if name not in modes:
+                    raise ValueError(f"operation {index} has unknown mode: {name}")
+                item.set_mode.mode = modes[name]
+                item.set_mode.on = bool(operation.get("on"))
+            elif kind == "set_modifiers":
+                item.set_modifiers.ctrl = bool(operation.get("ctrl"))
+                item.set_modifiers.alt = bool(operation.get("alt"))
+                item.set_modifiers.shift = bool(operation.get("shift"))
+            elif kind == "click":
+                cell = operation.get("cell")
+                if (not isinstance(cell, tuple) or len(cell) != 2 or
+                        any(isinstance(v, bool) or not isinstance(v, int) or v < 0
+                            for v in cell)):
+                    raise ValueError(f"operation {index} needs a nonnegative cell")
+                item.click.cell_x = int(cell[0])
+                item.click.cell_y = int(cell[1])
+                address = operation.get("object_address")
+                if address is not None:
+                    item.click.has_object = True
+                    item.click.object_address = int(address)
+            else:
+                raise ValueError(f"operation {index} has unknown op: {kind}")
+        response = self.async_client.execute(request)
+        if not response.submitted:
+            raise RA2YRCppError(
+                "UI sequence submission is unknown: missing game-loop receipt; "
+                "do not automatically retry")
+        return {"submitted": bool(response.submitted),
+                "failed_step": int(response.failed_step),
+                "error": str(response.error)}
 
     def set_building_repair(self, *, pointers: Sequence[int], on: bool) -> None:
         """Apply an explicit repair state; healing and billing continue afterwards."""

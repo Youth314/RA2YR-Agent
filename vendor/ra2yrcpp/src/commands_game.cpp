@@ -1172,6 +1172,107 @@ class ScopedForceKeys {
 
 }  // namespace
 
+namespace {
+
+ObjectClass* find_object(unsigned address) {
+  auto* array = TechnoClass::Array.get();
+  for (int i = 0; i < array->Count; ++i) {
+    auto* object = array->GetItem(i);
+    if (object != nullptr &&
+        reinterpret_cast<unsigned>(object) == address) {
+      return object;
+    }
+  }
+  return nullptr;
+}
+
+bool apply_selection(const std::set<unsigned>& wanted) {
+  using SelectFn = bool(__thiscall*)(void*);
+  using DeselectFn = void(__thiscall*)(void*);
+  auto select = reinterpret_cast<SelectFn>(0x5F4520);
+  auto deselect = reinterpret_cast<DeselectFn>(0x5F44A0);
+
+  bool changed = true;
+  auto* array = TechnoClass::Array.get();
+  for (int i = 0; i < array->Count; ++i) {
+    auto* object = array->GetItem(i);
+    if (object == nullptr) {
+      continue;
+    }
+    const unsigned address = reinterpret_cast<unsigned>(object);
+    const bool should_select = wanted.count(address) != 0;
+    if (should_select && !object->IsSelected) {
+      if (object->Owner == nullptr || !select(object)) {
+        changed = false;
+      }
+    } else if (!should_select && object->IsSelected) {
+      deselect(object);
+    }
+  }
+  return changed;
+}
+
+void apply_mode(void* display, int mode, bool on) {
+  const int value = on ? 1 : 0;
+  switch (mode) {
+    case ra2yrproto::commands::UI_MODE_REPAIR: {
+      using Fn = void(__thiscall*)(void*, int);
+      reinterpret_cast<Fn>(0x4AC8C0)(display, value);
+      break;
+    }
+    case ra2yrproto::commands::UI_MODE_SELL: {
+      using Fn = void(__thiscall*)(void*, int);
+      reinterpret_cast<Fn>(0x4AC660)(display, value);
+      break;
+    }
+    case ra2yrproto::commands::UI_MODE_POWER: {
+      using Fn = void(__thiscall*)(void*, int);
+      reinterpret_cast<Fn>(0x4AC820)(display, value);
+      break;
+    }
+    case ra2yrproto::commands::UI_MODE_WAYPOINT: {
+      using Fn = void(__thiscall*)(void*, int, int);
+      reinterpret_cast<Fn>(0x4AC700)(display, value, 0);
+      auto* bytes = reinterpret_cast<unsigned char*>(display);
+      auto* anchor = reinterpret_cast<unsigned*>(bytes + 0x11BC);
+      if (on) {
+        *anchor = reinterpret_cast<unsigned>(bytes + 0x11C0);
+      } else {
+        *anchor = 0;
+      }
+      break;
+    }
+    case ra2yrproto::commands::UI_MODE_BEACON: {
+      using Fn = void(__thiscall*)(void*, int);
+      reinterpret_cast<Fn>(0x4AC960)(display, value);
+      break;
+    }
+    default:
+      throw std::runtime_error("unknown UI mode");
+  }
+}
+
+void dispatch_click(void* display, const CellStruct& cell, ObjectClass* target) {
+  auto* bytes = reinterpret_cast<unsigned char*>(display);
+  *reinterpret_cast<CellStruct*>(bytes + 0x1174) = cell;
+  const CoordStruct coord = CellClass::Cell2Coord(cell);
+  using DecideFn = int(__thiscall*)(void*, const CellStruct*, void*, unsigned);
+  const int down_action = reinterpret_cast<DecideFn>(0x692610)(
+      display, &cell, target, 1);
+  using LeftDownFn = void(__thiscall*)(
+      void*, const CellStruct*, void*, unsigned, int, unsigned);
+  reinterpret_cast<LeftDownFn>(0x4AAE90)(
+      display, &cell, target, 0, down_action, 0);
+  const int action = reinterpret_cast<DecideFn>(0x692610)(
+      display, &cell, target, 0);
+  using LeftUpFn = void(__thiscall*)(
+      void*, const CoordStruct*, const CellStruct*, void*, int, unsigned);
+  reinterpret_cast<LeftUpFn>(0x4AB9B0)(
+      display, &coord, &cell, target, action, 0);
+}
+
+}  // namespace
+
 auto ui_click() {
   return get_async_cmd<ra2yrproto::commands::UiClick>([](auto* Q) {
     auto args = Q->command_data();
@@ -1189,45 +1290,15 @@ auto ui_click() {
       CellStruct cell{};
       cell.X = static_cast<short>(args.cell_x());
       cell.Y = static_cast<short>(args.cell_y());
-
       ObjectClass* target = nullptr;
       if (args.has_object()) {
-        auto* array = TechnoClass::Array.get();
-        for (int i = 0; i < array->Count; ++i) {
-          auto* object = array->GetItem(i);
-          if (object != nullptr &&
-              reinterpret_cast<unsigned>(object) == args.object_address()) {
-            target = object;
-            break;
-          }
-        }
+        target = find_object(args.object_address());
         if (target == nullptr) {
           throw std::runtime_error("target object is not available");
         }
       }
-
+      dispatch_click(display, cell, target);
       auto result = args;
-      ScopedForceKeys force_keys(args.modifiers());
-      auto* display_bytes = reinterpret_cast<unsigned char*>(display);
-      *reinterpret_cast<CellStruct*>(display_bytes + 0x1174) = cell;
-      if (args.decide()) {
-        const CoordStruct coord = CellClass::Cell2Coord(cell);
-        using DecideFn = int(__thiscall*)(void*, const CellStruct*, void*, unsigned);
-        const int action = reinterpret_cast<DecideFn>(0x692610)(
-            display, &cell, target, 0);
-        using LeftUpFn = void(__thiscall*)(
-            void*, const CoordStruct*, const CellStruct*, void*, int, unsigned);
-        reinterpret_cast<LeftUpFn>(0x4AB9B0)(
-            display, &coord, &cell, target, action, 0);
-        result.set_clicked(true);
-        result.set_submitted(true);
-        command->command_data()->M.PackFrom(result);
-        return;
-      }
-      using ClickFn = void(__thiscall*)(
-          void*, ObjectClass*, CellStruct, Action);
-      reinterpret_cast<ClickFn>(0x4AE750)(
-          display, target, cell, static_cast<Action>(args.action()));
       result.set_clicked(true);
       result.set_submitted(true);
       command->command_data()->M.PackFrom(result);
@@ -1235,6 +1306,80 @@ auto ui_click() {
   });
 }
 
+auto ui_sequence() {
+  return get_async_cmd<ra2yrproto::commands::UiSequence>([](auto* Q) {
+    auto args = Q->command_data();
+    auto* command = Q->c;
+
+    get_gameloop_command(Q, [args, command](auto* cb) {
+      auto* display = DisplayClass::Instance.get();
+      if (display == nullptr) {
+        throw std::runtime_error("no display instance");
+      }
+      auto result = args;
+      result.set_failed_step(-1);
+      unsigned modifiers = 0;
+      for (int index = 0; index < args.operations_size(); ++index) {
+        const auto& op = args.operations(index);
+        try {
+          switch (op.op_case()) {
+            case ra2yrproto::commands::UiOperation::kSetSelection: {
+              std::set<unsigned> wanted;
+              for (const auto address : op.set_selection().object_addresses()) {
+                wanted.insert(address);
+              }
+              if (!apply_selection(wanted)) {
+                throw std::runtime_error("selection was not fully applied");
+              }
+              break;
+            }
+            case ra2yrproto::commands::UiOperation::kSetMode:
+              apply_mode(display, static_cast<int>(op.set_mode().mode()),
+                         op.set_mode().on());
+              break;
+            case ra2yrproto::commands::UiOperation::kSetModifiers:
+              modifiers = 0;
+              if (op.set_modifiers().ctrl()) modifiers |= 1u;
+              if (op.set_modifiers().alt()) modifiers |= 2u;
+              if (op.set_modifiers().shift()) modifiers |= 4u;
+              break;
+            case ra2yrproto::commands::UiOperation::kClick: {
+              const auto& click = op.click();
+              if (click.cell_x() < 0 || click.cell_x() > 32767 ||
+                  click.cell_y() < 0 || click.cell_y() > 32767) {
+                throw std::runtime_error("cell coordinates do not fit CellStruct");
+              }
+              CellStruct cell{};
+              cell.X = static_cast<short>(click.cell_x());
+              cell.Y = static_cast<short>(click.cell_y());
+              ObjectClass* target = nullptr;
+              if (click.has_object()) {
+                target = find_object(click.object_address());
+                if (target == nullptr) {
+                  throw std::runtime_error("target object is not available");
+                }
+              }
+              ScopedForceKeys force_keys(modifiers);
+              dispatch_click(display, cell, target);
+              break;
+            }
+            case ra2yrproto::commands::UiOperation::OP_NOT_SET:
+            default:
+              throw std::runtime_error("unknown UI operation");
+          }
+        } catch (const std::exception& error) {
+          result.set_failed_step(index);
+          result.set_error(error.what());
+          result.set_submitted(true);
+          command->command_data()->M.PackFrom(result);
+          return;
+        }
+      }
+      result.set_submitted(true);
+      command->command_data()->M.PackFrom(result);
+    });
+  });
+}
 
 auto ui_select() {
   return get_async_cmd<ra2yrproto::commands::UiSelect>([](auto* Q) {
@@ -1744,6 +1889,7 @@ ra2yrcpp::commands_game::get_commands() {
       remove_beacon(),       //
       set_beacon_text(),     //
       ui_click(),            //
+      ui_sequence(),         //
       ui_select(),           //
       ui_command(),          //
       ui_right_click(),      //

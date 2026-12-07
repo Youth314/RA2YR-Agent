@@ -678,9 +678,7 @@ class EnginePort:
                 changed = bool(row["paused"]) == desired
             return {**row, "changed": changed}
 
-    def ui_click_cell(self, *, x: int, y: int,
-                      modifiers: int = 0, action: int = 0,
-                      decide: bool = True) -> dict[str, Any]:
+    def ui_click_cell(self, *, x: int, y: int) -> dict[str, Any]:
         """Dispatch a ground click through the game UI handler at a map cell."""
         for value, name in ((x, "x"), (y, "y")):
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
@@ -691,10 +689,21 @@ class EnginePort:
         self._require_in_game()
         if x > 32767 or y > 32767:
             raise ValueError("cell coordinates must fit a signed 16-bit CellStruct")
-        return self._game_commands().ui_click_cell(x=x, y=y,
-                                                   modifiers=modifiers,
-                                                   action=action,
-                                                   decide=decide)
+        return self._game_commands().ui_click_cell(x=x, y=y)
+
+    def ui_sequence(self, operations: Sequence[dict[str, Any]]) -> dict[str, Any]:
+        """Apply explicit state operations and clicks in one game-loop turn."""
+        if not isinstance(operations, (list, tuple)):
+            raise ValueError("operations must be a list")
+        self.refresh_state(force=True)
+        if self._game_info["stage"] is not GameStage.IN_GAME:
+            raise ActionError("not_in_game", "no active match", retryable=True)
+        self._require_in_game()
+        return self._game_commands().ui_sequence(operations=list(operations))
+
+    def ui_set_mode(self, *, mode: str, on: bool) -> dict[str, Any]:
+        """Apply one explicit UI mode through the game's own setter."""
+        return self.ui_sequence([{"op": "set_mode", "mode": mode, "on": on}])
 
     def ui_commands(self) -> list[str]:
         """List the game command names available to UiCommand."""
@@ -716,11 +725,12 @@ class EnginePort:
             cell=cell, object_address=address, action=action,
             modifiers=modifiers, decide=decide)
 
-    def ui_area_guard(self, *, cell: tuple[int, int],
-                       target_id: int | None = None) -> dict[str, Any]:
-        """Issue an area-guard click with real Ctrl+Alt held."""
-        return self.ui_click_cell(x=cell[0], y=cell[1], modifiers=3,
-                                  decide=True)
+    def ui_area_guard(self, *, cell: tuple[int, int]) -> dict[str, Any]:
+        """Issue an area-guard click with Ctrl+Alt set for the click."""
+        return self.ui_sequence([
+            {"op": "set_modifiers", "ctrl": True, "alt": True},
+            {"op": "click", "cell": cell},
+        ])
 
     def ui_key_debug(self) -> dict[str, Any]:
         """Read the force-key VK slots for diagnosing modifier mapping."""
@@ -830,39 +840,21 @@ class EnginePort:
         return self._game_commands().ui_select(object_addresses=addresses)
 
     def ui_click_object(self, *, object_id: int,
-                        cell: tuple[int, int] | None = None,
-                        modifiers: int = 0, action: int = 0,
-                        decide: bool = True) -> dict[str, Any]:
-        """Dispatch a left-click on an observed object through the UI handler."""
+                        cell: tuple[int, int]) -> dict[str, Any]:
+        """Dispatch a left-click on an observed object with an explicit cell."""
         if isinstance(object_id, bool) or not isinstance(object_id, int) or object_id < 0:
             raise ValueError("object_id must be a nonnegative integer")
-        if cell is not None:
-            if (not isinstance(cell, tuple) or len(cell) != 2 or
-                    any(isinstance(v, bool) or not isinstance(v, int) or v < 0
-                        for v in cell)):
-                raise ValueError("cell must be a nonnegative (x, y) tuple")
+        if (not isinstance(cell, tuple) or len(cell) != 2 or
+                any(isinstance(v, bool) or not isinstance(v, int) or v < 0
+                    for v in cell)):
+            raise ValueError("cell must be a nonnegative (x, y) tuple")
         self.refresh_state(force=True)
         if self._game_info["stage"] is not GameStage.IN_GAME:
             raise ActionError("not_in_game", "no active match", retryable=True)
         self._require_in_game()
         address = self._pool.resolve_address(object_id)
-        if cell is None:
-            kind = self._pool.kind_of(object_id)
-            if kind == "units":
-                row = self.query_units(id=object_id, fields=["position"])["units"]
-            elif kind == "buildings":
-                row = self.query_buildings(id=object_id, fields=["position"])["buildings"]
-            else:
-                row = []
-            if not row:
-                raise ActionError("target_unavailable",
-                                  f"object {object_id} has no observed cell",
-                                  retryable=True)
-            position = row[0]["position"]
-            cell = (int(position["cell_x"]), int(position["cell_y"]))
         return self._game_commands().ui_click_object(
-            object_address=address, cell=cell, modifiers=modifiers,
-            action=action, decide=decide)
+            object_address=address, cell=cell)
 
     def order_units_to_cell(self, *, unit_ids: Sequence[int] | None = None,
                             group: object = None, action: str,

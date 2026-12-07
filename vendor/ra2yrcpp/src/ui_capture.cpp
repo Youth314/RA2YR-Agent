@@ -123,6 +123,54 @@ void append_object(std::string& out, u32 pointer) {
   out += "}";
 }
 
+
+void append_display_state(std::string& out, const unsigned char* display) {
+  const auto cell = *reinterpret_cast<const short*>(display + 0x1174);
+  const auto cell_y = *reinterpret_cast<const short*>(display + 0x1176);
+  const auto off_x = *reinterpret_cast<const short*>(display + 0x1178);
+  const auto off_y = *reinterpret_cast<const short*>(display + 0x117A);
+  const auto foundation = *reinterpret_cast<const u32*>(display + 0x117C);
+  const auto building = *reinterpret_cast<const u32*>(display + 0x11A4);
+  const auto building_type = *reinterpret_cast<const u32*>(display + 0x11A8);
+  const auto building_extra = *reinterpret_cast<const u32*>(display + 0x11AC);
+  const auto anchor_ptr = *reinterpret_cast<const u32*>(display + 0x11BC);
+  const auto anchor_x = *reinterpret_cast<const int*>(display + 0x11C0);
+  const auto anchor_y = *reinterpret_cast<const int*>(display + 0x11C4);
+  const auto anchor_z = *reinterpret_cast<const int*>(display + 0x11C8);
+  const auto selected = *reinterpret_cast<const int*>(0xA8ECC8);
+  out += ",\"state\":{\"cell\":[";
+  out += std::to_string(cell);
+  out += ",";
+  out += std::to_string(cell_y);
+  out += "],\"offset\":[";
+  out += std::to_string(off_x);
+  out += ",";
+  out += std::to_string(off_y);
+  out += "],\"foundation\":";
+  out += std::to_string(foundation);
+  out += ",\"can_place\":[";
+  out += display[0x1180] ? "true" : "false";
+  out += ",";
+  out += display[0x1181] ? "true" : "false";
+  out += "],\"building\":";
+  out += std::to_string(building);
+  out += ",\"building_type\":";
+  out += std::to_string(building_type);
+  out += ",\"building_extra\":";
+  out += std::to_string(building_extra);
+  out += ",\"anchor\":[";
+  out += std::to_string(anchor_x);
+  out += ",";
+  out += std::to_string(anchor_y);
+  out += ",";
+  out += std::to_string(anchor_z);
+  out += "],\"anchor_ptr\":";
+  out += std::to_string(anchor_ptr);
+  out += ",\"selected\":";
+  out += std::to_string(selected);
+  out += "}";
+}
+
 void append_selection(std::string& out) {
   out += "[";
   auto* array = TechnoClass::Array.get();
@@ -214,6 +262,7 @@ DEFINE_HOOK(0x4AE750, UiClickCapture, 0x8) {
   body += force_key(0xA8EC08) || force_key(0xA8EC0C) ? "true" : "false";
   body += "},\"selection\":";
   append_selection(body);
+  append_display_state(body, display);
   emit(body);
   return 0;
 }
@@ -254,6 +303,24 @@ DEFINE_HOOK(0x4AB9B0, UiLeftUpProbe, 0x6) {
   body += force_key(0xA8EC08) || force_key(0xA8EC0C) ? "true" : "false";
   body += "},\"selection\":";
   append_selection(body);
+  emit(body);
+  return 0;
+}
+
+
+DEFINE_HOOK(0x4AC700, UiModeProbe, 0x6) {
+  if (!capture_enabled()) {
+    return 0;
+  }
+  auto* regs = reinterpret_cast<X86Regs*>(R);
+  const u32 mode = stack_arg(regs, 0x4);
+  auto* display = reinterpret_cast<unsigned char*>(0x87F7E8);
+  char buffer[160];
+  std::snprintf(buffer, sizeof(buffer),
+                "\"kind\":\"mode_probe\",\"mode\":%u,\"planning_before\":%s",
+                mode, display[0x11B3] ? "true" : "false");
+  std::string body(buffer);
+  append_display_state(body, display);
   emit(body);
   return 0;
 }

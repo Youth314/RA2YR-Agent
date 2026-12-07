@@ -128,16 +128,50 @@ message UiClick {
   int32 cell_y = 2;
   bool has_object = 3;
   uint32 object_address = 4;
-  // UI modifier bits: 1=Ctrl, 2=Alt, 4=Shift.
-  uint32 modifiers = 5;
+  reserved 5, 8, 9;
   // Result only: the request was evaluated.
   bool submitted = 6;
   // Result only: the UI handler was invoked.
   bool clicked = 7;
-  // Optional Action argument for dispatch; 0 = Move.
-  uint32 action = 8;
-  // Let the game's DecideAction compute the action from current state.
-  bool decide = 9;
+}
+
+enum UiMode {
+  UI_MODE_REPAIR = 0;
+  UI_MODE_SELL = 1;
+  UI_MODE_POWER = 2;
+  UI_MODE_WAYPOINT = 3;
+  UI_MODE_BEACON = 4;
+}
+
+message UiSetSelection {
+  repeated uint32 object_addresses = 1;
+}
+
+message UiSetMode {
+  UiMode mode = 1;
+  bool on = 2;
+}
+
+message UiSetModifiers {
+  bool ctrl = 1;
+  bool alt = 2;
+  bool shift = 3;
+}
+
+message UiOperation {
+  oneof op {
+    UiSetSelection set_selection = 1;
+    UiSetMode set_mode = 2;
+    UiSetModifiers set_modifiers = 3;
+    UiClick click = 4;
+  }
+}
+
+message UiSequence {
+  repeated UiOperation operations = 1;
+  bool submitted = 2;
+  int32 failed_step = 3;
+  string error = 4;
 }
 
 // Applies an exact selection set through the game's own Select/Deselect
