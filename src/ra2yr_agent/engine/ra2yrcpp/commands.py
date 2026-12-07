@@ -128,11 +128,12 @@ class RA2YRCppGameCommands:
                 "fired": bool(response.fired)}
 
     def ui_place_building(self, *, object_address: int,
-                          cell: tuple[int, int]) -> dict[str, Any]:
-        """Start placement and dispatch the placement click through the UI."""
+                          cell: tuple[int, int],
+                          begin_only: bool = False) -> dict[str, Any]:
+        """Start placement and optionally dispatch the placement click."""
         request = self.proto.commands_game.UiPlaceBuilding(
             object_address=int(object_address), cell_x=int(cell[0]),
-            cell_y=int(cell[1]))
+            cell_y=int(cell[1]), begin_only=bool(begin_only))
         response = self.async_client.execute(request)
         if not response.submitted:
             raise RA2YRCppError(

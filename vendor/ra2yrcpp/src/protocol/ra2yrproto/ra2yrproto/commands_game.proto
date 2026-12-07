@@ -189,6 +189,8 @@ message UiPlaceBuilding {
   bool submitted = 4;
   // Result only: the placement UI was invoked.
   bool placed = 5;
+  // Enter placement mode but leave the actual click to UiClick.
+  bool begin_only = 6;
 }
 
 // Selects a superweapon slot and dispatches a target click through the UI.

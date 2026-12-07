@@ -217,3 +217,43 @@ DEFINE_HOOK(0x4AE750, UiClickCapture, 0x8) {
   emit(body);
   return 0;
 }
+
+DEFINE_HOOK(0x4AB9B0, UiLeftUpProbe, 0x6) {
+  if (!capture_enabled()) {
+    return 0;
+  }
+  auto* regs = reinterpret_cast<X86Regs*>(R);
+  static unsigned count = 0;
+  if (++count > 50) {
+    return 0;
+  }
+  const u32 caller = stack_arg(regs, 0x88);
+  const u32 coord = stack_arg(regs, 0x8C);
+  const u32 cell = stack_arg(regs, 0x90);
+  const u32 object = stack_arg(regs, 0x94);
+  const u32 action = stack_arg(regs, 0x98);
+  const u32 unk = stack_arg(regs, 0x9C);
+  auto* display = reinterpret_cast<unsigned char*>(0x87F7E8);
+  char buffer[256];
+  std::snprintf(buffer, sizeof(buffer),
+                "\"kind\":\"leftup_probe\",\"caller\":%u,\"coord\":%u,"
+                "\"cell\":%u,\"object\":%u,\"action\":%u,\"unk\":%u",
+                caller, coord, cell, object, action, unk);
+  std::string body(buffer);
+  body += ",\"modes\":{\"repair\":";
+  body += display[0x11B0] ? "true" : "false";
+  body += ",\"sell\":";
+  body += display[0x11B1] ? "true" : "false";
+  body += "},\"keys\":{";
+  append_mods(body);
+  body += ",\"force_fire\":";
+  body += force_key(0xA8EC00) || force_key(0xA8EC04) ? "true" : "false";
+  body += ",\"force_move\":";
+  body += force_key(0xA8EBF8) || force_key(0xA8EBFC) ? "true" : "false";
+  body += ",\"force_select\":";
+  body += force_key(0xA8EC08) || force_key(0xA8EC0C) ? "true" : "false";
+  body += "},\"selection\":";
+  append_selection(body);
+  emit(body);
+  return 0;
+}
