@@ -37480,7 +37480,7 @@
       "reason": "Build the production control source, the bounded native command log and the UI capture source"
     },
     "src/ui_capture.cpp": {
-      "sha256": "0a7d2a586902d797cdca021c1d85054ccd2987836d64ebb299d11153472eecaa",
+      "sha256": "3bff0e619249d4aa4bbd32cae81d10abd2bff7e7377d3550a5784e87d786cb8e",
       "mode": "100644",
       "reason": "Opt-in UI context capture for boundary mapping"
     },
