@@ -745,30 +745,12 @@ class EnginePort:
         self._require_in_game()
         return self._game_commands().ui_command(name="").get("available", [])
 
-    def ui_click_up(self, *, cell: tuple[int, int],
-                    target_id: int | None = None,
-                    action: int = 0, modifiers: int = 0,
-                    decide: bool = False) -> dict[str, Any]:
-        """Dispatch a direct LeftMouseButtonUp click at a cell/object."""
-        if not isinstance(cell, tuple) or len(cell) != 2:
-            raise ValueError("cell must be a (x, y) tuple")
-        address = None if target_id is None else self._pool.resolve_address(target_id)
-        return self._game_commands().ui_click_up(
-            cell=cell, object_address=address, action=action,
-            modifiers=modifiers, decide=decide)
-
     def ui_area_guard(self, *, cell: tuple[int, int]) -> dict[str, Any]:
         """Issue an area-guard click with Ctrl+Alt set for the click."""
         return self.ui_sequence([
             {"op": "set_modifiers", "ctrl": True, "alt": True},
             {"op": "click", "cell": cell},
         ])
-
-    def ui_key_debug(self) -> dict[str, Any]:
-        """Read the force-key VK slots for diagnosing modifier mapping."""
-        self.refresh_state(force=True)
-        self._require_in_game()
-        return self._game_commands().ui_key_debug()
 
     def ui_sidebar_cameos(self, *, tab: int) -> list[str]:
         """List the cameos on a sidebar tab as "type:index"."""

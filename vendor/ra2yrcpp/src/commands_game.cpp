@@ -1225,11 +1225,6 @@ void apply_mode(void* display, int mode, bool on) {
       reinterpret_cast<Fn>(0x4AC660)(display, value);
       break;
     }
-    case ra2yrproto::commands::UI_MODE_POWER: {
-      using Fn = void(__thiscall*)(void*, int);
-      reinterpret_cast<Fn>(0x4AC820)(display, value);
-      break;
-    }
     case ra2yrproto::commands::UI_MODE_WAYPOINT: {
       using Fn = void(__stdcall*)(unsigned);
       reinterpret_cast<Fn>(0x536750)(on ? 0x5Au : 0x85Au);
@@ -1579,21 +1574,6 @@ auto ui_place_building() {
       if (!begun) {
         throw std::runtime_error("cannot begin building placement");
       }
-      if (args.begin_only()) {
-        CellStruct cell{};
-        cell.X = static_cast<short>(args.cell_x());
-        cell.Y = static_cast<short>(args.cell_y());
-        auto* bytes = reinterpret_cast<unsigned char*>(display);
-        *reinterpret_cast<CellStruct*>(bytes + 0x1174) = cell;
-        *reinterpret_cast<short*>(bytes + 0x1178) = 0;
-        *reinterpret_cast<short*>(bytes + 0x117A) = 0;
-        bytes[0x1180] = 1;
-        bytes[0x1181] = 1;
-        auto result = args;
-        result.set_submitted(true);
-        command->command_data()->M.PackFrom(result);
-        return;
-      }
       CellStruct cell{};
       cell.X = static_cast<short>(args.cell_x());
       cell.Y = static_cast<short>(args.cell_y());
@@ -1763,144 +1743,6 @@ auto ui_sidebar_cameo() {
 }
 
 
-auto ui_key_debug() {
-  return get_async_cmd<ra2yrproto::commands::UiKeyDebug>([](auto* Q) {
-    auto args = Q->command_data();
-    auto* command = Q->c;
-    get_gameloop_command(Q, [args, command](auto* cb) {
-      auto result = args;
-      for (const unsigned address : {0xA8EC00u, 0xA8EC04u, 0xA8EBF8u,
-                                     0xA8EBFCu, 0xA8EC08u, 0xA8EC0Cu}) {
-        result.add_vk(*reinterpret_cast<unsigned*>(address));
-      }
-      result.set_mode(*reinterpret_cast<unsigned*>(0xAA0444));
-      command->command_data()->M.PackFrom(result);
-    });
-  });
-}
-
-
-auto ui_click_up() {
-  return get_async_cmd<ra2yrproto::commands::UiClickUp>([](auto* Q) {
-    auto args = Q->command_data();
-    auto* command = Q->c;
-    get_gameloop_command(Q, [args, command](auto* cb) {
-      auto* display = DisplayClass::Instance.get();
-      if (display == nullptr) {
-        throw std::runtime_error("no display instance");
-      }
-      if (args.cell_x() < 0 || args.cell_x() > 32767 ||
-          args.cell_y() < 0 || args.cell_y() > 32767) {
-        throw std::runtime_error("cell coordinates do not fit CellStruct");
-      }
-      ObjectClass* target = nullptr;
-      if (args.has_object()) {
-        auto* array = TechnoClass::Array.get();
-        for (int i = 0; i < array->Count; ++i) {
-          auto* object = array->GetItem(i);
-          if (object != nullptr &&
-              reinterpret_cast<unsigned>(object) == args.object_address()) {
-            target = object;
-            break;
-          }
-        }
-        if (target == nullptr) {
-          throw std::runtime_error("target object is not available");
-        }
-      }
-      CellStruct cell{};
-      cell.X = static_cast<short>(args.cell_x());
-      cell.Y = static_cast<short>(args.cell_y());
-      const CoordStruct coord = CellClass::Cell2Coord(cell);
-      int action = static_cast<int>(args.action());
-      ScopedForceKeys force_keys(args.modifiers());
-      if (args.decide()) {
-        using DecideFn = int(__thiscall*)(void*, const CellStruct*, void*, unsigned);
-        action = reinterpret_cast<DecideFn>(0x692610)(
-            display, &cell, target, 0);
-      }
-      using LeftUpFn = void(__thiscall*)(
-          void*, const CoordStruct*, const CellStruct*, void*, int, unsigned);
-      reinterpret_cast<LeftUpFn>(0x4AB9B0)(
-          display, &coord, &cell, target, action, 0);
-      auto result = args;
-      result.set_clicked(true);
-      result.set_submitted(true);
-      command->command_data()->M.PackFrom(result);
-    });
-  });
-}
-
-
-auto ui_area_guard() {
-  return get_async_cmd<ra2yrproto::commands::UiAreaGuard>([](auto* Q) {
-    auto args = Q->command_data();
-    auto* command = Q->c;
-    get_gameloop_command(Q, [args, command](auto* cb) {
-      auto* display = DisplayClass::Instance.get();
-      if (display == nullptr) {
-        throw std::runtime_error("no display instance");
-      }
-      if (args.cell_x() < 0 || args.cell_x() > 32767 ||
-          args.cell_y() < 0 || args.cell_y() > 32767) {
-        throw std::runtime_error("cell coordinates do not fit CellStruct");
-      }
-      ObjectClass* target = nullptr;
-      if (args.has_object()) {
-        auto* array = TechnoClass::Array.get();
-        for (int i = 0; i < array->Count; ++i) {
-          auto* object = array->GetItem(i);
-          if (object != nullptr &&
-              reinterpret_cast<unsigned>(object) == args.object_address()) {
-            target = object;
-            break;
-          }
-        }
-        if (target == nullptr) {
-          throw std::runtime_error("target object is not available");
-        }
-      }
-      CellStruct cell{};
-      cell.X = static_cast<short>(args.cell_x());
-      cell.Y = static_cast<short>(args.cell_y());
-      auto* mode = reinterpret_cast<unsigned*>(0xAA0444);
-      if (*mode != 0) {
-        throw std::runtime_error("key override is already active");
-      }
-      auto* table = reinterpret_cast<unsigned short*>(0xAA0168);
-      const unsigned short old_ctrl = table[VK_CONTROL];
-      const unsigned short old_alt = table[VK_MENU];
-      *mode = 1;
-      table[VK_CONTROL] = 0x8000;
-      table[VK_MENU] = 0x8000;
-      try {
-        using ClickFn = void(__thiscall*)(
-            void*, ObjectClass*, CellStruct, Action);
-        using DecideFn = int(__thiscall*)(void*, const CellStruct*, void*, unsigned);
-        const int action = reinterpret_cast<DecideFn>(0x692610)(
-            display, &cell, target, 0);
-        using LeftUpFn = void(__thiscall*)(
-            void*, const CoordStruct*, const CellStruct*, void*, int, unsigned);
-        const CoordStruct coord = CellClass::Cell2Coord(cell);
-        reinterpret_cast<LeftUpFn>(0x4AB9B0)(
-            display, &coord, &cell, target, action, 0);
-      } catch (...) {
-        table[VK_CONTROL] = old_ctrl;
-        table[VK_MENU] = old_alt;
-        *mode = 0;
-        throw;
-      }
-      table[VK_CONTROL] = old_ctrl;
-      table[VK_MENU] = old_alt;
-      *mode = 0;
-      auto result = args;
-      result.set_clicked(true);
-      result.set_submitted(true);
-      command->command_data()->M.PackFrom(result);
-    });
-  });
-}
-
 
 
 std::map<std::string, ra2yrcpp::command::iservice_cmd::handler_t>
@@ -1926,8 +1768,5 @@ ra2yrcpp::commands_game::get_commands() {
       ui_place_building(),   //
       ui_superweapon(),      //
       ui_sidebar_cameo(),    //
-      ui_key_debug(),        //
-      ui_click_up(),         //
-      ui_area_guard()        //
   };
 }

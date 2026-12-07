@@ -58,43 +58,6 @@ class RA2YRCppGameCommands:
         return {"rejected": [int(address) for address in
                              getattr(response, "rejected_addresses", ())]}
 
-    def ui_click_up(self, *, cell: tuple[int, int],
-                    object_address: int | None = None,
-                    action: int = 0, modifiers: int = 0,
-                    decide: bool = False) -> dict[str, Any]:
-        """Dispatch a direct LeftMouseButtonUp click at a cell/object."""
-        request = self.proto.commands_game.UiClickUp(
-            cell_x=int(cell[0]), cell_y=int(cell[1]), action=int(action),
-            modifiers=int(modifiers), decide=bool(decide))
-        if object_address is not None:
-            request.has_object = True
-            request.object_address = int(object_address)
-        response = self.async_client.execute(request)
-        if not response.submitted:
-            raise RA2YRCppError(
-                "click-up submission is unknown: missing game-loop receipt; "
-                "do not automatically retry")
-        return {"submitted": bool(response.submitted),
-                "clicked": bool(response.clicked)}
-
-    def ui_area_guard(self, *, cell: tuple[int, int],
-                       object_address: int | None = None) -> dict[str, Any]:
-        """Issue an area-guard click with real Ctrl+Alt held."""
-        request = self.proto.commands_game.UiAreaGuard(
-            cell_x=int(cell[0]), cell_y=int(cell[1]))
-        if object_address is not None:
-            request.has_object = True
-            request.object_address = int(object_address)
-        response = self.async_client.execute(request)
-        return {"submitted": bool(response.submitted),
-                "clicked": bool(response.clicked)}
-
-    def ui_key_debug(self) -> dict[str, Any]:
-        """Read the six force-key VK slots and the override mode."""
-        request = self.proto.commands_game.UiKeyDebug()
-        response = self.async_client.execute(request)
-        return {"vk": list(response.vk), "mode": int(response.mode)}
-
     def ui_sidebar_cameo(self, *, tab: int, item_type: int = -1,
                          item_index: int = -1, right_click: bool = False,
                          shift: bool = False) -> dict[str, Any]:
@@ -128,12 +91,11 @@ class RA2YRCppGameCommands:
                 "fired": bool(response.fired)}
 
     def ui_place_building(self, *, object_address: int,
-                          cell: tuple[int, int],
-                          begin_only: bool = False) -> dict[str, Any]:
-        """Start placement and optionally dispatch the placement click."""
+                          cell: tuple[int, int]) -> dict[str, Any]:
+        """Start placement and dispatch the placement click."""
         request = self.proto.commands_game.UiPlaceBuilding(
             object_address=int(object_address), cell_x=int(cell[0]),
-            cell_y=int(cell[1]), begin_only=bool(begin_only))
+            cell_y=int(cell[1]))
         response = self.async_client.execute(request)
         if not response.submitted:
             raise RA2YRCppError(
@@ -221,7 +183,6 @@ class RA2YRCppGameCommands:
         modes = {
             "repair": protos.UI_MODE_REPAIR,
             "sell": protos.UI_MODE_SELL,
-            "power": protos.UI_MODE_POWER,
             "waypoint": protos.UI_MODE_WAYPOINT,
             "beacon": protos.UI_MODE_BEACON,
         }

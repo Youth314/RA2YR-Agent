@@ -138,9 +138,8 @@ message UiClick {
 enum UiMode {
   UI_MODE_REPAIR = 0;
   UI_MODE_SELL = 1;
-  UI_MODE_POWER = 2;
-  UI_MODE_WAYPOINT = 3;
-  UI_MODE_BEACON = 4;
+  UI_MODE_WAYPOINT = 2;
+  UI_MODE_BEACON = 3;
 }
 
 message UiSetSelection {
@@ -229,8 +228,6 @@ message UiPlaceBuilding {
   bool submitted = 4;
   // Result only: the placement UI was invoked.
   bool placed = 5;
-  // Enter placement mode but leave the actual click to UiClick.
-  bool begin_only = 6;
 }
 
 // Selects a superweapon slot and dispatches a target click through the UI.
@@ -261,35 +258,4 @@ message UiSidebarCameo {
   bool right_click = 7;
   // Hold Shift for the action (used by cancel-all).
   bool shift = 8;
-}
-
-// Read-only debug view of the six force-key VK slots.
-message UiKeyDebug {
-  repeated uint32 vk = 1;
-  uint32 mode = 2;
-}
-
-// Direct LeftMouseButtonUp path for mode-sensitive clicks.
-message UiClickUp {
-  int32 cell_x = 1;
-  int32 cell_y = 2;
-  bool has_object = 3;
-  uint32 object_address = 4;
-  uint32 action = 5;
-  bool submitted = 6;
-  bool clicked = 7;
-  // UI modifier bits: 1=Ctrl, 2=Alt, 4=Shift.
-  uint32 modifiers = 8;
-  // Let the game's DecideAction compute the action from current state.
-  bool decide = 9;
-}
-
-// Area-guard click with real Ctrl+Alt key state.
-message UiAreaGuard {
-  int32 cell_x = 1;
-  int32 cell_y = 2;
-  bool has_object = 3;
-  uint32 object_address = 4;
-  bool submitted = 5;
-  bool clicked = 6;
 }
