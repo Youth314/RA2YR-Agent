@@ -68,6 +68,33 @@ class FakePort:
     def set_beacon_text(self, *, text, slot=None, cell_x=None, cell_y=None):
         return {"text": text}
 
+    class _Pool:
+        def resolve_address(self, object_id):
+            return 0x1000 + int(object_id)
+
+    _pool = _Pool()
+
+    def ui_sequence(self, operations):
+        self.last_ui = ("sequence", operations)
+        return {"submitted": True, "outcome": "ok", "failed_step": -1,
+                "completed_steps": len(operations), "error": ""}
+
+    def ui_select(self, *object_ids):
+        self.last_ui = ("select", object_ids)
+        return {"submitted": True}
+
+    def ui_click_cell(self, *, x, y):
+        self.last_ui = ("click_cell", x, y)
+        return {"submitted": True}
+
+    def ui_click_object(self, *, object_id, cell):
+        self.last_ui = ("click_object", object_id, cell)
+        return {"submitted": True}
+
+    def ui_set_mode(self, *, mode, on):
+        self.last_ui = ("mode", mode, on)
+        return {"submitted": True}
+
 
 class RunnerTests(unittest.TestCase):
     def test_code_calls_read_only_api(self):
@@ -98,6 +125,17 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(result["status"], "ok")
             self.assertIn("move", result["stdout"])
 
+    def test_ui_facade(self):
+        port = FakePort()
+        with tempfile.TemporaryDirectory() as home:
+            result = GamePythonRunner(port, Path(home)).run(
+                code=("game.ui.select(1, 2)\n"
+                      "game.ui.click((10, 20), object_id=2)\n"
+                      "game.ui.set_mode('repair', True)\n"),
+                file=None, timeout_s=10)
+            self.assertEqual(result["status"], "ok")
+            self.assertEqual(port.last_ui, ("mode", "repair", True))
+
     def test_exception_is_structured(self):
         with tempfile.TemporaryDirectory() as home:
             result = GamePythonRunner(FakePort(), Path(home)).run(
@@ -119,6 +157,7 @@ class SpecTests(unittest.TestCase):
         self.assertIn("clock.wait_frames", names)
         self.assertIn("orders.move", names)
         self.assertIn("beacons.place", names)
+        self.assertIn("ui.click", names)
         self.assertIn("game: _Game", stub_text())
 
 

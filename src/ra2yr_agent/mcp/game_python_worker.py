@@ -139,6 +139,21 @@ class Beacons:
                                                 "cell_x": cell_x, "cell_y": cell_y})
 
 
+class UI:
+    def __init__(self, rpc: Rpc) -> None:
+        self._rpc = rpc
+
+    def select(self, *object_ids):
+        return self._rpc.call("ui.select", {"object_ids": list(object_ids)})
+
+    def click(self, cell, object_id=None):
+        return self._rpc.call("ui.click", {"cell": list(cell),
+                                            "object_id": object_id})
+
+    def set_mode(self, mode, on):
+        return self._rpc.call("ui.set_mode", {"mode": mode, "on": bool(on)})
+
+
 class Game:
     def __init__(self, rpc: Rpc) -> None:
         self.observe = Observe(rpc)
@@ -147,6 +162,7 @@ class Game:
         self.production = Production(rpc)
         self.groups = Groups(rpc)
         self.beacons = Beacons(rpc)
+        self.ui = UI(rpc)
         self._rpc = rpc
 
     def capabilities(self):

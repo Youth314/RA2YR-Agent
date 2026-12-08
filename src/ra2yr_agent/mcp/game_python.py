@@ -88,6 +88,22 @@ class GamePythonRunner:
             return self._port.set_beacon_text(
                 text=str(params["text"]), slot=params.get("slot"),
                 cell_x=params.get("cell_x"), cell_y=params.get("cell_y"))
+        if method == "ui.select":
+            addresses = [self._port._pool.resolve_address(int(i))
+                         for i in params["object_ids"]]
+            return self._port.ui_sequence([
+                {"op": "set_selection", "object_addresses": addresses},
+            ])
+        if method == "ui.click":
+            cell = tuple(int(v) for v in params["cell"])
+            operation = {"op": "click", "cell": cell}
+            if params.get("object_id") is not None:
+                operation["object_address"] = self._port._pool.resolve_address(
+                    int(params["object_id"]))
+            return self._port.ui_sequence([operation])
+        if method == "ui.set_mode":
+            return self._port.ui_set_mode(mode=str(params["mode"]),
+                                          on=bool(params["on"]))
         if method == "capabilities":
             return method_table()
         raise GamePythonError(f"unknown RPC method: {method}")

@@ -25,6 +25,9 @@
 - `beacons.place(cell_x, cell_y) -> dict`：放置信标
 - `beacons.remove(slot=None, cell_x=None, cell_y=None) -> dict`：删除信标
 - `beacons.text(text, slot=None, cell_x=None, cell_y=None) -> dict`：设置信标文本
+- `ui.select(*object_ids) -> dict`：设置精确单位选中集
+- `ui.click(cell, object_id=None) -> dict`：左键点击地图格/对象
+- `ui.set_mode(mode, on) -> dict`：切换维修/变卖/路径/信标模式
 - `capabilities() -> list[dict]`：返回本工具暴露的方法表
 
 ## 规则

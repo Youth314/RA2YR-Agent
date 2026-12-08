@@ -40,6 +40,9 @@ METHODS: tuple[Method, ...] = (
     Method("beacons.place", "beacons.place(cell_x, cell_y) -> dict", "放置信标"),
     Method("beacons.remove", "beacons.remove(slot=None, cell_x=None, cell_y=None) -> dict", "删除信标"),
     Method("beacons.text", "beacons.text(text, slot=None, cell_x=None, cell_y=None) -> dict", "设置信标文本"),
+    Method("ui.select", "ui.select(*object_ids) -> dict", "设置精确单位选中集"),
+    Method("ui.click", "ui.click(cell, object_id=None) -> dict", "左键点击地图格/对象"),
+    Method("ui.set_mode", "ui.set_mode(mode, on) -> dict", "切换维修/变卖/路径/信标模式"),
     Method("capabilities", "capabilities() -> list[dict]", "返回本工具暴露的方法表"),
 )
 
@@ -78,9 +81,13 @@ def stub_text() -> str:
              "    def place(self, cell_x, cell_y) -> dict: ...",
              "    def remove(self, slot=None, cell_x=None, cell_y=None) -> dict: ...",
              "    def text(self, text, slot=None, cell_x=None, cell_y=None) -> dict: ...", "",
+             "class _UI:",
+             "    def select(self, *object_ids) -> dict: ...",
+             "    def click(self, cell, object_id=None) -> dict: ...",
+             "    def set_mode(self, mode, on) -> dict: ...", "",
              "class _Game:", "    observe: _Observe", "    clock: _Clock",
              "    orders: _Orders", "    production: _Production",
-             "    groups: _Groups", "    beacons: _Beacons",
+             "    groups: _Groups", "    beacons: _Beacons", "    ui: _UI",
              "    def capabilities(self) -> list[dict]: ...", "",
              "game: _Game"]
     return "\n".join(lines) + "\n"
