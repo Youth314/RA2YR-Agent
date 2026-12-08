@@ -14,6 +14,9 @@ class FakePort:
     def refresh_state(self, force=False):
         return {}
 
+    def _require_in_game(self):
+        return None
+
     def query_units(self, **filters):
         return {"units": [{"id": 3, "type_name": "GI"}]}
 
@@ -318,6 +321,19 @@ class SeatParallelTests(unittest.TestCase):
             self.assertGreaterEqual(elapsed, 0.55)
 
 class ToolTests(unittest.TestCase):
+    def test_game_python_keeps_worker_between_calls(self):
+        from ra2yr_agent.mcp.server import MCPServer
+        with tempfile.TemporaryDirectory() as home, patch.dict(
+                os.environ, {"RA2YR_AGENT_HOME": home}):
+            server = MCPServer()
+            port = FakePort()
+            server._port = lambda client=None: port
+            server._game_python({"code": "value = 41"}, "same")
+            result = server._game_python(
+                {"code": "print(value + 1)"}, "same")
+            self.assertEqual(result["stdout"], "42\n")
+            server.close()
+
     def test_game_python_tool_runs_code(self):
         from ra2yr_agent.mcp.server import MCPServer
         with tempfile.TemporaryDirectory() as home, patch.dict(

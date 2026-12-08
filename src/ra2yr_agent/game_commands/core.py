@@ -73,7 +73,7 @@ class GameCommands:
 
     repair/sell enter a display mode, which the engine uses to clear the unit
     selection; callers must not expect their prior selection to survive.
-    path and guard remain experimental until their live behavior is rechecked.
+    path remains experimental until longer paths are rechecked.
     """
 
     def __init__(self, api: GameAPI, objects: ObjectLookup) -> None:

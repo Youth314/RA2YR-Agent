@@ -30,6 +30,7 @@ class _ObjectCells:
 
     def refresh(self) -> None:
         self._port.refresh_state(force=True)
+        self._port._require_in_game()
 
     def validate(self, object_id: int, *, kind: str | None = None,
                  owned: bool = False) -> None:
@@ -211,13 +212,19 @@ class GamePythonRunner:
                 text=str(params["text"]), slot=params.get("slot"),
                 cell_x=params.get("cell_x"), cell_y=params.get("cell_y"))
         if method == "ui.select":
+            self._port.refresh_state(force=True)
+            self._port._require_in_game()
             return self._result(self._api_layer().select(
                 *[int(i) for i in params["object_ids"]]))
         if method == "ui.click":
+            self._port.refresh_state(force=True)
+            self._port._require_in_game()
             return self._result(self._api_layer().click(
                 tuple(int(v) for v in params["cell"]),
                 object_id=params.get("object_id")))
         if method == "ui.set_mode":
+            self._port.refresh_state(force=True)
+            self._port._require_in_game()
             return self._result(self._api_layer().set_mode(
                 str(params["mode"]), bool(params["on"])))
         if method == "capabilities":

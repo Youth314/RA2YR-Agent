@@ -581,8 +581,18 @@ class MCPServer:
             seat = self._registry.seat_of(client) if self._registry is not None else None
             key = f"seat-{seat.index}" if seat is not None else "default"
             timeout = arguments.get("timeout_s", 30)
+            runner_key = client or "<anonymous>"
+            with self._game_runners_guard:
+                entry = self._game_runners.get(runner_key)
+                if entry is None or entry[0] is not port:
+                    if entry is not None:
+                        entry[1].close()
+                    entry = (port, GamePythonRunner(
+                        port, workspace_for(root, key)))
+                    self._game_runners[runner_key] = entry
+                runner = entry[1]
             try:
-                return GamePythonRunner(port, workspace_for(root, key)).run(
+                return runner.run(
                     code=code, file=file, timeout_s=float(timeout),
                     reset=bool(arguments.get("reset", False)))
             except TimeoutError as error:

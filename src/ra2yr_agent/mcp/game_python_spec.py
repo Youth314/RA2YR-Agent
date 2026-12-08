@@ -20,7 +20,7 @@ METHODS: tuple[Method, ...] = (
     Method("commands.attack", "commands.attack(unit_ids, target_id) -> dict", "攻击目标"),
     Method("commands.force_attack", "commands.force_attack(unit_ids, cell=None, target_id=None) -> dict", "强制攻击"),
     Method("commands.attack_move", "commands.attack_move(unit_ids, cell) -> dict", "攻击移动"),
-    Method("commands.guard", "commands.guard(unit_ids, cell=None, target_id=None) -> dict", "守卫区域/目标（实验性，Ctrl+Alt 语义待实机确认）"),
+    Method("commands.guard", "commands.guard(unit_ids, cell=None, target_id=None) -> dict", "守卫区域/目标"),
     Method("commands.repair", "commands.repair(building_ids) -> dict", "批量维修"),
     Method("commands.sell", "commands.sell(building_ids) -> dict", "批量变卖"),
     Method("commands.set_rally", "commands.set_rally(building_id, cell) -> dict", "设置集结点"),
