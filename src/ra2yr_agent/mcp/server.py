@@ -12,6 +12,7 @@ import uuid
 
 from ra2yr_agent.observability import record, trace_context
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
 from threading import RLock
 from collections.abc import Mapping
 from typing import Any, TextIO
@@ -55,6 +56,10 @@ class MCPServer:
         self._output_lock = RLock()
         self._runtimes: dict[int, ActionRuntime] = {}
         self._runtime_lock = RLock()
+        self._seat_locks: dict[str, RLock] = {}
+        self._seat_locks_guard = RLock()
+        self._executor = ThreadPoolExecutor(max_workers=8,
+                                                thread_name_prefix="ra2yr-tool")
         self.action_timeout = 300.0
 
     @staticmethod
@@ -478,6 +483,10 @@ class MCPServer:
 
     def close(self) -> None:
         """Stop action loops and event subscriptions; safe to call twice."""
+        try:
+            self._executor.shutdown(wait=False)
+        except Exception:
+            pass
         self._close_runtimes()
         self._catalog.close()
 
@@ -527,6 +536,11 @@ class MCPServer:
         return {"synced": str(path), "seeded": seeded, "reloaded": True,
                 "tools": reloaded["tools"], "disabled": reloaded["disabled"]}
 
+    def _seat_lock(self, client: str | None) -> RLock:
+        key = client or "<anonymous>"
+        with self._seat_locks_guard:
+            return self._seat_locks.setdefault(key, RLock())
+
     def _game_python(self, arguments: Mapping[str, Any],
                      client: str | None = None) -> dict[str, Any]:
         """Execute model code in an isolated worker with read-only game access."""
@@ -547,23 +561,23 @@ class MCPServer:
         if file is not None and not isinstance(file, str):
             raise ToolError("invalid_arguments", "file must be a string",
                             retryable=False, action="fix_arguments")
-        port = self._port(client)
-        home = AgentHome.from_env(required=False)
-        root = home.root if home is not None else Path.home() / ".ra2yr-agent"
-        seat = self._registry.seat_of(client) if self._registry is not None else None
-        key = f"seat-{seat.index}" if seat is not None else "default"
-        timeout = arguments.get("timeout_s", 30)
-        try:
-            return GamePythonRunner(port, workspace_for(root, key)).run(
-                code=code, file=file, timeout_s=float(timeout),
-                reset=bool(arguments.get("reset", False)))
-        except TimeoutError as error:
-            raise ToolError("timeout", str(error), retryable=False,
-                            action="stop", **self._seat_context(client)) from error
-        except (ValueError, GamePythonError) as error:
-            raise ToolError("invalid_arguments", str(error), retryable=False,
-                            action="fix_arguments", **self._seat_context(client)) from error
-
+        with self._seat_lock(client):
+            port = self._port(client)
+            home = AgentHome.from_env(required=False)
+            root = home.root if home is not None else Path.home() / ".ra2yr-agent"
+            seat = self._registry.seat_of(client) if self._registry is not None else None
+            key = f"seat-{seat.index}" if seat is not None else "default"
+            timeout = arguments.get("timeout_s", 30)
+            try:
+                return GamePythonRunner(port, workspace_for(root, key)).run(
+                    code=code, file=file, timeout_s=float(timeout),
+                    reset=bool(arguments.get("reset", False)))
+            except TimeoutError as error:
+                raise ToolError("timeout", str(error), retryable=False,
+                                action="stop", **self._seat_context(client)) from error
+            except (ValueError, GamePythonError) as error:
+                raise ToolError("invalid_arguments", str(error), retryable=False,
+                                action="fix_arguments", **self._seat_context(client)) from error
     def _lifecycle(self, name: str, arguments: Mapping[str, Any],
                    client: str | None = None) -> dict[str, Any]:
         if name == "reload_actions":
@@ -825,6 +839,15 @@ class MCPServer:
             return None
         return {"house_id": player.get("house_id"), "country": player.get("country_id")}
 
+    def _dispatch_message(self, message: Mapping[str, Any]) -> None:
+        try:
+            response = self.handle(message)
+        except Exception:  # noqa: BLE001 - one request must not close the stream
+            logging.getLogger(__name__).exception("unhandled request error")
+            response = self._error(None, -32603, "internal error")
+        if response is not None:
+            self._write(response)
+
     def _answer(self, line: str) -> dict[str, Any] | None:
         """Decode and dispatch one input line."""
         if len(line) > MAX_LINE_LENGTH:
@@ -842,16 +865,23 @@ class MCPServer:
             self._output = sink
         try:
             for line in source:
-                # A protocol server outlives any single request: one bad line
-                # must not take the whole session, and therefore every tool,
-                # down with it.
+                # Long tools run off the read loop; seats keep independent
+                # workers and only same-seat calls share a lock.
                 try:
-                    response = self._answer(line)
-                except Exception:  # noqa: BLE001 - the stream stays open
-                    logging.getLogger(__name__).exception("unhandled request error")
-                    response = self._error(None, -32603, "internal error")
-                if response is not None:
-                    self._write(response)
+                    message = json.loads(line)
+                except (json.JSONDecodeError, UnicodeDecodeError):
+                    self._write(self._answer(line))
+                    continue
+                params = message.get("params") if isinstance(message, Mapping) else None
+                is_game_python = (isinstance(message, Mapping)
+                                  and message.get("method") == "tools/call"
+                                  and isinstance(params, Mapping)
+                                  and params.get("name") == "game_python")
+                if is_game_python:
+                    self._executor.submit(self._dispatch_message, message)
+                else:
+                    self._write(self._answer(line))
+            self._executor.shutdown(wait=True)
         finally:
             close = getattr(self._engine_port, "close", None)
             try:

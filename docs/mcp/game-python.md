@@ -31,6 +31,16 @@ $RA2YR_AGENT_HOME/state/game_python/seats/<seat>/
 game.capabilities()
 ```
 
+## 提示词约束
+
+- 只调用文档中的 `game` API；
+- 优先用 `file` + 工作区封装；
+- 不访问网络、子进程、系统命令或其他席位；
+- 不写无限循环/高资源脚本；
+- 超时会终止 worker，最后一次调用可能已提交；
+- 不自动重试有副作用的调用；
+- 本工具不是安全沙箱，只运行可信 agent 代码。
+
 ## 限制
 
 - 每次调用使用新的 worker，P1 不保留命名空间；

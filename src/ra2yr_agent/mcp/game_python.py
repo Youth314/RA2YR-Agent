@@ -147,11 +147,27 @@ class GamePythonRunner:
             while True:
                 try:
                     line = lines.get(timeout=timeout)
-                except queue.Empty as error:
+                except queue.Empty:
                     proc.kill()
-                    raise TimeoutError("game_python worker timed out") from error
+                    return {
+                        "status": "timeout",
+                        "stdout": "", "stderr": "",
+                        "exception": {"type": "Timeout",
+                                      "message": "game_python worker timed out"},
+                        "last_call_may_have_submitted": True,
+                        "workspace": str(self._workspace),
+                        "reset": bool(reset),
+                    }
                 if line is None:
-                    raise GamePythonError("game_python worker exited without a result")
+                    return {
+                        "status": "error",
+                        "stdout": "", "stderr": "",
+                        "exception": {"type": "WorkerExited",
+                                      "message": "worker exited without a result"},
+                        "last_call_may_have_submitted": True,
+                        "workspace": str(self._workspace),
+                        "reset": bool(reset),
+                    }
                 message = json.loads(line)
                 if message.get("type") == "rpc":
                     try:
@@ -168,6 +184,7 @@ class GamePythonRunner:
                         "stdout": message.get("stdout", ""),
                         "stderr": message.get("stderr", ""),
                         "exception": message.get("exception"),
+                        "last_call_may_have_submitted": False,
                         "workspace": str(self._workspace),
                         "reset": bool(reset),
                         "api_calls": len(method_table()),

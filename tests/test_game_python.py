@@ -143,6 +143,13 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(result["status"], "error")
             self.assertEqual(result["exception"]["type"], "ValueError")
 
+    def test_timeout_is_reported(self):
+        with tempfile.TemporaryDirectory() as home:
+            result = GamePythonRunner(FakePort(), Path(home)).run(
+                code="import time; time.sleep(5)", file=None, timeout_s=1)
+            self.assertEqual(result["status"], "timeout")
+            self.assertTrue(result["last_call_may_have_submitted"])
+
     def test_file_outside_workspace_rejected(self):
         with tempfile.TemporaryDirectory() as home:
             with self.assertRaises(ValueError):
@@ -160,6 +167,28 @@ class SpecTests(unittest.TestCase):
         self.assertIn("ui.click", names)
         self.assertIn("game: _Game", stub_text())
 
+
+class SeatParallelTests(unittest.TestCase):
+    def test_different_seats_overlap(self):
+        import threading
+        from ra2yr_agent.mcp.server import MCPServer
+        class SlowPort(FakePort):
+            def get_game_info(self):
+                import time as _time
+                _time.sleep(0.3)
+                return {"stage": 2}
+        with tempfile.TemporaryDirectory() as home, patch.dict(
+                os.environ, {"RA2YR_AGENT_HOME": home}):
+            server = MCPServer()
+            port = SlowPort()
+            server._port = lambda client=None: port
+            threads = [threading.Thread(target=lambda c=c: server._game_python(
+                {"code": "print(game.observe.game_info())"}, c)) for c in ("a", "b")]
+            start = __import__("time").monotonic()
+            for t in threads: t.start()
+            for t in threads: t.join()
+            elapsed = __import__("time").monotonic() - start
+            self.assertLess(elapsed, 0.55)
 
 class ToolTests(unittest.TestCase):
     def test_game_python_tool_runs_code(self):
