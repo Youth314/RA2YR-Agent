@@ -572,6 +572,8 @@ class MCPServer:
             entry = self._game_runners.pop(key, None)
         if entry is not None:
             entry[1].close()
+        if hasattr(self, "_events"):
+            self._events.clear(key)
 
     def _seat_lock(self, client: str | None) -> RLock:
         key = client or "<anonymous>"
