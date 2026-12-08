@@ -36727,14 +36727,14 @@
       "component": "."
     },
     "src/commands_game.cpp": {
-      "sha256": "a8ecaa8257d7abf889585a11c092a0bc13cd289f0d2a2f3ad17a3999e567053c",
+      "sha256": "1260bd2a02c132c3e07f94234a9f456b9349289c380e87f83e7f0e0bf0f994f4",
       "git_blob": "8f894f69b8721e3b386e2a7e10a3b68c4a662e83",
       "mode": "100644",
       "source_path": "src/commands_game.cpp",
       "component": "."
     },
     "src/commands_game.hpp": {
-      "sha256": "b114eff3fca7730783230413cd108beea334713129c242398b4d3b9c7cfab138",
+      "sha256": "136add13804913e46bdf802ee7e483c32fb128c0601ac43f24d90ce74cf48a71",
       "git_blob": "9565dedffeda4568b59568db719c442b30129dad",
       "mode": "100644",
       "source_path": "src/commands_game.hpp",
@@ -36846,7 +36846,7 @@
       "component": "."
     },
     "src/instrumentation_service.cpp": {
-      "sha256": "739d4c23f3a3fcf8e85346a6fd2e60d6ac905a8a17d5d13caa625ad0d0041a79",
+      "sha256": "6d6452f9386a09089ba924ee237a2ac38c9dc7834f9b18d5f3ba74d10d473e8b",
       "git_blob": "a3df0f9570049bb82cef1385757433177ac65798",
       "mode": "100644",
       "source_path": "src/instrumentation_service.cpp",
@@ -37547,8 +37547,9 @@
       "reason": "Declare the production control commands"
     },
     "src/commands_game.cpp": {
-      "sha256": "a8ecaa8257d7abf889585a11c092a0bc13cd289f0d2a2f3ad17a3999e567053c",
-      "reason": "Pass target objects through for attack/capture/repair, dispatch guard as Area_Guard, stop as the idle event, attack_ground on a cell, protect a friendly target, repack a building through its cell-click slot, enqueue multiplayer repair as a standard REPAIR OutList event using verified UniqueID/Abstract RTTI, preserve explicit single-player repair, enqueue multiplayer superweapon launch as a standard SPECIAL_PLACE OutList event while keeping direct single-player dispatch, queue the two Chronosphere stages as ordered SPECIAL_PLACE events in multiplayer, and name the out-of-map destination error, and place, remove and retitle beacons through the manager's select-then-act path, and report per-source rejections for partial unit order batches"
+      "sha256": "1260bd2a02c132c3e07f94234a9f456b9349289c380e87f83e7f0e0bf0f994f4",
+      "reason": "Pass target objects through for attack/capture/repair, dispatch guard as Area_Guard, stop as the idle event, attack_ground on a cell, protect a friendly target, repack a building through its cell-click slot, enqueue multiplayer repair as a standard REPAIR OutList event using verified UniqueID/Abstract RTTI, preserve explicit single-player repair, enqueue multiplayer superweapon launch as a standard SPECIAL_PLACE OutList event while keeping direct single-player dispatch, queue the two Chronosphere stages as ordered SPECIAL_PLACE events in multiplayer, and name the out-of-map destination error, and place, remove and retitle beacons through the manager's select-then-act path, and report per-source rejections for partial unit order batches; Schedule all UI write commands through a service-level UI queue with total deadlines, per-tick budgets, operation limits, domain outcomes, and thread-safe connection-close cancellation.",
+      "mode": "100644"
     },
     "src/ra2/state_context.cpp": {
       "sha256": "d5baa47a1354d1e4c2b2e961f64db5410248d1cb6fb337298bbf58644cc2fef2",
@@ -37564,9 +37565,9 @@
       "reason": "Add two-cell Chronosphere command with explicit stage receipts and record the single-player direct or multiplayer enqueue semantics for both superweapon and Chronosphere receipts, and add the beacon place, remove and set-text commands, and add partial unit-order rejection results"
     },
     "src/command/command_manager.hpp": {
-      "sha256": "bce2cf923a5ec660920920c4aa15350869fe86eb6b3ca61592fcc0426c5211bc",
+      "sha256": "2cf5abde27b63ee7e4976dc237ce8861659fea9dd32d67cdff92dc39f22f3618",
       "mode": "100644",
-      "reason": "Serialize initial and asynchronous handlers before publishing results, and record dispatch, queue and completion boundaries"
+      "reason": "Serialize initial and asynchronous handlers before publishing results, and record dispatch, queue and completion boundaries; Add finish_domain/completed-state handling and predicate-aware result flushing for UI sequences."
     },
     "tests/test_instrumentation_service.cpp": {
       "sha256": "ec6e6753e6faa5ae1b30ea2da08352e26dce1294153d2486db5dcab56a2d20b9",
@@ -37589,9 +37590,9 @@
       "reason": "Add bounded receive-only WebSocket event streaming without changing command responses"
     },
     "src/instrumentation_service.cpp": {
-      "sha256": "d4e16f30ffe6233249d4be0020f8e7c9a0dac8a2c5ecb05d99f30c8432b05a81",
+      "sha256": "6d6452f9386a09089ba924ee237a2ac38c9dc7834f9b18d5f3ba74d10d473e8b",
       "mode": "100644",
-      "reason": "Add bounded receive-only WebSocket event streaming without changing command responses, and initialize the native command log on the request path"
+      "reason": "Add bounded receive-only WebSocket event streaming without changing command responses, and initialize the native command log on the request path; Cancel queued/active UI jobs when a client connection closes."
     },
     "src/protocol/ra2yrproto/ra2yrproto/core.proto": {
       "sha256": "0d7fc2213ab7d8f84658f85cb5a3a869451b8ee577d8500e5d7e0a421995e2c3",
@@ -37604,9 +37605,9 @@
       "reason": "Latch the match outcome every frame so match_ended can report won/lost, expose the score screen totals with the state snapshot, carry the loss cell in unit_lost, reset the map parse cache when a scenario changes, and publish radar_event from RadarEventClass::Create for the notifications without a dedicated event, and export the session game mode and beacon rows with each snapshot"
     },
     "src/hooks_yr.hpp": {
-      "sha256": "dfc94706466cee91451c5aa43b716ca91eea5a77449d27d33017627b9f50d913",
+      "sha256": "7c704b568affc94644e9727670236d8ffb84098ee992783b3621dadb488fdb8b",
       "mode": "100644",
-      "reason": "Declare event hooks and per-match transition state, and pass the game frame into gameloop callbacks for stage logging, and declare the radar-event hook callback"
+      "reason": "Declare event hooks and per-match transition state, and pass the game frame into gameloop callbacks for stage logging, and declare the radar-event hook callback; Retain the command shared_ptr before enqueueing game-loop work and clear pending on early failure."
     },
     "src/ra2yrcpp.cpp": {
       "sha256": "a02d509bb22640ba6362bddcaf3cc3de95344df81aa7ebacac883e236a447978",
@@ -37668,6 +37669,21 @@
       "sha256": "810b0a19adb3171f94e628568afb2c06afec3547653aa1a4f4c54be77e67ef2e",
       "mode": "100644",
       "reason": "Document native command log behaviour, limits and evidence boundaries"
+    },
+    "src/commands_game.hpp": {
+      "sha256": "136add13804913e46bdf802ee7e483c32fb128c0601ac43f24d90ce74cf48a71",
+      "mode": "100644",
+      "reason": "Declare thread-safe cancellation of queued/active UI commands."
+    },
+    "src/async_queue.hpp": {
+      "sha256": "3b4c475229c255c03c6bfbe7f7265fdb3264f1cdda4b3d5b12ac38961ee523c0",
+      "mode": "100644",
+      "reason": "Add predicate-aware pop_matching so a queue containing only pending results blocks instead of returning empty immediately."
+    },
+    "src/ring_buffer.hpp": {
+      "sha256": "08015db99f9432ac1b911816a94a4e3358839187adcde96e509a0462b1d02a13",
+      "mode": "100644",
+      "reason": "Expose any(predicate) for predicate-aware result polling."
     }
   }
 }

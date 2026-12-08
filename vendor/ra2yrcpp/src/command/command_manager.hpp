@@ -65,6 +65,8 @@ class Command : public std::enable_shared_from_this<Command<T>> {
         result_code_(ResultCode::NONE),
         pending_(false),
         suspended_(false),
+        completed_(false),
+        domain_failed_(false),
         discard_result_(false),
         done_callback_(done_callback) {}
 
@@ -97,6 +99,10 @@ class Command : public std::enable_shared_from_this<Command<T>> {
 
   bool suspended() const { return suspended_.load(); }
 
+  bool completed() const { return completed_.load(); }
+
+  bool domain_failed() const { return domain_failed_.load(); }
+
   void suspend() { suspended_.store(true); }
 
   void resume() { suspended_.store(false); }
@@ -105,6 +111,8 @@ class Command : public std::enable_shared_from_this<Command<T>> {
   void finish(bool ok = true) {
     suspended_.store(false);
     result_code_.store(ok ? ResultCode::OK : ResultCode::ERROR);
+    domain_failed_.store(!ok);
+    completed_.store(true);
     log(native_log::Phase::Completed,
         ok ? native_log::Result::Ok : native_log::Result::Error,
         ok ? native_log::Error::None : native_log::Error::Callback);
@@ -114,8 +122,23 @@ class Command : public std::enable_shared_from_this<Command<T>> {
   void cancel(const char* msg) {
     set_error(msg);
     suspended_.store(false);
+    domain_failed_.store(true);
+    completed_.store(true);
     log(native_log::Phase::Completed, native_log::Result::Cancelled,
         native_log::Error::Cancelled);
+    pending_.store(false);
+  }
+
+  // Complete a command whose domain outcome is carried inside the typed result.
+  // The transport result stays OK so the caller can unpack failed_step/error.
+  void finish_domain(bool ok, std::int64_t frame = -1) {
+    suspended_.store(false);
+    result_code_.store(ResultCode::OK);
+    domain_failed_.store(!ok);
+    completed_.store(true);
+    log(native_log::Phase::Completed,
+        ok ? native_log::Result::Ok : native_log::Result::Error,
+        ok ? native_log::Error::None : native_log::Error::Callback, frame);
     pending_.store(false);
   }
 
@@ -163,17 +186,25 @@ class Command : public std::enable_shared_from_this<Command<T>> {
       set_error(e.what());
       failed = true;
     }
+    const bool completed = completed_.load();
+    const bool domain_failed = domain_failed_.load();
+    const bool error = failed || domain_failed;
     log(native_log::Phase::GameEnd,
-        failed ? native_log::Result::Error : native_log::Result::Ok,
-        failed ? native_log::Error::Callback : native_log::Error::None, frame);
-    if (!failed && suspended_.load()) {
+        error ? native_log::Result::Error : native_log::Result::Ok,
+        error ? native_log::Error::Callback : native_log::Error::None, frame);
+    if (completed) {
+      // The handler already finalized the command (for example a rejected UI
+      // job). Do not publish a second Completed/pending transition.
+      return;
+    }
+    if (!error && suspended_.load()) {
       log(native_log::Phase::Pending, native_log::Result::Pending,
           native_log::Error::None, frame);
       return;
     }
     log(native_log::Phase::Completed,
-        failed ? native_log::Result::Error : native_log::Result::Ok,
-        failed ? native_log::Error::Callback : native_log::Error::None, frame);
+        error ? native_log::Result::Error : native_log::Result::Ok,
+        error ? native_log::Error::Callback : native_log::Error::None, frame);
     pending_.store(false);
   }
 
@@ -184,6 +215,8 @@ class Command : public std::enable_shared_from_this<Command<T>> {
   util::AtomicVariable<ResultCode> result_code_;
   util::AtomicVariable<bool> pending_;
   std::atomic_bool suspended_;
+  std::atomic_bool completed_;
+  std::atomic_bool domain_failed_;
   std::atomic_bool discard_result_;
   std::string error_message_;
   std::string trace_id_;
@@ -373,7 +406,7 @@ class CommandManager {
           pending_commands_mut_);
       pending_commands_.push_back(cmd->task_id());
       cmd->log(native_log::Phase::Pending, native_log::Result::Pending);
-    } else {
+    } else if (!cmd->completed()) {
       const bool failed = cmd->result_code().get() == ResultCode::ERROR;
       cmd->log(native_log::Phase::Completed,
                failed ? native_log::Result::Error : native_log::Result::Ok,
@@ -404,9 +437,11 @@ class CommandManager {
     std::shared_ptr<result_q_t>& q = rq->at(id);
 
     l.unlock();
-    // pop all non pending results
+    // Wait for a non-pending result rather than only for a non-empty queue:
+    // a suspended command occupies a slot while pending and must not make the
+    // poll return empty immediately.
     auto res =
-        q->pop(count, timeout, [](auto& c) { return !c->pending().get(); });
+        q->pop_matching(count, timeout, [](auto& c) { return !c->pending().get(); });
     std::unique_lock<decltype(pending_commands_mut_)> lk(pending_commands_mut_);
     auto& p = pending_commands();
     p.erase(std::remove_if(p.begin(), p.end(),

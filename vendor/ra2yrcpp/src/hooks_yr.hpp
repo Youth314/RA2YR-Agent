@@ -142,15 +142,15 @@ void get_gameloop_command(const ra2yrcpp::command::ISCommand<T>* Q,
                           std::function<void(GameCommandData*)> fn) {
   auto* ctx = GameCommandData::get();
   auto* cmd = Q->c;
-  auto shared = cmd->shared_from_this();
-  auto cancelled = std::make_shared<bool>(false);
-  cmd->set_async_handler([ctx, fn, cancelled](auto*) {
-    if (*cancelled) {
-      throw std::runtime_error("scenario ended before command dispatch");
-    }
-    fn(ctx);
-  });
   try {
+    auto shared = cmd->shared_from_this();
+    auto cancelled = std::make_shared<bool>(false);
+    cmd->set_async_handler([ctx, fn, cancelled](auto*) {
+      if (*cancelled) {
+        throw std::runtime_error("scenario ended before command dispatch");
+      }
+      fn(ctx);
+    });
     ctx->put_work([shared, cancelled](bool cancel) {
       *cancelled = cancel;
       const auto frame = static_cast<std::int64_t>(Unsorted::CurrentFrame);

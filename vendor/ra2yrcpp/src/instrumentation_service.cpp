@@ -4,6 +4,7 @@
 
 #include "asio_utils.hpp"
 #include "command/command_manager.hpp"
+#include "commands_game.hpp"
 #include "constants.hpp"
 #include "logging.hpp"
 #include "protocol/helpers.hpp"
@@ -58,7 +59,12 @@ ra2yrproto::PollResults InstrumentationService::flush_results(
       res->set_result_code(ra2yrcpp::RESPONSE_ERROR);
       res->set_error_message(item->error_message());
     } else {
-      item->log(native_log::Phase::Result, native_log::Result::Ok);
+      const bool domain_failed = item->domain_failed();
+      item->log(native_log::Phase::Result,
+                domain_failed ? native_log::Result::Error
+                              : native_log::Result::Ok,
+                domain_failed ? native_log::Error::Callback
+                              : native_log::Error::None);
       res->set_result_code(ra2yrcpp::RESPONSE_OK);
     }
     results.pop_back();
@@ -184,6 +190,13 @@ static void on_accept(InstrumentationService* I, int socket_id) {
 }
 
 static void on_close(InstrumentationService* I, int socket_id) {
+  // The UI scheduler owns the active job, not the result queue. Cancel before
+  // destroying the queue; the game thread finalizes the typed result and then
+  // drops it because the socket is already gone. This is deliberately
+  // service-wide: socket ids may be reused, so a stale per-queue cancellation
+  // could hit a later connection.
+  ra2yrcpp::commands_game::ui_sequence_cancel_queue(
+      static_cast<std::uint64_t>(socket_id), "connection closed");
   (void)I->cmd_manager().execute_destroy_queue(socket_id);
 }
 

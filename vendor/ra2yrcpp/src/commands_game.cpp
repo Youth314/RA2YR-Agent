@@ -31,8 +31,11 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include <atomic>
 #include <chrono>
 #include <deque>
+#include <functional>
+#include <mutex>
 #include <optional>
 #include <set>
 
@@ -40,6 +43,7 @@ using namespace ra2yrcpp::commands_game;
 
 using ra2yrcpp::command::get_async_cmd;
 using ra2yrcpp::command::get_cmd;
+using ra2yrcpp::hooks_yr::GameCommandData;
 using ra2yrcpp::hooks_yr::get_gameloop_command;
 
 namespace r2p = ra2yrproto::ra2yr;
@@ -1288,12 +1292,20 @@ void loop_planning_path(const CellStruct& cell) {
 }
 }  // namespace
 
+namespace {
+
+template <typename T>
+void get_ui_gameloop_command(ra2yrcpp::command::ISCommand<T>* Q,
+                             std::function<void(GameCommandData*)> fn);
+
+}  // namespace
+
 auto ui_click() {
   return get_async_cmd<ra2yrproto::commands::UiClick>([](auto* Q) {
     auto args = Q->command_data();
     auto* command = Q->c;
 
-    get_gameloop_command(Q, [args, command](auto* cb) {
+    get_ui_gameloop_command(Q, [args, command](auto* cb) {
       auto* display = DisplayClass::Instance.get();
       if (display == nullptr) {
         throw std::runtime_error("no display instance");
@@ -1326,17 +1338,59 @@ namespace {
 struct UiSequenceJob {
   std::shared_ptr<ra2yrcpp::command::iservice_cmd> command;
   ra2yrproto::commands::UiSequence args;
+  std::function<void(GameCommandData*)> once;
+  bool is_sequence = false;
+  bool started = false;
   int index = 0;
   unsigned modifiers = 0;
   int wait_start = 0;
   int wait_frames = 0;
   int wait_index = 0;
+  std::chrono::steady_clock::time_point deadline;
   std::chrono::steady_clock::time_point wait_deadline;
 };
 
 std::deque<UiSequenceJob> ui_sequence_queue;
 std::optional<UiSequenceJob> ui_sequence_active;
+std::mutex ui_cancel_mutex;
+std::string ui_cancel_reason;
+std::atomic_bool ui_cancel_all_requested{false};
+std::vector<std::pair<std::uint64_t, std::string>> ui_cancel_queue_requests;
+
 constexpr int kMaxUiWaitFrames = 600;
+constexpr int kMaxUiJobsPerTick = 8;
+constexpr std::size_t kMaxUiQueue = 64;
+constexpr int kMaxUiOperationsPerSequence = 256;
+constexpr int kMaxUiWaitsPerSequence = 32;
+constexpr auto kMaxUiTotalWallTime = std::chrono::seconds(20);
+constexpr auto kMaxUiWaitWallTime = std::chrono::seconds(15);
+
+std::string current_ui_cancel_reason() {
+  std::lock_guard<std::mutex> guard(ui_cancel_mutex);
+  return ui_cancel_reason.empty() ? "UI sequence cancelled" : ui_cancel_reason;
+}
+
+void request_ui_cancel_all(const char* reason) {
+  {
+    std::lock_guard<std::mutex> guard(ui_cancel_mutex);
+    ui_cancel_reason = reason == nullptr ? "UI sequence cancelled" : reason;
+  }
+  ui_cancel_all_requested.store(true, std::memory_order_release);
+}
+
+void request_ui_cancel_queue(std::uint64_t queue_id, const char* reason) {
+  std::lock_guard<std::mutex> guard(ui_cancel_mutex);
+  ui_cancel_queue_requests.emplace_back(
+      queue_id, reason == nullptr ? "connection closed" : reason);
+}
+
+bool take_ui_cancel_all(std::string* reason) {
+  if (!ui_cancel_all_requested.exchange(false, std::memory_order_acquire)) {
+    return false;
+  }
+  *reason = current_ui_cancel_reason();
+  return true;
+}
 
 void finish_ui_sequence(UiSequenceJob& job, bool ok, const std::string& error,
                         int failed_step, int completed_steps) {
@@ -1347,9 +1401,84 @@ void finish_ui_sequence(UiSequenceJob& job, bool ok, const std::string& error,
   result.set_outcome(ok ? "ok" : "failed");
   result.set_completed_steps(completed_steps);
   job.command->command_data()->M.PackFrom(result);
+  const auto frame = static_cast<std::int64_t>(Unsorted::CurrentFrame);
   // Domain failures are part of the typed result; keep the transport result OK
   // so the caller can read failed_step/error/outcome.
-  job.command->finish(true);
+  job.command->finish_domain(ok, frame);
+  if (!ok) {
+    eprintf("ui sequence: {}", error);
+  }
+}
+
+bool ui_sequence_over_budget(const ra2yrproto::commands::UiSequence& args) {
+  if (args.operations_size() > kMaxUiOperationsPerSequence) {
+    return true;
+  }
+  int waits = 0;
+  for (int index = 0; index < args.operations_size(); ++index) {
+    if (args.operations(index).op_case() ==
+        ra2yrproto::commands::UiOperation::kWait) {
+      ++waits;
+      if (waits > kMaxUiWaitsPerSequence) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+void cancel_ui_job(UiSequenceJob& job, const std::string& reason) {
+  if (job.is_sequence) {
+    const int failed_step = job.started ? job.wait_index : -1;
+    const int completed_steps = job.started ? job.wait_index : 0;
+    finish_ui_sequence(job, false, reason, failed_step, completed_steps);
+    return;
+  }
+  job.command->cancel(reason.c_str());
+}
+
+void cancel_ui_jobs_for_queue(std::uint64_t queue_id, const std::string& reason) {
+  if (ui_sequence_active.has_value() &&
+      ui_sequence_active->command->queue_id() == queue_id) {
+    cancel_ui_job(*ui_sequence_active, reason);
+    ui_sequence_active.reset();
+  }
+  for (auto it = ui_sequence_queue.begin(); it != ui_sequence_queue.end();) {
+    if (it->command->queue_id() == queue_id) {
+      cancel_ui_job(*it, reason);
+      it = ui_sequence_queue.erase(it);
+    } else {
+      ++it;
+    }
+  }
+}
+
+void drain_ui_cancel_requests() {
+  std::vector<std::pair<std::uint64_t, std::string>> requests;
+  {
+    std::lock_guard<std::mutex> guard(ui_cancel_mutex);
+    requests.swap(ui_cancel_queue_requests);
+  }
+  for (auto& [queue_id, reason] : requests) {
+    cancel_ui_jobs_for_queue(queue_id, reason);
+  }
+}
+
+void enqueue_ui_job(UiSequenceJob job) {
+  job.command->suspend();
+  if (ui_cancel_all_requested.load(std::memory_order_acquire)) {
+    cancel_ui_job(job, current_ui_cancel_reason());
+    return;
+  }
+  if (job.is_sequence && ui_sequence_over_budget(job.args)) {
+    cancel_ui_job(job, "UI sequence exceeds the operation or wait limit");
+    return;
+  }
+  if (ui_sequence_queue.size() >= kMaxUiQueue) {
+    cancel_ui_job(job, "UI sequence queue is full");
+    return;
+  }
+  ui_sequence_queue.push_back(std::move(job));
 }
 
 bool run_ui_sequence(UiSequenceJob& job) {
@@ -1425,8 +1554,8 @@ bool run_ui_sequence(UiSequenceJob& job) {
           job.wait_index = job.index;
           job.wait_start = static_cast<int>(Unsorted::CurrentFrame);
           job.wait_frames = frames;
-          job.wait_deadline = std::chrono::steady_clock::now() +
-                              std::chrono::seconds(15);
+          job.wait_deadline =
+              std::chrono::steady_clock::now() + kMaxUiWaitWallTime;
           ++job.index;
           job.command->suspend();
           return false;
@@ -1444,41 +1573,88 @@ bool run_ui_sequence(UiSequenceJob& job) {
   return true;
 }
 
-void start_next_ui_sequence() {
-  while (!ui_sequence_active.has_value() && !ui_sequence_queue.empty()) {
+bool run_ui_job(UiSequenceJob& job) {
+  if (!job.is_sequence) {
+    try {
+      if (!job.once) {
+        throw std::runtime_error("empty UI action");
+      }
+      job.once(GameCommandData::get());
+      job.command->finish(true);
+    } catch (const std::exception& error) {
+      job.command->cancel(error.what());
+    }
+    return true;
+  }
+  return run_ui_sequence(job);
+}
+
+void start_next_ui_jobs() {
+  int budget = kMaxUiJobsPerTick;
+  while (!ui_sequence_active.has_value() && !ui_sequence_queue.empty() &&
+         budget-- > 0) {
     ui_sequence_active.emplace(std::move(ui_sequence_queue.front()));
     ui_sequence_queue.pop_front();
-    if (!run_ui_sequence(*ui_sequence_active)) {
+    auto& job = *ui_sequence_active;
+    if (std::chrono::steady_clock::now() >= job.deadline) {
+      cancel_ui_job(job, "UI queue deadline exceeded");
+      ui_sequence_active.reset();
+      continue;
+    }
+    job.started = true;
+    if (!run_ui_job(job)) {
       return;
     }
     ui_sequence_active.reset();
   }
 }
 
-void enqueue_ui_sequence(
-    std::shared_ptr<ra2yrcpp::command::iservice_cmd> command,
-    const ra2yrproto::commands::UiSequence& args) {
-  command->suspend();
-  if (ui_sequence_queue.size() >= 64) {
-    UiSequenceJob rejected{std::move(command), args};
-    finish_ui_sequence(rejected, false, "UI sequence queue is full", 0, 0);
-    return;
-  }
-  ui_sequence_queue.push_back({std::move(command), args});
-}
-
-void cancel_ui_sequence(UiSequenceJob& job, const char* reason) {
-  finish_ui_sequence(job, false, reason, job.wait_index, job.wait_index);
-}
-
-void reset_ui_sequences(const char* reason) {
+void reset_ui_jobs(const std::string& reason) {
   if (ui_sequence_active.has_value()) {
-    cancel_ui_sequence(*ui_sequence_active, reason);
+    cancel_ui_job(*ui_sequence_active, reason);
     ui_sequence_active.reset();
   }
   while (!ui_sequence_queue.empty()) {
-    cancel_ui_sequence(ui_sequence_queue.front(), reason);
+    cancel_ui_job(ui_sequence_queue.front(), reason);
     ui_sequence_queue.pop_front();
+  }
+}
+
+template <typename T>
+void get_ui_gameloop_command(ra2yrcpp::command::ISCommand<T>* Q,
+                             std::function<void(GameCommandData*)> fn) {
+  auto* ctx = GameCommandData::get();
+  auto* cmd = Q->c;
+  try {
+    auto shared = cmd->shared_from_this();
+    auto cancelled = std::make_shared<bool>(false);
+    cmd->set_async_handler(
+        [shared, fn = std::move(fn), cancelled](auto*) {
+          if (*cancelled) {
+            throw std::runtime_error(
+                "scenario ended before command dispatch");
+          }
+          UiSequenceJob job;
+          job.command = shared;
+          job.once = fn;
+          job.is_sequence = false;
+          job.deadline =
+              std::chrono::steady_clock::now() + kMaxUiTotalWallTime;
+          enqueue_ui_job(std::move(job));
+        });
+    ctx->put_work([shared, cancelled](bool cancel) {
+      *cancelled = cancel;
+      const auto frame = static_cast<std::int64_t>(Unsorted::CurrentFrame);
+      if (cancel) {
+        shared->log(ra2yrcpp::native_log::Phase::Error,
+                    ra2yrcpp::native_log::Result::Cancelled,
+                    ra2yrcpp::native_log::Error::Cancelled, frame);
+      }
+      shared->run_async_handler(frame);
+    });
+  } catch (...) {
+    cmd->pending().store(false);
+    throw;
   }
 }
 
@@ -1489,23 +1665,35 @@ namespace commands_game {
 
 void ui_sequence_tick() {
   try {
+    drain_ui_cancel_requests();
+    std::string cancel_reason;
+    if (take_ui_cancel_all(&cancel_reason)) {
+      reset_ui_jobs(cancel_reason);
+    }
     if (!ui_sequence_active.has_value()) {
-      start_next_ui_sequence();
+      start_next_ui_jobs();
       return;
     }
     auto& job = *ui_sequence_active;
-    const int frame = static_cast<int>(Unsorted::CurrentFrame);
-    if (frame < job.wait_start) {
-      cancel_ui_sequence(job, "UI frame counter reset");
+    const auto now = std::chrono::steady_clock::now();
+    if (now >= job.deadline) {
+      cancel_ui_job(job, "UI sequence deadline exceeded");
       ui_sequence_active.reset();
-      start_next_ui_sequence();
+      start_next_ui_jobs();
       return;
     }
-    if (std::chrono::steady_clock::now() >= job.wait_deadline ||
-        frame - job.wait_start > kMaxUiWaitFrames) {
-      cancel_ui_sequence(job, "UI wait timed out");
+    const int frame = static_cast<int>(Unsorted::CurrentFrame);
+    if (frame < job.wait_start) {
+      cancel_ui_job(job, "UI frame counter reset");
       ui_sequence_active.reset();
-      start_next_ui_sequence();
+      start_next_ui_jobs();
+      return;
+    }
+    if (now >= job.wait_deadline ||
+        frame - job.wait_start > kMaxUiWaitFrames) {
+      cancel_ui_job(job, "UI wait timed out");
+      ui_sequence_active.reset();
+      start_next_ui_jobs();
       return;
     }
     if (frame < job.wait_start + job.wait_frames) {
@@ -1513,20 +1701,29 @@ void ui_sequence_tick() {
     }
     if (run_ui_sequence(job)) {
       ui_sequence_active.reset();
-      start_next_ui_sequence();
+      start_next_ui_jobs();
     }
   } catch (const std::exception& error) {
     OutputDebugStringA("ra2yrcpp: ui_sequence_tick failed\n");
     if (ui_sequence_active.has_value()) {
-      cancel_ui_sequence(*ui_sequence_active, error.what());
+      cancel_ui_job(*ui_sequence_active, error.what());
       ui_sequence_active.reset();
     }
-    start_next_ui_sequence();
+    start_next_ui_jobs();
   }
 }
 
 void ui_sequence_reset(const char* reason) {
-  reset_ui_sequences(reason);
+  ui_cancel_all_requested.store(false, std::memory_order_release);
+  reset_ui_jobs(reason == nullptr ? "UI sequence reset" : reason);
+}
+
+void ui_sequence_cancel_all(const char* reason) {
+  request_ui_cancel_all(reason);
+}
+
+void ui_sequence_cancel_queue(std::uint64_t queue_id, const char* reason) {
+  request_ui_cancel_queue(queue_id, reason);
 }
 
 }  // namespace commands_game
@@ -1537,7 +1734,14 @@ auto ui_sequence() {
     auto args = Q->command_data();
     auto* command = Q->c;
     get_gameloop_command(Q, [args, command](auto* cb) {
-      enqueue_ui_sequence(command->shared_from_this(), args);
+      auto shared = command->shared_from_this();
+      UiSequenceJob job;
+      job.command = std::move(shared);
+      job.args = args;
+      job.is_sequence = true;
+      job.deadline =
+          std::chrono::steady_clock::now() + kMaxUiTotalWallTime;
+      enqueue_ui_job(std::move(job));
     });
   });
 }
@@ -1547,7 +1751,7 @@ auto ui_select() {
     auto args = Q->command_data();
     auto* command = Q->c;
 
-    get_gameloop_command(Q, [args, command](auto* cb) {
+    get_ui_gameloop_command(Q, [args, command](auto* cb) {
       using SelectFn = bool(__thiscall*)(void*);
       using DeselectFn = void(__thiscall*)(void*);
       auto select = reinterpret_cast<SelectFn>(0x5F4520);
@@ -1591,7 +1795,7 @@ auto ui_command() {
     auto args = Q->command_data();
     auto* command = Q->c;
 
-    get_gameloop_command(Q, [args, command](auto* cb) {
+    get_ui_gameloop_command(Q, [args, command](auto* cb) {
       using GetNameFn = const char*(__thiscall*)(const void*);
       using ExecuteFn = void(__thiscall*)(const void*, int);
       auto* commands = CommandClass::Array.get();
@@ -1639,7 +1843,7 @@ auto ui_right_click() {
     auto args = Q->command_data();
     auto* command = Q->c;
 
-    get_gameloop_command(Q, [args, command](auto* cb) {
+    get_ui_gameloop_command(Q, [args, command](auto* cb) {
       auto* display = DisplayClass::Instance.get();
       if (display == nullptr) {
         throw std::runtime_error("no display instance");
@@ -1660,7 +1864,7 @@ auto ui_sidebar_tab() {
     auto args = Q->command_data();
     auto* command = Q->c;
 
-    get_gameloop_command(Q, [args, command](auto* cb) {
+    get_ui_gameloop_command(Q, [args, command](auto* cb) {
       if (args.tab() < 0 || args.tab() > 3) {
         throw std::runtime_error("sidebar tab must be 0..3");
       }
@@ -1683,7 +1887,7 @@ auto ui_place_building() {
     auto args = Q->command_data();
     auto* command = Q->c;
 
-    get_gameloop_command(Q, [args, command](auto* cb) {
+    get_ui_gameloop_command(Q, [args, command](auto* cb) {
       auto* display = DisplayClass::Instance.get();
       if (display == nullptr) {
         throw std::runtime_error("no display instance");
@@ -1739,7 +1943,7 @@ auto ui_superweapon() {
     auto args = Q->command_data();
     auto* command = Q->c;
 
-    get_gameloop_command(Q, [args, command](auto* cb) {
+    get_ui_gameloop_command(Q, [args, command](auto* cb) {
       auto* display = DisplayClass::Instance.get();
       if (display == nullptr) {
         throw std::runtime_error("no display instance");
@@ -1809,7 +2013,7 @@ auto ui_sidebar_cameo() {
     auto args = Q->command_data();
     auto* command = Q->c;
 
-    get_gameloop_command(Q, [args, command](auto* cb) {
+    get_ui_gameloop_command(Q, [args, command](auto* cb) {
       if (args.tab() < 0 || args.tab() > 3) {
         throw std::runtime_error("sidebar tab must be 0..3");
       }
