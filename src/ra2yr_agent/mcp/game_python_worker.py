@@ -60,10 +60,94 @@ class Clock:
                               {"count": count, "timeout": timeout})
 
 
+class Orders:
+    def __init__(self, rpc: Rpc) -> None:
+        self._rpc = rpc
+
+    def move(self, unit_ids, x, y):
+        return self._rpc.call("orders.move", {"unit_ids": list(unit_ids),
+                                               "x": x, "y": y})
+
+    def attack_move(self, unit_ids, x, y):
+        return self._rpc.call("orders.attack_move", {"unit_ids": list(unit_ids),
+                                                      "x": x, "y": y})
+
+    def attack(self, unit_ids, target_id):
+        return self._rpc.call("orders.attack", {"unit_ids": list(unit_ids),
+                                                 "target_id": target_id})
+
+    def guard(self, unit_ids, target_id):
+        return self._rpc.call("orders.guard", {"unit_ids": list(unit_ids),
+                                                "target_id": target_id})
+
+    def stop(self, unit_ids):
+        return self._rpc.call("orders.stop", {"unit_ids": list(unit_ids)})
+
+    def deploy(self, unit_ids):
+        return self._rpc.call("orders.deploy", {"unit_ids": list(unit_ids)})
+
+    def scatter(self, unit_ids):
+        return self._rpc.call("orders.scatter", {"unit_ids": list(unit_ids)})
+
+
+class Production:
+    def __init__(self, rpc: Rpc) -> None:
+        self._rpc = rpc
+
+    def produce(self, type, count=1):
+        return self._rpc.call("production.produce", {"type": type, "count": count})
+
+    def control(self, action, line):
+        return self._rpc.call("production.control", {"action": action, "line": line})
+
+    def place(self, type, x, y):
+        return self._rpc.call("production.place", {"type": type, "x": x, "y": y})
+
+    def place_query(self, type, cells):
+        return self._rpc.call("production.place_query",
+                              {"type": type, "cells": cells})
+
+
+class Groups:
+    def __init__(self, rpc: Rpc) -> None:
+        self._rpc = rpc
+
+    def set(self, name, unit_ids):
+        return self._rpc.call("groups.set", {"name": name,
+                                              "unit_ids": list(unit_ids)})
+
+    def query(self):
+        return self._rpc.call("groups.query")
+
+    def clear(self, name):
+        return self._rpc.call("groups.clear", {"name": name})
+
+
+class Beacons:
+    def __init__(self, rpc: Rpc) -> None:
+        self._rpc = rpc
+
+    def place(self, cell_x, cell_y):
+        return self._rpc.call("beacons.place", {"cell_x": cell_x, "cell_y": cell_y})
+
+    def remove(self, slot=None, cell_x=None, cell_y=None):
+        return self._rpc.call("beacons.remove", {"slot": slot, "cell_x": cell_x,
+                                                  "cell_y": cell_y})
+
+    def text(self, text, slot=None, cell_x=None, cell_y=None):
+        return self._rpc.call("beacons.text", {"text": text, "slot": slot,
+                                                "cell_x": cell_x, "cell_y": cell_y})
+
+
 class Game:
     def __init__(self, rpc: Rpc) -> None:
         self.observe = Observe(rpc)
         self.clock = Clock(rpc)
+        self.orders = Orders(rpc)
+        self.production = Production(rpc)
+        self.groups = Groups(rpc)
+        self.beacons = Beacons(rpc)
+        self._rpc = rpc
 
     def capabilities(self):
         return self._rpc.call("capabilities")

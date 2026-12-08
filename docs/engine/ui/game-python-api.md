@@ -1,6 +1,6 @@
 # game_python API
 
-`game_python` 在隔离 worker 中执行 Python。P1 只暴露只读观察与帧等待，不发送 UI 写操作。
+`game_python` 在隔离 worker 中执行 Python。P2 暴露只读观察、非 UI 写命令和帧等待；UI 写操作仍不开放。
 
 ## API
 - `observe.units(**filters) -> list[dict]`：查询单位；filters 与 EnginePort.query_units 一致
@@ -8,6 +8,23 @@
 - `observe.game_info() -> dict`：读取对局阶段与信息
 - `observe.player_state() -> dict`：读取当前玩家状态
 - `clock.wait_frames(count, timeout=None) -> dict`：等待游戏帧推进，不发送游戏操作
+- `orders.move(unit_ids, x, y) -> dict`：移动选中单位到地图格
+- `orders.attack_move(unit_ids, x, y) -> dict`：攻击移动
+- `orders.attack(unit_ids, target_id) -> dict`：攻击目标对象
+- `orders.guard(unit_ids, target_id) -> dict`：守卫目标对象
+- `orders.stop(unit_ids) -> dict`：停止
+- `orders.deploy(unit_ids) -> dict`：部署
+- `orders.scatter(unit_ids) -> dict`：散开
+- `production.produce(type, count=1) -> dict`：生产单位/建筑
+- `production.control(action, line) -> dict`：暂停/恢复/取消产线
+- `production.place(type, x, y) -> dict`：放置已完成建筑
+- `production.place_query(type, cells) -> dict`：查询放置合法性
+- `groups.set(name, unit_ids) -> dict`：保存会话编组
+- `groups.query() -> dict`：查询会话编组
+- `groups.clear(name) -> dict`：删除会话编组
+- `beacons.place(cell_x, cell_y) -> dict`：放置信标
+- `beacons.remove(slot=None, cell_x=None, cell_y=None) -> dict`：删除信标
+- `beacons.text(text, slot=None, cell_x=None, cell_y=None) -> dict`：设置信标文本
 - `capabilities() -> list[dict]`：返回本工具暴露的方法表
 
 ## 规则

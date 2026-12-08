@@ -39,6 +39,55 @@ class GamePythonRunner:
         if method == "clock.wait_frames":
             return self._port.wait_frames(
                 int(params.get("count", 1)), timeout=params.get("timeout"))
+        if method == "orders.move":
+            return self._port.order_units_to_cell(
+                unit_ids=list(params["unit_ids"]), action="move",
+                x=int(params["x"]), y=int(params["y"]))
+        if method == "orders.attack_move":
+            return self._port.order_units_to_cell(
+                unit_ids=list(params["unit_ids"]), action="attack_move",
+                x=int(params["x"]), y=int(params["y"]))
+        if method == "orders.attack":
+            return self._port.order_units_to_target(
+                unit_ids=list(params["unit_ids"]), action="attack",
+                target_id=int(params["target_id"]))
+        if method == "orders.guard":
+            return self._port.order_units_to_target(
+                unit_ids=list(params["unit_ids"]), action="guard",
+                target_id=int(params["target_id"]))
+        if method in {"orders.stop", "orders.deploy", "orders.scatter"}:
+            return self._port.order_units(
+                unit_ids=list(params["unit_ids"]), action=method.split(".")[1])
+        if method == "production.produce":
+            return self._port.produce(type=str(params["type"]),
+                                      count=int(params.get("count", 1)))
+        if method == "production.control":
+            return self._port.control_production(action=str(params["action"]),
+                                                 line=str(params["line"]))
+        if method == "production.place":
+            return self._port.place_building(type=str(params["type"]),
+                                             x=int(params["x"]), y=int(params["y"]))
+        if method == "production.place_query":
+            return self._port.place_query(type=str(params["type"]),
+                                          cells=params["cells"])
+        if method == "groups.set":
+            return self._port.set_group(name=params["name"],
+                                        unit_ids=list(params["unit_ids"]))
+        if method == "groups.query":
+            return self._port.query_groups()
+        if method == "groups.clear":
+            return self._port.clear_group(name=params["name"])
+        if method == "beacons.place":
+            return self._port.place_beacon(cell_x=int(params["cell_x"]),
+                                           cell_y=int(params["cell_y"]))
+        if method == "beacons.remove":
+            return self._port.remove_beacon(slot=params.get("slot"),
+                                            cell_x=params.get("cell_x"),
+                                            cell_y=params.get("cell_y"))
+        if method == "beacons.text":
+            return self._port.set_beacon_text(
+                text=str(params["text"]), slot=params.get("slot"),
+                cell_x=params.get("cell_x"), cell_y=params.get("cell_y"))
         if method == "capabilities":
             return method_table()
         raise GamePythonError(f"unknown RPC method: {method}")

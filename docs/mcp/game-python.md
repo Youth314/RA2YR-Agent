@@ -1,6 +1,6 @@
 # game_python 工具
 
-`game_python` 是 MCP 的系统元工具：模型提交 Python 代码或工作区脚本，由独立 worker 执行。P1 只暴露只读观察和帧等待。
+`game_python` 是 MCP 的系统元工具：模型提交 Python 代码或工作区脚本，由独立 worker 执行。P2 暴露只读观察、非 UI 写命令和帧等待。
 
 ## 参数
 
@@ -34,7 +34,7 @@ game.capabilities()
 ## 限制
 
 - 每次调用使用新的 worker，P1 不保留命名空间；
-- 只读：`observe`/`clock`；
+- `observe`、`clock`、`orders`、`production`、`groups`、`beacons`；
 - 文件访问限制在工作区；
 - 阻止 `subprocess`、`socket`、`ctypes` 等操作；
 - 超时会终止 worker；

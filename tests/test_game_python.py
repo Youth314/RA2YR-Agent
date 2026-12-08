@@ -26,6 +26,48 @@ class FakePort:
     def wait_frames(self, count, timeout=None):
         return {"waited": count}
 
+    def order_units_to_cell(self, *, unit_ids, action, x, y):
+        self.last_order = (unit_ids, action, x, y)
+        return {"order": action}
+
+    def order_units_to_target(self, *, unit_ids, action, target_id):
+        self.last_order = (unit_ids, action, target_id)
+        return {"order": action}
+
+    def order_units(self, *, unit_ids, action):
+        self.last_order = (unit_ids, action)
+        return {"order": action}
+
+    def produce(self, *, type, count=1):
+        return {"type": type, "count": count}
+
+    def control_production(self, *, action, line):
+        return {"action": action, "line": line}
+
+    def place_building(self, *, type, x, y):
+        return {"placed": type}
+
+    def place_query(self, *, type, cells):
+        return {"type": type, "cells": cells}
+
+    def set_group(self, *, name, unit_ids):
+        return {"group": name}
+
+    def query_groups(self):
+        return {"groups": []}
+
+    def clear_group(self, *, name):
+        return {"cleared": name}
+
+    def place_beacon(self, *, cell_x, cell_y):
+        return {"slot": 0}
+
+    def remove_beacon(self, *, slot=None, cell_x=None, cell_y=None):
+        return {"removed": True}
+
+    def set_beacon_text(self, *, text, slot=None, cell_x=None, cell_y=None):
+        return {"text": text}
+
 
 class RunnerTests(unittest.TestCase):
     def test_code_calls_read_only_api(self):
@@ -48,6 +90,14 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(result["status"], "ok")
             self.assertIn("42", result["stdout"])
 
+    def test_orders_facade(self):
+        with tempfile.TemporaryDirectory() as home:
+            result = GamePythonRunner(FakePort(), Path(home)).run(
+                code="print(game.orders.move([1, 2], 10, 20))",
+                file=None, timeout_s=10)
+            self.assertEqual(result["status"], "ok")
+            self.assertIn("move", result["stdout"])
+
     def test_exception_is_structured(self):
         with tempfile.TemporaryDirectory() as home:
             result = GamePythonRunner(FakePort(), Path(home)).run(
@@ -67,6 +117,8 @@ class SpecTests(unittest.TestCase):
         names = {item["name"] for item in method_table()}
         self.assertIn("observe.units", names)
         self.assertIn("clock.wait_frames", names)
+        self.assertIn("orders.move", names)
+        self.assertIn("beacons.place", names)
         self.assertIn("game: _Game", stub_text())
 
 

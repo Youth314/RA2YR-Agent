@@ -41,7 +41,7 @@
     "parameters": {}
   },
   "game_python": {
-    "description": "在隔离 worker 中执行 Python，通过只读 game API 观察当前席位。P1 只提供 observe 与 clock；代码字符串与工作区文件二选一。脚本可导入工作区 lib 下的模块；不暴露原始 EnginePort、地址、proto 或 Action。",
+    "description": "在隔离 worker 中执行 Python，通过受控 game API 观察当前席位，并可调用非 UI 写命令（orders、production、groups、beacons）与帧等待。P2 不开放 UI 写操作；代码字符串与工作区文件二选一。脚本可导入工作区 lib 下的模块；不暴露原始 EnginePort、地址、proto 或 Action。",
     "parameters": {
       "code": "要执行的 Python 源码；与 file 二选一。",
       "file": "工作区相对路径的脚本；与 code 二选一。",
