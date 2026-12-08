@@ -114,12 +114,14 @@ class GameAPI:
     """
 
     def __init__(self, commands: Any, identity: IdentityResolver, *,
-                 max_wait_frames: int = 10) -> None:
-        if max_wait_frames < 1:
-            raise ValueError("max_wait_frames must be positive")
+                 max_wait_frames: int = 10,
+                 max_total_wait_frames: int = 60) -> None:
+        if max_wait_frames < 1 or max_total_wait_frames < 1:
+            raise ValueError("wait limits must be positive")
         self._commands = commands
         self._identity = identity
         self._max_wait_frames = int(max_wait_frames)
+        self._max_total_wait_frames = int(max_total_wait_frames)
         self._lock = RLock()
 
     def _address(self, object_id: int) -> int:
@@ -147,49 +149,58 @@ class GameAPI:
     def sequence(self, *operations: Operation) -> SequenceReceipt:
         if not operations:
             return SequenceReceipt(True, "ok", -1, 0, "")
-        payload: list[dict[str, Any]] = []
-        saw_wait = False
-        for operation in operations:
-            if isinstance(operation, SetSelection):
-                if saw_wait and operation.object_ids:
-                    raise ValueError(
-                        "object ids cannot be used after Wait; addresses may be reused")
-                payload.append({
-                    "op": "set_selection",
-                    "object_addresses": [self._address(i)
-                                         for i in operation.object_ids],
-                })
-            elif isinstance(operation, SetMode):
-                if operation.mode not in _MODES:
-                    raise ValueError(f"unsupported mode: {operation.mode}")
-                payload.append({
-                    "op": "set_mode", "mode": operation.mode,
-                    "on": bool(operation.on),
-                })
-            elif isinstance(operation, SetModifiers):
-                payload.append({
-                    "op": "set_modifiers", "ctrl": bool(operation.ctrl),
-                    "alt": bool(operation.alt), "shift": bool(operation.shift),
-                })
-            elif isinstance(operation, Click):
-                if saw_wait and operation.object_id is not None:
-                    raise ValueError(
-                        "object ids cannot be used after Wait; addresses may be reused")
-                item: dict[str, Any] = {"op": "click", "cell": _cell(operation.cell)}
-                if operation.object_id is not None:
-                    item["object_address"] = self._address(operation.object_id)
-                payload.append(item)
-            elif isinstance(operation, PathLoop):
-                payload.append({"op": "path_loop", "cell": _cell(operation.cell)})
-            elif isinstance(operation, Wait):
-                saw_wait = True
-                if not 1 <= int(operation.frames) <= self._max_wait_frames:
-                    raise ValueError(
-                        f"wait must be between 1 and {self._max_wait_frames} frames")
-                payload.append({"op": "wait", "frames": int(operation.frames)})
-            else:
-                raise TypeError(f"unsupported operation: {operation!r}")
+        # Resolve identities and send under one lock: no partial submission and
+        # no interleaving with another UI write on this instance.
         with self._lock:
+            payload: list[dict[str, Any]] = []
+            saw_wait = False
+            total_wait = 0
+            for operation in operations:
+                if isinstance(operation, SetSelection):
+                    if saw_wait and operation.object_ids:
+                        raise ValueError(
+                            "object ids cannot be used after Wait; addresses may be reused")
+                    payload.append({
+                        "op": "set_selection",
+                        "object_addresses": [self._address(i)
+                                             for i in operation.object_ids],
+                    })
+                elif isinstance(operation, SetMode):
+                    if operation.mode not in _MODES:
+                        raise ValueError(f"unsupported mode: {operation.mode}")
+                    payload.append({
+                        "op": "set_mode", "mode": operation.mode,
+                        "on": bool(operation.on),
+                    })
+                elif isinstance(operation, SetModifiers):
+                    payload.append({
+                        "op": "set_modifiers", "ctrl": bool(operation.ctrl),
+                        "alt": bool(operation.alt), "shift": bool(operation.shift),
+                    })
+                elif isinstance(operation, Click):
+                    if saw_wait and operation.object_id is not None:
+                        raise ValueError(
+                            "object ids cannot be used after Wait; addresses may be reused")
+                    item: dict[str, Any] = {
+                        "op": "click", "cell": _cell(operation.cell)}
+                    if operation.object_id is not None:
+                        item["object_address"] = self._address(operation.object_id)
+                    payload.append(item)
+                elif isinstance(operation, PathLoop):
+                    payload.append({"op": "path_loop", "cell": _cell(operation.cell)})
+                elif isinstance(operation, Wait):
+                    saw_wait = True
+                    frames = int(operation.frames)
+                    if not 1 <= frames <= self._max_wait_frames:
+                        raise ValueError(
+                            f"wait must be between 1 and {self._max_wait_frames} frames")
+                    total_wait += frames
+                    if total_wait > self._max_total_wait_frames:
+                        raise ValueError(
+                            f"total wait exceeds {self._max_total_wait_frames} frames")
+                    payload.append({"op": "wait", "frames": frames})
+                else:
+                    raise TypeError(f"unsupported operation: {operation!r}")
             try:
                 response = self._commands.ui_sequence(operations=payload)
             except Exception as error:

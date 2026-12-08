@@ -80,6 +80,12 @@ class GameAPITests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.api.sequence(Wait(1), Click((1, 2), object_id=7))
 
+    def test_total_wait_limit(self):
+        with self.assertRaises(ValueError):
+            self.api.sequence(Wait(5), Wait(5), Wait(5), Wait(5), Wait(5), Wait(5),
+                              Wait(5), Wait(5), Wait(5), Wait(5), Wait(5), Wait(5),
+                              Wait(5))
+
     def test_wait_limit(self):
         with self.assertRaises(ValueError):
             self.api.sequence(Wait(6))
