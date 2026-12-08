@@ -134,14 +134,9 @@ class GameAPI:
         return self._receipt(self.sequence(SetSelection(tuple(object_ids))))
 
     def click(self, cell: Cell, object_id: int | None = None) -> Receipt:
-        cell = _cell(cell)
-        address = None if object_id is None else self._address(object_id)
-        with self._lock:
-            response = self._commands.ui_click(
-                cell=cell, object_address=address)
-        if not response.get("submitted"):
-            raise SubmittedUnknown("click submission is unknown")
-        return Receipt(submitted=True)
+        # Compile every public write through UiSequence: only that path is
+        # serialized by the C++ scheduler and cannot interleave with a wait.
+        return self._receipt(self.sequence(Click(_cell(cell), object_id)))
 
     def set_mode(self, mode: Mode, on: bool) -> Receipt:
         return self._receipt(self.sequence(SetMode(mode, bool(on))))

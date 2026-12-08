@@ -48,7 +48,9 @@ class GameAPITests(unittest.TestCase):
 
     def test_click_resolves_object(self):
         self.api.click((10, 20), object_id=7)
-        self.assertEqual(self.commands.clicks, [((10, 20), 0x1000)])
+        self.assertEqual(self.commands.sequences[-1], [
+            {"op": "click", "cell": (10, 20), "object_address": 0x1000},
+        ])
 
     def test_select_is_sequence(self):
         self.api.select(7)

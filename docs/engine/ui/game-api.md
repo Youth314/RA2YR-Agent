@@ -21,7 +21,7 @@ path_loop(cell) -> Receipt
 ## 实现
 
 - `select/set_mode/path_loop` 构造单步 `UiSequence`；
-- `click` 直接发送纯 `UiClick`；
+- `click` 也编译成单步 `UiSequence`，确保走 C++ 序列队列；
 - `sequence` 构造 `UiSequence`，同一实例内用锁串行 UI 写命令；
 - 不刷新状态、不等待效果、不自动重试。
 
