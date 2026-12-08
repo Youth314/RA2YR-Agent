@@ -36692,7 +36692,7 @@
       "component": "."
     },
     "src/command/command_manager.hpp": {
-      "sha256": "e0b4c0f2f1f7c47a0f91d6d86f50230d4d3494cdacfed96835f8f39c5e350402",
+      "sha256": "6ca127c1ba2771ee7f7a8fa0d901bfaad8b1d741723da48b0f944d59611465c4",
       "git_blob": "68ab9156b9c5068d9fb5cde43ff37b86ef883fc6",
       "mode": "100644",
       "source_path": "src/command/command_manager.hpp",
@@ -37564,7 +37564,7 @@
       "reason": "Add two-cell Chronosphere command with explicit stage receipts and record the single-player direct or multiplayer enqueue semantics for both superweapon and Chronosphere receipts, and add the beacon place, remove and set-text commands, and add partial unit-order rejection results"
     },
     "src/command/command_manager.hpp": {
-      "sha256": "7e05975372becd88ebabc59df33db996e92c18441397bf2521550c2ed03fa2b7",
+      "sha256": "6ca127c1ba2771ee7f7a8fa0d901bfaad8b1d741723da48b0f944d59611465c4",
       "mode": "100644",
       "reason": "Serialize initial and asynchronous handlers before publishing results, and record dispatch, queue and completion boundaries"
     },

@@ -64,6 +64,7 @@ class Command {
         command_data_(data),
         result_code_(ResultCode::NONE),
         pending_(false),
+        suspended_(false),
         discard_result_(false),
         done_callback_(done_callback) {}
 
@@ -93,6 +94,30 @@ class Command {
   std::mutex& dispatch_mutex() { return dispatch_mutex_; }
 
   std::atomic_bool& discard_result() { return discard_result_; }
+
+  bool suspended() const { return suspended_.load(); }
+
+  void suspend() { suspended_.store(true); }
+
+  void resume() { suspended_.store(false); }
+
+  // Complete a suspended command after its result has been packed.
+  void finish(bool ok = true) {
+    suspended_.store(false);
+    result_code_.store(ok ? ResultCode::OK : ResultCode::ERROR);
+    log(native_log::Phase::Completed,
+        ok ? native_log::Result::Ok : native_log::Result::Error,
+        ok ? native_log::Error::None : native_log::Error::Callback);
+    pending_.store(false);
+  }
+
+  void cancel(const char* msg) {
+    set_error(msg);
+    suspended_.store(false);
+    log(native_log::Phase::Completed, native_log::Result::Cancelled,
+        native_log::Error::Cancelled);
+    pending_.store(false);
+  }
 
   // cppcheck-suppress unusedFunction
   handler_t& handler() { return handler_; }
@@ -141,6 +166,11 @@ class Command {
     log(native_log::Phase::GameEnd,
         failed ? native_log::Result::Error : native_log::Result::Ok,
         failed ? native_log::Error::Callback : native_log::Error::None, frame);
+    if (!failed && suspended_.load()) {
+      log(native_log::Phase::Pending, native_log::Result::Pending,
+          native_log::Error::None, frame);
+      return;
+    }
     log(native_log::Phase::Completed,
         failed ? native_log::Result::Error : native_log::Result::Ok,
         failed ? native_log::Error::Callback : native_log::Error::None, frame);
@@ -153,6 +183,7 @@ class Command {
   T command_data_;
   util::AtomicVariable<ResultCode> result_code_;
   util::AtomicVariable<bool> pending_;
+  std::atomic_bool suspended_;
   std::atomic_bool discard_result_;
   std::string error_message_;
   std::string trace_id_;
