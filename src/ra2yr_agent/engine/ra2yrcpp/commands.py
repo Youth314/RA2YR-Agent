@@ -16,6 +16,15 @@ from .client import RA2YRCppClient, RA2YRCppError
 CELL_SIZE = 256
 
 
+class UiSequenceError(RA2YRCppError):
+    """A UI sequence stopped at a known step."""
+
+    def __init__(self, step: int, message: str) -> None:
+        super().__init__(f"UI sequence failed at step {step}: {message}")
+        self.step = step
+        self.message = message
+
+
 class RA2YRCppGameCommands:
     def __init__(self, client: RA2YRCppClient | None = None,
                  async_client: RA2YRCppAsyncClient | None = None) -> None:
@@ -240,9 +249,8 @@ class RA2YRCppGameCommands:
                 "UI sequence submission is unknown: missing game-loop receipt; "
                 "do not automatically retry")
         if response.failed_step >= 0 or response.outcome == "failed":
-            raise RA2YRCppError(
-                f"UI sequence failed at step {response.failed_step}: "
-                f"{response.error or 'unknown error'}")
+            raise UiSequenceError(
+                int(response.failed_step), str(response.error or "unknown error"))
         return {"submitted": bool(response.submitted),
                 "failed_step": int(response.failed_step),
                 "error": str(response.error),
