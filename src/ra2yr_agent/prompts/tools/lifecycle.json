@@ -39,5 +39,14 @@
   "sync_actions": {
     "description": "把主仓打包的默认 Action 原子同步到 <home>/learning/actions/default/，保留用户入口与 actions.json 开关，并刷新 tools/list；不必重启 MCP。仅在设置 RA2YR_AGENT_HOME 时有意义。仅主持可使用。",
     "parameters": {}
+  },
+  "game_python": {
+    "description": "在隔离 worker 中执行 Python，通过只读 game API 观察当前席位。P1 只提供 observe 与 clock；代码字符串与工作区文件二选一。脚本可导入工作区 lib 下的模块；不暴露原始 EnginePort、地址、proto 或 Action。",
+    "parameters": {
+      "code": "要执行的 Python 源码；与 file 二选一。",
+      "file": "工作区相对路径的脚本；与 code 二选一。",
+      "timeout_s": "执行超时秒数，范围 1–120，默认 30。",
+      "reset": "预留的重置开关；P1 每次调用使用新 worker。"
+    }
   }
 }

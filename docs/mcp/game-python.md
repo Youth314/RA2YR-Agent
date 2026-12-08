@@ -1,0 +1,41 @@
+# game_python 工具
+
+`game_python` 是 MCP 的系统元工具：模型提交 Python 代码或工作区脚本，由独立 worker 执行。P1 只暴露只读观察和帧等待。
+
+## 参数
+
+```json
+{"code": "print(game.observe.units())"}
+{"file": "scripts/observe.py"}
+{"timeout_s": 30, "reset": false}
+```
+
+`code` 与 `file` 二选一；`file` 必须是工作区相对路径。
+
+## 工作区
+
+```text
+$RA2YR_AGENT_HOME/state/game_python/seats/<seat>/
+├── scripts/
+├── lib/
+└── docs/
+```
+
+`lib` 会加入 `sys.path`，脚本可以 `from helper import ...`。
+
+## API
+
+模型侧文档见 [game-python-api.md](../engine/ui/game-python-api.md)。运行时可用：
+
+```python
+game.capabilities()
+```
+
+## 限制
+
+- 每次调用使用新的 worker，P1 不保留命名空间；
+- 只读：`observe`/`clock`；
+- 文件访问限制在工作区；
+- 阻止 `subprocess`、`socket`、`ctypes` 等操作；
+- 超时会终止 worker；
+- 不提供原始 EnginePort、地址、proto 或 Action。

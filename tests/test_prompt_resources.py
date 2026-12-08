@@ -26,7 +26,7 @@ from ra2yr_agent.mcp.server import MCPServer
 
 
 # Expected published payloads; intentional text/schema edits update these fingerprints.
-TOOLS_SHA256 = "bea9122ae02b0d7783c5c98fed304b6d5b7a59d2e3a880989d591f106e474c5d"
+TOOLS_SHA256 = "5d16c56605c9c53dc1aa5fe49cb9f0d58cea63dbfb2029515d2308f6148da4a2"
 SCHEMA_SHA256 = "44369840d820e84f50d4de34c20c5d4675e5d3fee166aa27e03cf8184ed127a3"
 INSTRUCTIONS_SHA256 = "510c2e66d346a629c7a2be8fb0421a1abbb4671702daa971ba98e7c2dd4cb0e8"
 RESOURCE_NAMES = (
@@ -93,7 +93,7 @@ class PromptPayloadTests(unittest.TestCase):
 
     def test_all_enabled_wire_payload_matches_expected_fingerprints(self):
         catalog = build_catalog(all_enabled())
-        self.assertEqual(len(catalog.tools), 39)
+        self.assertEqual(len(catalog.tools), 40)
         payload = json.dumps(list(catalog.tools), ensure_ascii=False, sort_keys=True,
                              separators=(",", ":")).encode("utf-8")
         self.assertEqual(hashlib.sha256(payload).hexdigest(), TOOLS_SHA256)

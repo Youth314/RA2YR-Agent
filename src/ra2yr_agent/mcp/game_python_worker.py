@@ -1,0 +1,127 @@
+"""Isolated worker for one game_python call (P1, per-call process)."""
+
+from __future__ import annotations
+
+import builtins
+import contextlib
+import io
+import json
+import os
+import sys
+import traceback
+
+from pathlib import Path
+
+
+class Rpc:
+    def __init__(self) -> None:
+        self._next = 0
+        self._out = sys.__stdout__
+        self._in = sys.__stdin__
+
+    def call(self, method: str, params: dict | None = None):
+        self._next += 1
+        request = {"type": "rpc", "id": self._next, "method": method,
+                   "params": params or {}}
+        self._out.write(json.dumps(request) + "\n")
+        self._out.flush()
+        line = self._in.readline()
+        if not line:
+            raise RuntimeError("parent closed the RPC channel")
+        response = json.loads(line)
+        if not response.get("ok"):
+            raise RuntimeError(response.get("error", "RPC failed"))
+        return response.get("result")
+
+
+class Observe:
+    def __init__(self, rpc: Rpc) -> None:
+        self._rpc = rpc
+
+    def units(self, **filters):
+        return self._rpc.call("observe.units", filters)
+
+    def buildings(self, **filters):
+        return self._rpc.call("observe.buildings", filters)
+
+    def game_info(self):
+        return self._rpc.call("observe.game_info")
+
+    def player_state(self):
+        return self._rpc.call("observe.player_state")
+
+
+class Clock:
+    def __init__(self, rpc: Rpc) -> None:
+        self._rpc = rpc
+
+    def wait_frames(self, count: int, timeout: float | None = None):
+        return self._rpc.call("clock.wait_frames",
+                              {"count": count, "timeout": timeout})
+
+
+class Game:
+    def __init__(self, rpc: Rpc) -> None:
+        self.observe = Observe(rpc)
+        self.clock = Clock(rpc)
+
+    def capabilities(self):
+        return self._rpc.call("capabilities")
+
+
+def _install_audit_hook(workspace: Path) -> None:
+    root = str(workspace.resolve())
+
+    def hook(event: str, args: tuple) -> None:
+        if event == "open" and args:
+            path = args[0]
+            if isinstance(path, (str, bytes, os.PathLike)):
+                text = os.fspath(path)
+                try:
+                    resolved = str(Path(text).resolve())
+                except OSError:
+                    return
+                if not (resolved == root or resolved.startswith(root + os.sep)):
+                    raise PermissionError("file access is limited to the workspace")
+        elif event in {"os.system", "subprocess.Popen", "socket.__new__",
+                       "ctypes.dlopen", "ctypes.dlsym"}:
+            raise PermissionError(f"blocked operation: {event}")
+
+    sys.addaudithook(hook)
+
+
+def main() -> int:
+    request = json.loads(sys.__stdin__.readline() or "{}")
+    workspace = Path(request["workspace"]).resolve()
+    sys.path.insert(0, str(workspace / "lib"))
+    _install_audit_hook(workspace)
+    rpc = Rpc()
+    game = Game(rpc)
+
+    user_out, user_err = io.StringIO(), io.StringIO()
+    payload = {"type": "result", "ok": True, "stdout": "", "stderr": "",
+               "exception": None}
+    try:
+        source = request.get("code")
+        filename = "<game_python>"
+        if request.get("file"):
+            filename = str(workspace / request["file"])
+            source = Path(filename).read_text(encoding="utf-8")
+        with contextlib.redirect_stdout(user_out), contextlib.redirect_stderr(user_err):
+            exec(compile(source or "", filename, "exec"),
+                 {"__name__": "__main__", "__file__": filename, "game": game})
+    except BaseException as error:  # noqa: BLE001 - report to the model
+        payload.update(ok=False, exception={
+            "type": type(error).__name__,
+            "message": str(error),
+            "traceback": traceback.format_exc(),
+        })
+    payload["stdout"] = user_out.getvalue()
+    payload["stderr"] = user_err.getvalue()
+    sys.__stdout__.write(json.dumps(payload) + "\n")
+    sys.__stdout__.flush()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -301,9 +301,11 @@ class MCPServer:
         name = params.get("name")
         action = self._catalog.action(name) if isinstance(name, str) else None
         lifecycle = isinstance(name, str) and name in self._catalog.lifecycle
+        system = (isinstance(name, str) and
+                  name in getattr(self._catalog, "system", frozenset()))
         if action is not None and not action.exposes_tool:
             return self._tool_error("unknown tool")
-        if action is None and not lifecycle:
+        if action is None and not lifecycle and not system:
             if name in self._catalog.disabled:
                 return self._tool_error(f'tool "{name}" is disabled by configuration')
             return self._tool_error("unknown tool")
@@ -328,7 +330,8 @@ class MCPServer:
         client = self._client(params)
         if action is None:
             try:
-                value = self._lifecycle(name, arguments, client)
+                value = (self._game_python(arguments, client)
+                         if system else self._lifecycle(name, arguments, client))
             except ToolError as exc:
                 return self._tool_error(exc)
             except MatchError as exc:
@@ -523,6 +526,43 @@ class MCPServer:
             shutil.rmtree(backup, ignore_errors=True)
         return {"synced": str(path), "seeded": seeded, "reloaded": True,
                 "tools": reloaded["tools"], "disabled": reloaded["disabled"]}
+
+    def _game_python(self, arguments: Mapping[str, Any],
+                     client: str | None = None) -> dict[str, Any]:
+        """Execute model code in an isolated worker with read-only game access."""
+        from ra2yr_agent.mcp.game_python import (GamePythonError,
+                                                 GamePythonRunner,
+                                                 workspace_for)
+        from ra2yr_agent.paths import AgentHome
+
+        code = arguments.get("code")
+        file = arguments.get("file")
+        if (code is None) == (file is None):
+            raise ToolError("invalid_arguments",
+                            "exactly one of code or file is required",
+                            retryable=False, action="fix_arguments")
+        if code is not None and not isinstance(code, str):
+            raise ToolError("invalid_arguments", "code must be a string",
+                            retryable=False, action="fix_arguments")
+        if file is not None and not isinstance(file, str):
+            raise ToolError("invalid_arguments", "file must be a string",
+                            retryable=False, action="fix_arguments")
+        port = self._port(client)
+        home = AgentHome.from_env(required=False)
+        root = home.root if home is not None else Path.home() / ".ra2yr-agent"
+        seat = self._registry.seat_of(client) if self._registry is not None else None
+        key = f"seat-{seat.index}" if seat is not None else "default"
+        timeout = arguments.get("timeout_s", 30)
+        try:
+            return GamePythonRunner(port, workspace_for(root, key)).run(
+                code=code, file=file, timeout_s=float(timeout),
+                reset=bool(arguments.get("reset", False)))
+        except TimeoutError as error:
+            raise ToolError("timeout", str(error), retryable=False,
+                            action="stop", **self._seat_context(client)) from error
+        except (ValueError, GamePythonError) as error:
+            raise ToolError("invalid_arguments", str(error), retryable=False,
+                            action="fix_arguments", **self._seat_context(client)) from error
 
     def _lifecycle(self, name: str, arguments: Mapping[str, Any],
                    client: str | None = None) -> dict[str, Any]:

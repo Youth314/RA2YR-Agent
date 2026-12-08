@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from ra2yr_agent.actions import ACTION_NAMES, ACTIONS, TOOL_NAMES
 from ra2yr_agent.actions.loader import (DEFAULT_ROOT, action_id, load_actions,
                                         seed_defaults, sync_defaults)
-from ra2yr_agent.mcp.catalog import LIFECYCLE_NAMES, build_catalog
+from ra2yr_agent.mcp.catalog import LIFECYCLE_NAMES, SYSTEM_NAMES, build_catalog
 from ra2yr_agent.paths import AgentHome
 
 TOOL = '''from dataclasses import dataclass
@@ -204,7 +204,7 @@ ACTION = Action(name="income_probe", description="收入探针。", input_schema
         self.assertIn("extra", catalog.actions)
         event_handlers = sum(1 for action in ACTIONS if action.handles_events)
         self.assertEqual(len(catalog.tools),
-                         len(ACTIONS) - event_handlers + 1 + len(LIFECYCLE_NAMES))
+                         len(ACTIONS) - event_handlers + 1 + len(LIFECYCLE_NAMES) + len(SYSTEM_NAMES))
 
     def test_catalog_applies_the_action_tree_switch(self):
         sync_defaults(self.home)

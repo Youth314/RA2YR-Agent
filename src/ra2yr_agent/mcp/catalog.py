@@ -91,6 +91,27 @@ LIFECYCLE_TOOLS: tuple[dict[str, Any], ...] = (
     },
 )
 
+SYSTEM_TOOLS: tuple[dict[str, Any], ...] = (
+    {
+        "name": "game_python",
+        "description": tool_description("game_python"),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "code": {"type": "string"},
+                "file": {"type": "string"},
+                "timeout_s": {"type": "number", "minimum": 1, "maximum": 120,
+                              "default": 30},
+                "reset": {"type": "boolean", "default": False},
+            },
+            "additionalProperties": False,
+        },
+    },
+)
+
+SYSTEM_NAMES = frozenset(tool["name"] for tool in SYSTEM_TOOLS)
+
+
 LIFECYCLE_NAMES = frozenset(tool["name"] for tool in LIFECYCLE_TOOLS)
 
 
@@ -112,6 +133,7 @@ class ToolCatalog:
     tools: tuple[dict[str, Any], ...]
     actions: dict[str, Action]
     lifecycle: frozenset[str]
+    system: frozenset[str]
     disabled: frozenset[str]
     source: str | None
     _installed: dict[int, list[Callable[[], None]]] = field(default_factory=dict,
@@ -158,7 +180,7 @@ def build_catalog(settings: ToolSettings | None = None) -> ToolCatalog:
         if identity in loaded.extensions:
             tool = {**tool, "_meta": {"ra2yr_extension": True}}
         gameplay_tools.append(tool)
-    tools: list[dict[str, Any]] = [*gameplay_tools, *LIFECYCLE_TOOLS]
+    tools: list[dict[str, Any]] = [*gameplay_tools, *LIFECYCLE_TOOLS, *SYSTEM_TOOLS]
     enabled_actions = {action.name: action for identity, action in by_id.items()
                        if identity in enabled}
     disabled_ids = (set(by_id) - loaded.enabled) | set(settings.disabled)
@@ -168,6 +190,7 @@ def build_catalog(settings: ToolSettings | None = None) -> ToolCatalog:
         tools=tuple(tools),
         actions=enabled_actions,
         lifecycle=LIFECYCLE_NAMES,
+        system=SYSTEM_NAMES,
         disabled=disabled_names,
         source=settings.source,
     )
