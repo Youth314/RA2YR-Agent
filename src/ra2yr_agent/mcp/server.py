@@ -937,7 +937,9 @@ class MCPServer:
                         self._router.submit(self._client(params),
                                             self._dispatch_message, message)
                 else:
-                    self._write(self._answer(line))
+                    answer = self._answer(line)
+                    if answer is not None:
+                        self._write(answer)
         finally:
             close = getattr(self._engine_port, "close", None)
             try:

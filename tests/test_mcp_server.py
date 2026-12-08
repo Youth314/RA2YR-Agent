@@ -785,6 +785,21 @@ class SeatRoutingTest(unittest.TestCase):
 class StreamRobustnessTest(unittest.TestCase):
     """One failing request must never take the whole MCP session down."""
 
+    def test_notifications_produce_no_reply(self):
+        import io
+
+        from ra2yr_agent.mcp.server import MCPServer
+
+        server = MCPServer()
+        source = io.StringIO(
+            json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n"
+            + json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}) + "\n")
+        sink = io.StringIO()
+        server.run(source, sink)
+        lines = [line for line in sink.getvalue().splitlines() if line]
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(json.loads(lines[0])["id"], 1)
+
     def test_a_handler_exception_is_answered_and_the_stream_continues(self):
         import io
 
