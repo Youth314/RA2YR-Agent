@@ -889,13 +889,16 @@ class MCPServer:
                     self._write(self._answer(line))
                     continue
                 params = message.get("params") if isinstance(message, Mapping) else None
-                is_game_python = (isinstance(message, Mapping)
-                                  and message.get("method") == "tools/call"
-                                  and isinstance(params, Mapping)
-                                  and params.get("name") == "game_python")
-                if is_game_python:
-                    self._router.submit(self._client(params), self._dispatch_message,
-                                        message)
+                is_tool_call = (isinstance(message, Mapping)
+                                and message.get("method") == "tools/call"
+                                and isinstance(params, Mapping))
+                if is_tool_call:
+                    name = params.get("name")
+                    if isinstance(name, str) and name in self._catalog.lifecycle:
+                        self._router.submit_global(self._dispatch_message, message)
+                    else:
+                        self._router.submit(self._client(params),
+                                            self._dispatch_message, message)
                 else:
                     self._write(self._answer(line))
         finally:

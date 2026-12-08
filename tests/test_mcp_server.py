@@ -819,7 +819,8 @@ class StreamRobustnessTest(unittest.TestCase):
         server.run(source, sink)
         replies = [json.loads(line) for line in sink.getvalue().splitlines()]
         self.assertEqual(calls, ["boom"])
-        self.assertEqual(replies[1], {"jsonrpc": "2.0", "id": 2, "result": {}})
+        by_id = {reply["id"]: reply for reply in replies}
+        self.assertEqual(by_id[2], {"jsonrpc": "2.0", "id": 2, "result": {}})
 
     def test_a_malformed_line_does_not_stop_later_requests(self):
         import io
