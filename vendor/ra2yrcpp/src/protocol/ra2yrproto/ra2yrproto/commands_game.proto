@@ -184,6 +184,7 @@ message UiSequence {
   string error = 4;
   string outcome = 5;
   int32 completed_steps = 6;
+  int32 last_action = 7;
 }
 
 // Applies an exact selection set through the game's own Select/Deselect

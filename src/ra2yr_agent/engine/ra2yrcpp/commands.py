@@ -255,7 +255,8 @@ class RA2YRCppGameCommands:
                 "failed_step": int(response.failed_step),
                 "error": str(response.error),
                 "outcome": str(response.outcome),
-                "completed_steps": int(response.completed_steps)}
+                "completed_steps": int(response.completed_steps),
+                "last_action": int(response.last_action)}
 
     def set_building_repair(self, *, pointers: Sequence[int], on: bool) -> None:
         """Apply an explicit repair state; healing and billing continue afterwards."""

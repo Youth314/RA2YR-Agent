@@ -1247,7 +1247,7 @@ void apply_mode(void* display, int mode, bool on) {
   }
 }
 
-void dispatch_click(void* display, const CellStruct& cell, ObjectClass* target) {
+int dispatch_click(void* display, const CellStruct& cell, ObjectClass* target) {
   auto* bytes = reinterpret_cast<unsigned char*>(display);
   *reinterpret_cast<CellStruct*>(bytes + 0x1174) = cell;
   const CoordStruct coord = CellClass::Cell2Coord(cell);
@@ -1258,6 +1258,7 @@ void dispatch_click(void* display, const CellStruct& cell, ObjectClass* target) 
       void*, const CoordStruct*, const CellStruct*, void*, int, unsigned);
   reinterpret_cast<LeftUpFn>(0x4AB9B0)(
       display, &coord, &cell, target, action, 0);
+  return action;
 }
 
 
@@ -1324,7 +1325,7 @@ auto ui_click() {
           throw std::runtime_error("target object is not available");
         }
       }
-      dispatch_click(display, cell, target);
+      (void)dispatch_click(display, cell, target);
       auto result = args;
       result.set_clicked(true);
       result.set_submitted(true);
@@ -1346,6 +1347,7 @@ struct UiSequenceJob {
   int wait_start = 0;
   int wait_frames = 0;
   int wait_index = 0;
+  int last_action = -1;
   std::chrono::steady_clock::time_point deadline;
   std::chrono::steady_clock::time_point wait_deadline;
 };
@@ -1400,6 +1402,7 @@ void finish_ui_sequence(UiSequenceJob& job, bool ok, const std::string& error,
   result.set_error(error);
   result.set_outcome(ok ? "ok" : "failed");
   result.set_completed_steps(completed_steps);
+  result.set_last_action(job.last_action);
   job.command->command_data()->M.PackFrom(result);
   const auto frame = static_cast<std::int64_t>(Unsorted::CurrentFrame);
   // Domain failures are part of the typed result; keep the transport result OK
@@ -1540,7 +1543,7 @@ bool run_ui_sequence(UiSequenceJob& job) {
             }
           }
           ScopedForceKeys force_keys(job.modifiers);
-          dispatch_click(display, cell, target);
+          job.last_action = dispatch_click(display, cell, target);
           break;
         }
         case ra2yrproto::commands::UiOperation::kWait: {
