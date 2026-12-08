@@ -16,6 +16,13 @@
 6. G5 Python/actions：EnginePort 语义 API、路径会话、Beacon、默认 actions。
 7. G6 清理：旧命令/proto、诊断 hook、文档与测试。
 
+## 里程碑
+
+1. M1：`game.ui` 接 `GameAPI`；实现 `GameCommands`（move/attack/guard/repair/sell/path）；`game_python` 只注入 `GameAPI`、`GameCommands` 与观察。
+2. M2：SessionRouter（session 内串行、session 间并行、全局生命周期 lane）；事件 hub、订阅、`game.notify`、outbox 与取消。
+3. M3：默认 actions 迁移；A/B 后删除可完整替代的旧 MCP tools 与 EnginePort gameplay 公开面。
+4. M4：路径/巡逻、Wait、总 deadline、资源限制与性能调优。
+
 ## 内部重构顺序
 
 1. P0：抽 `transport/snapshot/identity/ui_plan/dispatch`，保留公开签名；recording transport 做 proto 序列 parity。
@@ -40,19 +47,24 @@
 - [ ] P2 两级快照与 generation 键控完成
 - [ ] P3–P4 能力迁移，原生 fallback 有明确清单
 - [ ] P5–P6 stage/路径/状态完成，双路径删除
+- [ ] M1 GameAPI/GameCommands 接入 game_python
+- [ ] M2 SessionRouter、事件/notify/outbox 完成
+- [ ] M3 默认 actions 迁移，旧 tools 删除
+- [ ] M4 路径/Wait/deadline/性能验证完成
 
 ## 预计改动范围
 
 - `vendor/ra2yrcpp/src`：UI 命令、proto、hook、注册、日志
 - `src/ra2yr_agent/engine/ra2yrcpp`：1:1 适配
 - `src/ra2yr_agent/engine_port`：语义 API 与路径/信标会话
+- `src/ra2yr_agent/mcp`：SessionRouter、事件 hub、notify、worker 生命周期
 - `src/ra2yr_agent/actions/default`：接入
 - `docs/engine/ui`：能力、边界、proto、API、迁移
 - `tests`：向量与单测
 
 ## 验收
 
-每族：状态顺序正确，click 时选中/模式/修饰键生效；普通点击与路径/巡逻/信标符合真实操作；序列失败不静默；单机与联机；旧路径 parity 与回归通过；本地检查通过。文档齐全且入口互相链接。
+每族：状态顺序正确，click 时选中/模式/修饰键生效；普通点击与路径/巡逻/信标符合真实操作；序列失败不静默；单机与联机；旧路径 parity 与回归通过；不同 session 并行、同 session 串行、事件不串台；本地检查通过。文档齐全且入口互相链接。
 
 ## 其他
 
