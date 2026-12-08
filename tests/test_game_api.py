@@ -76,6 +76,10 @@ class GameAPITests(unittest.TestCase):
             {"op": "path_loop", "cell": (3, 4)},
         ])
 
+    def test_object_after_wait_rejected(self):
+        with self.assertRaises(ValueError):
+            self.api.sequence(Wait(1), Click((1, 2), object_id=7))
+
     def test_wait_limit(self):
         with self.assertRaises(ValueError):
             self.api.sequence(Wait(6))

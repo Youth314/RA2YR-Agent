@@ -148,8 +148,12 @@ class GameAPI:
         if not operations:
             return SequenceReceipt(True, "ok", -1, 0, "")
         payload: list[dict[str, Any]] = []
+        saw_wait = False
         for operation in operations:
             if isinstance(operation, SetSelection):
+                if saw_wait and operation.object_ids:
+                    raise ValueError(
+                        "object ids cannot be used after Wait; addresses may be reused")
                 payload.append({
                     "op": "set_selection",
                     "object_addresses": [self._address(i)
@@ -168,6 +172,9 @@ class GameAPI:
                     "alt": bool(operation.alt), "shift": bool(operation.shift),
                 })
             elif isinstance(operation, Click):
+                if saw_wait and operation.object_id is not None:
+                    raise ValueError(
+                        "object ids cannot be used after Wait; addresses may be reused")
                 item: dict[str, Any] = {"op": "click", "cell": _cell(operation.cell)}
                 if operation.object_id is not None:
                     item["object_address"] = self._address(operation.object_id)
@@ -175,6 +182,7 @@ class GameAPI:
             elif isinstance(operation, PathLoop):
                 payload.append({"op": "path_loop", "cell": _cell(operation.cell)})
             elif isinstance(operation, Wait):
+                saw_wait = True
                 if not 1 <= int(operation.frames) <= self._max_wait_frames:
                     raise ValueError(
                         f"wait must be between 1 and {self._max_wait_frames} frames")

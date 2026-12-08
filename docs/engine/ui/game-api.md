@@ -16,7 +16,7 @@ path_loop(cell) -> Receipt
 
 操作类型：`SetSelection`、`SetMode`、`SetModifiers`、`Click`、`PathLoop`、`Wait`。
 
-`object_id` 在派发前经 `identity.resolve_address` 解析；`cell` 使用 `(x, y)`。序列失败抛 `StepFailed`，对象失效抛 `IdentityExpired`，提交未知抛 `SubmittedUnknown`。第一版 `Wait` 限制为 1–10 帧。
+`object_id` 在派发前经 `identity.resolve_address` 解析；`cell` 使用 `(x, y)`。序列失败抛 `StepFailed`，对象失效抛 `IdentityExpired`，提交未知抛 `SubmittedUnknown`。第一版 `Wait` 限制为 1–10 帧；Wait 之后禁止使用 object_id，只允许 cell 操作。
 
 ## 实现
 
