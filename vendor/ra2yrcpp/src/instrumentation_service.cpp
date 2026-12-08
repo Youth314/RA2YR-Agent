@@ -195,8 +195,8 @@ static void on_close(InstrumentationService* I, int socket_id) {
   // drops it because the socket is already gone. This is deliberately
   // service-wide: socket ids may be reused, so a stale per-queue cancellation
   // could hit a later connection.
-  ra2yrcpp::commands_game::ui_sequence_cancel_queue(
-      static_cast<std::uint64_t>(socket_id), "connection closed");
+  // Do not cancel UI work here: socket ids are reused and do not reliably
+  // identify the command queue, so a close can cancel another client's job.
   (void)I->cmd_manager().execute_destroy_queue(socket_id);
 }
 

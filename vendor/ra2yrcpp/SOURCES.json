@@ -36846,7 +36846,7 @@
       "component": "."
     },
     "src/instrumentation_service.cpp": {
-      "sha256": "6d6452f9386a09089ba924ee237a2ac38c9dc7834f9b18d5f3ba74d10d473e8b",
+      "sha256": "17382f4ca9bf887f25b6d0d881f89b438f7f792f5181594abab12666848dd562",
       "git_blob": "a3df0f9570049bb82cef1385757433177ac65798",
       "mode": "100644",
       "source_path": "src/instrumentation_service.cpp",
@@ -37590,7 +37590,7 @@
       "reason": "Add bounded receive-only WebSocket event streaming without changing command responses"
     },
     "src/instrumentation_service.cpp": {
-      "sha256": "6d6452f9386a09089ba924ee237a2ac38c9dc7834f9b18d5f3ba74d10d473e8b",
+      "sha256": "17382f4ca9bf887f25b6d0d881f89b438f7f792f5181594abab12666848dd562",
       "mode": "100644",
       "reason": "Add bounded receive-only WebSocket event streaming without changing command responses, and initialize the native command log on the request path; Cancel queued/active UI jobs when a client connection closes."
     },
