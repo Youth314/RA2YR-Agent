@@ -20,9 +20,18 @@ Cell = tuple[int, int]
 
 
 class ObjectLookup(Protocol):
-    """Resolve one observed object to its current map cell."""
+    """Observed-object access used before a command is compiled.
+
+    A full context also implements ``refresh`` and ``validate``; the methods
+    are optional so fake/unit contexts can stay small.
+    """
 
     def cell_of(self, object_id: int) -> Cell: ...
+
+    def refresh(self) -> None: ...
+
+    def validate(self, object_id: int, *, kind: str | None = None,
+                 owned: bool = False) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -45,6 +54,8 @@ def _ids(values: Sequence[int], name: str) -> tuple[int, ...]:
     if any(isinstance(v, bool) or not isinstance(v, int) or v < 0
            for v in result):
         raise ValueError(f"{name} must contain nonnegative integer ids")
+    if len(set(result)) != len(result):
+        raise ValueError(f"{name} must not contain duplicate ids")
     return result
 
 
@@ -58,11 +69,29 @@ def _one_target(cell: Cell | None, target_id: int | None) -> None:
 
 
 class GameCommands:
-    """Player-semantic operations built only from GameAPI sequences."""
+    """Player-semantic operations built only from GameAPI sequences.
+
+    repair/sell enter a display mode, which the engine uses to clear the unit
+    selection; callers must not expect their prior selection to survive.
+    path and guard remain experimental until their live behavior is rechecked.
+    """
 
     def __init__(self, api: GameAPI, objects: ObjectLookup) -> None:
         self._api = api
         self._objects = objects
+
+    def _refresh(self) -> None:
+        refresh = getattr(self._objects, "refresh", None)
+        if callable(refresh):
+            refresh()
+
+    def _validate(self, ids: Sequence[int], *, kind: str | None = None,
+                  owned: bool = False) -> None:
+        validate = getattr(self._objects, "validate", None)
+        if not callable(validate):
+            return
+        for object_id in ids:
+            validate(object_id, kind=kind, owned=owned)
 
     def _cell_of(self, object_id: int) -> Cell:
         cell = self._objects.cell_of(object_id)
@@ -78,12 +107,15 @@ class GameCommands:
         units = _ids(unit_ids, "unit_ids")
         if (cell is None) == (target_id is None):
             raise ValueError("exactly one of cell or target_id is required")
+        self._refresh()
+        self._validate(units, kind="units", owned=True)
         ops: list = [SetSelection(units)]
         if modifiers:
             ops.append(SetModifiers(
                 ctrl="ctrl" in modifiers, alt="alt" in modifiers,
                 shift="shift" in modifiers))
         if target_id is not None:
+            self._validate((target_id,))
             ops.append(Click(self._cell_of(target_id), object_id=target_id))
         else:
             ops.append(Click(cell))
@@ -115,10 +147,20 @@ class GameCommands:
 
     def _mode_click(self, mode: str, building_ids: Sequence[int]) -> SequenceReceipt:
         buildings = _ids(building_ids, "building_ids")
+        self._refresh()
+        self._validate(buildings, kind="buildings", owned=True)
         ops: list = [SetMode(mode, True)]
         ops.extend(Click(self._cell_of(b), object_id=b) for b in buildings)
         ops.append(SetMode(mode, False))
-        return self._api.sequence(*ops)
+        try:
+            return self._api.sequence(*ops)
+        except Exception:
+            # Best-effort state repair only; never replay the business clicks.
+            try:
+                self._api.sequence(SetMode(mode, False))
+            except Exception:
+                pass
+            raise
 
     def repair(self, building_ids: Sequence[int]) -> SequenceReceipt:
         return self._mode_click("repair", building_ids)
@@ -128,6 +170,8 @@ class GameCommands:
 
     def set_rally(self, building_id: int, cell: Cell) -> SequenceReceipt:
         buildings = _ids((building_id,), "building_id")
+        self._refresh()
+        self._validate(buildings, kind="buildings", owned=True)
         return self._api.sequence(SetSelection(buildings), Click(cell))
 
     def path(self, unit_ids: Sequence[int], points: Sequence[Cell], *,
@@ -136,6 +180,8 @@ class GameCommands:
         cells = tuple(points)
         if len(cells) < 2:
             raise ValueError("a path needs at least two points")
+        self._refresh()
+        self._validate(units, kind="units", owned=True)
         ops: list = [SetSelection(units), SetMode("waypoint", True)]
         for index, point in enumerate(cells):
             if index:

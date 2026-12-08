@@ -25,14 +25,22 @@ class GamePythonError(RuntimeError):
 
 
 class _ObjectCells:
-    def __init__(self, pool) -> None:
-        self._pool = pool
+    def __init__(self, port) -> None:
+        self._port = port
+
+    def refresh(self) -> None:
+        self._port.refresh_state(force=True)
+
+    def validate(self, object_id: int, *, kind: str | None = None,
+                 owned: bool = False) -> None:
+        self._port._pool.resolve_address(object_id, kind=kind, owned=owned)
 
     def cell_of(self, object_id: int):
-        kind = self._pool.kind_of(object_id)
+        pool = self._port._pool
+        kind = pool.kind_of(object_id)
         if kind not in {"units", "buildings"}:
             raise GamePythonError(f"object {object_id} is not currently observed")
-        for row in self._pool.rows(kind, visible=True):
+        for row in pool.rows(kind, visible=True):
             if row.get("id") == object_id:
                 position = row.get("position") or {}
                 return (int(position["cell_x"]), int(position["cell_y"]))
@@ -58,21 +66,27 @@ class GamePythonRunner:
         self._next_run = 0
         self._dead = False
         self._commands: GameCommands | None = None
+        self._api: GameAPI | None = None
 
     @staticmethod
     def _result(value):
         return dataclasses.asdict(value) if dataclasses.is_dataclass(value) else value
 
+    def _api_layer(self) -> GameAPI:
+        if self._api is None:
+            self._api = GameAPI(self._port._game_commands(), self._port._pool)
+        return self._api
+
     def _command_layer(self) -> GameCommands:
         if self._commands is None:
-            api = GameAPI(self._port._game_commands(), self._port._pool)
-            self._commands = GameCommands(api, _ObjectCells(self._port._pool))
+            self._commands = GameCommands(self._api_layer(),
+                                          _ObjectCells(self._port))
         return self._commands
 
     def _rpc(self, method: str, params: Mapping[str, Any]) -> Any:
         if method == "commands.move":
             return self._result(self._command_layer().move(
-                params["unit_ids"], tuple(tuple(tuple(params["cell"])))))
+                params["unit_ids"], tuple(params["cell"])))
         if method == "commands.force_move":
             return self._result(self._command_layer().force_move(
                 params["unit_ids"], tuple(params["cell"])))
@@ -197,21 +211,15 @@ class GamePythonRunner:
                 text=str(params["text"]), slot=params.get("slot"),
                 cell_x=params.get("cell_x"), cell_y=params.get("cell_y"))
         if method == "ui.select":
-            addresses = [self._port._pool.resolve_address(int(i))
-                         for i in params["object_ids"]]
-            return self._port.ui_sequence([
-                {"op": "set_selection", "object_addresses": addresses},
-            ])
+            return self._result(self._api_layer().select(
+                *[int(i) for i in params["object_ids"]]))
         if method == "ui.click":
-            cell = tuple(int(v) for v in params["cell"])
-            operation = {"op": "click", "cell": cell}
-            if params.get("object_id") is not None:
-                operation["object_address"] = self._port._pool.resolve_address(
-                    int(params["object_id"]))
-            return self._port.ui_sequence([operation])
+            return self._result(self._api_layer().click(
+                tuple(int(v) for v in params["cell"]),
+                object_id=params.get("object_id")))
         if method == "ui.set_mode":
-            return self._port.ui_set_mode(mode=str(params["mode"]),
-                                          on=bool(params["on"]))
+            return self._result(self._api_layer().set_mode(
+                str(params["mode"]), bool(params["on"])))
         if method == "capabilities":
             return method_table()
         raise GamePythonError(f"unknown RPC method: {method}")

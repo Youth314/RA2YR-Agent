@@ -11,6 +11,9 @@ from ra2yr_agent.mcp.game_python_spec import method_table, stub_text
 
 
 class FakePort:
+    def refresh_state(self, force=False):
+        return {}
+
     def query_units(self, **filters):
         return {"units": [{"id": 3, "type_name": "GI"}]}
 
@@ -101,7 +104,7 @@ class FakePort:
         return {"text": text}
 
     class _Pool:
-        def resolve_address(self, object_id):
+        def resolve_address(self, object_id, **kwargs):
             return 0x1000 + int(object_id)
 
         def kind_of(self, object_id):
@@ -115,7 +118,8 @@ class FakePort:
     def _game_commands(self):
         return self
 
-    def ui_sequence(self, operations):
+    def ui_sequence(self, operations=None, **kwargs):
+        operations = operations if operations is not None else kwargs.get("operations")
         self.last_ui = ("sequence", operations)
         return {"submitted": True, "outcome": "ok", "failed_step": -1,
                 "completed_steps": len(operations), "error": ""}
@@ -175,7 +179,9 @@ class RunnerTests(unittest.TestCase):
                       "game.ui.set_mode('repair', True)\n"),
                 file=None, timeout_s=10)
             self.assertEqual(result["status"], "ok")
-            self.assertEqual(port.last_ui, ("mode", "repair", True))
+            self.assertEqual(port.last_ui, ("sequence", [
+                {"op": "set_mode", "mode": "repair", "on": True},
+            ]))
 
     def test_expanded_observation_and_buildings(self):
         with tempfile.TemporaryDirectory() as home:

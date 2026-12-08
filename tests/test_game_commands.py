@@ -94,6 +94,23 @@ class GameCommandTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.commands.guard([1], cell=(1, 2), target_id=10)
 
+    def test_duplicate_ids_rejected(self):
+        with self.assertRaises(ValueError):
+            self.commands.repair([10, 10])
+
+    def test_failed_repair_tries_mode_off(self):
+        class FailingAPI(FakeAPI):
+            def sequence(self, *operations):
+                self.calls.append(operations)
+                if len(self.calls) == 1:
+                    raise RuntimeError("click failed")
+                return SequenceReceipt(True, "ok", -1, len(operations), "")
+        api = FailingAPI()
+        commands = GameCommands(api, FakeObjects())
+        with self.assertRaises(RuntimeError):
+            commands.repair([10])
+        self.assertEqual(api.calls[-1], (SetMode("repair", False),))
+
     def test_empty_unit_list_rejected(self):
         with self.assertRaises(ValueError):
             self.commands.move([], (1, 2))
