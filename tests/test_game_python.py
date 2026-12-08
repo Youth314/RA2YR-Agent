@@ -143,6 +143,45 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(result["status"], "error")
             self.assertEqual(result["exception"]["type"], "ValueError")
 
+    def test_namespace_persists_between_calls(self):
+        with tempfile.TemporaryDirectory() as home:
+            runner = GamePythonRunner(FakePort(), Path(home))
+            self.addCleanup(runner.close)
+            runner.run(code="value = 41", file=None, timeout_s=10)
+            result = runner.run(code="print(value + 1)", file=None, timeout_s=10)
+            self.assertEqual(result["stdout"], "42\n")
+
+    def test_reset_clears_namespace(self):
+        with tempfile.TemporaryDirectory() as home:
+            runner = GamePythonRunner(FakePort(), Path(home))
+            self.addCleanup(runner.close)
+            runner.run(code="value = 41", file=None, timeout_s=10)
+            result = runner.run(code="print('value' in globals())", file=None,
+                                timeout_s=10, reset=True)
+            self.assertEqual(result["stdout"], "False\n")
+
+    def test_timeout_then_restart(self):
+        with tempfile.TemporaryDirectory() as home:
+            runner = GamePythonRunner(FakePort(), Path(home))
+            self.addCleanup(runner.close)
+            first = runner.run(code="import time; time.sleep(5)", file=None,
+                               timeout_s=1)
+            self.assertEqual(first["status"], "timeout")
+            second = runner.run(code="print('alive')", file=None, timeout_s=10)
+            self.assertEqual(second["status"], "ok")
+            self.assertIn("alive", second["stdout"])
+
+    def test_crash_then_restart(self):
+        with tempfile.TemporaryDirectory() as home:
+            runner = GamePythonRunner(FakePort(), Path(home))
+            self.addCleanup(runner.close)
+            first = runner.run(code="import os; os._exit(3)", file=None,
+                               timeout_s=10)
+            self.assertEqual(first["status"], "error")
+            self.assertEqual(first["exception"]["type"], "WorkerExited")
+            second = runner.run(code="print('alive')", file=None, timeout_s=10)
+            self.assertEqual(second["status"], "ok")
+
     def test_timeout_is_reported(self):
         with tempfile.TemporaryDirectory() as home:
             result = GamePythonRunner(FakePort(), Path(home)).run(
@@ -189,6 +228,27 @@ class SeatParallelTests(unittest.TestCase):
             for t in threads: t.join()
             elapsed = __import__("time").monotonic() - start
             self.assertLess(elapsed, 0.55)
+
+    def test_same_seat_is_serialized(self):
+        import threading
+        from ra2yr_agent.mcp.server import MCPServer
+        class SlowPort(FakePort):
+            def get_game_info(self):
+                import time as _time
+                _time.sleep(0.3)
+                return {"stage": 2}
+        with tempfile.TemporaryDirectory() as home, patch.dict(
+                os.environ, {"RA2YR_AGENT_HOME": home}):
+            server = MCPServer()
+            port = SlowPort()
+            server._port = lambda client=None: port
+            threads = [threading.Thread(target=lambda: server._game_python(
+                {"code": "print(game.observe.game_info())"}, "same")) for _ in range(2)]
+            start = __import__("time").monotonic()
+            for t in threads: t.start()
+            for t in threads: t.join()
+            elapsed = __import__("time").monotonic() - start
+            self.assertGreaterEqual(elapsed, 0.55)
 
 class ToolTests(unittest.TestCase):
     def test_game_python_tool_runs_code(self):

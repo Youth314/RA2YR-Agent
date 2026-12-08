@@ -191,37 +191,46 @@ def _install_audit_hook(workspace: Path) -> None:
 
 
 def main() -> int:
-    request = json.loads(sys.__stdin__.readline() or "{}")
-    workspace = Path(request["workspace"]).resolve()
+    init = json.loads(sys.__stdin__.readline() or "{}")
+    workspace = Path(init["workspace"]).resolve()
     sys.path.insert(0, str(workspace / "lib"))
     _install_audit_hook(workspace)
     rpc = Rpc()
     game = Game(rpc)
+    namespace: dict = {"__name__": "__main__", "game": game}
 
-    user_out, user_err = io.StringIO(), io.StringIO()
-    payload = {"type": "result", "ok": True, "stdout": "", "stderr": "",
-               "exception": None}
-    try:
-        source = request.get("code")
-        filename = "<game_python>"
-        if request.get("file"):
-            filename = str(workspace / request["file"])
-            source = Path(filename).read_text(encoding="utf-8")
-        with contextlib.redirect_stdout(user_out), contextlib.redirect_stderr(user_err):
-            exec(compile(source or "", filename, "exec"),
-                 {"__name__": "__main__", "__file__": filename, "game": game})
-    except BaseException as error:  # noqa: BLE001 - report to the model
-        payload.update(ok=False, exception={
-            "type": type(error).__name__,
-            "message": str(error),
-            "traceback": traceback.format_exc(),
-        })
-    payload["stdout"] = user_out.getvalue()
-    payload["stderr"] = user_err.getvalue()
-    sys.__stdout__.write(json.dumps(payload) + "\n")
-    sys.__stdout__.flush()
+    while True:
+        line = sys.__stdin__.readline()
+        if not line:
+            break
+        request = json.loads(line)
+        if request.get("type") != "run":
+            continue
+        run_id = request.get("run_id")
+        user_out, user_err = io.StringIO(), io.StringIO()
+        payload = {"type": "result", "run_id": run_id, "ok": True,
+                   "stdout": "", "stderr": "", "exception": None}
+        try:
+            source = request.get("code")
+            filename = "<game_python>"
+            if request.get("file"):
+                filename = str(workspace / request["file"])
+                source = Path(filename).read_text(encoding="utf-8")
+            namespace["__file__"] = filename
+            with contextlib.redirect_stdout(user_out), \
+                    contextlib.redirect_stderr(user_err):
+                exec(compile(source or "", filename, "exec"), namespace)
+        except BaseException as error:  # noqa: BLE001 - report to the model
+            payload.update(ok=False, exception={
+                "type": type(error).__name__,
+                "message": str(error),
+                "traceback": traceback.format_exc(),
+            })
+        payload["stdout"] = user_out.getvalue()
+        payload["stderr"] = user_err.getvalue()
+        sys.__stdout__.write(json.dumps(payload) + "\n")
+        sys.__stdout__.flush()
     return 0
-
 
 if __name__ == "__main__":
     raise SystemExit(main())

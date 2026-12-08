@@ -101,7 +101,7 @@ def docs_text() -> str:
     lines += ["", "## 规则", "",
               "- `code` 与 `file` 二选一；",
               "- `file` 是工作区相对路径；",
-              "- P1 每次调用使用新 worker，命名空间不跨调用保留；",
+              "- worker 按席位常驻，命名空间跨调用保留；reset 重启并清空；超时/崩溃/TTL 后自动重启；",
               "- 不提供原始 EnginePort、地址、proto 或 Action。"]
     return "\n".join(lines) + "\n"
 

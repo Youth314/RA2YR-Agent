@@ -43,9 +43,10 @@ game.capabilities()
 
 ## 限制
 
-- 每次调用使用新的 worker，P1 不保留命名空间；
+- worker 按席位常驻，命名空间跨调用保留；
 - `observe`、`clock`、`orders`、`production`、`groups`、`beacons`、`ui`；
 - 文件访问限制在工作区；
 - 阻止 `subprocess`、`socket`、`ctypes` 等操作；
-- 超时会终止 worker；
+- `reset` 重启 worker 并清空命名空间；
+- 超时/崩溃/TTL 后 worker 自动重启；
 - 不提供原始 EnginePort、地址、proto 或 Action。

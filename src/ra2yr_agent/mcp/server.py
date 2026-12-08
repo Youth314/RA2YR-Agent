@@ -58,6 +58,8 @@ class MCPServer:
         self._runtime_lock = RLock()
         self._seat_locks: dict[str, RLock] = {}
         self._seat_locks_guard = RLock()
+        self._game_runners: dict[str, Any] = {}
+        self._game_runners_guard = RLock()
         self._executor = ThreadPoolExecutor(max_workers=8,
                                                 thread_name_prefix="ra2yr-tool")
         self.action_timeout = 300.0
@@ -487,6 +489,10 @@ class MCPServer:
             self._executor.shutdown(wait=False)
         except Exception:
             pass
+        with self._game_runners_guard:
+            runners, self._game_runners = list(self._game_runners.values()), {}
+        for _, runner in runners:
+            runner.close()
         self._close_runtimes()
         self._catalog.close()
 

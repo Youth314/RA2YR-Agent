@@ -21,11 +21,23 @@ class GamePythonError(RuntimeError):
 
 
 class GamePythonRunner:
-    """Run one code/file payload in a fresh worker and answer its read-only RPCs."""
+    """Persistent worker for one seat; one run at a time.
 
-    def __init__(self, port: Any, workspace: Path) -> None:
+    The worker process may serve many calls. Files are the durable layer; the
+    namespace survives until a reset, timeout, crash, TTL expiry, or close.
+    """
+
+    def __init__(self, port: Any, workspace: Path, *,
+                 idle_ttl_s: float = 600.0) -> None:
         self._port = port
         self._workspace = Path(workspace)
+        self._idle_ttl_s = float(idle_ttl_s)
+        self._lock = threading.RLock()
+        self._proc: subprocess.Popen | None = None
+        self._lines: queue.Queue[str | None] | None = None
+        self._last_used = 0.0
+        self._next_run = 0
+        self._dead = False
 
     def _rpc(self, method: str, params: Mapping[str, Any]) -> Any:
         if method == "observe.units":
@@ -108,32 +120,24 @@ class GamePythonRunner:
             return method_table()
         raise GamePythonError(f"unknown RPC method: {method}")
 
-    def run(self, *, code: str | None, file: str | None,
-            timeout_s: float, reset: bool = False) -> dict[str, Any]:
-        if (code is None) == (file is None):
-            raise ValueError("exactly one of code or file is required")
-        timeout = max(1.0, min(float(timeout_s), MAX_TIMEOUT))
+    def _start(self) -> None:
         self._workspace.mkdir(parents=True, exist_ok=True)
         (self._workspace / "lib").mkdir(exist_ok=True)
         (self._workspace / "scripts").mkdir(exist_ok=True)
-        if file is not None:
-            path = (self._workspace / file).resolve()
-            if path != self._workspace and self._workspace not in path.parents:
-                raise ValueError("file must stay inside the workspace")
-            file = str(path.relative_to(self._workspace))
-        request = {"code": code, "file": file,
-                   "workspace": str(self._workspace)}
         env = dict(os.environ)
         env["PYTHONPATH"] = str(Path(__file__).resolve().parents[2])
-        proc = subprocess.Popen(
+        self._proc = subprocess.Popen(
             [sys.executable, "-u", "-m", "ra2yr_agent.mcp.game_python_worker"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE, text=True, env=env,
+            stderr=subprocess.DEVNULL, text=True, env=env,
             cwd=str(self._workspace))
-        assert proc.stdin is not None and proc.stdout is not None
-        proc.stdin.write(json.dumps(request) + "\n")
-        proc.stdin.flush()
+        assert self._proc.stdin is not None and self._proc.stdout is not None
+        self._proc.stdin.write(json.dumps({
+            "type": "init", "workspace": str(self._workspace)}) + "\n")
+        self._proc.stdin.flush()
         lines: queue.Queue[str | None] = queue.Queue()
+        self._lines = lines
+        proc = self._proc
 
         def reader() -> None:
             assert proc.stdout is not None
@@ -141,32 +145,88 @@ class GamePythonRunner:
                 lines.put(line)
             lines.put(None)
 
-        thread = threading.Thread(target=reader, daemon=True)
-        thread.start()
+        threading.Thread(target=reader, daemon=True).start()
+        self._dead = False
+        self._last_used = __import__("time").monotonic()
+
+    def _ensure(self, reset: bool) -> None:
+        now = __import__("time").monotonic()
+        stale = (self._idle_ttl_s > 0 and
+                 now - self._last_used > self._idle_ttl_s)
+        if reset or self._proc is None or self._dead or stale:
+            self.close()
+            self._start()
+
+    def close(self) -> None:
+        proc, self._proc = self._proc, None
+        self._lines = None
+        self._dead = True
+        if proc is None:
+            return
+        if proc.poll() is None:
+            proc.kill()
         try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        for stream in (proc.stdin, proc.stdout, proc.stderr):
+            try:
+                if stream is not None:
+                    stream.close()
+            except Exception:
+                pass
+
+    def run(self, *, code: str | None, file: str | None,
+            timeout_s: float, reset: bool = False) -> dict[str, Any]:
+        if (code is None) == (file is None):
+            raise ValueError("exactly one of code or file is required")
+        timeout = max(1.0, min(float(timeout_s), MAX_TIMEOUT))
+        if file is not None:
+            path = (self._workspace / file).resolve()
+            if path != self._workspace and self._workspace not in path.parents:
+                raise ValueError("file must stay inside the workspace")
+            file = str(path.relative_to(self._workspace))
+        with self._lock:
+            self._ensure(reset)
+            assert self._proc is not None and self._proc.stdin is not None
+            assert self._lines is not None
+            self._next_run += 1
+            run_id = self._next_run
+            self._proc.stdin.write(json.dumps({
+                "type": "run", "run_id": run_id, "code": code, "file": file,
+            }) + "\n")
+            self._proc.stdin.flush()
+            deadline = __import__("time").monotonic() + timeout
             while True:
-                try:
-                    line = lines.get(timeout=timeout)
-                except queue.Empty:
-                    proc.kill()
+                remaining = deadline - __import__("time").monotonic()
+                if remaining <= 0:
+                    self.close()
                     return {
-                        "status": "timeout",
-                        "stdout": "", "stderr": "",
+                        "status": "timeout", "stdout": "", "stderr": "",
                         "exception": {"type": "Timeout",
                                       "message": "game_python worker timed out"},
                         "last_call_may_have_submitted": True,
-                        "workspace": str(self._workspace),
-                        "reset": bool(reset),
+                        "workspace": str(self._workspace), "reset": bool(reset),
+                    }
+                try:
+                    line = self._lines.get(timeout=remaining)
+                except queue.Empty:
+                    self.close()
+                    return {
+                        "status": "timeout", "stdout": "", "stderr": "",
+                        "exception": {"type": "Timeout",
+                                      "message": "game_python worker timed out"},
+                        "last_call_may_have_submitted": True,
+                        "workspace": str(self._workspace), "reset": bool(reset),
                     }
                 if line is None:
+                    self.close()
                     return {
-                        "status": "error",
-                        "stdout": "", "stderr": "",
+                        "status": "error", "stdout": "", "stderr": "",
                         "exception": {"type": "WorkerExited",
                                       "message": "worker exited without a result"},
                         "last_call_may_have_submitted": True,
-                        "workspace": str(self._workspace),
-                        "reset": bool(reset),
+                        "workspace": str(self._workspace), "reset": bool(reset),
                     }
                 message = json.loads(line)
                 if message.get("type") == "rpc":
@@ -176,32 +236,20 @@ class GamePythonRunner:
                     except Exception as error:  # noqa: BLE001 - report to worker
                         reply = {"ok": False,
                                  "error": f"{type(error).__name__}: {error}"}
-                    proc.stdin.write(json.dumps(reply) + "\n")
-                    proc.stdin.flush()
-                elif message.get("type") == "result":
+                    self._proc.stdin.write(json.dumps(reply) + "\n")
+                    self._proc.stdin.flush()
+                elif (message.get("type") == "result" and
+                      message.get("run_id") == run_id):
+                    self._last_used = __import__("time").monotonic()
                     return {
                         "status": "ok" if message.get("ok") else "error",
                         "stdout": message.get("stdout", ""),
                         "stderr": message.get("stderr", ""),
                         "exception": message.get("exception"),
                         "last_call_may_have_submitted": False,
-                        "workspace": str(self._workspace),
-                        "reset": bool(reset),
+                        "workspace": str(self._workspace), "reset": bool(reset),
                         "api_calls": len(method_table()),
                     }
-        finally:
-            if proc.poll() is None:
-                proc.kill()
-            try:
-                proc.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-            for stream in (proc.stdin, proc.stdout, proc.stderr):
-                try:
-                    stream.close()
-                except Exception:
-                    pass
-
 
 def workspace_for(home: Path, key: str) -> Path:
     """Per-seat workspace under the agent home state directory."""
