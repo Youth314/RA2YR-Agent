@@ -73,7 +73,9 @@ class GameCommands:
 
     repair/sell enter a display mode, which the engine uses to clear the unit
     selection; callers must not expect their prior selection to survive.
-    path remains experimental until longer paths are rechecked.
+    path remains experimental until longer paths are rechecked. guard's
+    Action is observable, but synthetic Ctrl+Alt does not reproduce the cursor
+    icon yet, so its visual semantics stay pending.
     """
 
     def __init__(self, api: GameAPI, objects: ObjectLookup) -> None:

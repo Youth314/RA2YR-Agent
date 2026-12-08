@@ -23,7 +23,7 @@
 | CAP-PLACE-01 / ACT-PLACE-01a | 放置已生产建筑 | `ui_place_building(type, cell)` | Power Plant `(93,134)`、非对称 3×3 的 Ore Refinery `(89,133)` 均精确落点；生产线清空 | 同一循环内完成 Begin→偏移清零→LeftUp |
 | CAP-SUPER-02 / ACT-SUPER-02a | 超武对地发射 | `ui_superweapon(index, cell)` | LightningStorm、AmericanParaDrop 实际消耗并进入冷却 | index 是 SuperWeaponType 枚举，不是列表下标 |
 | CAP-SUPER-02 / ACT-SUPER-02b | 超武对对象发射 | `ui_superweapon(index, cell, target_id)` | ForceShield 对己方 CY 实际消耗并进入 `on_hold` | cell-only 不会消耗 ForceShield |
-| CAP-GUARD-01 / ACT-GUARD-01a | 守卫区域（Ctrl+Alt） | `UiSequence[set_modifiers(ctrl,alt), click(cell)]` / `game.commands.guard(cell)` | 普通移动 `last_action=1`；Ctrl+Alt 点击 `last_action=26`，到达后 mission 为 `AREA_GUARD(11)` | 合成键下光标不一定显示盾牌，判定用 Action/mission |
+| CAP-GUARD-01 / ACT-GUARD-01a | 守卫区域（Ctrl+Alt） | `UiSequence[set_modifiers(ctrl,alt), click(cell)]` / `game.commands.guard(cell)` | 普通移动 `last_action=1`；Ctrl+Alt 点击 `last_action=26`，到达后 mission 为 `AREA_GUARD(11)`；但合成键下光标仍不显示盾牌 | 未通过：Action/mission 与光标视觉不一致，待查；不要据此标 guard 通过 |
 | CAP-SPY-02 / ACT-SPY-02b | 强制伪装成己方步兵 | `ui_select(spy)` + `ui_click_object(own_infantry, modifiers=1)` | Spy 对己方警犬伪装成功；捕获 `force_fire=true` | 目标是步兵；目标类型需允许伪装 |
 | CAP-RALLY-01 / ACT-RALLY-01a | 设置集结点 | `ui_select(barracks)` + `ui_click_cell(ground)` | 集结点与移动到该格的 GI 重合；引擎把 Move 执行层转为集结点 | 不需要传 action |
 | CAP-REPAIR-01 / ACT-REPAIR-01a | 维修建筑 | `ToggleRepair` + `ui_click_object` | 受损兵营 437→500，实际回血；高层路由内部用 Action 0xA | — |
@@ -38,7 +38,7 @@
 ## 未确认或存在限制
 
 - 框选、Shift 增删选手势、编队持久化未实现；`UiSelect` 只覆盖选中集结果。
-- 守卫区域是“到达后守卫”，点击后立即看到移动属正常；应等到达后查 mission。
+- 守卫区域：Action 26/mission AREA_GUARD 可观测，但合成 Ctrl+Alt 时光标仍非盾牌，视觉语义未解释，暂不通过。
 - 放置位置可能受当前光标 cell 影响，尚未做原子化光标覆盖。
 - 侧栏 cameo 的按压/重绘路径仍可能与真实鼠标点击有差异；右键暂停/恢复/取消已通过。
 - 维修/变卖已通过 `0x4AB9B0` 的 Action 0xA/0xC 触发，并由 `UiClick` 自动路由。
