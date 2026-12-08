@@ -36692,7 +36692,7 @@
       "component": "."
     },
     "src/command/command_manager.hpp": {
-      "sha256": "6ca127c1ba2771ee7f7a8fa0d901bfaad8b1d741723da48b0f944d59611465c4",
+      "sha256": "bce2cf923a5ec660920920c4aa15350869fe86eb6b3ca61592fcc0426c5211bc",
       "git_blob": "68ab9156b9c5068d9fb5cde43ff37b86ef883fc6",
       "mode": "100644",
       "source_path": "src/command/command_manager.hpp",
@@ -36727,14 +36727,14 @@
       "component": "."
     },
     "src/commands_game.cpp": {
-      "sha256": "39fada7aa2e9ec23dbe3a353f556f866b3a949714bfcbce3b38b2f1acd1c24f1",
+      "sha256": "a8ecaa8257d7abf889585a11c092a0bc13cd289f0d2a2f3ad17a3999e567053c",
       "git_blob": "8f894f69b8721e3b386e2a7e10a3b68c4a662e83",
       "mode": "100644",
       "source_path": "src/commands_game.cpp",
       "component": "."
     },
     "src/commands_game.hpp": {
-      "sha256": "3768a888829d28276b53999b371c19aacf801628199338a07e5af27fc8515e9d",
+      "sha256": "b114eff3fca7730783230413cd108beea334713129c242398b4d3b9c7cfab138",
       "git_blob": "9565dedffeda4568b59568db719c442b30129dad",
       "mode": "100644",
       "source_path": "src/commands_game.hpp",
@@ -36769,7 +36769,7 @@
       "component": "."
     },
     "src/constants.hpp": {
-      "sha256": "49675906176230fc2b7b8bb92aaecaee42cfcd17a9766fcffe4f5b6cb746a55b",
+      "sha256": "70f0733326def93a21cae8795130d08f43848849ce1bf7e443c624a542b35890",
       "git_blob": "95a38c38917a51c83f887c4c8ea335a2b6929ff4",
       "mode": "100644",
       "source_path": "src/constants.hpp",
@@ -36818,14 +36818,14 @@
       "component": "."
     },
     "src/hooks_yr.cpp": {
-      "sha256": "679c76a0b529ca01db8f985216348cc302faffb7ab288f435f8e444fff5b1172",
+      "sha256": "27b5fca3b4e34e96d0368647612398842c98450ed6d8a9d697c55a4a0d021128",
       "git_blob": "088c38e017fd8e6e9e8a82e3423377406e149931",
       "mode": "100644",
       "source_path": "src/hooks_yr.cpp",
       "component": "."
     },
     "src/hooks_yr.hpp": {
-      "sha256": "5a86f067c76330b98e5b1b696f869f35e0ed883de392afa0227ec94591aa46ae",
+      "sha256": "dfc94706466cee91451c5aa43b716ca91eea5a77449d27d33017627b9f50d913",
       "git_blob": "2fd8b3d1dc6961f45c3560e87f03c2f0154822bc",
       "mode": "100644",
       "source_path": "src/hooks_yr.hpp",
@@ -37000,7 +37000,7 @@
       "component": "src/protocol/ra2yrproto"
     },
     "src/protocol/ra2yrproto/ra2yrproto/commands_game.proto": {
-      "sha256": "b0579c923f38caac5a1541aa6100b218a8a526b82bd1a92fede783ff24ad95f8",
+      "sha256": "237d24e0acb80d43e2dda4ebf619d51a777f7f04005238b0413f2723a7e4dd64",
       "git_blob": "a829b389caf267458aa4e399c4963166df75aec0",
       "mode": "100644",
       "source_path": "ra2yrproto/commands_game.proto",
@@ -37547,7 +37547,7 @@
       "reason": "Declare the production control commands"
     },
     "src/commands_game.cpp": {
-      "sha256": "39fada7aa2e9ec23dbe3a353f556f866b3a949714bfcbce3b38b2f1acd1c24f1",
+      "sha256": "a8ecaa8257d7abf889585a11c092a0bc13cd289f0d2a2f3ad17a3999e567053c",
       "reason": "Pass target objects through for attack/capture/repair, dispatch guard as Area_Guard, stop as the idle event, attack_ground on a cell, protect a friendly target, repack a building through its cell-click slot, enqueue multiplayer repair as a standard REPAIR OutList event using verified UniqueID/Abstract RTTI, preserve explicit single-player repair, enqueue multiplayer superweapon launch as a standard SPECIAL_PLACE OutList event while keeping direct single-player dispatch, queue the two Chronosphere stages as ordered SPECIAL_PLACE events in multiplayer, and name the out-of-map destination error, and place, remove and retitle beacons through the manager's select-then-act path, and report per-source rejections for partial unit order batches"
     },
     "src/ra2/state_context.cpp": {
@@ -37560,11 +37560,11 @@
       "reason": "Define repair toggle parity and object target identity for offline regression"
     },
     "src/protocol/ra2yrproto/ra2yrproto/commands_game.proto": {
-      "sha256": "b0579c923f38caac5a1541aa6100b218a8a526b82bd1a92fede783ff24ad95f8",
+      "sha256": "237d24e0acb80d43e2dda4ebf619d51a777f7f04005238b0413f2723a7e4dd64",
       "reason": "Add two-cell Chronosphere command with explicit stage receipts and record the single-player direct or multiplayer enqueue semantics for both superweapon and Chronosphere receipts, and add the beacon place, remove and set-text commands, and add partial unit-order rejection results"
     },
     "src/command/command_manager.hpp": {
-      "sha256": "6ca127c1ba2771ee7f7a8fa0d901bfaad8b1d741723da48b0f944d59611465c4",
+      "sha256": "bce2cf923a5ec660920920c4aa15350869fe86eb6b3ca61592fcc0426c5211bc",
       "mode": "100644",
       "reason": "Serialize initial and asynchronous handlers before publishing results, and record dispatch, queue and completion boundaries"
     },
@@ -37599,12 +37599,12 @@
       "reason": "Report a stable service instance id so clients can rebind after a game restart, and carry an optional command trace id"
     },
     "src/hooks_yr.cpp": {
-      "sha256": "1135ccd48c91ec3f1d6095a11ef34dd6daf05c78365275f1fc9e2dd2c65885c0",
+      "sha256": "27b5fca3b4e34e96d0368647612398842c98450ed6d8a9d697c55a4a0d021128",
       "mode": "100644",
       "reason": "Latch the match outcome every frame so match_ended can report won/lost, expose the score screen totals with the state snapshot, carry the loss cell in unit_lost, reset the map parse cache when a scenario changes, and publish radar_event from RadarEventClass::Create for the notifications without a dedicated event, and export the session game mode and beacon rows with each snapshot"
     },
     "src/hooks_yr.hpp": {
-      "sha256": "32f0acfed508e0c7e379b08a0a131fb2d1cef2c9fa2e3335a79c20a03b12d460",
+      "sha256": "dfc94706466cee91451c5aa43b716ca91eea5a77449d27d33017627b9f50d913",
       "mode": "100644",
       "reason": "Declare event hooks and per-match transition state, and pass the game frame into gameloop callbacks for stage logging, and declare the radar-event hook callback"
     },

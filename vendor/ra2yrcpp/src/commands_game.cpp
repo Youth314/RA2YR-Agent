@@ -31,6 +31,9 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include <chrono>
+#include <deque>
+#include <optional>
 #include <set>
 
 using namespace ra2yrcpp::commands_game;
@@ -1318,93 +1321,223 @@ auto ui_click() {
   });
 }
 
+namespace {
+
+struct UiSequenceJob {
+  std::shared_ptr<ra2yrcpp::command::iservice_cmd> command;
+  ra2yrproto::commands::UiSequence args;
+  int index = 0;
+  unsigned modifiers = 0;
+  int wait_start = 0;
+  int wait_frames = 0;
+  int wait_index = 0;
+  std::chrono::steady_clock::time_point wait_deadline;
+};
+
+std::deque<UiSequenceJob> ui_sequence_queue;
+std::optional<UiSequenceJob> ui_sequence_active;
+constexpr int kMaxUiWaitFrames = 600;
+
+void finish_ui_sequence(UiSequenceJob& job, bool ok, const std::string& error,
+                        int failed_step, int completed_steps) {
+  auto result = job.args;
+  result.set_submitted(true);
+  result.set_failed_step(failed_step);
+  result.set_error(error);
+  result.set_outcome(ok ? "ok" : "failed");
+  result.set_completed_steps(completed_steps);
+  job.command->command_data()->M.PackFrom(result);
+  // Domain failures are part of the typed result; keep the transport result OK
+  // so the caller can read failed_step/error/outcome.
+  job.command->finish(true);
+}
+
+bool run_ui_sequence(UiSequenceJob& job) {
+  auto* display = DisplayClass::Instance.get();
+  if (display == nullptr) {
+    finish_ui_sequence(job, false, "no display instance", job.index, job.index);
+    return true;
+  }
+  for (; job.index < job.args.operations_size(); ++job.index) {
+    const auto& op = job.args.operations(job.index);
+    try {
+      switch (op.op_case()) {
+        case ra2yrproto::commands::UiOperation::kSetSelection: {
+          std::set<unsigned> wanted;
+          for (const auto address : op.set_selection().object_addresses()) {
+            wanted.insert(address);
+          }
+          if (!apply_selection(wanted)) {
+            throw std::runtime_error("selection was not fully applied");
+          }
+          break;
+        }
+        case ra2yrproto::commands::UiOperation::kSetMode:
+          apply_mode(display, static_cast<int>(op.set_mode().mode()),
+                     op.set_mode().on());
+          break;
+        case ra2yrproto::commands::UiOperation::kSetModifiers:
+          job.modifiers = 0;
+          if (op.set_modifiers().ctrl()) job.modifiers |= 1u;
+          if (op.set_modifiers().alt()) job.modifiers |= 2u;
+          if (op.set_modifiers().shift()) job.modifiers |= 4u;
+          break;
+        case ra2yrproto::commands::UiOperation::kPathLoop: {
+          const auto& loop = op.path_loop();
+          if (loop.cell_x() < 0 || loop.cell_x() > 32767 ||
+              loop.cell_y() < 0 || loop.cell_y() > 32767) {
+            throw std::runtime_error("cell coordinates do not fit CellStruct");
+          }
+          CellStruct cell{};
+          cell.X = static_cast<short>(loop.cell_x());
+          cell.Y = static_cast<short>(loop.cell_y());
+          loop_planning_path(cell);
+          break;
+        }
+        case ra2yrproto::commands::UiOperation::kClick: {
+          const auto& click = op.click();
+          if (click.cell_x() < 0 || click.cell_x() > 32767 ||
+              click.cell_y() < 0 || click.cell_y() > 32767) {
+            throw std::runtime_error("cell coordinates do not fit CellStruct");
+          }
+          CellStruct cell{};
+          cell.X = static_cast<short>(click.cell_x());
+          cell.Y = static_cast<short>(click.cell_y());
+          ObjectClass* target = nullptr;
+          if (click.has_object()) {
+            target = find_object(click.object_address());
+            if (target == nullptr) {
+              throw std::runtime_error("target object is not available");
+            }
+          }
+          ScopedForceKeys force_keys(job.modifiers);
+          dispatch_click(display, cell, target);
+          break;
+        }
+        case ra2yrproto::commands::UiOperation::kWait: {
+          int frames = static_cast<int>(op.wait().frames());
+          if (frames < 1) {
+            frames = 1;
+          }
+          if (frames > kMaxUiWaitFrames) {
+            throw std::runtime_error("wait exceeds the frame limit");
+          }
+          job.wait_index = job.index;
+          job.wait_start = static_cast<int>(Unsorted::CurrentFrame);
+          job.wait_frames = frames;
+          job.wait_deadline = std::chrono::steady_clock::now() +
+                              std::chrono::seconds(15);
+          ++job.index;
+          job.command->suspend();
+          return false;
+        }
+        case ra2yrproto::commands::UiOperation::OP_NOT_SET:
+        default:
+          throw std::runtime_error("unknown UI operation");
+      }
+    } catch (const std::exception& error) {
+      finish_ui_sequence(job, false, error.what(), job.index, job.index);
+      return true;
+    }
+  }
+  finish_ui_sequence(job, true, "", -1, job.args.operations_size());
+  return true;
+}
+
+void start_next_ui_sequence() {
+  while (!ui_sequence_active.has_value() && !ui_sequence_queue.empty()) {
+    ui_sequence_active.emplace(std::move(ui_sequence_queue.front()));
+    ui_sequence_queue.pop_front();
+    if (!run_ui_sequence(*ui_sequence_active)) {
+      return;
+    }
+    ui_sequence_active.reset();
+  }
+}
+
+void enqueue_ui_sequence(
+    std::shared_ptr<ra2yrcpp::command::iservice_cmd> command,
+    const ra2yrproto::commands::UiSequence& args) {
+  command->suspend();
+  if (ui_sequence_queue.size() >= 64) {
+    UiSequenceJob rejected{std::move(command), args};
+    finish_ui_sequence(rejected, false, "UI sequence queue is full", 0, 0);
+    return;
+  }
+  ui_sequence_queue.push_back({std::move(command), args});
+}
+
+void cancel_ui_sequence(UiSequenceJob& job, const char* reason) {
+  finish_ui_sequence(job, false, reason, job.wait_index, job.wait_index);
+}
+
+void reset_ui_sequences(const char* reason) {
+  if (ui_sequence_active.has_value()) {
+    cancel_ui_sequence(*ui_sequence_active, reason);
+    ui_sequence_active.reset();
+  }
+  while (!ui_sequence_queue.empty()) {
+    cancel_ui_sequence(ui_sequence_queue.front(), reason);
+    ui_sequence_queue.pop_front();
+  }
+}
+
+}  // namespace
+
+namespace ra2yrcpp {
+namespace commands_game {
+
+void ui_sequence_tick() {
+  try {
+    if (!ui_sequence_active.has_value()) {
+      start_next_ui_sequence();
+      return;
+    }
+    auto& job = *ui_sequence_active;
+    const int frame = static_cast<int>(Unsorted::CurrentFrame);
+    if (frame < job.wait_start) {
+      cancel_ui_sequence(job, "UI frame counter reset");
+      ui_sequence_active.reset();
+      start_next_ui_sequence();
+      return;
+    }
+    if (std::chrono::steady_clock::now() >= job.wait_deadline ||
+        frame - job.wait_start > kMaxUiWaitFrames) {
+      cancel_ui_sequence(job, "UI wait timed out");
+      ui_sequence_active.reset();
+      start_next_ui_sequence();
+      return;
+    }
+    if (frame < job.wait_start + job.wait_frames) {
+      return;
+    }
+    if (run_ui_sequence(job)) {
+      ui_sequence_active.reset();
+      start_next_ui_sequence();
+    }
+  } catch (const std::exception& error) {
+    OutputDebugStringA("ra2yrcpp: ui_sequence_tick failed\n");
+    if (ui_sequence_active.has_value()) {
+      cancel_ui_sequence(*ui_sequence_active, error.what());
+      ui_sequence_active.reset();
+    }
+    start_next_ui_sequence();
+  }
+}
+
+void ui_sequence_reset(const char* reason) {
+  reset_ui_sequences(reason);
+}
+
+}  // namespace commands_game
+}  // namespace ra2yrcpp
+
 auto ui_sequence() {
   return get_async_cmd<ra2yrproto::commands::UiSequence>([](auto* Q) {
     auto args = Q->command_data();
     auto* command = Q->c;
-
     get_gameloop_command(Q, [args, command](auto* cb) {
-      auto* display = DisplayClass::Instance.get();
-      if (display == nullptr) {
-        throw std::runtime_error("no display instance");
-      }
-      auto result = args;
-      result.set_failed_step(-1);
-      result.set_outcome("ok");
-      result.set_completed_steps(args.operations_size());
-      unsigned modifiers = 0;
-      for (int index = 0; index < args.operations_size(); ++index) {
-        const auto& op = args.operations(index);
-        try {
-          switch (op.op_case()) {
-            case ra2yrproto::commands::UiOperation::kSetSelection: {
-              std::set<unsigned> wanted;
-              for (const auto address : op.set_selection().object_addresses()) {
-                wanted.insert(address);
-              }
-              if (!apply_selection(wanted)) {
-                throw std::runtime_error("selection was not fully applied");
-              }
-              break;
-            }
-            case ra2yrproto::commands::UiOperation::kSetMode:
-              apply_mode(display, static_cast<int>(op.set_mode().mode()),
-                         op.set_mode().on());
-              break;
-            case ra2yrproto::commands::UiOperation::kSetModifiers:
-              modifiers = 0;
-              if (op.set_modifiers().ctrl()) modifiers |= 1u;
-              if (op.set_modifiers().alt()) modifiers |= 2u;
-              if (op.set_modifiers().shift()) modifiers |= 4u;
-              break;
-            case ra2yrproto::commands::UiOperation::kPathLoop: {
-              const auto& loop = op.path_loop();
-              if (loop.cell_x() < 0 || loop.cell_x() > 32767 ||
-                  loop.cell_y() < 0 || loop.cell_y() > 32767) {
-                throw std::runtime_error("cell coordinates do not fit CellStruct");
-              }
-              CellStruct cell{};
-              cell.X = static_cast<short>(loop.cell_x());
-              cell.Y = static_cast<short>(loop.cell_y());
-              loop_planning_path(cell);
-              break;
-            }
-            case ra2yrproto::commands::UiOperation::kClick: {
-              const auto& click = op.click();
-              if (click.cell_x() < 0 || click.cell_x() > 32767 ||
-                  click.cell_y() < 0 || click.cell_y() > 32767) {
-                throw std::runtime_error("cell coordinates do not fit CellStruct");
-              }
-              CellStruct cell{};
-              cell.X = static_cast<short>(click.cell_x());
-              cell.Y = static_cast<short>(click.cell_y());
-              ObjectClass* target = nullptr;
-              if (click.has_object()) {
-                target = find_object(click.object_address());
-                if (target == nullptr) {
-                  throw std::runtime_error("target object is not available");
-                }
-              }
-              ScopedForceKeys force_keys(modifiers);
-              dispatch_click(display, cell, target);
-              break;
-            }
-            case ra2yrproto::commands::UiOperation::OP_NOT_SET:
-            default:
-              throw std::runtime_error("unknown UI operation");
-          }
-        } catch (const std::exception& error) {
-          result.set_failed_step(index);
-          result.set_error(error.what());
-          result.set_outcome("failed");
-          result.set_completed_steps(index);
-          result.set_submitted(true);
-          command->command_data()->M.PackFrom(result);
-          return;
-        }
-      }
-      result.set_submitted(true);
-      command->command_data()->M.PackFrom(result);
+      enqueue_ui_sequence(command->shared_from_this(), args);
     });
   });
 }

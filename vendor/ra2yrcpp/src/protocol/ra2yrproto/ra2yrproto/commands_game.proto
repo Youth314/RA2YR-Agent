@@ -162,6 +162,10 @@ message UiPathLoop {
   int32 cell_y = 2;
 }
 
+message UiWait {
+  uint32 frames = 1;
+}
+
 message UiOperation {
   oneof op {
     UiSetSelection set_selection = 1;
@@ -169,6 +173,7 @@ message UiOperation {
     UiSetModifiers set_modifiers = 3;
     UiClick click = 4;
     UiPathLoop path_loop = 5;
+    UiWait wait = 6;
   }
 }
 

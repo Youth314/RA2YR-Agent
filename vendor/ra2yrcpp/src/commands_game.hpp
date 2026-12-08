@@ -11,6 +11,9 @@ namespace commands_game {
 std::map<std::string, ra2yrcpp::command::iservice_cmd::handler_t>
 get_commands();
 
+void ui_sequence_tick();
+void ui_sequence_reset(const char* reason);
+
 }  // namespace commands_game
 
 }  // namespace ra2yrcpp

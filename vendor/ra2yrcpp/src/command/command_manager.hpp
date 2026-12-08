@@ -50,7 +50,7 @@ struct BaseData {
 };
 
 template <typename T>
-class Command {
+class Command : public std::enable_shared_from_this<Command<T>> {
  public:
   using data_t = T;
   using handler_t = std::function<void(Command<T>*)>;

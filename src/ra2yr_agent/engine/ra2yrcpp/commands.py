@@ -207,6 +207,11 @@ class RA2YRCppGameCommands:
                 item.set_modifiers.ctrl = bool(operation.get("ctrl"))
                 item.set_modifiers.alt = bool(operation.get("alt"))
                 item.set_modifiers.shift = bool(operation.get("shift"))
+            elif kind == "wait":
+                frames = operation.get("frames", 1)
+                if isinstance(frames, bool) or not isinstance(frames, int) or frames < 1:
+                    raise ValueError(f"operation {index} needs frames >= 1")
+                item.wait.frames = frames
             elif kind == "path_loop":
                 cell = operation.get("cell")
                 if (not isinstance(cell, tuple) or len(cell) != 2 or
