@@ -50,6 +50,17 @@ class Observe:
     def player_state(self):
         return self._rpc.call("observe.player_state")
 
+    def list_buildable(self, **filters):
+        return self._rpc.call("observe.list_buildable", filters)
+
+    def production_state(self):
+        return self._rpc.call("observe.production_state")
+
+    def map_cells(self, x, y, width=1, height=1, fields=None):
+        return self._rpc.call("observe.map_cells", {
+            "x": x, "y": y, "width": width, "height": height,
+            "fields": fields})
+
 
 class Clock:
     def __init__(self, rpc: Rpc) -> None:

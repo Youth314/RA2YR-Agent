@@ -26,6 +26,33 @@ class FakePort:
     def wait_frames(self, count, timeout=None):
         return {"waited": count}
 
+    def list_buildable(self, **filters):
+        return {"items": []}
+
+    def get_production_state(self):
+        return {"lines": []}
+
+    def get_map_cells(self, *, x, y, width=1, height=1, fields=None):
+        return {"cells": [{"x": x, "y": y}]}
+
+    def redeploy_building(self, *, building_id, x, y):
+        return {"building_id": building_id}
+
+    def unload_building(self, *, building_id):
+        return {"building_id": building_id}
+
+    def set_primary_factory(self, *, building_id):
+        return {"building_id": building_id}
+
+    def set_rally_point(self, *, building_id, x, y):
+        return {"building_id": building_id}
+
+    def launch_superweapon(self, *, superweapon, x, y):
+        return {"fired": superweapon}
+
+    def launch_chronosphere(self, *, source_x, source_y, target_x, target_y):
+        return {"fired": True}
+
     def order_units_to_cell(self, *, unit_ids, action, x, y):
         self.last_order = (unit_ids, action, x, y)
         return {"order": action}
@@ -136,6 +163,16 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(result["status"], "ok")
             self.assertEqual(port.last_ui, ("mode", "repair", True))
 
+    def test_expanded_observation_and_buildings(self):
+        with tempfile.TemporaryDirectory() as home:
+            result = GamePythonRunner(FakePort(), Path(home)).run(
+                code=("print(game.observe.production_state())\n"
+                      "print(game.observe.map_cells(1, 2))\n"
+                      "print(game.buildings.rally(3, 4, 5))\n"),
+                file=None, timeout_s=10)
+            self.assertEqual(result["status"], "ok")
+            self.assertIn("lines", result["stdout"])
+
     def test_exception_is_structured(self):
         with tempfile.TemporaryDirectory() as home:
             result = GamePythonRunner(FakePort(), Path(home)).run(
@@ -204,6 +241,8 @@ class SpecTests(unittest.TestCase):
         self.assertIn("orders.move", names)
         self.assertIn("beacons.place", names)
         self.assertIn("ui.click", names)
+        self.assertIn("buildings.rally", names)
+        self.assertIn("superweapon.launch", names)
         self.assertIn("game: _Game", stub_text())
 
 
