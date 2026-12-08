@@ -2021,8 +2021,14 @@ auto ui_sidebar_cameo() {
       if (display == nullptr) {
         throw std::runtime_error("no display instance");
       }
-      using SetTabFn = void(__thiscall*)(void*, int);
-      reinterpret_cast<SetTabFn>(0x6A7590)(display, args.tab());
+      // Enumeration must not change the active tab: switching through every
+      // tab leaves the empty last tab visible and makes the cameo icons vanish.
+      // Only a real click needs the tab active; the cameo objects exist for all
+      // tabs, so the scan itself is side-effect free.
+      if (args.item_type() >= 0) {
+        using SetTabFn = void(__thiscall*)(void*, int);
+        reinterpret_cast<SetTabFn>(0x6A7590)(display, args.tab());
+      }
 
       auto* base = reinterpret_cast<unsigned char*>(0xB07E80);
       auto* wanted_parent = reinterpret_cast<unsigned char*>(display) +
