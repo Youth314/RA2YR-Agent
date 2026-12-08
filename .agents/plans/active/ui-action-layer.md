@@ -23,6 +23,16 @@
 3. M3：默认 actions 迁移；A/B 后删除可完整替代的旧 MCP tools 与 EnginePort gameplay 公开面。
 4. M4：路径/巡逻、Wait、总 deadline、资源限制与性能调优。
 
+## M1 设计
+
+- 公开层：`game.ui` 用 `GameAPI`；`game.commands` 用 `GameCommands`；`game.orders` 暂留旧路径。
+- 方法：`move/force_move/attack/force_attack/attack_move/guard`、`repair/sell/set_rally`；显式语义方法共享内部 order builder。
+- 批量：`repair/sell` 接收建筑列表，一次序列。
+- 选中集：每个操作显式设置，不复用上一次选中。
+- 冲突：发送前在 GameCommands 校验；逐项矩阵确认。
+- 回执：只返回提交结果，不等待效果。
+- 规划：保留 `CommandRequest → validate → plan → sequence` 边界，后续 FramePlanner 聚合。
+
 ## 内部重构顺序
 
 1. P0：抽 `transport/snapshot/identity/ui_plan/dispatch`，保留公开签名；recording transport 做 proto 序列 parity。
