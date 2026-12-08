@@ -12,7 +12,6 @@ import uuid
 
 from ra2yr_agent.observability import record, trace_context
 from pathlib import Path
-from concurrent.futures import ThreadPoolExecutor
 from threading import RLock
 from collections.abc import Mapping
 from typing import Any, TextIO
@@ -25,6 +24,7 @@ from ra2yr_agent.mcp.errors import (ToolError, game_disconnected, match_ended,
                                    seat_key_invalid, seat_not_bound, seat_taken_over,
                                    seat_unknown)
 from ra2yr_agent.mcp.matches import MatchError
+from ra2yr_agent.mcp.router import SessionRouter
 from ra2yr_agent.mcp.presentation import readable_value
 from ra2yr_agent.prompts import mcp_instructions
 from ra2yr_agent.runtime import GameProcessError
@@ -60,8 +60,7 @@ class MCPServer:
         self._seat_locks_guard = RLock()
         self._game_runners: dict[str, Any] = {}
         self._game_runners_guard = RLock()
-        self._executor = ThreadPoolExecutor(max_workers=8,
-                                                thread_name_prefix="ra2yr-tool")
+        self._router = SessionRouter(name="ra2yr")
         self.action_timeout = 300.0
 
     @staticmethod
@@ -487,7 +486,7 @@ class MCPServer:
     def close(self) -> None:
         """Stop action loops and event subscriptions; safe to call twice."""
         try:
-            self._executor.shutdown(wait=False)
+            self._router.close()
         except Exception:
             pass
         with self._game_runners_guard:
@@ -895,10 +894,10 @@ class MCPServer:
                                   and isinstance(params, Mapping)
                                   and params.get("name") == "game_python")
                 if is_game_python:
-                    self._executor.submit(self._dispatch_message, message)
+                    self._router.submit(self._client(params), self._dispatch_message,
+                                        message)
                 else:
                     self._write(self._answer(line))
-            self._executor.shutdown(wait=True)
         finally:
             close = getattr(self._engine_port, "close", None)
             try:
