@@ -414,9 +414,10 @@ class MCPServer:
                     action="fix_arguments", **self._seat_context(client)))
             except Exception:
                 return self._tool_error("game operation failed")
+        failed = isinstance(value, Mapping) and value.get("status") in {"error", "timeout"}
         result = {
             "content": [{"type": "text", "text": json.dumps(value, ensure_ascii=False, separators=(",", ":"))}],
-            "isError": False,
+            "isError": failed,
         }
         # structuredContent is a record in the MCP schema; a list or scalar would
         # make strict clients reject the whole result.
@@ -541,6 +542,13 @@ class MCPServer:
             shutil.rmtree(backup, ignore_errors=True)
         return {"synced": str(path), "seeded": seeded, "reloaded": True,
                 "tools": reloaded["tools"], "disabled": reloaded["disabled"]}
+
+    def _drop_game_python(self, client: str | None) -> None:
+        key = client or "<anonymous>"
+        with self._game_runners_guard:
+            entry = self._game_runners.pop(key, None)
+        if entry is not None:
+            entry[1].close()
 
     def _seat_lock(self, client: str | None) -> RLock:
         key = client or "<anonymous>"
@@ -807,7 +815,10 @@ class MCPServer:
             raise GameProcessError("the caller identity is missing; connect_seat needs it")
         seat, _fresh, previous = self._registry.claim(arguments["key"], client)
         if previous is not None:
+            self._drop_game_python(previous)
             self._close_runtime_for(seat)
+        # Reclaiming a seat must not reuse the old seat's interpreter state.
+        self._drop_game_python(client)
         identity = self._start_seat_stream(seat)
         return {"match_id": self._registry.match_of(seat),
                 "seat_id": getattr(seat.manager, "seat_id", None),

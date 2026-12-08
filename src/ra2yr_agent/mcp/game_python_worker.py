@@ -139,6 +139,38 @@ class Beacons:
                                                 "cell_x": cell_x, "cell_y": cell_y})
 
 
+class Buildings:
+    def __init__(self, rpc: Rpc) -> None:
+        self._rpc = rpc
+
+    def redeploy(self, building_id, x, y):
+        return self._rpc.call("buildings.redeploy", {"building_id": building_id,
+                                                      "x": x, "y": y})
+
+    def unload(self, building_id):
+        return self._rpc.call("buildings.unload", {"building_id": building_id})
+
+    def primary(self, building_id):
+        return self._rpc.call("buildings.primary", {"building_id": building_id})
+
+    def rally(self, building_id, x, y):
+        return self._rpc.call("buildings.rally", {"building_id": building_id,
+                                                   "x": x, "y": y})
+
+
+class Superweapon:
+    def __init__(self, rpc: Rpc) -> None:
+        self._rpc = rpc
+
+    def launch(self, index, x, y):
+        return self._rpc.call("superweapon.launch", {"index": index, "x": x, "y": y})
+
+    def chronosphere(self, source_x, source_y, target_x, target_y):
+        return self._rpc.call("superweapon.chronosphere", {
+            "source_x": source_x, "source_y": source_y,
+            "target_x": target_x, "target_y": target_y})
+
+
 class UI:
     def __init__(self, rpc: Rpc) -> None:
         self._rpc = rpc
@@ -162,6 +194,8 @@ class Game:
         self.production = Production(rpc)
         self.groups = Groups(rpc)
         self.beacons = Beacons(rpc)
+        self.buildings = Buildings(rpc)
+        self.superweapon = Superweapon(rpc)
         self.ui = UI(rpc)
         self._rpc = rpc
 

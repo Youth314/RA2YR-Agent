@@ -51,6 +51,37 @@ class GamePythonRunner:
         if method == "clock.wait_frames":
             return self._port.wait_frames(
                 int(params.get("count", 1)), timeout=params.get("timeout"))
+        if method == "observe.list_buildable":
+            return self._port.list_buildable(**dict(params))
+        if method == "observe.production_state":
+            return self._port.get_production_state()
+        if method == "observe.map_cells":
+            return self._port.get_map_cells(
+                x=int(params["x"]), y=int(params["y"]),
+                width=int(params.get("width", 1)),
+                height=int(params.get("height", 1)),
+                fields=params.get("fields"))
+        if method == "buildings.redeploy":
+            return self._port.redeploy_building(
+                building_id=int(params["building_id"]), x=int(params["x"]),
+                y=int(params["y"]))
+        if method == "buildings.unload":
+            return self._port.unload_building(building_id=int(params["building_id"]))
+        if method == "buildings.primary":
+            return self._port.set_primary_factory(
+                building_id=int(params["building_id"]))
+        if method == "buildings.rally":
+            return self._port.set_rally_point(
+                building_id=int(params["building_id"]), x=int(params["x"]),
+                y=int(params["y"]))
+        if method == "superweapon.launch":
+            return self._port.launch_superweapon(
+                superweapon=int(params["index"]), x=int(params["x"]),
+                y=int(params["y"]))
+        if method == "superweapon.chronosphere":
+            return self._port.launch_chronosphere(
+                source_x=int(params["source_x"]), source_y=int(params["source_y"]),
+                target_x=int(params["target_x"]), target_y=int(params["target_y"]))
         if method == "orders.move":
             return self._port.order_units_to_cell(
                 unit_ids=list(params["unit_ids"]), action="move",

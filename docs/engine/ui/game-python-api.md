@@ -8,6 +8,15 @@
 - `observe.game_info() -> dict`：读取对局阶段与信息
 - `observe.player_state() -> dict`：读取当前玩家状态
 - `clock.wait_frames(count, timeout=None) -> dict`：等待游戏帧推进，不发送游戏操作
+- `observe.list_buildable(**filters) -> dict`：查询当前可建造项
+- `observe.production_state() -> dict`：查询六条产线状态
+- `observe.map_cells(x, y, width=1, height=1, fields=None) -> dict`：读取地图矩形
+- `buildings.redeploy(building_id, x, y) -> dict`：重新部署建筑
+- `buildings.unload(building_id) -> dict`：撤出驻军
+- `buildings.primary(building_id) -> dict`：设主工厂
+- `buildings.rally(building_id, x, y) -> dict`：设集结点
+- `superweapon.launch(index, x, y) -> dict`：发射超武
+- `superweapon.chronosphere(source_x, source_y, target_x, target_y) -> dict`：两段式超时空
 - `orders.move(unit_ids, x, y) -> dict`：移动选中单位到地图格
 - `orders.attack_move(unit_ids, x, y) -> dict`：攻击移动
 - `orders.attack(unit_ids, target_id) -> dict`：攻击目标对象
