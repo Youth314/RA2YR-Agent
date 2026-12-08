@@ -20,6 +20,7 @@ from ra2yr_agent.actions.runtime import ActionRuntime, Trigger
 from ra2yr_agent.engine.ra2yrcpp.client import RA2YRCppError
 from ra2yr_agent.engine_port.errors import ActionError
 from ra2yr_agent.mcp.catalog import ToolCatalog, build_catalog
+from ra2yr_agent.mcp.events import EventHub
 from ra2yr_agent.mcp.errors import (ToolError, game_disconnected, match_ended,
                                    seat_key_invalid, seat_not_bound, seat_taken_over,
                                    seat_unknown)
@@ -60,6 +61,9 @@ class MCPServer:
         self._seat_locks_guard = RLock()
         self._game_runners: dict[str, Any] = {}
         self._game_runners_guard = RLock()
+        self._events = EventHub(self._notify_client)
+        self._event_ports: set[int] = set()
+        self._event_clients: dict[int, str] = {}
         self._router = SessionRouter(name="ra2yr")
         self.action_timeout = 300.0
 
@@ -71,6 +75,25 @@ class MCPServer:
             return None
         value = meta.get(CLIENT_META)
         return value if isinstance(value, str) and value else None
+
+    def _notify_client(self, client: str, envelope: dict[str, Any]) -> None:
+        self._notify({**envelope, "target": client})
+
+    def _bind_events(self, port: Any, client: str | None) -> None:
+        if not client or not hasattr(port, "subscribe_events"):
+            return
+        key = id(port)
+        self._event_clients[key] = client
+        if key in self._event_ports:
+            return
+
+        def handle(envelope: dict[str, Any], key: int = key) -> None:
+            target = self._event_clients.get(key)
+            if target:
+                self._events.handle(target, envelope)
+
+        port.subscribe_events(handle)
+        self._event_ports.add(key)
 
     def _notify_seat(self, seat: Any, envelope: dict[str, Any]) -> None:
         """Deliver one seat's notice to its current holder before lifecycle cleanup."""
@@ -158,6 +181,7 @@ class MCPServer:
             raise seat_unknown(
                 "当前 MCP 还没有对局；先调用 register_match 注册配置，再用 connect_seat 接管")
         port = self._registry.engine(seat)
+        self._bind_events(port, client)
         port.set_notice_sink(lambda envelope, seat=seat: self._notify_seat(seat, envelope))
         self._runtime_for(port)
         start = getattr(port, "start_events", None)
@@ -588,7 +612,8 @@ class MCPServer:
                     if entry is not None:
                         entry[1].close()
                     entry = (port, GamePythonRunner(
-                        port, workspace_for(root, key)))
+                        port, workspace_for(root, key),
+                        events=self._events, client=client))
                     self._game_runners[runner_key] = entry
                 runner = entry[1]
             try:

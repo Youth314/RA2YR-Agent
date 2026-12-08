@@ -3,6 +3,10 @@
 `game_python` 在隔离 worker 中执行 Python。P2 暴露只读观察、非 UI 写命令和帧等待；UI 写操作仍不开放。
 
 ## API
+- `events.subscribe(name, types=None, where=None, cooldown_frames=0) -> dict`：订阅游戏事件
+- `events.unsubscribe(name) -> dict`：取消事件订阅
+- `events.list() -> list`：列出事件订阅
+- `notify(message, data=None) -> dict`：主动向模型发通知
 - `commands.move(unit_ids, cell) -> dict`：移动单位
 - `commands.force_move(unit_ids, cell) -> dict`：强制移动
 - `commands.attack(unit_ids, target_id) -> dict`：攻击目标

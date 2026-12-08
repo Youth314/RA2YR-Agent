@@ -15,6 +15,10 @@ class Method:
 
 
 METHODS: tuple[Method, ...] = (
+    Method("events.subscribe", "events.subscribe(name, types=None, where=None, cooldown_frames=0) -> dict", "订阅游戏事件"),
+    Method("events.unsubscribe", "events.unsubscribe(name) -> dict", "取消事件订阅"),
+    Method("events.list", "events.list() -> list", "列出事件订阅"),
+    Method("notify", "notify(message, data=None) -> dict", "主动向模型发通知"),
     Method("commands.move", "commands.move(unit_ids, cell) -> dict", "移动单位"),
     Method("commands.force_move", "commands.force_move(unit_ids, cell) -> dict", "强制移动"),
     Method("commands.attack", "commands.attack(unit_ids, target_id) -> dict", "攻击目标"),
@@ -126,11 +130,16 @@ def stub_text() -> str:
              "    def select(self, *object_ids) -> dict: ...",
              "    def click(self, cell, object_id=None) -> dict: ...",
              "    def set_mode(self, mode, on) -> dict: ...", "",
+             "class _Events:",
+             "    def subscribe(self, name, types=None, where=None, cooldown_frames=0) -> dict: ...",
+             "    def unsubscribe(self, name) -> dict: ...",
+             "    def list(self) -> list: ...", "",
              "class _Game:", "    observe: _Observe", "    clock: _Clock",
-             "    commands: _Commands", "    orders: _Orders", "    production: _Production",
+             "    events: _Events", "    commands: _Commands", "    orders: _Orders", "    production: _Production",
              "    groups: _Groups", "    beacons: _Beacons",
              "    buildings: _Buildings", "    superweapon: _Superweapon",
              "    ui: _UI",
+             "    def notify(self, message, data=None) -> dict: ...",
              "    def capabilities(self) -> list[dict]: ...", "",
              "game: _Game"]
     return "\n".join(lines) + "\n"

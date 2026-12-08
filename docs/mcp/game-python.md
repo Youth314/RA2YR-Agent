@@ -44,7 +44,7 @@ game.capabilities()
 ## 限制
 
 - worker 按席位常驻，命名空间跨调用保留；
-- `observe`、`clock`、`orders`、`production`、`groups`、`beacons`、`ui`；
+- `observe`、`clock`、`events`、`notify`、`orders`、`production`、`groups`、`beacons`、`ui`；
 - 文件访问限制在工作区；
 - 阻止 `subprocess`、`socket`、`ctypes` 等操作；
 - `reset` 重启 worker 并清空命名空间；

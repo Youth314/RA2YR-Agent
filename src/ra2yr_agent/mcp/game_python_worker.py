@@ -71,6 +71,22 @@ class Clock:
                               {"count": count, "timeout": timeout})
 
 
+class Events:
+    def __init__(self, rpc: Rpc) -> None:
+        self._rpc = rpc
+
+    def subscribe(self, name, types=None, where=None, cooldown_frames=0):
+        return self._rpc.call("events.subscribe", {
+            "name": name, "types": types, "where": where,
+            "cooldown_frames": cooldown_frames})
+
+    def unsubscribe(self, name):
+        return self._rpc.call("events.unsubscribe", {"name": name})
+
+    def list(self):
+        return self._rpc.call("events.list")
+
+
 class Commands:
     def __init__(self, rpc: Rpc) -> None:
         self._rpc = rpc
@@ -250,6 +266,7 @@ class Game:
         self.observe = Observe(rpc)
         self.clock = Clock(rpc)
         self.commands = Commands(rpc)
+        self.events = Events(rpc)
         self.orders = Orders(rpc)
         self.production = Production(rpc)
         self.groups = Groups(rpc)
@@ -258,6 +275,10 @@ class Game:
         self.superweapon = Superweapon(rpc)
         self.ui = UI(rpc)
         self._rpc = rpc
+
+    def notify(self, message, data=None):
+        return self._rpc.call("notify", {"message": message,
+                                          "data": {} if data is None else data})
 
     def capabilities(self):
         return self._rpc.call("capabilities")

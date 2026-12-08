@@ -173,6 +173,19 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(result["status"], "ok")
             self.assertIn("move", result["stdout"])
 
+    def test_notify_through_worker(self):
+        from ra2yr_agent.mcp.events import EventHub
+        sent = []
+        with tempfile.TemporaryDirectory() as home:
+            runner = GamePythonRunner(
+                FakePort(), Path(home),
+                events=EventHub(lambda c, e: sent.append((c, e))), client="x")
+            self.addCleanup(runner.close)
+            result = runner.run(code='print(game.notify("hello", {"x": 1}))',
+                                file=None, timeout_s=10)
+            self.assertEqual(result["status"], "ok")
+            self.assertEqual(sent[0][1]["message"], "hello")
+
     def test_ui_facade(self):
         port = FakePort()
         with tempfile.TemporaryDirectory() as home:

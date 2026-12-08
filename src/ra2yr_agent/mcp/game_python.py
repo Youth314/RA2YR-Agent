@@ -56,8 +56,11 @@ class GamePythonRunner:
     """
 
     def __init__(self, port: Any, workspace: Path, *,
-                 idle_ttl_s: float = 600.0) -> None:
+                 idle_ttl_s: float = 600.0, events: Any | None = None,
+                 client: str | None = None) -> None:
         self._port = port
+        self._events = events
+        self._client = client or "<anonymous>"
         self._workspace = Path(workspace)
         self._idle_ttl_s = float(idle_ttl_s)
         self._lock = threading.RLock()
@@ -227,6 +230,26 @@ class GamePythonRunner:
             self._port._require_in_game()
             return self._result(self._api_layer().set_mode(
                 str(params["mode"]), bool(params["on"])))
+        if method == "events.subscribe":
+            if self._events is None:
+                raise GamePythonError("event subscriptions are unavailable")
+            return self._events.subscribe(
+                self._client, name=str(params["name"]),
+                types=params.get("types"), where=params.get("where"),
+                cooldown_frames=int(params.get("cooldown_frames", 0)))
+        if method == "events.unsubscribe":
+            if self._events is None:
+                raise GamePythonError("event subscriptions are unavailable")
+            return self._events.unsubscribe(self._client, str(params["name"]))
+        if method == "events.list":
+            if self._events is None:
+                raise GamePythonError("event subscriptions are unavailable")
+            return self._events.list(self._client)
+        if method == "notify":
+            if self._events is None:
+                raise GamePythonError("event notifications are unavailable")
+            return self._events.notify(
+                self._client, str(params["message"]), params.get("data"))
         if method == "capabilities":
             return method_table()
         raise GamePythonError(f"unknown RPC method: {method}")
