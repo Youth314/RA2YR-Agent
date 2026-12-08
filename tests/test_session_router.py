@@ -32,6 +32,17 @@ class SessionRouterTests(unittest.TestCase):
         self.assertEqual(sorted(out), ["one", "two"])
         router.close()
 
+    def test_global_lane_serial(self):
+        router = SessionRouter()
+        out = []
+        start = time.monotonic()
+        f1 = router.submit_global(_sleep, 0.2, "one", out)
+        f2 = router.submit_global(_sleep, 0.2, "two", out)
+        f1.result(2); f2.result(2)
+        self.assertGreaterEqual(time.monotonic() - start, 0.35)
+        self.assertEqual(out, ["one", "two"])
+        router.close()
+
     def test_closed_router_rejects(self):
         router = SessionRouter()
         router.close()
