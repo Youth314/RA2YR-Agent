@@ -61,6 +61,7 @@
 - [ ] M2 SessionRouter、事件/notify/outbox 完成
 - [ ] M3 默认 actions 迁移，旧 tools 删除
 - [ ] M4 路径/Wait/deadline/性能验证完成
+- [x] E2E harness 与 ra2yr-test 预设可用，真实对局默认场景通过
 
 ## 预计改动范围
 

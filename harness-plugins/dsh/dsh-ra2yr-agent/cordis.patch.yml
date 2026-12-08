@@ -205,6 +205,49 @@
                 - reload_actions
                 - sync_actions
 
+    # End-to-end test preset: lifecycle plus script execution, no Action tools.
+    # It exists so a test agent can drive a whole match through `game_python`
+    # without the player preset's Action allow list shaping what it can try.
+    - id: preset-ra2yr-test
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: ra2yr-test
+        name: RA2YR 测试
+        description: 端到端测试：管理对局并通过 game_python 执行脚本；不发布 Action 工具。
+        order: 7
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              includeRuntimeContext: false
+              prefix: 你是《红色警戒 2：尤里的复仇》的测试 Agent：通过 game_python 编写并执行脚本，用观察结果验证游戏行为。
+
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+
+          - id: ra2yr-tools
+            name: 'dsh-ra2yr-agent/tools'
+            config:
+              serverName: ra2yr
+              includeExtensions: false
+              # Lifecycle stays explicit; every gameplay call goes through code.
+              tools:
+                - connect_seat
+                - get_seat_keys
+                - list_matches
+                - register_match
+                - start_match
+                - stop_match
+                - game_python
+
     - id: ra2yr-agent
       name: 'dsh-ra2yr-agent'
       config:

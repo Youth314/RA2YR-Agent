@@ -55,6 +55,8 @@ class SequenceReceipt:
     error: str
     as_of_frame: int | None = None
     generation: int | None = None
+    #: Action the decision point chose for the last click; None when no click ran.
+    last_action: int | None = None
 
 
 @dataclass(frozen=True)
@@ -231,6 +233,8 @@ class GameAPI:
             error=str(response.get("error", "")),
             as_of_frame=frame,
             generation=generation,
+            last_action=(None if "last_action" not in response
+                         else int(response["last_action"])),
         )
 
     @staticmethod

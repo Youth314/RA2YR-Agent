@@ -18,6 +18,8 @@ path_loop(cell) -> Receipt
 
 `object_id` 在派发前经 `identity.resolve_address` 解析；`cell` 使用 `(x, y)`。序列失败抛 `StepFailed`，对象失效抛 `IdentityExpired`，提交未知抛 `SubmittedUnknown`。第一版 `Wait` 限制为 1–10 帧、单序列总等待不超过 60 帧；Wait 之后禁止使用 object_id，只允许 cell 操作。
 
+`SequenceReceipt` 的 `last_action` 是最后一次点击在决策点选中的 Action；没有点击时为 None。
+
 ## 实现
 
 - `select/set_mode/path_loop` 构造单步 `UiSequence`；
