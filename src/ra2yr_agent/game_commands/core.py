@@ -185,7 +185,9 @@ class GameCommands:
         ops: list = [SetSelection(units), SetMode("waypoint", True)]
         for index, point in enumerate(cells):
             if index:
-                ops.append(Wait(1))
+                # Path nodes appear on the next frame; one frame can race the
+                # loop node lookup.
+                ops.append(Wait(2))
             ops.append(Click(point))
         if loop:
             if len(cells) < 3:
