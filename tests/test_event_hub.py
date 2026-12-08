@@ -32,6 +32,19 @@ class EventHubTests(unittest.TestCase):
         self.hub.handle("a", {"event": "unit_seen", "frame": 111})
         self.assertEqual(len(self.sent), 2)
 
+    def test_server_notification_carries_target(self):
+        import io
+        import json
+        from ra2yr_agent.mcp.server import MCPServer
+        server = MCPServer()
+        sink = io.StringIO()
+        server._output = sink
+        server._events.subscribe("session-a", name="push", types=["unit_seen"])
+        server._events.handle("session-a", {"event": "unit_seen", "frame": 1})
+        payload = json.loads(sink.getvalue().splitlines()[0])
+        self.assertEqual(payload["method"], "notifications/message")
+        self.assertEqual(payload["params"]["data"]["target"], "session-a")
+
     def test_notify(self):
         self.hub.notify("a", "hello", {"x": 1})
         self.assertEqual(self.sent[0][1]["notice"], "model_notify")
