@@ -1330,6 +1330,8 @@ auto ui_sequence() {
       }
       auto result = args;
       result.set_failed_step(-1);
+      result.set_outcome("ok");
+      result.set_completed_steps(args.operations_size());
       unsigned modifiers = 0;
       for (int index = 0; index < args.operations_size(); ++index) {
         const auto& op = args.operations(index);
@@ -1394,6 +1396,8 @@ auto ui_sequence() {
         } catch (const std::exception& error) {
           result.set_failed_step(index);
           result.set_error(error.what());
+          result.set_outcome("failed");
+          result.set_completed_steps(index);
           result.set_submitted(true);
           command->command_data()->M.PackFrom(result);
           return;

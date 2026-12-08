@@ -177,6 +177,8 @@ message UiSequence {
   bool submitted = 2;
   int32 failed_step = 3;
   string error = 4;
+  string outcome = 5;
+  int32 completed_steps = 6;
 }
 
 // Applies an exact selection set through the game's own Select/Deselect

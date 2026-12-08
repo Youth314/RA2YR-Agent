@@ -234,9 +234,15 @@ class RA2YRCppGameCommands:
             raise RA2YRCppError(
                 "UI sequence submission is unknown: missing game-loop receipt; "
                 "do not automatically retry")
+        if response.failed_step >= 0 or response.outcome == "failed":
+            raise RA2YRCppError(
+                f"UI sequence failed at step {response.failed_step}: "
+                f"{response.error or 'unknown error'}")
         return {"submitted": bool(response.submitted),
                 "failed_step": int(response.failed_step),
-                "error": str(response.error)}
+                "error": str(response.error),
+                "outcome": str(response.outcome),
+                "completed_steps": int(response.completed_steps)}
 
     def set_building_repair(self, *, pointers: Sequence[int], on: bool) -> None:
         """Apply an explicit repair state; healing and billing continue afterwards."""
