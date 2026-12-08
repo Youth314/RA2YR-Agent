@@ -42,6 +42,8 @@ class IdentityResolver(Protocol):
 @dataclass(frozen=True)
 class Receipt:
     submitted: bool
+    as_of_frame: int | None = None
+    generation: int | None = None
 
 
 @dataclass(frozen=True)
@@ -51,6 +53,8 @@ class SequenceReceipt:
     failed_step: int
     completed_steps: int
     error: str
+    as_of_frame: int | None = None
+    generation: int | None = None
 
 
 @dataclass(frozen=True)
@@ -132,6 +136,10 @@ class GameAPI:
         except Exception as error:
             raise IdentityExpired(f"object {object_id} is no longer available") from error
 
+    def _snapshot(self) -> tuple[int | None, int | None]:
+        return (getattr(self._identity, "frame", None),
+                getattr(self._identity, "generation", None))
+
     def select(self, *object_ids: int) -> Receipt:
         return self._receipt(self.sequence(SetSelection(tuple(object_ids))))
 
@@ -148,7 +156,8 @@ class GameAPI:
 
     def sequence(self, *operations: Operation) -> SequenceReceipt:
         if not operations:
-            return SequenceReceipt(True, "ok", -1, 0, "")
+            frame, generation = self._snapshot()
+            return SequenceReceipt(True, "ok", -1, 0, "", frame, generation)
         # Resolve identities and send under one lock: no partial submission and
         # no interleaving with another UI write on this instance.
         with self._lock:
@@ -213,14 +222,17 @@ class GameAPI:
             raise StepFailed(failed, str(response.get("error", "")))
         if not response.get("submitted"):
             raise SubmittedUnknown("sequence submission is unknown")
+        frame, generation = self._snapshot()
         return SequenceReceipt(
             submitted=True,
             outcome=str(response.get("outcome", "ok")),
             failed_step=failed,
             completed_steps=int(response.get("completed_steps", len(payload))),
             error=str(response.get("error", "")),
+            as_of_frame=frame,
+            generation=generation,
         )
 
     @staticmethod
     def _receipt(result: SequenceReceipt) -> Receipt:
-        return Receipt(result.submitted)
+        return Receipt(result.submitted, result.as_of_frame, result.generation)

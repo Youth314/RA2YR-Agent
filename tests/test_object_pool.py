@@ -296,6 +296,13 @@ class ObjectPoolTests(unittest.TestCase):
                          [row["id"] for row in original["units"]])
         self.assertEqual(retried["units"][0]["health"]["current"], 1)
 
+    def test_pool_generation_changes_on_reset(self):
+        from ra2yr_agent.engine.object_pool import ObjectPool
+        pool = ObjectPool()
+        first = pool.generation
+        pool.reset()
+        self.assertGreater(pool.generation, first)
+
     def test_persistent_raw_address_keeps_id_even_if_attributes_change(self):
         reader, engine = self.make_engine()
         original_id = engine.query_units()["units"][0]["id"]

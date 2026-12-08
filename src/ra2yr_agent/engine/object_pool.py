@@ -82,9 +82,11 @@ class ObjectPool:
             raise ValueError("capacity must be a positive integer")
         self.capacity = capacity
         self._next_id = 0
+        self._generation = 0
         self.reset()
 
     def reset(self) -> None:
+        self._generation += 1
         self._slots: list[dict[str, Any] | None] = [None] * self.capacity
         self._free = list(range(self.capacity))
         self._by_address: dict[int, int] = {}
@@ -115,6 +117,22 @@ class ObjectPool:
             self._slots[slot]["data"]["visible"] = False
         for address, kind, row in rows:
             slot = self._by_address.get(address)
+            if slot is not None:
+                old = self._slots[slot]
+                old_row = old["data"]
+                # Owner/health changes are attributes of the same object; only
+                # a different kind/type at the same address indicates reuse.
+                old_sig = (old["kind"], old_row.get("type_id"))
+                new_sig = (kind, row.get("type_id"))
+                if old_sig != new_sig:
+                    # The address was reused by a different object between
+                    # observations. Retire the old public id instead of
+                    # silently rebinding it to the new object.
+                    old["alive"] = False
+                    old_row["visible"] = False
+                    self._by_address.pop(address, None)
+                    heapq.heappush(self._free, slot)
+                    slot = None
             if slot is None:
                 slot = heapq.heappop(self._free)
                 old = self._slots[slot]
@@ -130,6 +148,11 @@ class ObjectPool:
             self._slots[slot] = {"address": address, "alive": True, "kind": kind, "data": row}
         self.frame = frame
         self.player_id = player_id
+
+    @property
+    def generation(self) -> int:
+        """Identity-cache generation; changes when the pool is replaced."""
+        return self._generation
 
     def resolve_address(self, id: int, *, kind: str | None = None,
                         owned: bool = False) -> int:
