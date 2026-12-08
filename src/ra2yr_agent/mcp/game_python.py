@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import queue
@@ -11,6 +12,9 @@ import threading
 from pathlib import Path
 from typing import Any, Mapping
 
+from ra2yr_agent.game_api import GameAPI
+from ra2yr_agent.game_commands import GameCommands
+
 from .game_python_spec import method_table
 
 MAX_TIMEOUT = 120.0
@@ -18,6 +22,21 @@ MAX_TIMEOUT = 120.0
 
 class GamePythonError(RuntimeError):
     pass
+
+
+class _ObjectCells:
+    def __init__(self, pool) -> None:
+        self._pool = pool
+
+    def cell_of(self, object_id: int):
+        kind = self._pool.kind_of(object_id)
+        if kind not in {"units", "buildings"}:
+            raise GamePythonError(f"object {object_id} is not currently observed")
+        for row in self._pool.rows(kind, visible=True):
+            if row.get("id") == object_id:
+                position = row.get("position") or {}
+                return (int(position["cell_x"]), int(position["cell_y"]))
+        raise GamePythonError(f"object {object_id} has no visible cell")
 
 
 class GamePythonRunner:
@@ -38,8 +57,54 @@ class GamePythonRunner:
         self._last_used = 0.0
         self._next_run = 0
         self._dead = False
+        self._commands: GameCommands | None = None
+
+    @staticmethod
+    def _result(value):
+        return dataclasses.asdict(value) if dataclasses.is_dataclass(value) else value
+
+    def _command_layer(self) -> GameCommands:
+        if self._commands is None:
+            api = GameAPI(self._port._game_commands(), self._port._pool)
+            self._commands = GameCommands(api, _ObjectCells(self._port._pool))
+        return self._commands
 
     def _rpc(self, method: str, params: Mapping[str, Any]) -> Any:
+        if method == "commands.move":
+            return self._result(self._command_layer().move(
+                params["unit_ids"], tuple(tuple(tuple(params["cell"])))))
+        if method == "commands.force_move":
+            return self._result(self._command_layer().force_move(
+                params["unit_ids"], tuple(params["cell"])))
+        if method == "commands.attack":
+            return self._result(self._command_layer().attack(
+                params["unit_ids"], int(params["target_id"])))
+        if method == "commands.force_attack":
+            return self._result(self._command_layer().force_attack(
+                params["unit_ids"],
+                cell=(tuple(params["cell"]) if params.get("cell") else None),
+                target_id=params.get("target_id")))
+        if method == "commands.attack_move":
+            return self._result(self._command_layer().attack_move(
+                params["unit_ids"], tuple(params["cell"])))
+        if method == "commands.guard":
+            return self._result(self._command_layer().guard(
+                params["unit_ids"],
+                cell=(tuple(params["cell"]) if params.get("cell") else None),
+                target_id=params.get("target_id")))
+        if method == "commands.repair":
+            return self._result(self._command_layer().repair(
+                params["building_ids"]))
+        if method == "commands.sell":
+            return self._result(self._command_layer().sell(
+                params["building_ids"]))
+        if method == "commands.set_rally":
+            return self._result(self._command_layer().set_rally(
+                int(params["building_id"]), tuple(params["cell"])))
+        if method == "commands.path":
+            return self._result(self._command_layer().path(
+                params["unit_ids"], [tuple(p) for p in params["points"]],
+                loop=bool(params.get("loop", False))))
         if method == "observe.units":
             return self._port.query_units(**dict(params))
         if method == "observe.buildings":

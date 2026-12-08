@@ -53,6 +53,11 @@ class FakePort:
     def launch_chronosphere(self, *, source_x, source_y, target_x, target_y):
         return {"fired": True}
 
+    def ui_sequence(self, *, operations):
+        self.last_sequence = operations
+        return {"submitted": True, "outcome": "ok", "failed_step": -1,
+                "completed_steps": len(operations), "error": ""}
+
     def order_units_to_cell(self, *, unit_ids, action, x, y):
         self.last_order = (unit_ids, action, x, y)
         return {"order": action}
@@ -99,7 +104,16 @@ class FakePort:
         def resolve_address(self, object_id):
             return 0x1000 + int(object_id)
 
+        def kind_of(self, object_id):
+            return "units" if int(object_id) < 100 else "buildings"
+
+        def rows(self, kind, visible=True):
+            return [{"id": 1, "position": {"cell_x": 5, "cell_y": 6}}]
+
     _pool = _Pool()
+
+    def _game_commands(self):
+        return self
 
     def ui_sequence(self, operations):
         self.last_ui = ("sequence", operations)
@@ -172,6 +186,14 @@ class RunnerTests(unittest.TestCase):
                 file=None, timeout_s=10)
             self.assertEqual(result["status"], "ok")
             self.assertIn("lines", result["stdout"])
+
+    def test_commands_facade(self):
+        with tempfile.TemporaryDirectory() as home:
+            result = GamePythonRunner(FakePort(), Path(home)).run(
+                code="print(game.commands.move([1], (10, 20)))",
+                file=None, timeout_s=10)
+            self.assertEqual(result["status"], "ok")
+            self.assertIn("completed_steps", result["stdout"])
 
     def test_exception_is_structured(self):
         with tempfile.TemporaryDirectory() as home:

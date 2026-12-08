@@ -3,6 +3,16 @@
 `game_python` 在隔离 worker 中执行 Python。P2 暴露只读观察、非 UI 写命令和帧等待；UI 写操作仍不开放。
 
 ## API
+- `commands.move(unit_ids, cell) -> dict`：移动单位
+- `commands.force_move(unit_ids, cell) -> dict`：强制移动
+- `commands.attack(unit_ids, target_id) -> dict`：攻击目标
+- `commands.force_attack(unit_ids, cell=None, target_id=None) -> dict`：强制攻击
+- `commands.attack_move(unit_ids, cell) -> dict`：攻击移动
+- `commands.guard(unit_ids, cell=None, target_id=None) -> dict`：守卫区域/目标
+- `commands.repair(building_ids) -> dict`：批量维修
+- `commands.sell(building_ids) -> dict`：批量变卖
+- `commands.set_rally(building_id, cell) -> dict`：设置集结点
+- `commands.path(unit_ids, points, loop=False) -> dict`：路径/巡逻
 - `observe.units(**filters) -> list[dict]`：查询单位；filters 与 EnginePort.query_units 一致
 - `observe.buildings(**filters) -> list[dict]`：查询建筑；filters 与 EnginePort.query_buildings 一致
 - `observe.game_info() -> dict`：读取对局阶段与信息

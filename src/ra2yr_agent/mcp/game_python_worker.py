@@ -71,6 +71,54 @@ class Clock:
                               {"count": count, "timeout": timeout})
 
 
+class Commands:
+    def __init__(self, rpc: Rpc) -> None:
+        self._rpc = rpc
+
+    def move(self, unit_ids, cell):
+        return self._rpc.call("commands.move", {"unit_ids": list(unit_ids),
+                                                 "cell": list(cell)})
+
+    def force_move(self, unit_ids, cell):
+        return self._rpc.call("commands.force_move", {"unit_ids": list(unit_ids),
+                                                       "cell": list(cell)})
+
+    def attack(self, unit_ids, target_id):
+        return self._rpc.call("commands.attack", {"unit_ids": list(unit_ids),
+                                                   "target_id": target_id})
+
+    def force_attack(self, unit_ids, cell=None, target_id=None):
+        return self._rpc.call("commands.force_attack", {
+            "unit_ids": list(unit_ids),
+            "cell": None if cell is None else list(cell),
+            "target_id": target_id})
+
+    def attack_move(self, unit_ids, cell):
+        return self._rpc.call("commands.attack_move", {
+            "unit_ids": list(unit_ids), "cell": list(cell)})
+
+    def guard(self, unit_ids, cell=None, target_id=None):
+        return self._rpc.call("commands.guard", {
+            "unit_ids": list(unit_ids),
+            "cell": None if cell is None else list(cell),
+            "target_id": target_id})
+
+    def repair(self, building_ids):
+        return self._rpc.call("commands.repair", {"building_ids": list(building_ids)})
+
+    def sell(self, building_ids):
+        return self._rpc.call("commands.sell", {"building_ids": list(building_ids)})
+
+    def set_rally(self, building_id, cell):
+        return self._rpc.call("commands.set_rally", {
+            "building_id": building_id, "cell": list(cell)})
+
+    def path(self, unit_ids, points, loop=False):
+        return self._rpc.call("commands.path", {
+            "unit_ids": list(unit_ids), "points": [list(p) for p in points],
+            "loop": bool(loop)})
+
+
 class Orders:
     def __init__(self, rpc: Rpc) -> None:
         self._rpc = rpc
@@ -201,6 +249,7 @@ class Game:
     def __init__(self, rpc: Rpc) -> None:
         self.observe = Observe(rpc)
         self.clock = Clock(rpc)
+        self.commands = Commands(rpc)
         self.orders = Orders(rpc)
         self.production = Production(rpc)
         self.groups = Groups(rpc)
