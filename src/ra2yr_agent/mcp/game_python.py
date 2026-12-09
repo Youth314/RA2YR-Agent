@@ -432,7 +432,33 @@ class GamePythonRunner:
             ui = self._port.ui_superweapon(
                 index=index, cell=cell,
                 target_id=params.get("target_id"))
-            return {"submitted": True, "outcome": "ok", "changed": True,
+            fired = False
+            after = None
+            try:
+                for _ in range(15):
+                    self._port.wait_frames(2, timeout=3)
+                    self._port.refresh_state(force=True)
+                    info = self._port.get_game_info()
+                    player = next((row for row in info.get("players", ())
+                                   if row.get("current_player")), None)
+                    after = next((row for row in
+                                  ((player or {}).get("superweapons") or ())
+                                  if int(row.get("type", -1)) == index), None)
+                    if after is not None and not after.get("charged"):
+                        fired = True
+                        break
+            except Exception as error:  # noqa: BLE001 - submitted, result unknown
+                return {"submitted": True, "fired": None,
+                        "outcome": "unknown", "changed": None,
+                        "warning": f"launch submitted but the charge could not be observed: {error}",
+                        "ui": self._result(ui)}
+            return {"submitted": True, "fired": fired,
+                    "outcome": "ok" if fired else "rejected",
+                    "changed": fired,
+                    "charged": None if after is None else after.get("charged"),
+                    "warning": "" if fired else
+                               "no charge was consumed; the click was likely "
+                               "consumed by a residual UI mode or an invalid target",
                     "ui": self._result(ui)}
         if method == "commands.beacon_place":
             cell = tuple(int(v) for v in params["cell"])

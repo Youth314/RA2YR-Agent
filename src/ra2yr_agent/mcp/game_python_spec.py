@@ -38,7 +38,7 @@ METHODS: tuple[Method, ...] = (
     Method("commands.resume", "commands.resume(type) -> dict", "左键恢复产线，不加数量"),
     Method("commands.cancel", "commands.cancel(type, all=False) -> dict", "取消当前/全部生产（先暂停再 Shift+右键）"),
     Method("commands.place", "commands.place(type, cell) -> dict", "place_query 预检后点 READY 放置，由引擎最终判定"),
-    Method("commands.fire", "commands.fire(index, cell=None, target_id=None) -> dict", "发射已充能超武；超时空两段式暂未迁移"),
+    Method("commands.fire", "commands.fire(index, cell=None, target_id=None) -> dict", "发射已充能超武并校验 charged 被消耗；超时空两段式暂未迁移"),
     Method("commands.beacon_place", "commands.beacon_place(cell) -> dict", "放置信标"),
     Method("commands.beacon_remove", "commands.beacon_remove(slot=None, cell=None) -> dict", "删除信标"),
     Method("commands.beacon_text", "commands.beacon_text(text, slot=None, cell=None) -> dict", "设置信标文本（native 例外）"),

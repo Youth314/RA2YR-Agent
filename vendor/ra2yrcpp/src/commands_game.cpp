@@ -2015,6 +2015,12 @@ auto ui_superweapon() {
         }
       }
       auto* bytes = reinterpret_cast<unsigned char*>(display);
+      // A residual sidebar mode (repair/sell/beacon/waypoint) can consume the
+      // click and make DecideAction look successful without launching.
+      apply_mode(display, ra2yrproto::commands::UI_MODE_REPAIR, false);
+      apply_mode(display, ra2yrproto::commands::UI_MODE_SELL, false);
+      apply_mode(display, ra2yrproto::commands::UI_MODE_BEACON, false);
+      apply_mode(display, ra2yrproto::commands::UI_MODE_WAYPOINT, false);
       *reinterpret_cast<int*>(bytes + 0x11B8) = args.index();
       bytes[0x11B0] = 0;
       bytes[0x11B1] = 0;
