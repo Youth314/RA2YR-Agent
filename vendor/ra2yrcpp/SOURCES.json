@@ -37522,9 +37522,9 @@
       "reason": "Report a per-cell placement verdict with each place query"
     },
     "src/ra2/state_parser.cpp": {
-      "sha256": "c84950b724f3765fc7f8a78a50fd83650da4e0e94c96ae69481c693c087637b9",
+      "sha256": "5887545c1cdb4035b749ffaffac89b36429113213a3b70f8c909701f04d2075d",
       "mode": "100644",
-      "reason": "Parse the local player unit attack target, passenger composition, weapon slot index, and the score screen totals; clear reused messages every frame; derive the explored bit from CopyFlags and export the current visibility and shroud counter; reset the map parse cache when a scenario changes; keep the native building footprint flag off because MapClass/GetBuilding is unsafe during scenario loading, and project TechnoClass::Focus as a building rally point, and project the beacon rows from the global manager"
+      "reason": "Parse the local player unit attack target, passenger composition, weapon slot index, and the score screen totals; clear reused messages every frame; derive the explored bit from CopyFlags and export the current visibility and shroud counter; reset the map parse cache when a scenario changes; keep the native building footprint flag off because MapClass/GetBuilding is unsafe during scenario loading, and project TechnoClass::Focus as a building rally point, and project the beacon rows from the global manager. Report InfantryClass::IsDeployed so observe.units distinguishes deployed infantry"
     },
     "src/protocol/ra2yrproto/ra2yrproto/production.proto": {
       "sha256": "e3c8711dd07b957a7a2bdb0ef0b533e8f26ca1c6b405d3e9952a44666289579a",

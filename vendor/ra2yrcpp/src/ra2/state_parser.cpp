@@ -318,6 +318,9 @@ void ClassParser::Infantry() {
   Foot();
   auto* P = reinterpret_cast<InfantryClass*>(c.src);
   set_type_class(P->Type, ra2yrproto::ra2yr::ABSTRACT_TYPE_INFANTRY);
+  // InfantryClass::Deployed is a virtual (UnitClass carries a plain field).
+  // Without it observe.units cannot tell a deployed GI from a standing one.
+  T->set_deployed(P->IsDeployed());
 }
 
 void ClassParser::parse() {

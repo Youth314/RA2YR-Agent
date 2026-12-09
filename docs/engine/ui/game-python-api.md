@@ -53,7 +53,7 @@
 - `commands.attack_move(unit_ids, cell) -> dict`：攻击移动（Ctrl+Shift）
 - `commands.guard(unit_ids, cell=None, target_id=None) -> dict`：守卫区域（`cell`）或目标（`target_id`）
 - `commands.stop(objects) -> dict`：S 命令，停止并恢复自动索敌
-- `commands.deploy(objects) -> dict`：D 命令；部署/收起、运输卸载、建筑撤驻军
+- `commands.deploy(objects) -> dict`：D 命令；单位部署/收起、运输卸载、建筑撤驻军。载具卸载只有在载具静止时才生效，移动中执行会无效（游戏机制）
 - `commands.scatter(objects) -> dict`：散开
 - `commands.enter(unit_ids, target_id) -> dict`：选中单位后点击目标；占领、渗透、维修、进入统一由引擎判定
 - `commands.path(unit_ids, points, loop=False) -> dict`：路径/巡逻；每个点可以是 `(x, y)`、`{"target": id}` 或带 `mode` 的映射，`mode` 为 `move`、`attack`、`attack_move`、`force_move`、`force_attack`；指向无覆盖物地面的 `force_attack` 必须是最后一个点
