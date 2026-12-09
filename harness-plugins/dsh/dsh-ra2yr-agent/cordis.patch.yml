@@ -81,34 +81,14 @@
               tools:
                 - connect_seat
                 - game_python
-                # Migration-period Action tools, removed family by family as
-                # the UI action layer replaces them.
-                - clear_group
-                - control_production
-                - get_game_info
-                - get_map_cells
-                - get_player_state
-                - get_production_state
+                # The chronosphere is the only retired Action still exposed:
+                # its two-stage UI flow is not migrated yet, so commands.fire
+                # rejects it. Remove after the UI version lands.
                 - launch_chronosphere
-                - launch_superweapon
+                # Action lifecycle, not gameplay: the event Action host still
+                # runs in the server and needs inspection/stop controls.
                 - list_actions
-                - list_buildable
-                - order_units
-                - order_units_to_cell
-                - order_units_to_target
-                - place_building
-                - produce
-                - query_buildings
-                - query_groups
-                - query_units
-                - redeploy_building
-                - sell_buildings
-                - set_building_repair
-                - set_group
-                - set_primary_factory
-                - set_rally_point
                 - stop_action
-                - unload_building
 
     - id: ra2yr-agent
       name: 'dsh-ra2yr-agent'

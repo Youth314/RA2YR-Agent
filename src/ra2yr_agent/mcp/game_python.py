@@ -227,11 +227,21 @@ class GamePythonRunner:
                     self._port.wait_frames(1, timeout=2)
             after = None
             try:
-                for _ in range(15):
+                # Wait until the queue stops growing: a click can land after the
+                # first increase, so breaking on the first delta undercounts.
+                last_total = None
+                stable = 0
+                for _ in range(20):
                     self._port.wait_frames(2, timeout=2)
                     after = self._port.production_status(type=type_name)
-                    if after["total"] > before:
-                        break
+                    total = int(after["total"])
+                    if total == last_total:
+                        stable += 1
+                        if stable >= 3:
+                            break
+                    else:
+                        last_total = total
+                        stable = 0
             except Exception as error:  # noqa: BLE001 - submitted, result unknown
                 return {"submitted": True, "outcome": "unknown",
                         "changed": None,

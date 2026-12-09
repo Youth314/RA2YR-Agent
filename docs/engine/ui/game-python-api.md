@@ -76,7 +76,7 @@
 
 ### 生产与放置
 
-- `commands.produce(type, count=1) -> dict`：左键点击侧栏 cameo `count` 次，**每次点击间隔 1 帧**（同帧连续点击会被引擎 UI 队列丢掉），然后再等待并轮询最多 30 帧。`details.observed` 是 `total`（当前 + 队列）的增量，建筑没有队列时也能正确反映；`details.total/current/queued` 给出最终快照。建筑每个页签同时只能有一个，单位队列有上限，超出时游戏可能忽略，`warning` 表示观察到的增量小于请求数量。
+- `commands.produce(type, count=1) -> dict`：左键点击侧栏 cameo `count` 次，**每次点击间隔 1 帧**（同帧连续点击会被引擎 UI 队列丢掉），然后再等待并轮询直到队列连续 3 次不再增长（最多约 40 帧）。`details.observed` 是 `total`（当前 + 队列）的增量，建筑没有队列时也能正确反映；`details.total/current/queued` 给出稳定后的快照。建筑每个页签同时只能有一个，单位队列有上限，超出时游戏可能忽略，`warning` 表示观察到的增量小于请求数量。
 - `commands.pause(type) -> dict`：右键一次暂停，进度保留
 - `commands.resume(type) -> dict`：左键一次恢复；只恢复，不增加生产数量
 - `commands.cancel(type, all=False) -> dict`：`all=True` 会先暂停当前项，再 Shift+右键取消全部（这是游戏要求的手势）；就绪建筑右键取消并退款；在产时右键先暂停、再右键减一个，保持暂停；已暂停时右键减一个。`cancel`/`pause`/`resume` 都会等待并轮询最多约 30 帧再判断；观察不到变化时返回 `outcome:"unknown"`、`changed:null`，只表示“已提交但未确认”，不是失败。需要确认效果时，调用方隔若干帧再查 `production_status`
