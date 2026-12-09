@@ -37,7 +37,7 @@
   | `veterancy` | `0=RECRUIT`, `1=VETERAN`, `2=ELITE`, `-1/None=未知` |
   | `mission` | `-1=NONE`, `0=SLEEP`, `1=ATTACK`, `2=MOVE`, `3=QUEUED_MOVE`, `4=RETREAT`, `5=GUARD`, `6=STICKY`, `7=ENTER`, `8=CAPTURE`, `9=EATEN`, `10=HARVEST`, `11=AREA_GUARD`, `12=RETURN`, `13=STOP`, `14=AMBUSH`, `15=HUNT`, `16=UNLOAD`, `17=SABOTAGE`, `18=CONSTRUCTION`, `19=SELLING`, `20=REPAIR`, `21=RESCUE`, `22=MISSILE`, `23=HARMLESS`, `24=OPEN`, `25=PATROL`, `26=PARADROP_APPROACH`, `27=PARADROP_OVERFLY`, `28=WAIT`, `29=ATTACK_MOVE`, `30=SPYPLANE_APPROACH`, `31=SPYPLANE_OVERFLY` |
 
-  `weapon` 只对多炮塔/盖特类等会切换武器槽的单位有意义；GI 等单位返回 `None` 是正常的“不适用”，不是没有武器。`target` 只在引擎记录了当前攻击目标时出现，`None` 表示未知/没有目标，不等于“不会攻击”。
+  `deployed` 对步兵来自 `SequenceAnim` 27–30（Deploy/Deployed/DeployedFire/DeployedIdle），不使用 YRpp 虚函数。`weapon` 只对多炮塔/盖特类等会切换武器槽的单位有意义；GI 等单位返回 `None` 是正常的“不适用”，不是没有武器。`target` 只在引擎记录了当前攻击目标时出现，`None` 表示未知/没有目标，不等于“不会攻击”。
 - `observe.buildings(**filters) -> dict`：查询已观测建筑；返回 `buildings` 与 `frame`。filters 同 `observe.units`。建筑行含 `can_be_primary_factory`（该类型是否能领导产线：生产建筑或基地车/建造厂）与 `is_primary_factory`（当前是否已是主工厂）。
 - `observe.game_info() -> dict`：对局阶段（`stage=2` 表示 `in_game`）、帧号、玩家名单、国家、败北状态与 `superweapons` 序号表。
 - `observe.player_state() -> dict`：当前玩家的身份、资金、电力与信标（`slot` 用于删除或改字）。
@@ -45,7 +45,7 @@
 - `observe.production_status(type) -> dict`：按类型扫描己方工厂，返回 `current`、`factory_current`、`is_current`、`queued`、`total`、`paused`、`on_hold`、`ready_to_place`，不依赖主工厂指针。`paused` 按引擎的 suspended 标志判断，包含“队列存在但 current 为空”的暂停状态。
 - `observe.list_buildable(**filters) -> dict`：可建造类型及可用状态；filters：`include_unavailable`、`kind`、`line`。
 - `observe.map_cells(x, y, width=1, height=1, fields=None) -> dict`：读取矩形地图区域，一次最多 1024 格；`fields` 省略时返回 `land_type`、`shrouded`、`visible`。
-- `observe.place_query(type, cells) -> dict`：引擎的放置预检；返回 `legal` 候选格和逐格 `verdicts`（`proximity`、`proximity_extra`、`can_place`）。一次最多 1024 格。它是**锚点级预检，不是整块占地的最终保证**：实测会出现 `legal` 但实际放置被引擎拒绝，也可能反过来；不要用 `map_cells` 的 `passability/overlay` 反推。最终以 `commands.place` 的引擎点击结果为准。
+- `observe.place_query(type, cells) -> dict`：引擎的放置预检，`cells` 是**点击格**；内部换算成 foundation 左上角再检查。返回 `legal` 候选格和逐格 `verdicts`（`proximity`、`proximity_extra`、`can_place`）。一次最多 1024 格；地图外的格子固定三项 false，不会算 legal。它仍是**预检，不是最终保证**：最终以 `commands.place` 的引擎点击结果为准。
 
 `fields` 省略时返回精简字段，`fields=["*"]` 返回全部字段且不能与其他字段混用；显式指定字段时自动补上 `id`、`visible`、`observed_frame`。不可见记录只是最后可见状态，不代表对象仍存在。
 
@@ -76,16 +76,16 @@
 
 ### 生产与放置
 
-- `commands.produce(type, count=1) -> dict`：左键点击侧栏 cameo `count` 次，然后等待并轮询生产状态；`details.observed` 是 `total`（当前 + 队列）的增量，建筑没有队列时也能正确反映；`details.total/current/queued` 给出最终快照。建筑每个页签同时只能有一个，单位队列有上限，超出时游戏可能忽略，`warning` 表示观察到的增量小于请求数量
+- `commands.produce(type, count=1) -> dict`：左键点击侧栏 cameo `count` 次，**每次点击间隔 1 帧**（同帧连续点击会被引擎 UI 队列丢掉），然后再等待并轮询最多 30 帧。`details.observed` 是 `total`（当前 + 队列）的增量，建筑没有队列时也能正确反映；`details.total/current/queued` 给出最终快照。建筑每个页签同时只能有一个，单位队列有上限，超出时游戏可能忽略，`warning` 表示观察到的增量小于请求数量。
 - `commands.pause(type) -> dict`：右键一次暂停，进度保留
 - `commands.resume(type) -> dict`：左键一次恢复；只恢复，不增加生产数量
-- `commands.cancel(type, all=False) -> dict`：`all=True` 会先暂停当前项，再 Shift+右键取消全部（这是游戏要求的手势）；就绪建筑右键取消并退款；在产时右键先暂停、再右键减一个，保持暂停；已暂停时右键减一个。`cancel`/`pause`/`resume` 都会等待并回读状态
+- `commands.cancel(type, all=False) -> dict`：`all=True` 会先暂停当前项，再 Shift+右键取消全部（这是游戏要求的手势）；就绪建筑右键取消并退款；在产时右键先暂停、再右键减一个，保持暂停；已暂停时右键减一个。`cancel`/`pause`/`resume` 都会等待并轮询最多约 30 帧再判断；观察不到变化时返回 `outcome:"unknown"`、`changed:null`，只表示“已提交但未确认”，不是失败。需要确认效果时，调用方隔若干帧再查 `production_status`
 - `commands.place(type, cell) -> dict`：先跑 `observe.place_query` 作为 `details.precheck` 提示，但**不据此阻断**；右键退出旧模式 → 点 READY 图标 → 点击目标格，由引擎决定。成功后以生产队列变化判断（`total` 下降或 `ready_to_place` 变 false），建筑出现只作辅助；引擎拒绝时保留放置模式，可用 `ui.right_click()` 取消后换格。若等待期间观测通道不可用，返回 `placed=null`、`outcome=unknown`，不要重发。
 
 ### 超武与信标
 
 - `commands.fire(index, cell=None, target_id=None) -> dict`：发射超武；`index` 是 `observe.game_info` 里当前玩家 `superweapons` 的 `type`。必须先确认该类型已授予且 `charged=true`，否则拒绝；`cell` 与 `target_id` 二选一。超时空（序号 3/4）的两段式 UI 尚未封装，会明确拒绝，暂用 `game.debug.superweapon.chronosphere` 对照
-- `commands.beacon_place(cell) -> dict`：开信标模式、点击、关模式。同一格已有信标（含己方/盟友）时直接拒绝，避免同格多信标无法按 slot 编辑
+- `commands.beacon_place(cell) -> dict`：开信标模式、点击、关模式。同一格已有信标（含己方/盟友）时直接拒绝，返回可读的 `beacon_occupied`（next_action=`choose_cell`），避免同格多信标无法按 slot 编辑
 - `commands.beacon_remove(slot=None, cell=None) -> dict`：选中信标后按 Delete；同格多信标必须传 `slot`
 - `commands.beacon_text(text, slot=None, cell=None) -> dict`：设置信标文本；这是显式保留的 native 例外
 

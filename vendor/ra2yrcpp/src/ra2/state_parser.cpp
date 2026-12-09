@@ -321,6 +321,12 @@ void ClassParser::Infantry() {
   Foot();
   auto* P = reinterpret_cast<InfantryClass*>(c.src);
   set_type_class(P->Type, ra2yrproto::ra2yr::ABSTRACT_TYPE_INFANTRY);
+  // IsDeployed is not a virtual in this binary (the YRpp virtual declaration
+  // uses the wrong slot). The real 0x522510 reads SequenceAnim at +0x6C4 and
+  // reports sequences 27..30 as deployed; read that field directly.
+  const int sequence = *reinterpret_cast<const int*>(
+      reinterpret_cast<const char*>(P) + 0x6C4);
+  T->set_deployed(sequence >= 27 && sequence <= 30);
 }
 
 void ClassParser::parse() {
@@ -467,7 +473,9 @@ void TypeClassParser::parse() {
   } else if (t == OverlayTypeClass::AbsID) {
     OverlayType();
   } else {
-    eprintf("unknown TypeClass: {}", static_cast<int>(t));
+    // The abstract type array also contains Campaign, House and other
+    // non-ObjectType classes. They have no ObjectType fields; skip them
+    // instead of logging every entry on every snapshot.
   }
 }
 

@@ -207,13 +207,28 @@ auto place_query() {
       // Call for each cell
       if (B != nullptr) {
         auto* P = reinterpret_cast<BuildingTypeClass*>(B->pointer_self());
-        auto* fnd = ra2::abi::BuildingTypeClass_GetFoundationData::call(
-            cb->abi(), P, true);
+        auto* fnd = P == nullptr ? nullptr :
+            ra2::abi::BuildingTypeClass_GetFoundationData::call(
+                cb->abi(), P, true);
         // The engine stores the clicked cell and derives the foundation's
         // top-left from it. The native checks (and the real click path) all
-        // expect that top-left, not the clicked cell.
-        const int width = P->GetFoundationWidth();
-        const int height = P->GetFoundationHeight(true);
+        // expect that top-left, not the clicked cell. Derive the bounding box
+        // from the foundation list instead of calling the width/height natives:
+        // this keeps the query on the already-proven read-only path.
+        int min_x = 0x7FFFFFFF;
+        int min_y = 0x7FFFFFFF;
+        int max_x = -0x7FFFFFFF;
+        int max_y = -0x7FFFFFFF;
+        if (fnd != nullptr) {
+          for (auto* f = fnd; !(f->X == 0x7FFF && f->Y == 0x7FFF); ++f) {
+            min_x = std::min(min_x, static_cast<int>(f->X));
+            min_y = std::min(min_y, static_cast<int>(f->Y));
+            max_x = std::max(max_x, static_cast<int>(f->X));
+            max_y = std::max(max_y, static_cast<int>(f->Y));
+          }
+        }
+        const int width = (max_x >= min_x) ? max_x - min_x + 1 : 1;
+        const int height = (max_y >= min_y) ? max_y - min_y + 1 : 1;
         const int offset_x = -((width - 1) >> 1);
         const int offset_y = -((height - 1) >> 1);
         const auto p_DisplayClass = 0x87F7E8u;
@@ -221,7 +236,7 @@ auto place_query() {
           const auto click = ra2::coord_to_cell(c);
           auto* v = r.add_verdicts();
           v->mutable_cell()->CopyFrom(c);
-          if (click.X < 0 || click.Y < 0) {
+          if (click.X < 0 || click.Y < 0 || fnd == nullptr || P == nullptr) {
             continue;
           }
           CellStruct top_left{};

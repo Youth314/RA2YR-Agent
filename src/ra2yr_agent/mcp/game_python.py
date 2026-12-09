@@ -219,11 +219,15 @@ class GamePythonRunner:
             sidebar = self._sidebar()
             item, tab = sidebar.resolve(type_name)
             before = int(self._port.production_status(type=type_name)["total"])
-            for _ in range(count):
+            for index in range(count):
                 sidebar.click(item, tab)
+                if index + 1 < count:
+                    # One cameo action per frame; sending all clicks in one
+                    # frame drops some of them in the engine's UI queue.
+                    self._port.wait_frames(1, timeout=2)
             after = None
             try:
-                for _ in range(5):
+                for _ in range(15):
                     self._port.wait_frames(2, timeout=2)
                     after = self._port.production_status(type=type_name)
                     if after["total"] > before:
@@ -266,16 +270,21 @@ class GamePythonRunner:
                     sidebar.resolve(str(current.get("type_id") or type_name)))
                 ui = sidebar.click(cancel_item, cancel_tab, right_click=True,
                                    shift=True)
-                self._port.wait_frames(2, timeout=2)
-                after = self._port.production_status(type=type_name)
+                after = None
+                for _ in range(15):
+                    self._port.wait_frames(2, timeout=2)
+                    after = self._port.production_status(type=type_name)
+                    if int(after.get("total") or 0) < before_total:
+                        break
                 changed = int(after.get("total") or 0) < before_total
-                return {"submitted": True, "outcome": "ok" if changed else "no_effect",
-                        "changed": changed,
+                return {"submitted": True, "outcome": "ok" if changed else "unknown",
+                        "changed": changed if changed else None,
                         "paused": bool(after.get("paused")),
                         "total": after.get("total"),
                         "details": {"total_before": before_total,
                                     "total_after": after.get("total")},
-                        "warning": "" if changed else "cancel(all) submitted but the queue did not shrink",
+                        "warning": "" if changed else
+                                   "cancel(all) submitted but not observed within 30 frames; observe later",
                         "ui": self._result(ui)}
             if method == "commands.cancel" and not is_current:
                 before_total = int(status["total"])
@@ -283,24 +292,33 @@ class GamePythonRunner:
                 self._port.wait_frames(2, timeout=2)
                 after = self._port.production_status(type=type_name)
                 changed = int(after.get("total") or 0) < before_total
-                return {"submitted": True, "outcome": "ok" if changed else "no_effect",
-                        "changed": changed, "paused": bool(after.get("paused")),
+                return {"submitted": True, "outcome": "ok" if changed else "unknown",
+                        "changed": changed if changed else None,
+                        "paused": bool(after.get("paused")),
                         "total": after.get("total"),
                         "details": {"total_before": before_total,
                                     "total_after": after.get("total")},
-                        "warning": "" if changed else "cancel submitted but the queue did not shrink",
+                        "warning": "" if changed else
+                                   "cancel submitted but not observed within 30 frames; observe later",
                         "ui": self._result(ui)}
             if method == "commands.pause":
                 if status.get("paused"):
                     return {"submitted": True, "outcome": "ok",
                             "changed": False, "paused": True}
                 ui = sidebar.click(item, tab, right_click=True)
-                self._port.wait_frames(2, timeout=2)
-                after = self._port.production_status(type=type_name)
-                changed = bool(after.get("paused"))
-                return {"submitted": True, "outcome": "ok" if changed else "no_effect",
-                        "changed": changed, "paused": bool(after.get("paused")),
-                        "warning": "" if changed else "pause submitted but the line is not paused",
+                after = None
+                for _ in range(15):
+                    self._port.wait_frames(2, timeout=2)
+                    after = self._port.production_status(type=type_name)
+                    if after.get("paused"):
+                        break
+                changed = bool(after and after.get("paused"))
+                return {"submitted": True,
+                        "outcome": "ok" if changed else "unknown",
+                        "changed": changed if changed else None,
+                        "paused": bool(after and after.get("paused")),
+                        "warning": "" if changed else
+                                   "pause submitted but not observed within 30 frames; observe later",
                         "ui": self._result(ui)}
             if method == "commands.resume":
                 if not status.get("paused"):
@@ -309,12 +327,19 @@ class GamePythonRunner:
                     (item, tab) if is_current else
                     sidebar.resolve(str(current.get("type_id") or type_name)))
                 ui = sidebar.click(resume_item, resume_tab)
-                self._port.wait_frames(2, timeout=2)
-                after = self._port.production_status(type=type_name)
-                changed = not bool(after.get("paused"))
-                return {"submitted": True, "outcome": "ok" if changed else "no_effect",
-                        "changed": changed, "paused": bool(after.get("paused")),
-                        "warning": "" if changed else "resume submitted but the line is still paused",
+                after = None
+                for _ in range(15):
+                    self._port.wait_frames(2, timeout=2)
+                    after = self._port.production_status(type=type_name)
+                    if not after.get("paused"):
+                        break
+                changed = bool(after is not None and not after.get("paused"))
+                return {"submitted": True,
+                        "outcome": "ok" if changed else "unknown",
+                        "changed": changed if changed else None,
+                        "paused": bool(after and after.get("paused")),
+                        "warning": "" if changed else
+                                   "resume submitted but not observed within 30 frames; observe later",
                         "ui": self._result(ui)}
             if status.get("ready_to_place") or status.get("paused"):
                 ui = sidebar.click(item, tab, right_click=True)
@@ -324,11 +349,13 @@ class GamePythonRunner:
             self._port.wait_frames(2, timeout=2)
             after = self._port.production_status(type=type_name)
             changed = int(after.get("total") or 0) < int(status["total"])
-            return {"submitted": True, "outcome": "ok" if changed else "no_effect",
-                    "changed": changed, "paused": bool(after.get("paused")),
+            return {"submitted": True, "outcome": "ok" if changed else "unknown",
+                    "changed": changed if changed else None,
+                    "paused": bool(after.get("paused")),
                     "ready_to_place": bool(after.get("ready_to_place")),
                     "total": after.get("total"),
-                    "warning": "" if changed else "cancel submitted but the queue did not shrink",
+                    "warning": "" if changed else
+                               "cancel submitted but not observed within 30 frames; observe later",
                     "ui": self._result(ui)}
         if method == "commands.place":
             cell = tuple(int(v) for v in params["cell"])

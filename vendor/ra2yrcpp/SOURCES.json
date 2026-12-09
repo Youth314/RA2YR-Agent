@@ -37522,7 +37522,7 @@
       "reason": "Report a per-cell placement verdict with each place query"
     },
     "src/ra2/state_parser.cpp": {
-      "sha256": "ff409324c61156f7f03f0bcd542d3acd3d32d302d98fc18a8dc2bf7774f5a06c",
+      "sha256": "908515cc7b0e318d0999e2642f4f32f43ec3e5dc22a0abc9a7db8ff61d1fda70",
       "mode": "100644",
       "reason": "Parse the local player unit attack target, passenger composition, weapon slot index, and the score screen totals; clear reused messages every frame; derive the explored bit from CopyFlags and export the current visibility and shroud counter; reset the map parse cache when a scenario changes; keep the native building footprint flag off because MapClass/GetBuilding is unsafe during scenario loading, and project TechnoClass::Focus as a building rally point, and project the beacon rows from the global manager"
     },
@@ -37652,7 +37652,7 @@
       "reason": "Declare the score screen parser, the cell visibility and shroud counter fields, and the map parse cache reset, and declare the beacon projection"
     },
     "src/commands_yr.cpp": {
-      "sha256": "2884f133a05f0dadd7e697d14f70e070f66a2f3a34ce91fdf940aa9f67bf9870",
+      "sha256": "745c866d6c4968b03bda522f6defb0f40e1c527bf75cd92ad268a40cd96e13b1",
       "reason": "parse the score screen totals when the state is requested, and report both display checks for every place-query cell. Convert the clicked cell to the foundation top-left before the native placement checks, matching the real click path"
     },
     "src/native_log.cpp": {

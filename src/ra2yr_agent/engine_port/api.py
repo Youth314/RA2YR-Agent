@@ -638,15 +638,37 @@ class EnginePort:
         item = self._resolve_type(type)
         if item["kind"] != "building":
             raise ValueError(f'"{item["type_id"]}" is not a building and cannot be placed')
+        width, height = self._map_size
+        if width > 0 and height > 0:
+            inside = [cell for cell in checked
+                      if cell[0] < width and cell[1] < height]
+            outside = [cell for cell in checked
+                       if cell[0] >= width or cell[1] >= height]
+        else:
+            inside, outside = checked, []
         answer = self._game_commands().place_query(
             house_pointer=self._house_pointer,
-            type_pointer=item["pointer_self"], cells=checked)
+            type_pointer=item["pointer_self"], cells=inside) if inside else {
+                "legal": [], "verdicts": []}
+        by_cell = {(int(row["cell"]["x"]), int(row["cell"]["y"])): row
+                   for row in answer["verdicts"]}
+        verdicts = []
+        for cell in checked:
+            if cell in outside:
+                verdicts.append({"cell": {"x": cell[0], "y": cell[1]},
+                                 "proximity": False, "proximity_extra": False,
+                                 "can_place": False})
+            else:
+                verdicts.append(by_cell.get(cell, {
+                    "cell": {"x": cell[0], "y": cell[1]},
+                    "proximity": False, "proximity_extra": False,
+                    "can_place": False}))
         return {
             "frame": self._frame,
             "type_id": item["type_id"],
             "type_name": item["type_name"],
             "legal": [{"x": x, "y": y} for x, y in answer["legal"]],
-            "verdicts": answer["verdicts"],
+            "verdicts": verdicts,
         }
 
     def place_building(self, *, type: str, x: int, y: int) -> dict[str, Any]:
