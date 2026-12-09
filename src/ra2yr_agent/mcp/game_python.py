@@ -404,7 +404,6 @@ class GamePythonRunner:
                         "exception": message.get("exception"),
                         "last_call_may_have_submitted": False,
                         "workspace": str(self._workspace), "reset": bool(reset),
-                        "api_calls": len(method_table()),
                     }
 
 def workspace_for(home: Path, key: str) -> Path:

@@ -1,6 +1,6 @@
 # game_python 工具
 
-`game_python` 是 MCP 的系统元工具：模型提交 Python 代码或工作区脚本，由独立 worker 执行。P3 暴露只读观察、非 UI 写命令、基础 UI 操作和帧等待；不开放 UI Wait。
+`game_python` 是 MCP 的系统元工具：模型提交 Python 代码或工作区脚本，由独立 worker 执行。暴露只读观察、非 UI 写命令、基础 UI 操作和帧等待。
 
 ## 参数
 
@@ -11,6 +11,26 @@
 ```
 
 `code` 与 `file` 二选一；`file` 必须是工作区相对路径。
+
+## 返回
+
+脚本通过 `print` 把结果写到 stdout；裸表达式不会返回。工具结果是：
+
+```json
+{
+  "status": "ok",
+  "stdout": "{\"frame\":123,\"units\":[...]}",
+  "stderr": "",
+  "exception": null,
+  "last_call_may_have_submitted": false,
+  "workspace": "/home/.../p1",
+  "reset": false
+}
+```
+
+- `status`：`ok` 表示脚本执行完；`error` 表示脚本抛异常，`exception` 带 `type`、`message`、`traceback`；`timeout` 表示本次超时且 worker 已重启。
+- `last_call_may_have_submitted`：超时或 worker 异常退出时为 true，表示最后一次调用可能已经提交，不要自动重试。
+- 工具自身无法执行时（未绑定席位、参数错误等）走 MCP 错误结果 `isError: true`，不会返回上面的 `status`。
 
 ## 工作区
 
@@ -44,7 +64,7 @@ game.capabilities()
 ## 限制
 
 - worker 按席位常驻，命名空间跨调用保留；
-- `observe`、`clock`、`events`、`notify`、`orders`、`production`、`groups`、`beacons`、`buildings`、`superweapon`、`ui`、`docs`；
+- `observe`、`clock`、`events`、`notify`、`commands`、`orders`、`production`、`groups`、`beacons`、`buildings`、`superweapon`、`ui`、`docs`；
 - 文件访问限制在工作区；DSH 会话通过请求元数据提供工作目录时，`file` 与 `helpers/` 相对该目录解析；
 - 文档通过 `game.docs.read` 只读读取，不写入工作区；
 - 阻止 `subprocess`、`socket`、`ctypes` 等操作；
