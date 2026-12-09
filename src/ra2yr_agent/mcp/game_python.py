@@ -282,16 +282,8 @@ class GamePythonRunner:
                     f'"{type_name}" is not ready to place (no completed building)')
             query = self._port.place_query(
                 type=type_name, cells=[[cell[0], cell[1]]])
-            if not query["legal"]:
-                verdict = next(iter(query.get("verdicts") or ()), {})
-                return {"submitted": False, "outcome": "rejected",
-                        "placed": False, "changed": False,
-                        "cell": {"x": cell[0], "y": cell[1]},
-                        "warning": (f"cell ({cell[0]}, {cell[1]}) is not legal for "
-                                    f"{type_name}: proximity="
-                                    f"{verdict.get('proximity')}, can_place="
-                                    f"{verdict.get('can_place')}"),
-                        "details": {"verdict": verdict}}
+            verdict = next(iter(query.get("verdicts") or ()), {})
+            precheck_legal = bool(query["legal"])
             sidebar = self._sidebar()
             item, tab = sidebar.resolve(type_name)
             # Match the player's click: right-click exits any stale placement,
@@ -322,7 +314,9 @@ class GamePythonRunner:
                     "cell": {"x": cell[0], "y": cell[1]},
                     "warning": "" if placed else
                                "engine rejected the cell (invalid footprint or build radius); placement mode stays active until ui.right_click()",
-                    "details": {"ready_before": bool(before.get("ready_to_place")),
+                    "details": {"precheck_legal": precheck_legal,
+                                "precheck": verdict,
+                                "ready_before": bool(before.get("ready_to_place")),
                                 "ready_after": (None if after is None else
                                                 bool(after.get("ready_to_place"))),
                                 "total_before": before["total"],

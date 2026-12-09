@@ -38,7 +38,7 @@
 - `observe.production_status(type) -> dict`：按类型扫描己方工厂，返回 `current`、`queued`、`total`、`paused`、`ready_to_place`，不依赖主工厂指针。
 - `observe.list_buildable(**filters) -> dict`：可建造类型及可用状态；filters：`include_unavailable`、`kind`、`line`。
 - `observe.map_cells(x, y, width=1, height=1, fields=None) -> dict`：读取矩形地图区域，一次最多 1024 格；`fields` 省略时返回 `land_type`、`shrouded`、`visible`。
-- `observe.place_query(type, cells) -> dict`：引擎的放置合法性查询；返回 `legal`（可放置格列表）和逐格 `verdicts`，含 `proximity`、`proximity_extra`、`can_place`。一次最多 1024 格，这是判断建造半径、重叠和地形的**唯一权威来源**，不要用 `map_cells` 的 `passability/overlay` 反推。
+- `observe.place_query(type, cells) -> dict`：引擎的放置预检；返回 `legal` 候选格和逐格 `verdicts`（`proximity`、`proximity_extra`、`can_place`）。一次最多 1024 格。它是**锚点级预检，不是整块占地的最终保证**：实测会出现 `legal` 但实际放置被引擎拒绝，也可能反过来；不要用 `map_cells` 的 `passability/overlay` 反推。最终以 `commands.place` 的引擎点击结果为准。
 
 `fields` 省略时返回精简字段，`fields=["*"]` 返回全部字段且不能与其他字段混用；显式指定字段时自动补上 `id`、`visible`、`observed_frame`。不可见记录只是最后可见状态，不代表对象仍存在。
 
@@ -73,7 +73,7 @@
 - `commands.pause(type) -> dict`：右键一次暂停，进度保留
 - `commands.resume(type) -> dict`：左键一次恢复；只恢复，不增加生产数量
 - `commands.cancel(type, all=False) -> dict`：`all=True` 为 Shift+右键取消全部；就绪建筑右键取消并退款；在产时右键先暂停、再右键减一个，保持暂停；已暂停时右键减一个
-- `commands.place(type, cell) -> dict`：先用 `observe.place_query` 做引擎校验；非法格直接返回 `submitted:false`、`placed:false`、`details.verdict`（`proximity`/`can_place`），不进入放置模式。合法时右键退出旧模式 → 点 READY 图标 → 点击目标格；成功后以生产队列变化判断（`total` 下降或 `ready_to_place` 变 false），建筑出现只作辅助。若等待期间观测通道不可用，返回 `placed=null`、`outcome=unknown`，不要重发。
+- `commands.place(type, cell) -> dict`：先跑 `observe.place_query` 作为 `details.precheck` 提示，但**不据此阻断**；右键退出旧模式 → 点 READY 图标 → 点击目标格，由引擎决定。成功后以生产队列变化判断（`total` 下降或 `ready_to_place` 变 false），建筑出现只作辅助；引擎拒绝时保留放置模式，可用 `ui.right_click()` 取消后换格。若等待期间观测通道不可用，返回 `placed=null`、`outcome=unknown`，不要重发。
 
 ### 超武与信标
 
