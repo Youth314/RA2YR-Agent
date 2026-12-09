@@ -72,7 +72,7 @@
 - `commands.pause(type) -> dict`：右键一次暂停，进度保留
 - `commands.resume(type) -> dict`：左键一次恢复；只恢复，不增加生产数量
 - `commands.cancel(type, all=False) -> dict`：`all=True` 为 Shift+右键取消全部；就绪建筑右键取消并退款；在产时右键先暂停、再右键减一个，保持暂停；已暂停时右键减一个
-- `commands.place(type, cell) -> dict`：先右键退出旧放置模式，再点 READY 图标进入放置，然后点击目标格；非法格返回 `placed=false`，放置模式保持，可用 `ui.right_click()` 取消后再换格重试
+- `commands.place(type, cell) -> dict`：先右键退出旧放置模式，再点 READY 图标，然后点击目标格。放置是否成功以生产队列变化判断（`total` 下降或 `ready_to_place` 变 false），建筑出现只作辅助；非法格返回 `placed=false` 且保留放置模式，可用 `ui.right_click()` 取消后换格。若等待期间观测通道不可用，返回 `placed=null`、`outcome=unknown`，不要重发。
 
 ### 超武与信标
 

@@ -205,12 +205,12 @@ class EnginePort:
                         raise RuntimeError("frame clock is closed")
                     if generation != self._frame_generation:
                         raise FrameWaitCancelled("frame clock reset for a new match")
+                    if self._frame >= target:
+                        return self._frame
                     if self._frame_probe_error is not None:
                         raise RuntimeError(self._frame_probe_error)
                     if cancel is not None and cancel.is_set():
                         raise FrameWaitCancelled("frame wait cancelled")
-                    if self._frame >= target:
-                        return self._frame
                     if deadline is not None:
                         remaining = deadline - time.monotonic()
                         if remaining <= 0:
@@ -341,6 +341,9 @@ class EnginePort:
         with self._reader_lock:
             result = self._refresh_state(force=force)
         with self._frame_lock:
+            # A successful state read proves the frame source is alive; a
+            # previous pump error must not wedge every later wait.
+            self._frame_probe_error = None
             self._frame_lock.notify_all()
         return result
 

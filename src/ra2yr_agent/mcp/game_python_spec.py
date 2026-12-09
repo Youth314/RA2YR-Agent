@@ -37,7 +37,7 @@ METHODS: tuple[Method, ...] = (
     Method("commands.pause", "commands.pause(type) -> dict", "右键暂停产线"),
     Method("commands.resume", "commands.resume(type) -> dict", "左键恢复产线，不加数量"),
     Method("commands.cancel", "commands.cancel(type, all=False) -> dict", "取消当前/全部生产"),
-    Method("commands.place", "commands.place(type, cell) -> dict", "放置已完工建筑"),
+    Method("commands.place", "commands.place(type, cell) -> dict", "点 READY 图标放置；以队列变化判断结果"),
     Method("commands.fire", "commands.fire(index, cell=None, target_id=None) -> dict", "发射超武"),
     Method("commands.beacon_place", "commands.beacon_place(cell) -> dict", "放置信标"),
     Method("commands.beacon_remove", "commands.beacon_remove(slot=None, cell=None) -> dict", "删除信标"),

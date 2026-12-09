@@ -15,6 +15,12 @@ from ra2yr_agent.engine_port import api
 
 
 class SplitStateTests(unittest.TestCase):
+    def test_a_successful_read_clears_a_stale_frame_probe_error(self):
+        engine = EnginePort(Reader())
+        engine._frame_probe_error = "frame probe failed: old"
+        engine.refresh_state(force=True)
+        self.assertIsNone(engine._frame_probe_error)
+
     def test_public_surface_and_signatures(self):
         public = {name for name, value in inspect.getmembers(EnginePort)
                   if not name.startswith("_") and callable(value)}

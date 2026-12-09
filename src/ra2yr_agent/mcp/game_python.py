@@ -284,18 +284,37 @@ class GamePythonRunner:
             item, tab = sidebar.resolve(type_name)
             # Match the player's click: right-click exits any stale placement,
             # the READY cameo picks the building up, then the cell click places.
+            before = status
             self._port.ui_right_click()
             sidebar.click(item, tab)
             self._api_layer().click(cell)
-            self._port.wait_frames(2, timeout=2)
-            after = self._port.production_status(type=type_name)
-            placed = not bool(after.get("ready_to_place"))
+            after = None
+            try:
+                for _ in range(6):
+                    self._port.wait_frames(2, timeout=2)
+                    after = self._port.production_status(type=type_name)
+                    if (after["total"] < before["total"] or
+                            not after.get("ready_to_place")):
+                        break
+            except Exception as error:  # noqa: BLE001 - submitted, receipt is unknown
+                return {"submitted": True, "outcome": "unknown", "placed": None,
+                        "changed": None,
+                        "cell": {"x": cell[0], "y": cell[1]},
+                        "warning": f"placement submitted but the result could not be observed: {error}",
+                        "details": {"requested": cell}}
+            placed = (after is not None and
+                      (after["total"] < before["total"] or
+                       not after.get("ready_to_place")))
             return {"submitted": True, "outcome": "ok" if placed else "rejected",
                     "placed": placed, "changed": placed,
                     "cell": {"x": cell[0], "y": cell[1]},
                     "warning": "" if placed else
                                "engine rejected the cell (invalid footprint or build radius); placement mode stays active until ui.right_click()",
-                    "details": {"requested": cell, "observed_ready": bool(after.get("ready_to_place"))}}
+                    "details": {"ready_before": bool(before.get("ready_to_place")),
+                                "ready_after": (None if after is None else
+                                                bool(after.get("ready_to_place"))),
+                                "total_before": before["total"],
+                                "total_after": None if after is None else after["total"]}}
         if method == "commands.fire":
             if (params.get("cell") is None) == (params.get("target_id") is None):
                 raise GamePythonError("exactly one of cell or target_id is required")
