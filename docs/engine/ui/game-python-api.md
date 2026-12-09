@@ -35,7 +35,7 @@
 - `observe.game_info() -> dict`：对局阶段（`stage=2` 表示 `in_game`）、帧号、玩家名单、国家、败北状态与 `superweapons` 序号表。
 - `observe.player_state() -> dict`：当前玩家的身份、资金、电力与信标（`slot` 用于删除或改字）。
 - `observe.production_state() -> dict`：按侧边栏顺序返回六条产线；`has_factory` 只表示该产线是否设置了主工厂指针，**不是产线可用性**；`current` 是在产物品，`queue` 是后续队列，`ready_to_place` 表示建筑已完工等待放置。该投影按主工厂指针归线，主工厂指针为空时可能漏掉实际产线；需要可靠状态时用 `observe.production_status(type)`。
-- `observe.production_status(type) -> dict`：按类型扫描己方工厂，返回 `current`、`queued`、`total`、`paused`、`ready_to_place`，不依赖主工厂指针。
+- `observe.production_status(type) -> dict`：按类型扫描己方工厂，返回 `current`、`factory_current`、`is_current`、`queued`、`total`、`paused`、`ready_to_place`，不依赖主工厂指针。`paused` 按引擎的 suspended 标志判断，包含“队列存在但 current 为空”的暂停状态。
 - `observe.list_buildable(**filters) -> dict`：可建造类型及可用状态；filters：`include_unavailable`、`kind`、`line`。
 - `observe.map_cells(x, y, width=1, height=1, fields=None) -> dict`：读取矩形地图区域，一次最多 1024 格；`fields` 省略时返回 `land_type`、`shrouded`、`visible`。
 - `observe.place_query(type, cells) -> dict`：引擎的放置预检；返回 `legal` 候选格和逐格 `verdicts`（`proximity`、`proximity_extra`、`can_place`）。一次最多 1024 格。它是**锚点级预检，不是整块占地的最终保证**：实测会出现 `legal` 但实际放置被引擎拒绝，也可能反过来；不要用 `map_cells` 的 `passability/overlay` 反推。最终以 `commands.place` 的引擎点击结果为准。
@@ -69,10 +69,10 @@
 
 ### 生产与放置
 
-- `commands.produce(type, count=1) -> dict`：左键点击侧栏 cameo `count` 次；建筑每个页签同时只能有一个，单位队列有上限，超出时游戏可能忽略，回执 `details.observed` 会给出实际观察到的增量并附 `warning`
+- `commands.produce(type, count=1) -> dict`：左键点击侧栏 cameo `count` 次，然后等待并轮询生产状态；`details.observed` 是 `total`（当前 + 队列）的增量，建筑没有队列时也能正确反映；`details.total/current/queued` 给出最终快照。建筑每个页签同时只能有一个，单位队列有上限，超出时游戏可能忽略，`warning` 表示观察到的增量小于请求数量
 - `commands.pause(type) -> dict`：右键一次暂停，进度保留
 - `commands.resume(type) -> dict`：左键一次恢复；只恢复，不增加生产数量
-- `commands.cancel(type, all=False) -> dict`：`all=True` 为 Shift+右键取消全部；就绪建筑右键取消并退款；在产时右键先暂停、再右键减一个，保持暂停；已暂停时右键减一个
+- `commands.cancel(type, all=False) -> dict`：`all=True` 会先暂停当前项，再 Shift+右键取消全部（这是游戏要求的手势）；就绪建筑右键取消并退款；在产时右键先暂停、再右键减一个，保持暂停；已暂停时右键减一个。`cancel`/`pause`/`resume` 都会等待并回读状态
 - `commands.place(type, cell) -> dict`：先跑 `observe.place_query` 作为 `details.precheck` 提示，但**不据此阻断**；右键退出旧模式 → 点 READY 图标 → 点击目标格，由引擎决定。成功后以生产队列变化判断（`total` 下降或 `ready_to_place` 变 false），建筑出现只作辅助；引擎拒绝时保留放置模式，可用 `ui.right_click()` 取消后换格。若等待期间观测通道不可用，返回 `placed=null`、`outcome=unknown`，不要重发。
 
 ### 超武与信标

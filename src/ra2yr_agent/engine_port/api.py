@@ -501,28 +501,32 @@ class EnginePort:
         for factory in self._factories:
             if int(getattr(factory, "owner", 0)) != self._house_pointer:
                 continue
-            current = None
+            current_entry = None
             pointer = int(getattr(factory, "object", 0) or 0)
             entry = self._objects.get(pointer)
             if entry is not None:
-                candidate = self._catalog.get(int(entry.pointer_technotypeclass))
-                if candidate and self._same_type(candidate, item):
-                    current = candidate
+                current_entry = self._catalog.get(int(entry.pointer_technotypeclass))
+            target_current = (current_entry if current_entry is not None and
+                              self._same_type(current_entry, item) else None)
             queued = 0
             for queued_pointer in getattr(factory, "queued_objects", ()):
                 candidate = self._catalog.get(int(queued_pointer))
                 if candidate and self._same_type(candidate, item):
                     queued += 1
-            if current is not None or queued:
-                matches.append((factory, current, queued))
+            if target_current is not None or queued:
+                matches.append((factory, current_entry, target_current, queued))
         if not matches:
             return {"type_id": item["type_id"], "line": item["line"],
-                    "has_factory": False, "current": None, "queued": 0,
-                    "total": 0, "paused": False, "ready_to_place": False}
-        factory, current, queued = next(
-            (match for match in matches if match[1] is not None), matches[0])
-        total = sum((1 if match[1] is not None else 0) + match[2]
+                    "has_factory": False, "current": None,
+                    "factory_current": None, "is_current": False,
+                    "queued": 0, "total": 0, "paused": False,
+                    "ready_to_place": False}
+        factory, current_entry, current, queued = next(
+            (match for match in matches if match[2] is not None), matches[0])
+        total = sum((1 if match[2] is not None else 0) + match[3]
                     for match in matches)
+        completed = bool(getattr(factory, "completed", False))
+        ready = bool(completed and current is not None and item["kind"] == "building")
         return {
             "type_id": item["type_id"],
             "line": LINE_NAMES.get(int(getattr(factory, "line", 0)), item["line"]),
@@ -530,14 +534,14 @@ class EnginePort:
             "current": (None if current is None else
                         {"type_id": current["type_id"],
                          "type_name": current.get("type_name")}),
+            "factory_current": (None if current_entry is None else
+                                {"type_id": current_entry["type_id"],
+                                 "type_name": current_entry.get("type_name")}),
+            "is_current": current is not None,
             "queued": int(queued),
             "total": int(total),
-            "paused": bool(getattr(factory, "is_suspended", False)
-                           and current is not None
-                           and not getattr(factory, "completed", False)),
-            "ready_to_place": bool(getattr(factory, "completed", False)
-                                   and current is not None
-                                   and item["kind"] == "building"),
+            "paused": bool(getattr(factory, "is_suspended", False) and not ready),
+            "ready_to_place": ready,
         }
 
     @staticmethod

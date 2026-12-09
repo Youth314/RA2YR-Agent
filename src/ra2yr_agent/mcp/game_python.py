@@ -208,16 +208,32 @@ class GamePythonRunner:
             count = int(params.get("count", 1))
             if count < 1:
                 raise GamePythonError("count must be at least 1")
+            type_name = str(params["type"])
             sidebar = self._sidebar()
-            item, tab = sidebar.resolve(str(params["type"]))
-            before = int(self._port.production_status(type=str(params["type"]))["total"])
+            item, tab = sidebar.resolve(type_name)
+            before = int(self._port.production_status(type=type_name)["total"])
             for _ in range(count):
                 sidebar.click(item, tab)
-            observed = int(self._port.production_status(type=str(params["type"]))["total"])
+            after = None
+            try:
+                for _ in range(5):
+                    self._port.wait_frames(2, timeout=2)
+                    after = self._port.production_status(type=type_name)
+                    if after["total"] > before:
+                        break
+            except Exception as error:  # noqa: BLE001 - submitted, result unknown
+                return {"submitted": True, "outcome": "unknown",
+                        "changed": None,
+                        "details": {"requested": count, "observed": None,
+                                    "line": item["line"]},
+                        "warning": f"submitted but the queue could not be observed: {error}"}
+            observed = int(after["total"]) if after is not None else before
             delta = max(0, observed - before)
             return {"submitted": True, "outcome": "ok", "changed": delta > 0,
                     "details": {"requested": count, "observed": delta,
-                                "line": item["line"]},
+                                "line": item["line"], "total": observed,
+                                "current": after.get("current") if after else None,
+                                "queued": after.get("queued") if after else None},
                     "warning": "" if delta >= count else
                                "engine may have ignored extra clicks (limit)"}
         if method in {"commands.pause", "commands.resume", "commands.cancel"}:
@@ -228,29 +244,40 @@ class GamePythonRunner:
             if status["total"] == 0:
                 raise GamePythonError(
                     f'"{type_name}" is not in production; the cameo would only queue a new item')
-            current = status.get("current") or {}
-            is_current = current.get("type_id") == item["type_id"]
+            current = status.get("factory_current") or {}
+            is_current = bool(status.get("is_current"))
             if method == "commands.cancel" and params.get("all"):
-                ui = sidebar.click(item, tab, right_click=True, shift=True)
+                if not status.get("paused"):
+                    pause_item, pause_tab = (
+                        (item, tab) if is_current else
+                        sidebar.resolve(str(current.get("type_id") or type_name)))
+                    sidebar.click(pause_item, pause_tab, right_click=True)
+                    self._port.wait_frames(2, timeout=2)
+                cancel_item, cancel_tab = (
+                    (item, tab) if is_current else
+                    sidebar.resolve(str(current.get("type_id") or type_name)))
+                ui = sidebar.click(cancel_item, cancel_tab, right_click=True,
+                                   shift=True)
+                self._port.wait_frames(2, timeout=2)
                 after = self._port.production_status(type=type_name)
                 return {"submitted": True, "outcome": "ok", "changed": True,
                         "paused": bool(after.get("paused")),
+                        "total": after.get("total"),
                         "ui": self._result(ui)}
-            if method in {"commands.pause", "commands.resume"} and not is_current:
-                raise GamePythonError(
-                    f'"{type_name}" is queued, not the current item; pause/resume '
-                    "only apply to the item being produced")
             if method == "commands.cancel" and not is_current:
                 ui = sidebar.click(item, tab, right_click=True)
+                self._port.wait_frames(2, timeout=2)
                 after = self._port.production_status(type=type_name)
                 return {"submitted": True, "outcome": "ok", "changed": True,
                         "paused": bool(after.get("paused")),
+                        "total": after.get("total"),
                         "ui": self._result(ui)}
             if method == "commands.pause":
                 if status.get("paused"):
                     return {"submitted": True, "outcome": "ok",
                             "changed": False, "paused": True}
                 ui = sidebar.click(item, tab, right_click=True)
+                self._port.wait_frames(2, timeout=2)
                 after = self._port.production_status(type=type_name)
                 return {"submitted": True, "outcome": "ok", "changed": True,
                         "paused": bool(after.get("paused")),
@@ -258,7 +285,11 @@ class GamePythonRunner:
             if method == "commands.resume":
                 if not status.get("paused"):
                     raise GamePythonError("the line is not paused; left click would queue another item")
-                ui = sidebar.click(item, tab)
+                resume_item, resume_tab = (
+                    (item, tab) if is_current else
+                    sidebar.resolve(str(current.get("type_id") or type_name)))
+                ui = sidebar.click(resume_item, resume_tab)
+                self._port.wait_frames(2, timeout=2)
                 after = self._port.production_status(type=type_name)
                 return {"submitted": True, "outcome": "ok", "changed": True,
                         "paused": bool(after.get("paused")),
@@ -268,10 +299,12 @@ class GamePythonRunner:
             else:
                 sidebar.click(item, tab, right_click=True)
                 ui = sidebar.click(item, tab, right_click=True)
+            self._port.wait_frames(2, timeout=2)
             after = self._port.production_status(type=type_name)
             return {"submitted": True, "outcome": "ok", "changed": True,
                     "paused": bool(after.get("paused")),
                     "ready_to_place": bool(after.get("ready_to_place")),
+                    "total": after.get("total"),
                     "ui": self._result(ui)}
         if method == "commands.place":
             cell = tuple(int(v) for v in params["cell"])
