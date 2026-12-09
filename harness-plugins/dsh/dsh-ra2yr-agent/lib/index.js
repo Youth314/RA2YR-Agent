@@ -22,6 +22,7 @@ import { ConfigConflictError, ConfigLocationError, MANIFEST_NAME, defaultRepoRoo
 import { validateConfig } from "./config-validate.js";
 import { registerRoleContext } from "./role.js";
 import { MAP_METHODS, mapReply } from "./map-rpc.js";
+import { MATCH_CHANNEL, MATCH_METHODS, configView, MatchJobRunner, matchResponse } from "./match-surface.js";
 import { PrepareRunner } from "./prepare-runner.js";
 import { prepareStageOrder } from "./prepare-progress.js";
 import { SurfacePolicy } from "./policy.js";
@@ -232,6 +233,7 @@ export function apply(ctx, config) {
     // The settings page reads through DSH's authenticated /api bridge: a route
     // here inherits the browser session auth the carrier already enforces, so the
     // page needs no separate credential and no Remote code generation.
+    const matchJobs = new MatchJobRunner();
     ctx.inject(['connection'], (scoped) => {
         for (const method of [STATUS_METHOD, SAVE_METHOD, PREPARE_METHOD, PREPARE_STATUS_METHOD,
             ...MAP_METHODS]) {
@@ -242,9 +244,25 @@ export function apply(ctx, config) {
                 fetch: (request) => configResponse(request, config.repoRoot, method),
             }), `ra2yr-agent: config ${method} route`);
         }
+        // The match panel drives the lifecycle on the profile's single MCP
+        // connection; the service is resolved per request so a slowly starting
+        // connection does not keep the routes from being registered.
+        for (const method of MATCH_METHODS) {
+            scoped.effect(() => scoped.connection.fetch.register({
+                path: `${MATCH_CHANNEL}/${method.slice('ra2yr-match/'.length)}`,
+                methods: ['POST'],
+                requestBody: 'buffered',
+                fetch: (request) => matchResponse(request, method, {
+                    connection: () => scoped.get('ra2yrConnection'),
+                    jobs: matchJobs,
+                    config: () => matchConfigSnapshot(config.repoRoot),
+                }),
+            }), `ra2yr-agent: match ${method} route`);
+        }
     });
     registerRoleContext(ctx, roleOf, agent => ctx.workingDirectory.get(agent.session));
     ctx.effect(() => () => { runner.dispose(); }, 'ra2yr-agent: prepare runner');
+    ctx.effect(() => () => { matchJobs.dispose(); }, 'ra2yr-agent: match runner');
 }
 /** One RPC reply in the Connection envelope; failures stay JSON too. */
 function reply(rpcId, result) {
@@ -275,6 +293,35 @@ async function configResponse(request, repoRoot, method) {
         }
         return saveReply(resolved.path, payload, repository);
     });
+}
+/**
+ * Read the match panel's configuration summary.
+ *
+ * Kept in the host entry rather than the shared match surface: the browser
+ * imports that module for its view types only, and must not pull node:fs into
+ * its type-checking program.
+ * @param repoRoot - configured checkout root, or empty for this module's own.
+ * @returns path, existence and parsed content; never throws for a missing file.
+ */
+function matchConfigSnapshot(repoRoot) {
+    let resolved;
+    try {
+        resolved = resolveConfigPath(repoRoot === '' ? defaultRepoRoot() : repoRoot, process.env);
+    }
+    catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return {
+            view: configView('', false, null, message),
+            content: null,
+            error: message,
+        };
+    }
+    const status = readStatus(resolved.path, resolved.origin);
+    return {
+        view: configView(resolved.path, status.exists, status.content, status.parseError),
+        content: status.content,
+        error: status.content === null ? status.parseError : null,
+    };
 }
 /**
  * Validate the Connection envelope and turn a handler result into a response.

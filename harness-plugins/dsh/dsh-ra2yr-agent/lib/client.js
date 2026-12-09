@@ -268,6 +268,744 @@ window.__ModuleLoader__.load({
 			] });
 		}
 		//#endregion
+		//#region src/client/match-panel.tsx
+		/**
+		* The 对局 settings section: register a match, start and stop it, and show the
+		* per-seat keys an agent presents to `connect_seat`.
+		*
+		* Every fact this panel shows comes from `ra2yr-match/status`. The actions
+		* answer with a job instead of a result, so the panel re-reads the status after
+		* each one and keeps polling while a job runs or a match is running; an action
+		* never waits for the process work to finish.
+		*
+		* The seat keys are shown plainly as soon as the section opens, because the
+		* person standing at the machine is the one who hands them to the agents. They
+		* are re-read when the match changes, after an action that may have rotated
+		* them, and on demand; the panel never derives a key of its own.
+		*
+		* Copy is Chinese and inline, matching the configuration section beside it: the
+		* section shares that surface's primitives and has no i18n namespace of its own.
+		*
+		* @module dsh-ra2yr-agent/client/match-panel
+		*/
+		/** Endpoints the host registers. */
+		const STATUS_METHOD$1 = "ra2yr-match/status";
+		const REGISTER_METHOD = "ra2yr-match/register";
+		const START_METHOD = "ra2yr-match/start";
+		const STOP_METHOD = "ra2yr-match/stop";
+		const KEYS_METHOD = "ra2yr-match/keys";
+		/** How often a running job is re-read; `list_matches` probes every seat. */
+		const POLL_MS = 2e3;
+		/** Idle polling while a match is live but no job runs. */
+		const POLL_IDLE_MS = 15e3;
+		/** A wedged host or child must show as an error, not an endless 处理中. */
+		const REQUEST_TIMEOUT_MS = 2e4;
+		/** Process state as a person reads it. */
+		const SEAT_STATE_LABEL = {
+			starting: "启动中",
+			running: "运行中",
+			stopped: "已停止",
+			error: "异常",
+			unknown: "未知"
+		};
+		/** Match state, which adds the two aggregate forms the seats do not have. */
+		const MATCH_STATE_LABEL = {
+			starting: "启动中",
+			running: "运行中",
+			stopped: "已停止",
+			error: "异常",
+			partial: "部分异常",
+			empty: "无进程",
+			unknown: "未知"
+		};
+		/** What a job is doing, for the progress line. */
+		const JOB_LABEL = {
+			register: "注册对局",
+			start: "启动对局",
+			stop: "停止对局"
+		};
+		/** Identity text — a path, a match id, a key — reads as code in a row. */
+		const CODE = {
+			fontFamily: "ui-monospace, monospace",
+			fontSize: 12,
+			wordBreak: "break-all"
+		};
+		/** A status chip's palette for a match or a seat state. */
+		function stateTone(state) {
+			if (state === "running") return "success";
+			if (state === "starting") return "info";
+			if (state === "error") return "danger";
+			if (state === "partial") return "warning";
+			return "neutral";
+		}
+		/** The state dot a job line shows. */
+		function jobDot(job) {
+			if (job.state === "running") return "ongoing";
+			return job.state === "failed" ? "error" : "done";
+		}
+		/** Readable text for anything a request may throw. */
+		function errorText(cause) {
+			return cause instanceof Error ? cause.message : String(cause);
+		}
+		/** Cut an id down to what fits a row; the full value stays in the title and the clipboard. */
+		function shortId(id) {
+			return id.length <= 16 ? id : `${id.slice(0, 10)}…${id.slice(-4)}`;
+		}
+		/** One `label: value` row matching the configuration section. */
+		function Row$1({ label, children }) {
+			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				style: {
+					display: "flex",
+					gap: 8,
+					padding: "1px 0",
+					alignItems: "baseline",
+					flexWrap: "wrap"
+				},
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+					style: {
+						minWidth: 72,
+						flex: "0 0 auto",
+						fontSize: 12,
+						opacity: .6
+					},
+					children: label
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+					style: {
+						minWidth: 0,
+						fontSize: 12,
+						wordBreak: "break-all"
+					},
+					children
+				})]
+			});
+		}
+		/** A titled block, the same shape the configuration section uses. */
+		function Card({ title, hint, children }) {
+			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+				style: {
+					border: "1px solid rgba(128,128,128,0.25)",
+					borderRadius: 10,
+					padding: "10px 12px",
+					display: "flex",
+					flexDirection: "column",
+					gap: 8
+				},
+				children: [
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
+						style: {
+							margin: 0,
+							fontSize: 13,
+							fontWeight: 600
+						},
+						children: title
+					}),
+					hint === void 0 ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+						style: {
+							margin: 0,
+							fontSize: 12,
+							opacity: .6
+						},
+						children: hint
+					}),
+					children
+				]
+			});
+		}
+		/**
+		* The match section.
+		*
+		* State is the host's status snapshot plus what the panel itself remembers: the
+		* match a person picked, the seat keys last read, and the flash on a copy
+		* button. Nothing derived from the game is cached across a read, because the
+		* host is the only authority on whether a process is alive.
+		* @param props - injected RPC face.
+		* @returns the section.
+		*/
+		function MatchPanel({ rpc }) {
+			const [status, setStatus] = (0, react.useState)(null);
+			const [loading, setLoading] = (0, react.useState)(true);
+			const [loadError, setLoadError] = (0, react.useState)(null);
+			const [actionError, setActionError] = (0, react.useState)(null);
+			const [keysError, setKeysError] = (0, react.useState)(null);
+			const [notice, setNotice] = (0, react.useState)(null);
+			const [busy, setBusy] = (0, react.useState)(false);
+			const [picked, setPicked] = (0, react.useState)(null);
+			const [seats, setSeats] = (0, react.useState)(null);
+			const [keysLoading, setKeysLoading] = (0, react.useState)(false);
+			const [keysRevision, setKeysRevision] = (0, react.useState)(0);
+			const [stopFailed, setStopFailed] = (0, react.useState)(false);
+			const [flash, setFlash] = (0, react.useState)(null);
+			const flashTimer = (0, react.useRef)(null);
+			const keyRequest = (0, react.useRef)(null);
+			const settledJob = (0, react.useRef)(null);
+			const matches = status?.matches ?? [];
+			const match = matches.find((candidate) => candidate.id === picked) ?? matches[0] ?? null;
+			const matchId = match?.id ?? null;
+			const job = status?.job ?? null;
+			const jobRunning = job?.state === "running";
+			const polling = jobRunning || matches.some((candidate) => candidate.running) || status?.mcp === "unavailable";
+			const copy = (0, react.useCallback)(async (token, text) => {
+				setFlash({
+					token,
+					ok: await (0, _deepseek_ai_dsh_client_ui_primitives.writeClipboard)(text)
+				});
+				if (flashTimer.current !== null) window.clearTimeout(flashTimer.current);
+				flashTimer.current = window.setTimeout(() => {
+					setFlash(null);
+				}, 1500);
+			}, []);
+			(0, react.useEffect)(() => () => {
+				if (flashTimer.current !== null) window.clearTimeout(flashTimer.current);
+			}, []);
+			/** Copy-button label while its own flash lasts. */
+			const copyLabel = (token) => {
+				if (flash?.token !== token) return "复制";
+				return flash.ok ? "已复制" : "复制失败";
+			};
+			const adopt = (0, react.useCallback)((reply) => {
+				if (!reply.ok) {
+					setLoadError(reply.error?.message ?? "读取对局状态失败");
+					return;
+				}
+				setStatus(reply.value);
+				setLoadError(null);
+			}, []);
+			const load = (0, react.useCallback)(async () => {
+				try {
+					adopt(await rpc.call("/api", STATUS_METHOD$1, {}, AbortSignal.timeout(REQUEST_TIMEOUT_MS)));
+				} catch (cause) {
+					setLoadError(errorText(cause));
+				}
+			}, [adopt, rpc]);
+			(0, react.useEffect)(() => {
+				let alive = true;
+				load().finally(() => {
+					if (alive) setLoading(false);
+				});
+				return () => {
+					alive = false;
+				};
+			}, [load]);
+			(0, react.useEffect)(() => {
+				if (!polling) return void 0;
+				let alive = true;
+				let reading = false;
+				const timer = window.setInterval(() => {
+					if (reading) return;
+					reading = true;
+					rpc.call("/api", STATUS_METHOD$1, {}, AbortSignal.timeout(REQUEST_TIMEOUT_MS)).then((reply) => {
+						if (alive) adopt(reply);
+					}).catch(() => {}).finally(() => {
+						reading = false;
+					});
+				}, jobRunning ? POLL_MS : POLL_IDLE_MS);
+				return () => {
+					alive = false;
+					window.clearInterval(timer);
+				};
+			}, [
+				adopt,
+				jobRunning,
+				polling,
+				rpc
+			]);
+			/**
+			* Read one match's seat keys. A reply that arrives after the panel asked for
+			* a different match is dropped rather than drawn under the wrong header.
+			* @param id - the match whose keys to read.
+			*/
+			const loadKeys = (0, react.useCallback)(async (id) => {
+				keyRequest.current = id;
+				setKeysLoading(true);
+				try {
+					const reply = await rpc.call("/api", KEYS_METHOD, { match: id }, AbortSignal.timeout(REQUEST_TIMEOUT_MS));
+					if (keyRequest.current !== id) return;
+					if (!reply?.ok) {
+						setKeysError(reply?.error?.message ?? "读取席位密钥失败");
+						setSeats(null);
+						return;
+					}
+					const value = reply.value;
+					setSeats(Array.isArray(value.seats) ? value.seats : []);
+					setKeysError(null);
+				} catch (cause) {
+					if (keyRequest.current === id) {
+						setKeysError(errorText(cause));
+						setSeats(null);
+					}
+				} finally {
+					if (keyRequest.current === id) setKeysLoading(false);
+				}
+			}, [rpc]);
+			(0, react.useEffect)(() => {
+				if (matchId === null) {
+					keyRequest.current = null;
+					setSeats(null);
+					setKeysError(null);
+					return;
+				}
+				if (jobRunning) return;
+				loadKeys(matchId);
+			}, [
+				jobRunning,
+				keysRevision,
+				loadKeys,
+				matchId
+			]);
+			(0, react.useEffect)(() => {
+				const state = job?.state ?? null;
+				const previous = settledJob.current;
+				settledJob.current = state;
+				if (previous === "running" && state !== null && state !== "running") {
+					setNotice(null);
+					setKeysRevision((revision) => revision + 1);
+				}
+			}, [job]);
+			/**
+			* Run one action, report why it was refused, then re-read the status. The
+			* seat keys are re-read when the job settles, since that is when the host has
+			* a new binding table to report.
+			* @param method - the endpoint.
+			* @param payload - its payload.
+			* @param accepted - what to do once the host accepted the job.
+			* @returns whether the host accepted it.
+			*/
+			const act = (0, react.useCallback)(async (method, payload, accepted) => {
+				setBusy(true);
+				setActionError(null);
+				setNotice(null);
+				try {
+					const reply = await rpc.call("/api", method, payload, AbortSignal.timeout(REQUEST_TIMEOUT_MS));
+					if (!reply?.ok) {
+						setActionError(reply?.error?.message ?? "请求失败");
+						return false;
+					}
+					accepted();
+					await load();
+					return true;
+				} catch (cause) {
+					setActionError(errorText(cause));
+					return false;
+				} finally {
+					setBusy(false);
+				}
+			}, [load, rpc]);
+			const registerMatch = (0, react.useCallback)(async () => {
+				const ok = await act(REGISTER_METHOD, {}, () => {
+					setPicked(null);
+				});
+				setStopFailed(false);
+				setNotice(ok ? "已开始注册对局" : null);
+			}, [act]);
+			const startMatch = (0, react.useCallback)(async () => {
+				if (matchId === null) return;
+				setNotice(await act(START_METHOD, { match: matchId }, () => {
+					setStopFailed(false);
+				}) ? "已开始启动对局" : null);
+			}, [act, matchId]);
+			/**
+			* Ask the host to close the match.
+			* @param force - skip the graceful game-side close and terminate instead.
+			*/
+			const stopMatch = (0, react.useCallback)(async (force) => {
+				if (matchId === null) return;
+				if (force && !window.confirm("强制停止会直接结束游戏进程，未保存的对局进度会丢失。继续？")) return;
+				const ok = await act(STOP_METHOD, {
+					match: matchId,
+					force
+				}, () => {
+					setStopFailed(false);
+				});
+				setStopFailed(!ok);
+				setNotice(ok ? "已开始停止对局" : null);
+			}, [act, matchId]);
+			const config = status?.config ?? null;
+			const configReady = config?.exists === true && config.parseError === null;
+			const actionsLocked = busy || jobRunning;
+			const live = match !== null && (match.running || match.state === "starting" || match.state === "partial");
+			const banner = actionError ?? keysError ?? loadError;
+			const errorInk = {
+				margin: 0,
+				color: "#e5484d",
+				fontSize: 12
+			};
+			const noticeInk = {
+				margin: 0,
+				color: "#30a46c",
+				fontSize: 12
+			};
+			const cell = {
+				padding: "3px 6px",
+				textAlign: "left",
+				verticalAlign: "top",
+				fontSize: 12
+			};
+			const head = {
+				...cell,
+				fontWeight: 500,
+				opacity: .7
+			};
+			/** The key cell of one seat; the tool omits a key it no longer holds. */
+			const keyCell = (seat) => {
+				const key = (seats?.find((candidate) => candidate.index === seat.index))?.key;
+				if (key === void 0 || key === "") return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+					style: { opacity: .6 },
+					children: keysLoading ? "读取中…" : "—"
+				});
+				const token = `key:${seat.index}`;
+				return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+					style: {
+						display: "inline-flex",
+						alignItems: "center",
+						gap: 6,
+						flexWrap: "wrap"
+					},
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("code", {
+						style: CODE,
+						children: key
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+						variant: "ghost",
+						size: "sm",
+						onClick: () => {
+							copy(token, key);
+						},
+						children: copyLabel(token)
+					})]
+				});
+			};
+			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+				style: {
+					display: "flex",
+					flexDirection: "column",
+					gap: 14,
+					fontSize: 13,
+					maxWidth: 900
+				},
+				children: [
+					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
+						style: {
+							display: "flex",
+							alignItems: "baseline",
+							gap: 10,
+							flexWrap: "wrap"
+						},
+						children: [
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
+								style: {
+									margin: 0,
+									fontSize: 16,
+									fontWeight: 600
+								},
+								children: "对局"
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+								style: {
+									fontSize: 12,
+									opacity: .65
+								},
+								children: status === null ? loading ? "读取中…" : "未读取到状态" : status.config.exists ? `${status.config.map ?? "未选择地图"} · ${status.config.players} 名玩家` : "配置文件不存在"
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+								variant: "ghost",
+								size: "sm",
+								disabled: busy,
+								onClick: () => {
+									load();
+									setKeysRevision((revision) => revision + 1);
+								},
+								children: busy ? "处理中…" : "刷新"
+							})
+						]
+					}),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+						style: {
+							margin: 0,
+							fontSize: 12,
+							opacity: .6
+						},
+						children: "在这里注册、启动和停止对局。席位密钥是 Agent 用 connect_seat 接管席位的能力凭证，只会交给对应席位的 Agent。"
+					}),
+					banner !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+						role: "alert",
+						style: errorInk,
+						children: banner
+					}),
+					notice !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+						style: noticeInk,
+						children: notice
+					}),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Card, {
+						title: "配置",
+						children: [
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row$1, {
+								label: "配置文件",
+								children: config === null ? "读取中…" : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("code", {
+									style: CODE,
+									children: config.path
+								})
+							}),
+							config !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row$1, {
+								label: "地图",
+								children: config.map ?? "未选择"
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Row$1, {
+								label: "玩家",
+								children: [config.players, " 名"]
+							})] }),
+							config !== null && !config.exists && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+								style: {
+									margin: 0,
+									fontSize: 12,
+									color: "#e5484d"
+								},
+								children: "找不到配置文件。请先在「RA2YR 配置」里填写路径、座位表与地图，保存并准备游戏，再回到这里注册对局。"
+							}),
+							config !== null && config.exists && config.parseError !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("p", {
+								style: {
+									margin: 0,
+									fontSize: 12,
+									color: "#e5484d"
+								},
+								children: ["配置文件无法解析：", config.parseError]
+							})
+						]
+					}),
+					status?.mcp === "unavailable" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("p", {
+						role: "alert",
+						style: errorInk,
+						children: ["MCP 连接暂不可用，正在重试", status.mcpError === void 0 || status.mcpError === "" ? "" : `：${status.mcpError}`]
+					}),
+					(jobRunning || job?.state === "failed") && job !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Card, {
+						title: job.state === "failed" ? "上次操作失败" : "后台任务",
+						children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							style: {
+								display: "flex",
+								alignItems: "center",
+								gap: 8,
+								fontSize: 12
+							},
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.StateDot, { state: jobDot(job) }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: job.message === void 0 || job.message === "" ? `${JOB_LABEL[job.kind]}${job.state === "running" ? "进行中…" : "失败"}` : job.message })]
+						})
+					}),
+					status !== null && matches.length === 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Card, {
+						title: "对局",
+						hint: "还没有注册对局。注册会校验每个席位目录、端口与共享对局参数；注册（或停止后重新注册）会重新生成席位密钥，已分发出去的会失效。",
+						children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							style: {
+								display: "flex",
+								alignItems: "center",
+								gap: 8,
+								flexWrap: "wrap"
+							},
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+								variant: "primary",
+								size: "sm",
+								disabled: actionsLocked || !configReady,
+								onClick: () => {
+									registerMatch();
+								},
+								children: jobRunning && job?.kind === "register" ? "注册中…" : "注册对局"
+							}), !configReady && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+								style: {
+									fontSize: 12,
+									opacity: .6
+								},
+								children: "先完成配置与准备才能注册。"
+							})]
+						})
+					}),
+					match !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Card, {
+						title: match.name === "" ? "对局" : match.name,
+						children: [
+							matches.length > 1 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+								style: {
+									display: "flex",
+									gap: 6,
+									flexWrap: "wrap"
+								},
+								children: matches.map((candidate) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+									variant: candidate.id === match.id ? "primary" : "outline",
+									size: "sm",
+									onClick: () => {
+										setPicked(candidate.id);
+										setStopFailed(false);
+									},
+									children: candidate.name === "" ? shortId(candidate.id) : candidate.name
+								}, candidate.id))
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row$1, {
+								label: "对局 ID",
+								children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+									style: {
+										display: "inline-flex",
+										alignItems: "center",
+										gap: 6,
+										flexWrap: "wrap"
+									},
+									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("code", {
+										style: CODE,
+										title: match.id,
+										children: shortId(match.id)
+									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+										variant: "ghost",
+										size: "sm",
+										onClick: () => {
+											copy("match", match.id);
+										},
+										children: copyLabel("match")
+									})]
+								})
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row$1, {
+								label: "状态",
+								children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+									tone: stateTone(match.state),
+									children: MATCH_STATE_LABEL[match.state]
+								})
+							}),
+							match.seats.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+								style: {
+									margin: 0,
+									fontSize: 12,
+									opacity: .6
+								},
+								children: "这场对局没有席位。"
+							}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("table", {
+								style: {
+									width: "100%",
+									borderCollapse: "collapse",
+									fontSize: 12
+								},
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("thead", { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("tr", { children: [
+									"席位",
+									"名称",
+									"端口",
+									"绑定",
+									"进程",
+									"密钥"
+								].map((label) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("th", {
+									style: head,
+									children: label
+								}, label)) }) }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("tbody", { children: match.seats.map((seat) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("tr", { children: [
+									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
+										style: cell,
+										children: seat.index
+									}),
+									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
+										style: cell,
+										children: seat.name === "" ? "—" : seat.name
+									}),
+									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
+										style: cell,
+										children: seat.port
+									}),
+									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
+										style: cell,
+										children: seat.bound ? "已绑定" : "未绑定"
+									}),
+									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
+										style: cell,
+										children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+											style: {
+												display: "inline-flex",
+												alignItems: "center",
+												gap: 6,
+												flexWrap: "wrap"
+											},
+											children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+												tone: stateTone(seat.state),
+												children: SEAT_STATE_LABEL[seat.state]
+											}), seat.message === void 0 || seat.message === "" ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+												style: { opacity: .6 },
+												children: seat.message
+											})]
+										})
+									}),
+									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", {
+										style: cell,
+										children: keyCell(seat)
+									})
+								] }, seat.index)) })]
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+								style: {
+									display: "flex",
+									alignItems: "center",
+									gap: 8,
+									flexWrap: "wrap"
+								},
+								children: [live ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+										variant: "outline",
+										size: "sm",
+										disabled: actionsLocked,
+										onClick: () => {
+											stopMatch(false);
+										},
+										children: jobRunning && job?.kind === "stop" ? "停止中…" : "停止"
+									}),
+									(stopFailed || live) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+										variant: "outline",
+										size: "sm",
+										disabled: actionsLocked,
+										onClick: () => {
+											stopMatch(true);
+										},
+										children: "强制停止"
+									}),
+									jobRunning && job?.kind === "start" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+										style: {
+											fontSize: 12,
+											opacity: .6
+										},
+										children: "启动进行中，MCP 顺序执行，无法中断；结束后可再停止。"
+									})
+								] }) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+									variant: "primary",
+									size: "sm",
+									disabled: actionsLocked || !configReady,
+									onClick: () => {
+										startMatch();
+									},
+									children: jobRunning && job?.kind === "start" ? "启动中…" : "启动"
+								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									style: {
+										fontSize: 12,
+										opacity: .6
+									},
+									children: live ? stopFailed ? "礼貌关闭失败时可以强制终止进程。" : "停止会先请求游戏自行退出，超时后再终止。" : "启动会依次拉起每个席位的游戏进程。"
+								})]
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+								style: {
+									display: "flex",
+									alignItems: "center",
+									gap: 8,
+									flexWrap: "wrap",
+									borderTop: "1px solid rgba(128,128,128,0.2)",
+									paddingTop: 8
+								},
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+									variant: "ghost",
+									size: "sm",
+									disabled: keysLoading || busy,
+									onClick: () => {
+										setKeysRevision((revision) => revision + 1);
+									},
+									children: keysLoading ? "读取中…" : "重新读取密钥"
+								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									style: {
+										fontSize: 12,
+										opacity: .6
+									},
+									children: keysLoading ? "正在读取席位密钥…" : seats === null ? "密钥读取失败时上方会给出原因。" : `${seats.length} 个席位密钥已读取；复制后只交给该席位的 Agent。`
+								})]
+							})
+						]
+					})
+				]
+			});
+		}
+		//#endregion
 		//#region src/prepare-progress.ts
 		/** Browser-safe preparation phases and the stdout progress protocol. */
 		const PREPARE_STEP_INFO = {
@@ -2192,7 +2930,8 @@ window.__ModuleLoader__.load({
 			});
 		}
 		/**
-		* Register the settings card.
+		* Register the settings cards: the configuration editor, and the match panel
+		* that registers, starts and stops a match.
 		* @param ctx - browser plugin context carrying slots and the RPC connection.
 		*/
 		function apply(ctx) {
@@ -2205,6 +2944,13 @@ window.__ModuleLoader__.load({
 				label: () => "RA2YR 配置",
 				inject: () => ({ rpc: connection.rpc })
 			}, ConfigSection));
+			ctx.slots.inject("settings.section", () => ctx.slots.register({
+				name: "settings.section",
+				id: "ra2yr-match",
+				order: 41,
+				label: () => "RA2YR 对局",
+				inject: () => ({ rpc: connection.rpc })
+			}, MatchPanel));
 		}
 		//#endregion
 		exports.apply = apply;

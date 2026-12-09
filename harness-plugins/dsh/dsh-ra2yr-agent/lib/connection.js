@@ -137,6 +137,10 @@ export class Ra2yrConnection extends Service {
     async call(tool, args, agent, signal) {
         return this.use(connection => connection.call(tool, args, agent, signal));
     }
+    /** Call one tool as a fixed caller identity, for profile-global host surfaces. */
+    async callAs(caller, tool, args) {
+        return this.use(connection => connection.callAs(caller, tool, args));
+    }
 }
 /**
  * Publish the connection for the profile.

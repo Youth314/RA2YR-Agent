@@ -167,6 +167,11 @@ export class Ra2yrConnection extends Service {
              signal: AbortSignal | undefined): Promise<CallToolResult> {
     return this.use(connection => connection.call(tool, args, agent, signal))
   }
+
+  /** Call one tool as a fixed caller identity, for profile-global host surfaces. */
+  async callAs(caller: string, tool: string, args: unknown): Promise<CallToolResult> {
+    return this.use(connection => connection.callAs(caller, tool, args))
+  }
 }
 
 /**
