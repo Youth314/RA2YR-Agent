@@ -17,6 +17,7 @@
 - `commands.*` 与 `ui.*` 返回回执，只表示已派发，效果需要再观测；`submitted=true` 不等于效果已发生。
 - `commands.*` 的字段随操作而异：移动/攻击等返回 `submitted/outcome/failed_step/completed_steps/error/as_of_frame/generation/last_action`；`stop/deploy/scatter/primary/redeploy/produce/pause/resume/cancel/place/fire/beacon_*` 至少返回 `submitted`，并带 `changed`；`produce` 额外带 `details.requested/observed/line` 和可能的 `warning`。
 - `commands.*` 通常在内部设置选中集，不依赖调用前选了什么；`repair/sell` 会切换显示模式，结束后清空选中集。
+- 写命令只提交，不等待效果。绝大多数操作至少需要 1 帧才能在 `observe` 中看到变化；生产、放置、信标、资金等通常要等 15–30 帧。同帧读到的仍是旧值，先 `clock.wait_frames(...)` 再查询。
 - `commands.attack/force_attack/stop/deploy` 的 `objects` 可为单位或建筑；`move/attack_move/guard/scatter/enter/path` 只接受单位。
 - `type` 取自 `observe.list_buildable` 或 `observe.production_state`，按类型标识或名称填写。
 
@@ -33,7 +34,8 @@
 - `observe.buildings(**filters) -> dict`：查询已观测建筑；返回 `buildings` 与 `frame`。filters 同 `observe.units`。
 - `observe.game_info() -> dict`：对局阶段（`stage=2` 表示 `in_game`）、帧号、玩家名单、国家、败北状态与 `superweapons` 序号表。
 - `observe.player_state() -> dict`：当前玩家的身份、资金、电力与信标（`slot` 用于删除或改字）。
-- `observe.production_state() -> dict`：按侧边栏顺序返回六条产线；`has_factory` 只表示该产线是否设置了主工厂指针，**不是产线可用性**；`current` 是在产物品，`queue` 是后续队列，`ready_to_place` 表示建筑已完工等待放置。
+- `observe.production_state() -> dict`：按侧边栏顺序返回六条产线；`has_factory` 只表示该产线是否设置了主工厂指针，**不是产线可用性**；`current` 是在产物品，`queue` 是后续队列，`ready_to_place` 表示建筑已完工等待放置。该投影按主工厂指针归线，主工厂指针为空时可能漏掉实际产线；需要可靠状态时用 `observe.production_status(type)`。
+- `observe.production_status(type) -> dict`：按类型扫描己方工厂，返回 `current`、`queued`、`total`、`paused`、`ready_to_place`，不依赖主工厂指针。
 - `observe.list_buildable(**filters) -> dict`：可建造类型及可用状态；filters：`include_unavailable`、`kind`、`line`。
 - `observe.map_cells(x, y, width=1, height=1, fields=None) -> dict`：读取矩形地图区域，一次最多 1024 格；`fields` 省略时返回 `land_type`、`shrouded`、`visible`。
 
@@ -70,7 +72,7 @@
 - `commands.pause(type) -> dict`：右键一次暂停，进度保留
 - `commands.resume(type) -> dict`：左键一次恢复；只恢复，不增加生产数量
 - `commands.cancel(type, all=False) -> dict`：`all=True` 为 Shift+右键取消全部；就绪建筑右键取消并退款；在产时右键先暂停、再右键减一个，保持暂停；已暂停时右键减一个
-- `commands.place(type, cell) -> dict`：点就绪图标后点击目标格
+- `commands.place(type, cell) -> dict`：进入放置模式并点击目标格；非法格返回 `placed=false`，放置模式保持，可用 `ui.right_click()` 取消后再换格重试
 
 ### 超武与信标
 

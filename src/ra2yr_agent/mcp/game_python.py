@@ -277,8 +277,12 @@ class GamePythonRunner:
             cell = tuple(int(v) for v in params["cell"])
             ui = self._port.ui_place_building(
                 type=str(params["type"]), cell=cell)
-            return {"submitted": True, "outcome": "ok", "changed": True,
+            placed = bool(ui.get("placed", False))
+            return {"submitted": True, "outcome": "ok" if placed else "rejected",
+                    "placed": placed, "changed": placed,
                     "cell": {"x": cell[0], "y": cell[1]},
+                    "warning": "" if placed else
+                               "engine rejected the cell (invalid footprint or build radius); placement mode stays active until ui.right_click()",
                     "ui": self._result(ui)}
         if method == "commands.fire":
             if (params.get("cell") is None) == (params.get("target_id") is None):
@@ -353,6 +357,8 @@ class GamePythonRunner:
             return self._port.list_buildable(**dict(params))
         if method == "observe.production_state":
             return self._port.get_production_state()
+        if method == "observe.production_status":
+            return self._port.production_status(type=str(params["type"]))
         if method == "observe.map_cells":
             return self._port.get_map_cells(
                 x=int(params["x"]), y=int(params["y"]),

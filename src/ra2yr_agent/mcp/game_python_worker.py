@@ -56,6 +56,9 @@ class Observe:
     def production_state(self):
         return self._rpc.call("observe.production_state")
 
+    def production_status(self, type):
+        return self._rpc.call("observe.production_status", {"type": type})
+
     def map_cells(self, x, y, width=1, height=1, fields=None):
         return self._rpc.call("observe.map_cells", {
             "x": x, "y": y, "width": width, "height": height,
