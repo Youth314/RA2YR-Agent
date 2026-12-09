@@ -335,15 +335,15 @@ class UI:
                                               "wwkey": int(wwkey)})
 
     def sidebar_tab(self, tab):
-        return self._rpc.call("ui.sidebar_tab", {"tab": int(tab)})
+        return self._rpc.call("ui.sidebar_tab", {"tab": tab})
 
     def sidebar_cameos(self, tab):
-        return self._rpc.call("ui.sidebar_cameos", {"tab": int(tab)})
+        return self._rpc.call("ui.sidebar_cameos", {"tab": tab})
 
     def sidebar_cameo(self, tab, item_type, item_index, right_click=False,
                       shift=False):
         return self._rpc.call("ui.sidebar_cameo", {
-            "tab": int(tab), "item_type": int(item_type),
+            "tab": tab, "item_type": int(item_type),
             "item_index": int(item_index), "right_click": bool(right_click),
             "shift": bool(shift)})
 

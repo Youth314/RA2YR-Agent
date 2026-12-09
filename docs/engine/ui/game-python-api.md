@@ -30,11 +30,18 @@
 
 ## 观察
 
-- `observe.units(**filters) -> dict`：查询已观测单位；返回 `units` 与 `frame`。filters：`id`、`type_name`、`owner`（`self`，或玩家编号及其纯数字字符串）、`visible`、`fields`；取交集。
+- `observe.units(**filters) -> dict`：查询已观测单位；返回 `units` 与 `frame`。filters：`id`、`type_name`、`owner`（`self`，或玩家编号及其纯数字字符串）、`visible`、`fields`；取交集。`mission`、`veterancy` 是整数（旧 MCP 工具曾返回 `{value,name}`，两边不通用）：
+
+  | 字段 | 值 |
+  | --- | --- |
+  | `veterancy` | `0=RECRUIT`, `1=VETERAN`, `2=ELITE`, `-1/None=未知` |
+  | `mission` | `-1=NONE`, `0=SLEEP`, `1=ATTACK`, `2=MOVE`, `3=QUEUED_MOVE`, `4=RETREAT`, `5=GUARD`, `6=STICKY`, `7=ENTER`, `8=CAPTURE`, `9=EATEN`, `10=HARVEST`, `11=AREA_GUARD`, `12=RETURN`, `13=STOP`, `14=AMBUSH`, `15=HUNT`, `16=UNLOAD`, `17=SABOTAGE`, `18=CONSTRUCTION`, `19=SELLING`, `20=REPAIR`, `21=RESCUE`, `22=MISSILE`, `23=HARMLESS`, `24=OPEN`, `25=PATROL`, `26=PARADROP_APPROACH`, `27=PARADROP_OVERFLY`, `28=WAIT`, `29=ATTACK_MOVE`, `30=SPYPLANE_APPROACH`, `31=SPYPLANE_OVERFLY` |
+
+  `weapon` 只对多炮塔/盖特类等会切换武器槽的单位有意义；GI 等单位返回 `None` 是正常的“不适用”，不是没有武器。`target` 只在引擎记录了当前攻击目标时出现，`None` 表示未知/没有目标，不等于“不会攻击”。
 - `observe.buildings(**filters) -> dict`：查询已观测建筑；返回 `buildings` 与 `frame`。filters 同 `observe.units`。建筑行含 `can_be_primary_factory`（该类型是否能领导产线：生产建筑或基地车/建造厂）与 `is_primary_factory`（当前是否已是主工厂）。
 - `observe.game_info() -> dict`：对局阶段（`stage=2` 表示 `in_game`）、帧号、玩家名单、国家、败北状态与 `superweapons` 序号表。
 - `observe.player_state() -> dict`：当前玩家的身份、资金、电力与信标（`slot` 用于删除或改字）。
-- `observe.production_state() -> dict`：按侧边栏顺序返回六条产线；`has_factory` 只表示该产线是否设置了主工厂指针，**不是产线可用性**；`current` 是在产物品，`queue` 是后续队列，`ready_to_place` 表示建筑已完工等待放置。该投影按主工厂指针归线，主工厂指针为空时可能漏掉实际产线；需要可靠状态时用 `observe.production_status(type)`。
+- `observe.production_state() -> dict`：按侧边栏顺序返回六条产线；`has_factory` 只表示该产线是否设置了主工厂指针，**不是产线可用性**；`current` 是在产物品，`queue` 是后续队列，`ready_to_place` 表示建筑已完工等待放置。该投影按主工厂指针归线，主工厂指针为空时可能漏掉实际产线；`ready_to_place` 也可能比 `building_ready_to_place` 事件晚一帧。需要可靠状态时用 `observe.production_status(type)`。
 - `observe.production_status(type) -> dict`：按类型扫描己方工厂，返回 `current`、`factory_current`、`is_current`、`queued`、`total`、`paused`、`on_hold`、`ready_to_place`，不依赖主工厂指针。`paused` 按引擎的 suspended 标志判断，包含“队列存在但 current 为空”的暂停状态。
 - `observe.list_buildable(**filters) -> dict`：可建造类型及可用状态；filters：`include_unavailable`、`kind`、`line`。
 - `observe.map_cells(x, y, width=1, height=1, fields=None) -> dict`：读取矩形地图区域，一次最多 1024 格；`fields` 省略时返回 `land_type`、`shrouded`、`visible`。
@@ -61,7 +68,7 @@
 ### 建筑
 
 - `commands.repair(building_ids, on=True) -> dict`：设置维修状态；进入维修模式逐座点击，只点击当前状态与目标不同的建筑
-- `commands.sell(building_ids) -> dict`：批量变卖建筑（进入变卖模式逐座点击）
+- `commands.sell(building_ids) -> dict`：批量变卖建筑（进入变卖模式逐座点击）。变卖有动画，建筑消失和退款到账通常要等约 80 帧；回执只表示提交。
 - `commands.set_rally(building_id, cell) -> dict`：设置建筑集结点
 - `commands.primary(building_id) -> dict`：设主工厂；只有 `can_be_primary_factory=true` 的建筑（生产建筑或建造厂）可以设置，其他类型返回 `submitted:false/outcome:"rejected"` 并说明原因；已经是主工厂时返回 `changed=false` 且不点击，不会取消
 - `commands.redeploy(building_id, cell) -> dict`：选中基地车后点击目标格，收起并移动
@@ -89,9 +96,9 @@
 - `ui.click_object(object_id, cell) -> dict`：带显式 cell 的左键点对象
 - `ui.set_mode(mode, on) -> dict`：切换显示模式，`mode` 为 `repair` / `sell` / `waypoint` / `beacon`
 - `ui.command(name, wwkey=0) -> dict`：执行 UI 命令，如 `StopObject` / `DeployObject` / `ScatterObject` / `Delete`
-- `ui.sidebar_tab(tab) -> dict`：切换侧栏页签
-- `ui.sidebar_cameos(tab) -> list`：列出页签上的 cameo，格式 `type:index`
-- `ui.sidebar_cameo(tab, item_type, item_index, right_click=False, shift=False) -> dict`：点击 cameo
+- `ui.sidebar_tab(tab) -> dict`：切换侧栏页签。`tab` 可写名字 `buildings` / `armory` / `infantry` / `vehicles`，也兼容旧的 `0..3`；别名 `structures`→buildings、`defenses`→armory、`units`→vehicles。
+- `ui.sidebar_cameos(tab) -> list`：列出页签上的 cameo，格式 `"type:index"`：`type` 是 AbstractType，`index` 是该类型的 array_index；用于拼 `ui.sidebar_cameo` 的参数。中文手册把四个页签称作“建筑 / 兵营（Armory）/ 步兵 / 车辆”，这里以英文手册为准，分类仅供提示。
+- `ui.sidebar_cameo(tab, item_type, item_index, right_click=False, shift=False) -> dict`：点击 cameo；`tab` 同上。
 - `ui.right_click() -> dict`：右键
 - `ui.superweapon_click(index, cell, target_id=None) -> dict`：超武点击
 - `ui.beacon_place(cell) -> dict` / `ui.beacon_select(cell) -> dict` / `ui.beacon_delete() -> dict`：信标原语
@@ -107,10 +114,10 @@
 
 ## 事件与时钟
 
-- `events.subscribe(name, types=None, where=None, cooldown_frames=0) -> dict`：`name` 是本地订阅名；`types` 过滤事件名；`where` 按事件 `data` 字段等值过滤；命中后以 `game_event` 通知送达，含 `event`、`frame`、`data`、`interrupt`
+- `events.subscribe(name, types=None, where=None, cooldown_frames=0) -> dict`：`name` 是本地订阅名；`types` 过滤事件名；`where` 按事件 `data` 字段等值过滤；命中后以 `game_event` 通知送达，含 `event`、`frame`、`data`、`interrupt`。当前订阅只能**额外增加**通知，不能屏蔽默认 Action 的服务层 notice（例如 AI 侦察机）；默认静音/替换能力仍在设计。
 - `events.unsubscribe(name) -> dict`：取消订阅
 - `events.list() -> list`：列出当前订阅
-- `clock.wait_frames(count, timeout=None) -> int`：等待帧推进并返回到达的帧号；超时抛异常，不发送游戏操作
+- `clock.wait_frames(count, timeout=None) -> int`：等待帧推进并返回到达的帧号；超时抛异常，不发送游戏操作。长等待务必传 `timeout`，避免在帧源短暂不可用时长时间阻塞；`game_python` 本身默认 30s 超时，长轮询要显式传 `timeout_s`。
 
 ## 规则
 

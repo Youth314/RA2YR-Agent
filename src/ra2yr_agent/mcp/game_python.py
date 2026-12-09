@@ -573,12 +573,12 @@ class GamePythonRunner:
             return self._port.ui_command(name=str(params["name"]),
                                          wwkey=int(params.get("wwkey", 0)))
         if method == "ui.sidebar_tab":
-            return self._port.ui_sidebar_tab(tab=int(params["tab"]))
+            return self._port.ui_sidebar_tab(tab=params["tab"])
         if method == "ui.sidebar_cameos":
-            return self._port.ui_sidebar_cameos(tab=int(params["tab"]))
+            return self._port.ui_sidebar_cameos(tab=params["tab"])
         if method == "ui.sidebar_cameo":
             return self._port.ui_sidebar_cameo(
-                tab=int(params["tab"]), item_type=int(params["item_type"]),
+                tab=params["tab"], item_type=int(params["item_type"]),
                 item_index=int(params["item_index"]),
                 right_click=bool(params.get("right_click", False)),
                 shift=bool(params.get("shift", False)))

@@ -99,6 +99,34 @@ class FrameWaitCancelled(RuntimeError):
     """The caller cancelled a frame wait before the target frame arrived."""
 
 
+#: Sidebar production tabs, in the order shown by the game. The manual uses
+#: Buildings / Armory / Infantry / Vehicles; the internal line names are
+#: structures / defense / infantry / vehicles.
+SIDEBAR_TABS = ("buildings", "armory", "infantry", "vehicles")
+_SIDEBAR_TAB_ALIASES = {
+    "building": "buildings", "buildings": "buildings", "structure": "buildings",
+    "structures": "buildings", "defense": "armory", "defenses": "armory",
+    "armory": "armory", "infantry": "infantry", "units": "vehicles",
+    "unit": "vehicles", "vehicle": "vehicles", "vehicles": "vehicles",
+}
+
+
+def _tab_index(tab: Any) -> int:
+    """Accept a manual-facing tab name or the legacy 0..3 index."""
+    if isinstance(tab, bool):
+        raise ValueError("tab must be a tab name or an integer index 0..3")
+    if isinstance(tab, int):
+        if 0 <= tab <= 3:
+            return tab
+        raise ValueError("tab index must be 0..3")
+    if isinstance(tab, str):
+        name = _SIDEBAR_TAB_ALIASES.get(tab.strip().lower())
+        if name is not None:
+            return SIDEBAR_TABS.index(name)
+    raise ValueError(
+        "tab must be one of " + ", ".join(SIDEBAR_TABS) + " or an index 0..3")
+
+
 class EnginePort:
     """Expose readable observations and player commands; raw protocol stays below."""
 
@@ -824,21 +852,20 @@ class EnginePort:
             {"op": "click", "cell": cell},
         ])
 
-    def ui_sidebar_cameos(self, *, tab: int) -> list[str]:
+    def ui_sidebar_cameos(self, *, tab: int | str) -> list[str]:
         """List the cameos on a sidebar tab as "type:index"."""
-        if isinstance(tab, bool) or not isinstance(tab, int) or not 0 <= tab <= 3:
-            raise ValueError("tab must be an integer in 0..3")
+        tab = _tab_index(tab)
         self.refresh_state(force=True)
         self._require_in_game()
         return self._game_commands().ui_sidebar_cameo(
             tab=tab, item_type=-1, item_index=-1).get("available", [])
 
-    def ui_sidebar_cameo(self, *, tab: int, item_type: int,
+    def ui_sidebar_cameo(self, *, tab: int | str, item_type: int,
                          item_index: int, right_click: bool = False,
                          shift: bool = False) -> dict[str, Any]:
         """Click one sidebar cameo selected by AbstractType/ItemIndex."""
-        for value, name in ((tab, "tab"), (item_type, "item_type"),
-                            (item_index, "item_index")):
+        tab = _tab_index(tab)
+        for value, name in ((item_type, "item_type"), (item_index, "item_index")):
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise ValueError(f"{name} must be a nonnegative integer")
         self.refresh_state(force=True)
@@ -887,10 +914,9 @@ class EnginePort:
         return self._game_commands().ui_place_building(
             object_address=factory.object, cell=cell)
 
-    def ui_sidebar_tab(self, *, tab: int) -> dict[str, Any]:
+    def ui_sidebar_tab(self, *, tab: int | str) -> dict[str, Any]:
         """Switch the sidebar's active tab through the game UI."""
-        if isinstance(tab, bool) or not isinstance(tab, int) or not 0 <= tab <= 3:
-            raise ValueError("tab must be an integer in 0..3")
+        tab = _tab_index(tab)
         self.refresh_state(force=True)
         if self._game_info["stage"] is not GameStage.IN_GAME:
             raise ActionError("not_in_game", "no active match", retryable=True)
