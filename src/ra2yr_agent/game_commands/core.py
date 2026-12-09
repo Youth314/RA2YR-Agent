@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Protocol, Sequence
 
@@ -105,12 +106,13 @@ class GameCommands:
 
     def _order(self, unit_ids: Sequence[int], *, cell: Cell | None = None,
                target_id: int | None = None,
-               modifiers: tuple[str, ...] = ()) -> SequenceReceipt:
+               modifiers: tuple[str, ...] = (),
+               kind: str | None = "units") -> SequenceReceipt:
         units = _ids(unit_ids, "unit_ids")
         if (cell is None) == (target_id is None):
             raise ValueError("exactly one of cell or target_id is required")
         self._refresh()
-        self._validate(units, kind="units", owned=True)
+        self._validate(units, kind=kind, owned=True)
         ops: list = [SetSelection(units)]
         if modifiers:
             ops.append(SetModifiers(
@@ -126,17 +128,20 @@ class GameCommands:
     def move(self, unit_ids: Sequence[int], cell: Cell) -> SequenceReceipt:
         return self._order(unit_ids, cell=cell)
 
-    def force_move(self, unit_ids: Sequence[int], cell: Cell) -> SequenceReceipt:
-        return self._order(unit_ids, cell=cell, modifiers=("alt",))
+    def force_move(self, unit_ids: Sequence[int], cell: Cell | None = None,
+                   target_id: int | None = None) -> SequenceReceipt:
+        _one_target(cell, target_id)
+        return self._order(unit_ids, cell=cell, target_id=target_id,
+                           modifiers=("alt",))
 
     def attack(self, unit_ids: Sequence[int], target_id: int) -> SequenceReceipt:
-        return self._order(unit_ids, target_id=target_id)
+        return self._order(unit_ids, target_id=target_id, kind=None)
 
     def force_attack(self, unit_ids: Sequence[int], *, cell: Cell | None = None,
                      target_id: int | None = None) -> SequenceReceipt:
         _one_target(cell, target_id)
         return self._order(unit_ids, cell=cell, target_id=target_id,
-                           modifiers=("ctrl",))
+                           modifiers=("ctrl",), kind=None)
 
     def attack_move(self, unit_ids: Sequence[int], cell: Cell) -> SequenceReceipt:
         return self._order(unit_ids, cell=cell, modifiers=("ctrl", "shift"))
@@ -164,8 +169,19 @@ class GameCommands:
                 pass
             raise
 
-    def repair(self, building_ids: Sequence[int]) -> SequenceReceipt:
-        return self._mode_click("repair", building_ids)
+    def repair(self, building_ids: Sequence[int], *, on: bool = True) -> SequenceReceipt:
+        buildings = _ids(building_ids, "building_ids")
+        self._refresh()
+        self._validate(buildings, kind="buildings", owned=True)
+        row_of = getattr(self._objects, "row_of", None)
+        if callable(row_of):
+            targets = [building for building in buildings
+                       if bool(row_of(building, "buildings").get("being_repaired")) != on]
+            if not targets:
+                return SequenceReceipt(submitted=True, outcome="ok",
+                                      failed_step=-1, completed_steps=0, error="")
+            buildings = targets
+        return self._mode_click("repair", buildings)
 
     def sell(self, building_ids: Sequence[int]) -> SequenceReceipt:
         return self._mode_click("sell", building_ids)
@@ -176,24 +192,85 @@ class GameCommands:
         self._validate(buildings, kind="buildings", owned=True)
         return self._api.sequence(SetSelection(buildings), Click(cell))
 
-    def path(self, unit_ids: Sequence[int], points: Sequence[Cell], *,
+    def redeploy(self, building_id: int, cell: Cell) -> SequenceReceipt:
+        buildings = _ids((building_id,), "building_id")
+        self._refresh()
+        self._validate(buildings, kind="buildings", owned=True)
+        return self._api.sequence(SetSelection(buildings), Click(cell))
+
+    def path(self, unit_ids: Sequence[int], points: Sequence[object], *,
              loop: bool = False) -> SequenceReceipt:
         units = _ids(unit_ids, "unit_ids")
-        cells = tuple(points)
-        if len(cells) < 2:
+        parsed = [self._path_point(point) for point in points]
+        if len(parsed) < 2:
             raise ValueError("a path needs at least two points")
+        terminal = [index for index, (_, target, mode) in enumerate(parsed)
+                    if mode == "force_attack" and target is None]
+        if terminal and terminal[-1] != len(parsed) - 1:
+            raise ValueError(
+                "a force-attack point on bare ground must be the last path point")
+        if loop and terminal:
+            raise ValueError("a looped path cannot end with force-attack ground")
+        if loop and len(parsed) < 3:
+            raise ValueError("a looped path needs at least three points")
         self._refresh()
         self._validate(units, kind="units", owned=True)
         ops: list = [SetSelection(units), SetMode("waypoint", True)]
-        for index, point in enumerate(cells):
+        modifiers = (False, False, False)
+        for index, (cell, target, mode) in enumerate(parsed):
             if index:
                 # Path nodes appear on the next frame; one frame can race the
                 # loop node lookup.
                 ops.append(Wait(2))
-            ops.append(Click(point))
+            wanted = self._path_modifier_flags(mode)
+            if wanted != modifiers:
+                ops.append(SetModifiers(ctrl=wanted[0], alt=wanted[1],
+                                        shift=wanted[2]))
+                modifiers = wanted
+            ops.append(Click(cell, object_id=target))
+        if modifiers != (False, False, False):
+            ops.append(SetModifiers())
         if loop:
-            if len(cells) < 3:
-                raise ValueError("a looped path needs at least three points")
-            ops.append(PathLoop(cells[0]))
+            ops.append(PathLoop(parsed[0][0]))
         ops.append(SetMode("waypoint", False))
         return self._api.sequence(*ops)
+
+    def _path_point(self, point: object) -> tuple[Cell, int | None, str]:
+        if isinstance(point, (list, tuple)):
+            if len(point) != 2:
+                raise ValueError("a path cell must be an (x, y) pair")
+            cell = (int(point[0]), int(point[1]))
+            target, mode = None, "move"
+        elif isinstance(point, Mapping):
+            cell = point.get("cell")
+            target = point.get("target_id", point.get("target"))
+            mode = point.get("mode")
+            if (cell is None) == (target is None):
+                raise ValueError("each path point needs exactly one of cell or target")
+            if target is not None:
+                if isinstance(target, bool) or not isinstance(target, int) or target < 0:
+                    raise ValueError("path target must be a nonnegative integer id")
+                mode = mode or "attack"
+                self._validate((target,))
+                cell = self._cell_of(target)
+            else:
+                if (not isinstance(cell, (list, tuple)) or len(cell) != 2 or
+                        any(isinstance(v, bool) or not isinstance(v, int) or v < 0
+                            for v in cell)):
+                    raise ValueError("path cell must be a nonnegative (x, y) pair")
+                mode = mode or "move"
+                cell = (int(cell[0]), int(cell[1]))
+        else:
+            raise ValueError("each path point must be a cell pair or a mapping")
+        allowed = {"move", "attack", "attack_move", "force_move", "force_attack"}
+        if mode not in allowed:
+            raise ValueError(f"path mode must be one of {sorted(allowed)}")
+        if target is not None and mode not in {"attack", "force_attack", "force_move"}:
+            raise ValueError("an object path point supports attack, force_attack or force_move")
+        return (int(cell[0]), int(cell[1])), target, mode
+
+    @staticmethod
+    def _path_modifier_flags(mode: str) -> tuple[bool, bool, bool]:
+        return (mode in {"attack_move", "force_attack"},
+                mode == "force_move",
+                mode == "attack_move")

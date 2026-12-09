@@ -33,7 +33,7 @@
     }
   },
   "game_python": {
-    "description": "在按席位常驻的隔离 worker 中执行 Python，通过受控 game API 观察当前席位、订阅/取消游戏事件、主动 notify，并调用语义命令、非 UI 写命令与基础 UI 操作。不开放裸 sequence；reset 会重启 worker 并清空命名空间。",
+    "description": "在按席位常驻的隔离 worker 中执行 Python，通过受控 game API 观察当前席位、订阅/取消游戏事件、主动 notify，并调用语义命令与 UI 原语。语义命令（commands.*）默认使用，UI 原语（ui.*）仅调试；reset 会重启 worker 并清空命名空间。",
     "parameters": {
       "code": "要执行的 Python 源码；与 file 二选一。",
       "file": "工作区相对路径的脚本；与 code 二选一。",

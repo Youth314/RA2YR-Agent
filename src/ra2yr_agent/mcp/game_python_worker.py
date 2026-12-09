@@ -95,17 +95,19 @@ class Commands:
         return self._rpc.call("commands.move", {"unit_ids": list(unit_ids),
                                                  "cell": list(cell)})
 
-    def force_move(self, unit_ids, cell):
-        return self._rpc.call("commands.force_move", {"unit_ids": list(unit_ids),
-                                                       "cell": list(cell)})
+    def force_move(self, objects, cell=None, target_id=None):
+        return self._rpc.call("commands.force_move", {
+            "object_ids": list(objects),
+            "cell": None if cell is None else list(cell),
+            "target_id": target_id})
 
-    def attack(self, unit_ids, target_id):
-        return self._rpc.call("commands.attack", {"unit_ids": list(unit_ids),
+    def attack(self, objects, target_id):
+        return self._rpc.call("commands.attack", {"object_ids": list(objects),
                                                    "target_id": target_id})
 
-    def force_attack(self, unit_ids, cell=None, target_id=None):
+    def force_attack(self, objects, cell=None, target_id=None):
         return self._rpc.call("commands.force_attack", {
-            "unit_ids": list(unit_ids),
+            "object_ids": list(objects),
             "cell": None if cell is None else list(cell),
             "target_id": target_id})
 
@@ -119,8 +121,22 @@ class Commands:
             "cell": None if cell is None else list(cell),
             "target_id": target_id})
 
-    def repair(self, building_ids):
-        return self._rpc.call("commands.repair", {"building_ids": list(building_ids)})
+    def stop(self, objects):
+        return self._rpc.call("commands.stop", {"object_ids": list(objects)})
+
+    def deploy(self, objects):
+        return self._rpc.call("commands.deploy", {"object_ids": list(objects)})
+
+    def scatter(self, objects):
+        return self._rpc.call("commands.scatter", {"object_ids": list(objects)})
+
+    def enter(self, unit_ids, target_id):
+        return self._rpc.call("commands.enter", {"unit_ids": list(unit_ids),
+                                                  "target_id": target_id})
+
+    def repair(self, building_ids, on=True):
+        return self._rpc.call("commands.repair", {
+            "building_ids": list(building_ids), "on": bool(on)})
 
     def sell(self, building_ids):
         return self._rpc.call("commands.sell", {"building_ids": list(building_ids)})
@@ -129,9 +145,52 @@ class Commands:
         return self._rpc.call("commands.set_rally", {
             "building_id": building_id, "cell": list(cell)})
 
+    def primary(self, building_id):
+        return self._rpc.call("commands.primary", {"building_id": building_id})
+
+    def redeploy(self, building_id, cell):
+        return self._rpc.call("commands.redeploy", {
+            "building_id": building_id, "cell": list(cell)})
+
+    def produce(self, type, count=1):
+        return self._rpc.call("commands.produce", {"type": type,
+                                                    "count": int(count)})
+
+    def pause(self, type):
+        return self._rpc.call("commands.pause", {"type": type})
+
+    def resume(self, type):
+        return self._rpc.call("commands.resume", {"type": type})
+
+    def cancel(self, type, all=False):
+        return self._rpc.call("commands.cancel", {"type": type,
+                                                   "all": bool(all)})
+
+    def place(self, type, cell):
+        return self._rpc.call("commands.place", {"type": type,
+                                                  "cell": list(cell)})
+
+    def fire(self, index, cell=None, target_id=None):
+        return self._rpc.call("commands.fire", {
+            "index": int(index),
+            "cell": None if cell is None else list(cell),
+            "target_id": target_id})
+
+    def beacon_place(self, cell):
+        return self._rpc.call("commands.beacon_place", {"cell": list(cell)})
+
+    def beacon_remove(self, slot=None, cell=None):
+        return self._rpc.call("commands.beacon_remove", {
+            "slot": slot, "cell": None if cell is None else list(cell)})
+
+    def beacon_text(self, text, slot=None, cell=None):
+        return self._rpc.call("commands.beacon_text", {
+            "text": text, "slot": slot,
+            "cell": None if cell is None else list(cell)})
+
     def path(self, unit_ids, points, loop=False):
         return self._rpc.call("commands.path", {
-            "unit_ids": list(unit_ids), "points": [list(p) for p in points],
+            "unit_ids": list(unit_ids), "points": list(points),
             "loop": bool(loop)})
 
 
@@ -257,8 +316,58 @@ class UI:
         return self._rpc.call("ui.click", {"cell": list(cell),
                                             "object_id": object_id})
 
+    def click_object(self, object_id, cell):
+        return self._rpc.call("ui.click_object", {
+            "object_id": object_id, "cell": list(cell)})
+
     def set_mode(self, mode, on):
         return self._rpc.call("ui.set_mode", {"mode": mode, "on": bool(on)})
+
+    def command(self, name, wwkey=0):
+        return self._rpc.call("ui.command", {"name": name,
+                                              "wwkey": int(wwkey)})
+
+    def sidebar_tab(self, tab):
+        return self._rpc.call("ui.sidebar_tab", {"tab": int(tab)})
+
+    def sidebar_cameos(self, tab):
+        return self._rpc.call("ui.sidebar_cameos", {"tab": int(tab)})
+
+    def sidebar_cameo(self, tab, item_type, item_index, right_click=False,
+                      shift=False):
+        return self._rpc.call("ui.sidebar_cameo", {
+            "tab": int(tab), "item_type": int(item_type),
+            "item_index": int(item_index), "right_click": bool(right_click),
+            "shift": bool(shift)})
+
+    def right_click(self):
+        return self._rpc.call("ui.right_click")
+
+    def place_building(self, type, cell):
+        return self._rpc.call("ui.place_building", {
+            "type": type, "cell": list(cell)})
+
+    def superweapon_click(self, index, cell, target_id=None):
+        return self._rpc.call("ui.superweapon", {
+            "index": int(index), "cell": list(cell), "target_id": target_id})
+
+    def beacon_place(self, cell):
+        return self._rpc.call("ui.beacon_place", {"cell": list(cell)})
+
+    def beacon_select(self, cell):
+        return self._rpc.call("ui.beacon_select", {"cell": list(cell)})
+
+    def beacon_delete(self):
+        return self._rpc.call("ui.beacon_delete")
+
+    def path_loop(self, cell):
+        return self._rpc.call("ui.path_loop", {"cell": list(cell)})
+
+    def area_guard(self, cell):
+        return self._rpc.call("ui.area_guard", {"cell": list(cell)})
+
+    def sequence(self, operations):
+        return self._rpc.call("ui.sequence", {"operations": list(operations)})
 
 
 class Docs:
@@ -272,20 +381,28 @@ class Docs:
         return self._rpc.call("docs.read", {"name": name})
 
 
+class Debug:
+    """Native/proto paths kept for our own troubleshooting only."""
+
+    def __init__(self, rpc: Rpc) -> None:
+        self.orders = Orders(rpc)
+        self.production = Production(rpc)
+        self.buildings = Buildings(rpc)
+        self.beacons = Beacons(rpc)
+        self.superweapon = Superweapon(rpc)
+
+
 class Game:
     def __init__(self, rpc: Rpc) -> None:
         self.observe = Observe(rpc)
         self.clock = Clock(rpc)
         self.commands = Commands(rpc)
         self.events = Events(rpc)
-        self.orders = Orders(rpc)
-        self.production = Production(rpc)
         self.groups = Groups(rpc)
-        self.beacons = Beacons(rpc)
-        self.buildings = Buildings(rpc)
-        self.superweapon = Superweapon(rpc)
         self.ui = UI(rpc)
         self.docs = Docs(rpc)
+        if os.environ.get("RA2YR_DEBUG_API") == "1":
+            self.debug = Debug(rpc)
         self._rpc = rpc
 
     def notify(self, message, data=None):

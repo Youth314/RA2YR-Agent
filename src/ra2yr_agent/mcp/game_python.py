@@ -42,6 +42,12 @@ class _ObjectCells:
                  owned: bool = False) -> None:
         self._port._pool.resolve_address(object_id, kind=kind, owned=owned)
 
+    def row_of(self, object_id: int, kind: str) -> dict[str, Any]:
+        for row in self._port._pool.rows(kind, visible=True):
+            if row.get("id") == object_id:
+                return row
+        raise GamePythonError(f"object {object_id} is not currently observed")
+
     def cell_of(self, object_id: int):
         pool = self._port._pool
         kind = pool.kind_of(object_id)
@@ -52,6 +58,30 @@ class _ObjectCells:
                 position = row.get("position") or {}
                 return (int(position["cell_x"]), int(position["cell_y"]))
         raise GamePythonError(f"object {object_id} has no visible cell")
+
+
+class _Sidebar:
+    """Resolve a buildable type to its current sidebar cameo."""
+
+    def __init__(self, port) -> None:
+        self._port = port
+
+    def resolve(self, type_name: str) -> tuple[dict[str, Any], int]:
+        item = self._port._resolve_type(type_name)
+        pair = f"{item['abstract_type']}:{item['array_index']}"
+        for tab in range(4):
+            if pair in self._port.ui_sidebar_cameos(tab=tab):
+                return item, tab
+        raise GamePythonError(
+            f'"{type_name}" has no sidebar cameo right now; '
+            "it is unavailable or already being produced")
+
+    def click(self, item: Mapping[str, Any], tab: int, *,
+              right_click: bool = False, shift: bool = False) -> Any:
+        return self._port.ui_sidebar_cameo(
+            tab=tab, item_type=int(item["abstract_type"]),
+            item_index=int(item["array_index"]),
+            right_click=right_click, shift=shift)
 
 
 class GamePythonRunner:
@@ -96,19 +126,49 @@ class GamePythonRunner:
                                           _ObjectCells(self._port))
         return self._commands
 
+    def _cells(self) -> _ObjectCells:
+        return _ObjectCells(self._port)
+
+    def _select(self, object_ids: list[int]) -> Any:
+        self._port.refresh_state(force=True)
+        self._port._require_in_game()
+        return self._api_layer().select(*[int(i) for i in object_ids])
+
+    def _sidebar(self) -> _Sidebar:
+        return _Sidebar(self._port)
+
+    def _line_row(self, item: Mapping[str, Any], *, refresh: bool = False) -> dict[str, Any]:
+        if refresh:
+            self._port.refresh_state(force=True)
+        state = self._port.get_production_state()
+        return next(row for row in state["lines"] if row["line"] == item["line"])
+
+    @staticmethod
+    def _count_type(row: Mapping[str, Any], type_id: Any) -> int:
+        total = 0
+        current = row.get("current") or {}
+        if current.get("type_id") == type_id:
+            total += 1
+        for entry in row.get("queue") or ():
+            if entry.get("type_id") == type_id:
+                total += int(entry.get("count") or 1)
+        return total
+
     def _rpc(self, method: str, params: Mapping[str, Any]) -> Any:
         if method == "commands.move":
             return self._result(self._command_layer().move(
                 params["unit_ids"], tuple(params["cell"])))
         if method == "commands.force_move":
             return self._result(self._command_layer().force_move(
-                params["unit_ids"], tuple(params["cell"])))
+                params["object_ids"],
+                cell=(tuple(params["cell"]) if params.get("cell") else None),
+                target_id=params.get("target_id")))
         if method == "commands.attack":
             return self._result(self._command_layer().attack(
-                params["unit_ids"], int(params["target_id"])))
+                params["object_ids"], int(params["target_id"])))
         if method == "commands.force_attack":
             return self._result(self._command_layer().force_attack(
-                params["unit_ids"],
+                params["object_ids"],
                 cell=(tuple(params["cell"]) if params.get("cell") else None),
                 target_id=params.get("target_id")))
         if method == "commands.attack_move":
@@ -121,16 +181,146 @@ class GamePythonRunner:
                 target_id=params.get("target_id")))
         if method == "commands.repair":
             return self._result(self._command_layer().repair(
-                params["building_ids"]))
+                params["building_ids"], on=bool(params.get("on", True))))
         if method == "commands.sell":
             return self._result(self._command_layer().sell(
                 params["building_ids"]))
         if method == "commands.set_rally":
             return self._result(self._command_layer().set_rally(
                 int(params["building_id"]), tuple(params["cell"])))
+        if method in {"commands.stop", "commands.deploy", "commands.scatter"}:
+            names = {"commands.stop": "StopObject",
+                     "commands.deploy": "DeployObject",
+                     "commands.scatter": "ScatterObject"}
+            self._select([int(i) for i in params["object_ids"]])
+            ui = self._port.ui_command(name=names[method])
+            return {"submitted": bool(ui.get("submitted", True)),
+                    "outcome": "ok", "changed": bool(ui.get("submitted", True)),
+                    "command": names[method], "ui": ui}
+        if method == "commands.enter":
+            units = [int(i) for i in params["unit_ids"]]
+            target = int(params["target_id"])
+            self._select(units)
+            return self._port.ui_click_object(
+                object_id=target, cell=self._cells().cell_of(target))
+        if method == "commands.redeploy":
+            return self._result(self._command_layer().redeploy(
+                int(params["building_id"]), tuple(params["cell"])))
+        if method == "commands.primary":
+            building = int(params["building_id"])
+            self._port.refresh_state(force=True)
+            self._port._require_in_game()
+            pointer = self._port._pool.resolve_address(
+                building, kind="buildings", owned=True)
+            observed = self._port._objects.get(pointer)
+            if observed is not None and bool(getattr(observed, "is_primary_factory", False)):
+                return {"building_id": building, "submitted": True,
+                        "changed": False}
+            self._select([building])
+            ui = self._port.ui_click_object(
+                object_id=building, cell=self._cells().cell_of(building))
+            return {"building_id": building, "submitted": True,
+                    "changed": True, "ui": self._result(ui)}
+        if method == "commands.produce":
+            count = int(params.get("count", 1))
+            if count < 1:
+                raise GamePythonError("count must be at least 1")
+            sidebar = self._sidebar()
+            item, tab = sidebar.resolve(str(params["type"]))
+            before = self._count_type(self._line_row(item), item["type_id"])
+            for _ in range(count):
+                sidebar.click(item, tab)
+            observed = self._count_type(self._line_row(item, refresh=True),
+                                        item["type_id"])
+            delta = max(0, observed - before)
+            return {"submitted": True, "outcome": "ok", "changed": delta > 0,
+                    "details": {"requested": count, "observed": delta,
+                                "line": item["line"]},
+                    "warning": "" if delta >= count else
+                               "engine may have ignored extra clicks (limit)"}
+        if method in {"commands.pause", "commands.resume", "commands.cancel"}:
+            sidebar = self._sidebar()
+            item, tab = sidebar.resolve(str(params["type"]))
+            row = self._line_row(item)
+            if method == "commands.pause":
+                if row.get("paused"):
+                    return {"submitted": True, "outcome": "ok",
+                            "changed": False, "paused": True}
+                ui = sidebar.click(item, tab, right_click=True)
+                return {"submitted": True, "outcome": "ok", "changed": True,
+                        "paused": bool(self._line_row(item, refresh=True).get("paused")),
+                        "ui": self._result(ui)}
+            if method == "commands.resume":
+                if not row.get("paused"):
+                    raise GamePythonError("the line is not paused; left click would queue another item")
+                ui = sidebar.click(item, tab)
+                return {"submitted": True, "outcome": "ok", "changed": True,
+                        "paused": bool(self._line_row(item, refresh=True).get("paused")),
+                        "ui": self._result(ui)}
+            if params.get("all"):
+                ui = sidebar.click(item, tab, right_click=True, shift=True)
+            elif row.get("ready_to_place") or row.get("paused"):
+                ui = sidebar.click(item, tab, right_click=True)
+            else:
+                sidebar.click(item, tab, right_click=True)
+                ui = sidebar.click(item, tab, right_click=True)
+            after = self._line_row(item, refresh=True)
+            return {"submitted": True, "outcome": "ok", "changed": True,
+                    "paused": bool(after.get("paused")),
+                    "ready_to_place": bool(after.get("ready_to_place")),
+                    "ui": self._result(ui)}
+        if method == "commands.place":
+            cell = tuple(int(v) for v in params["cell"])
+            ui = self._port.ui_place_building(
+                type=str(params["type"]), cell=cell)
+            return {"submitted": True, "outcome": "ok", "changed": True,
+                    "cell": {"x": cell[0], "y": cell[1]},
+                    "ui": self._result(ui)}
+        if method == "commands.fire":
+            if (params.get("cell") is None) == (params.get("target_id") is None):
+                raise GamePythonError("exactly one of cell or target_id is required")
+            cell = (tuple(int(v) for v in params["cell"])
+                    if params.get("cell") else None)
+            if cell is None:
+                cell = self._cells().cell_of(int(params["target_id"]))
+            ui = self._port.ui_superweapon(
+                index=int(params["index"]), cell=cell,
+                target_id=params.get("target_id"))
+            return {"submitted": True, "outcome": "ok", "changed": True,
+                    "ui": self._result(ui)}
+        if method == "commands.beacon_place":
+            cell = tuple(int(v) for v in params["cell"])
+            ui = self._port.ui_beacon_place(cell)
+            return {"submitted": True, "outcome": "ok", "changed": True,
+                    "cell": {"x": cell[0], "y": cell[1]},
+                    "ui": self._result(ui)}
+        if method == "commands.beacon_remove":
+            slot = params.get("slot")
+            cell = (tuple(int(v) for v in params["cell"])
+                    if params.get("cell") else None)
+            if slot is None and cell is None:
+                raise GamePythonError("pass slot or cell")
+            if slot is not None:
+                own = [row for row in self._port._own_beacons()
+                       if row.get("slot") == slot]
+                if not own:
+                    raise GamePythonError(f"no local beacon in slot {slot}")
+                if cell is None:
+                    cell = (int(own[0]["cell_x"]), int(own[0]["cell_y"]))
+            ui = self._port.ui_beacon_select(cell)
+            deleted = self._port.ui_command(name="Delete")
+            return {"submitted": True, "outcome": "ok", "changed": True,
+                    "slot": slot, "cell": {"x": cell[0], "y": cell[1]},
+                    "ui": self._result(deleted)}
+        if method == "commands.beacon_text":
+            slot = params.get("slot")
+            cell = params.get("cell") or (None, None)
+            return self._port.set_beacon_text(
+                text=str(params["text"]), slot=slot,
+                cell_x=cell[0], cell_y=cell[1])
         if method == "commands.path":
             return self._result(self._command_layer().path(
-                params["unit_ids"], [tuple(p) for p in params["points"]],
+                params["unit_ids"], list(params["points"]),
                 loop=bool(params.get("loop", False))))
         if method == "docs.list":
             return [{"name": name, "title": title} for name, (title, _path) in DOCS.items()]
@@ -251,6 +441,53 @@ class GamePythonRunner:
             self._port._require_in_game()
             return self._result(self._api_layer().set_mode(
                 str(params["mode"]), bool(params["on"])))
+        if method == "ui.click_object":
+            return self._port.ui_click_object(
+                object_id=int(params["object_id"]),
+                cell=tuple(int(v) for v in params["cell"]))
+        if method == "ui.command":
+            return self._port.ui_command(name=str(params["name"]),
+                                         wwkey=int(params.get("wwkey", 0)))
+        if method == "ui.sidebar_tab":
+            return self._port.ui_sidebar_tab(tab=int(params["tab"]))
+        if method == "ui.sidebar_cameos":
+            return self._port.ui_sidebar_cameos(tab=int(params["tab"]))
+        if method == "ui.sidebar_cameo":
+            return self._port.ui_sidebar_cameo(
+                tab=int(params["tab"]), item_type=int(params["item_type"]),
+                item_index=int(params["item_index"]),
+                right_click=bool(params.get("right_click", False)),
+                shift=bool(params.get("shift", False)))
+        if method == "ui.right_click":
+            return self._port.ui_right_click()
+        if method == "ui.place_building":
+            return self._port.ui_place_building(
+                type=str(params["type"]),
+                cell=tuple(int(v) for v in params["cell"]))
+        if method == "ui.superweapon":
+            return self._port.ui_superweapon(
+                index=int(params["index"]),
+                cell=tuple(int(v) for v in params["cell"]),
+                target_id=params.get("target_id"))
+        if method == "ui.beacon_place":
+            return self._port.ui_beacon_place(
+                tuple(int(v) for v in params["cell"]))
+        if method == "ui.beacon_select":
+            return self._port.ui_beacon_select(
+                tuple(int(v) for v in params["cell"]))
+        if method == "ui.beacon_delete":
+            return self._port.ui_beacon_delete()
+        if method == "ui.path_loop":
+            return self._port.ui_path_loop(
+                tuple(int(v) for v in params["cell"]))
+        if method == "ui.area_guard":
+            return self._port.ui_area_guard(
+                cell=tuple(int(v) for v in params["cell"]))
+        if method == "ui.sequence":
+            operations = params["operations"]
+            if not isinstance(operations, list):
+                raise ValueError("operations must be a list")
+            return self._port.ui_sequence(operations=operations)
         if method == "events.subscribe":
             if self._events is None:
                 raise GamePythonError("event subscriptions are unavailable")

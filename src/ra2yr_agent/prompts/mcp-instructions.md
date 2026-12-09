@@ -11,7 +11,8 @@
 
 - 通过 `game` 门面调用文档中的 API；不要猜测不存在的方法，也不要访问端口、地址或协议。
 - 文档用 `game.docs.read("game-python-api")` 只读查询。
-- `commands.*` 走 UI 决策入口，优先使用；`orders.*` 是迁移中的旧路径，只用于对照。
+- 写操作分两层：`commands.*` 是语义层，默认使用，内部走 UI 决策入口；`ui.*` 是原语层，只做选择/点击/模式/命令，调试时使用，日常不要用它替代 `commands.*`。
+- 旧的 `orders.*`/`production.*`/`buildings.*`/`beacons.*`/`superweapon.*` 默认不暴露；不要假设它们存在，也不要用旧路径做 UI 语义验证。
 - 坐标是地图格；`unit_ids`、`building_ids` 用 `observe.*` 返回的观测 id。
 - `code` 与 `file` 二选一；复用逻辑写进工作区 `helpers/`，后续用 `file` 调用时可直接 import。
 - 只读写工作区内的文件；不要访问网络、启动子进程、执行系统命令，也不要读取其他席位的数据。

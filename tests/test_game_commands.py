@@ -45,6 +45,14 @@ class GameCommandTests(unittest.TestCase):
         self.commands.force_move([1], (10, 20))
         self.assertEqual(self.last()[1], SetModifiers(alt=True))
 
+    def test_force_move_can_target_an_object(self):
+        self.commands.force_move([1], target_id=20)
+        self.assertEqual(self.last(), (
+            SetSelection((1,)),
+            SetModifiers(alt=True),
+            Click((9, 10), object_id=20),
+        ))
+
     def test_attack_uses_target_cell_and_object(self):
         self.commands.attack([1], 10)
         self.assertEqual(self.last(), (
@@ -74,6 +82,10 @@ class GameCommandTests(unittest.TestCase):
         self.commands.set_rally(20, (1, 2))
         self.assertEqual(self.last(), (SetSelection((20,)), Click((1, 2))))
 
+    def test_redeploy_selects_the_building_and_clicks_the_cell(self):
+        self.commands.redeploy(20, (1, 2))
+        self.assertEqual(self.last(), (SetSelection((20,)), Click((1, 2))))
+
     def test_path_loop_uses_wait_and_path_loop(self):
         self.commands.path([1], [(1, 2), (3, 4), (5, 6)], loop=True)
         self.assertEqual(self.last(), (
@@ -87,6 +99,38 @@ class GameCommandTests(unittest.TestCase):
             PathLoop((1, 2)),
             SetMode("waypoint", False),
         ))
+
+    def test_path_points_can_target_objects_and_set_modifiers(self):
+        self.commands.path([1], [
+            (1, 2),
+            {"target": 10},
+            {"cell": (3, 4), "mode": "force_move"},
+            {"cell": (5, 6), "mode": "force_attack"},
+        ])
+        self.assertEqual(self.last(), (
+            SetSelection((1,)),
+            SetMode("waypoint", True),
+            Click((1, 2)),
+            Wait(2),
+            Click((5, 6), object_id=10),
+            Wait(2),
+            SetModifiers(alt=True),
+            Click((3, 4)),
+            Wait(2),
+            SetModifiers(ctrl=True),
+            Click((5, 6)),
+            SetModifiers(),
+            SetMode("waypoint", False),
+        ))
+
+    def test_force_attack_ground_must_be_last(self):
+        with self.assertRaises(ValueError):
+            self.commands.path([1], [
+                {"cell": (1, 2), "mode": "force_attack"}, (3, 4)])
+        with self.assertRaises(ValueError):
+            self.commands.path([1], [(1, 2), (3, 4),
+                                     {"cell": (5, 6), "mode": "force_attack"}],
+                               loop=True)
 
     def test_exactly_one_target(self):
         with self.assertRaises(ValueError):

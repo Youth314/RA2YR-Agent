@@ -1,91 +1,109 @@
 # game_python API
 
-`game_python` 在按席位常驻的隔离 worker 中执行 Python：只读观察、帧等待、事件、语义命令、UI 选择/点击/模式和只读文档。worker 内可直接访问全局 `game`。
+`game_python` 在按席位常驻的隔离 worker 中执行 Python：只读观察、帧等待、事件、语义命令、UI 原语和只读文档。worker 内可直接访问全局 `game`。
+
+写操作分三层：
+
+- `game.commands.*`：**语义层**，默认使用；负责归属/可见性/边界校验，内部选择 UI 决策路径。
+- `game.ui.*`：**原语层**，只做选择、点击、模式、命令等 UI 输入；调试/探索用，日常不推荐。
+- `game.debug.*`：旧 proto/native 路径，默认不挂载；仅设置 `RA2YR_DEBUG_API=1` 时出现，用于对照排查。
+
+只读数据始终来自 `game.observe.*`，与写路径无关。
 
 ## 调用约定
 
 - 坐标一律是地图格 `[x, y]`，不是引擎坐标；`cell` 参数接受二元组或列表。
 - `unit_ids`、`building_ids`、`target_id` 使用 `observe.*` 返回的观测 `id`；不要自行构造，也不要跨服务实例或跨对局沿用。
-- `commands.*` 与 `ui.*` 返回回执，只表示已派发，效果需要再观测。`commands.*` 回执含 `submitted`、`outcome`、`failed_step`、`completed_steps`、`error`、`as_of_frame`、`generation`、`last_action`；`ui.*` 回执含 `submitted`、`as_of_frame`、`generation`。
-- 其余方法返回与同名 MCP 工具一致的结构；`clock.wait_frames` 返回到达的帧号（整数）。
-- `commands.*` 在内部设置选中集，不依赖调用前选了什么；`commands.repair/sell` 会切换显示模式，结束后清空选中集。
-- `commands.*` 是 UI 决策入口，新逻辑优先用它；`orders.*` 是迁移中的旧路径，只用于对照。
+- `commands.*` 与 `ui.*` 返回回执，只表示已派发，效果需要再观测；`submitted=true` 不等于效果已发生。
+- `commands.*` 的字段随操作而异：移动/攻击等返回 `submitted/outcome/failed_step/completed_steps/error/as_of_frame/generation/last_action`；`stop/deploy/scatter/primary/redeploy/produce/pause/resume/cancel/place/fire/beacon_*` 至少返回 `submitted`，并带 `changed`；`produce` 额外带 `details.requested/observed/line` 和可能的 `warning`。
+- `commands.*` 通常在内部设置选中集，不依赖调用前选了什么；`repair/sell` 会切换显示模式，结束后清空选中集。
+- `commands.attack/force_attack/stop/deploy` 的 `objects` 可为单位或建筑；`move/attack_move/guard/scatter/enter/path` 只接受单位。
+- `type` 取自 `observe.list_buildable` 或 `observe.production_state`，按类型标识或名称填写。
 
-## API
-
-### 文档与能力
+## 文档与能力
 
 - `docs.list() -> list`：列出可只读查阅的文档
 - `docs.read(name) -> dict`：读取一份文档的全文（只读，没有写接口）
 - `capabilities() -> list[dict]`：返回本工具暴露的方法表
 - `notify(message, data=None) -> dict`：主动向模型发通知
 
-### 观察
+## 观察
 
 - `observe.units(**filters) -> dict`：查询已观测单位；返回 `units` 与 `frame`。filters：`id`、`type_name`、`owner`（`self`，或玩家编号及其纯数字字符串）、`visible`、`fields`；取交集。
 - `observe.buildings(**filters) -> dict`：查询已观测建筑；返回 `buildings` 与 `frame`。filters 同 `observe.units`。
 - `observe.game_info() -> dict`：对局阶段（`stage=2` 表示 `in_game`）、帧号、玩家名单、国家、败北状态与 `superweapons` 序号表。
 - `observe.player_state() -> dict`：当前玩家的身份、资金、电力与信标（`slot` 用于删除或改字）。
-- `observe.production_state() -> dict`：按侧边栏顺序返回六条产线；`current` 是在产物品，`queue` 是后续队列，`ready_to_place` 表示建筑已完工等待放置。
+- `observe.production_state() -> dict`：按侧边栏顺序返回六条产线；`has_factory` 只表示该产线是否设置了主工厂指针，**不是产线可用性**；`current` 是在产物品，`queue` 是后续队列，`ready_to_place` 表示建筑已完工等待放置。
 - `observe.list_buildable(**filters) -> dict`：可建造类型及可用状态；filters：`include_unavailable`、`kind`、`line`。
 - `observe.map_cells(x, y, width=1, height=1, fields=None) -> dict`：读取矩形地图区域，一次最多 1024 格；`fields` 省略时返回 `land_type`、`shrouded`、`visible`。
 
 `fields` 省略时返回精简字段，`fields=["*"]` 返回全部字段且不能与其他字段混用；显式指定字段时自动补上 `id`、`visible`、`observed_frame`。不可见记录只是最后可见状态，不代表对象仍存在。
 
-### 命令（UI 路径）
+## 语义命令
+
+### 单位与防御建筑
 
 - `commands.move(unit_ids, cell) -> dict`：移动到地图格
-- `commands.force_move(unit_ids, cell) -> dict`：强制移动（Alt）
-- `commands.attack(unit_ids, target_id) -> dict`：攻击目标对象
-- `commands.force_attack(unit_ids, cell=None, target_id=None) -> dict`：强制攻击（Ctrl）；`cell` 与 `target_id` 二选一
+- `commands.force_move(objects, cell=None, target_id=None) -> dict`：强制移动（Alt），目标可为地图格或对象
+- `commands.attack(objects, target_id) -> dict`：攻击目标对象；防御建筑同样适用
+- `commands.force_attack(objects, cell=None, target_id=None) -> dict`：强制攻击（Ctrl）；`cell` 与 `target_id` 二选一
 - `commands.attack_move(unit_ids, cell) -> dict`：攻击移动（Ctrl+Shift）
 - `commands.guard(unit_ids, cell=None, target_id=None) -> dict`：守卫区域（`cell`）或目标（`target_id`）
-- `commands.repair(building_ids) -> dict`：批量维修建筑（进入维修模式逐座点击）
+- `commands.stop(objects) -> dict`：S 命令，停止并恢复自动索敌
+- `commands.deploy(objects) -> dict`：D 命令；部署/收起、运输卸载、建筑撤驻军
+- `commands.scatter(objects) -> dict`：散开
+- `commands.enter(unit_ids, target_id) -> dict`：选中单位后点击目标；占领、渗透、维修、进入统一由引擎判定
+- `commands.path(unit_ids, points, loop=False) -> dict`：路径/巡逻；每个点可以是 `(x, y)`、`{"target": id}` 或带 `mode` 的映射，`mode` 为 `move`、`attack`、`attack_move`、`force_move`、`force_attack`；指向无覆盖物地面的 `force_attack` 必须是最后一个点
+
+### 建筑
+
+- `commands.repair(building_ids, on=True) -> dict`：设置维修状态；进入维修模式逐座点击，只点击当前状态与目标不同的建筑
 - `commands.sell(building_ids) -> dict`：批量变卖建筑（进入变卖模式逐座点击）
 - `commands.set_rally(building_id, cell) -> dict`：设置建筑集结点
-- `commands.path(unit_ids, points, loop=False) -> dict`：路径/巡逻（实验性）；`points` 至少两个，`loop` 至少三个
+- `commands.primary(building_id) -> dict`：设主工厂；已经是主工厂时返回 `changed=false` 且不点击，不会取消
+- `commands.redeploy(building_id, cell) -> dict`：选中基地车后点击目标格，收起并移动
+- `commands.deploy` 已覆盖建筑撤驻军，不再单独提供 `unload` 方法
 
-### 旧路径
+### 生产与放置
 
-`orders.*` 保留用于旧 Action 对照，返回旧 EnginePort 结构：
+- `commands.produce(type, count=1) -> dict`：左键点击侧栏 cameo `count` 次；建筑每个页签同时只能有一个，单位队列有上限，超出时游戏可能忽略，回执 `details.observed` 会给出实际观察到的增量并附 `warning`
+- `commands.pause(type) -> dict`：右键一次暂停，进度保留
+- `commands.resume(type) -> dict`：左键一次恢复；只恢复，不增加生产数量
+- `commands.cancel(type, all=False) -> dict`：`all=True` 为 Shift+右键取消全部；就绪建筑右键取消并退款；在产时右键先暂停、再右键减一个，保持暂停；已暂停时右键减一个
+- `commands.place(type, cell) -> dict`：点就绪图标后点击目标格
 
-- `orders.move(unit_ids, x, y) -> dict`
-- `orders.attack_move(unit_ids, x, y) -> dict`
-- `orders.attack(unit_ids, target_id) -> dict`
-- `orders.guard(unit_ids, target_id) -> dict`
-- `orders.stop(unit_ids) -> dict`
-- `orders.deploy(unit_ids) -> dict`
-- `orders.scatter(unit_ids) -> dict`
+### 超武与信标
 
-### 生产与建造
+- `commands.fire(index, cell=None, target_id=None) -> dict`：发射超武；`index` 来自 `observe.game_info` 的 `superweapons` 序号；`cell` 与 `target_id` 二选一。超时空（序号 3/4）的两段式 UI 尚未封装，暂用 `game.debug.superweapon.chronosphere` 对照
+- `commands.beacon_place(cell) -> dict`：开信标模式、点击、关模式
+- `commands.beacon_remove(slot=None, cell=None) -> dict`：选中信标后按 Delete；同格多信标必须传 `slot`
+- `commands.beacon_text(text, slot=None, cell=None) -> dict`：设置信标文本；这是显式保留的 native 例外
 
-- `production.produce(type, count=1) -> dict`：提交生产；建筑一次一座，返回 `confirmed`
-- `production.control(action, line) -> dict`：`action` 为 `suspend` / `resume` / `cancel_current`；`line` 为 `structures` / `defense` / `infantry` / `vehicles` / `naval` / `aircraft`
-- `production.place(type, x, y) -> dict`：放置已完工建筑，返回逐格放置原因
-- `production.place_query(type, cells) -> dict`：只读查询放置合法性，最多 1024 格
-
-`type` 取自 `observe.list_buildable` 或 `observe.production_state`；按返回的类型标识或名称填写。
-
-### 建筑、编组、信标、超武
-
-- `buildings.redeploy(building_id, x, y) -> dict`：回收为基地车
-- `buildings.unload(building_id) -> dict`：撤出驻军
-- `buildings.primary(building_id) -> dict`：设主工厂；已是主工厂时 `changed=false` 且不发送事件，不会取消
-- `buildings.rally(building_id, x, y) -> dict`：设集结点（与 `commands.set_rally` 等价）
-- `groups.set(name, unit_ids) -> dict` / `groups.query() -> dict` / `groups.clear(name) -> dict`：保存、查询、删除会话编组
-- `beacons.place(cell_x, cell_y) -> dict`：放置信标
-- `beacons.remove(slot=None, cell_x=None, cell_y=None) -> dict`：删除信标
-- `beacons.text(text, slot=None, cell_x=None, cell_y=None) -> dict`：设置信标文本
-- `superweapon.launch(index, x, y) -> dict`：发射超武；`index` 来自 `observe.game_info` 当前玩家的 `superweapons` 序号，序号 3、4 改用 `superweapon.chronosphere`
-- `superweapon.chronosphere(source_x, source_y, target_x, target_y) -> dict`：两段式超时空
-
-### UI 原语
+## UI 原语
 
 - `ui.select(*object_ids) -> dict`：设置精确选中集
 - `ui.click(cell, object_id=None) -> dict`：左键点击地图格；给 `object_id` 时点击该对象
+- `ui.click_object(object_id, cell) -> dict`：带显式 cell 的左键点对象
 - `ui.set_mode(mode, on) -> dict`：切换显示模式，`mode` 为 `repair` / `sell` / `waypoint` / `beacon`
+- `ui.command(name, wwkey=0) -> dict`：执行 UI 命令，如 `StopObject` / `DeployObject` / `ScatterObject` / `Delete`
+- `ui.sidebar_tab(tab) -> dict`：切换侧栏页签
+- `ui.sidebar_cameos(tab) -> list`：列出页签上的 cameo，格式 `type:index`
+- `ui.sidebar_cameo(tab, item_type, item_index, right_click=False, shift=False) -> dict`：点击 cameo
+- `ui.right_click() -> dict`：右键
+- `ui.place_building(type, cell) -> dict`：放置已完工建筑
+- `ui.superweapon_click(index, cell, target_id=None) -> dict`：超武点击
+- `ui.beacon_place(cell) -> dict` / `ui.beacon_select(cell) -> dict` / `ui.beacon_delete() -> dict`：信标原语
+- `ui.path_loop(cell) -> dict`：闭合路径节点
+- `ui.area_guard(cell) -> dict`：Ctrl+Alt 区域守卫点击
+- `ui.sequence(operations) -> dict`：一次 UI 序列
 
-### 事件与时钟
+原语层不做归属、就绪、边界等业务校验；这些由 `commands.*` 负责。
+
+## 调试路径
+
+`game.debug` 仅在 `RA2YR_DEBUG_API=1` 时挂载，包含旧 `orders.*`、`production.*`、`buildings.*`、`beacons.*`、`superweapon.*`。这些是 proto/native 路径，不写进日常文档，也不应用于验证 UI 语义。
+
+## 事件与时钟
 
 - `events.subscribe(name, types=None, where=None, cooldown_frames=0) -> dict`：`name` 是本地订阅名；`types` 过滤事件名；`where` 按事件 `data` 字段等值过滤；命中后以 `game_event` 通知送达，含 `event`、`frame`、`data`、`interrupt`
 - `events.unsubscribe(name) -> dict`：取消订阅

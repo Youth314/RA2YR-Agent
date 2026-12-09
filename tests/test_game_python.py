@@ -139,9 +139,41 @@ class FakePort:
         self.last_ui = ("click_object", object_id, cell)
         return {"submitted": True}
 
+    def ui_command(self, *, name, wwkey=0):
+        self.last_ui = ("command", name, wwkey)
+        return {"submitted": True, "command": name}
+
     def ui_set_mode(self, *, mode, on):
         self.last_ui = ("mode", mode, on)
         return {"submitted": True}
+
+
+class SidebarPort(FakePort):
+    def __init__(self):
+        self.produced = 0
+        self.cameo_clicks = []
+
+    def _resolve_type(self, type_name):
+        return {"type_id": "MTNK", "type_name": "MTNK", "line": "vehicles",
+                "abstract_type": 1, "array_index": 2}
+
+    def ui_sidebar_cameos(self, *, tab):
+        return ["1:2"] if tab == 3 else []
+
+    def ui_sidebar_cameo(self, *, tab, item_type, item_index,
+                         right_click=False, shift=False):
+        self.cameo_clicks.append((tab, item_type, item_index, right_click, shift))
+        if not right_click:
+            self.produced += 1
+        return {"submitted": True}
+
+    def get_production_state(self):
+        current = {"type_id": "MTNK", "type_name": "MTNK"} if self.produced else None
+        queue = ([{"type_id": "MTNK", "type_name": "MTNK",
+                   "count": self.produced - 1}] if self.produced > 1 else [])
+        return {"lines": [{"line": "vehicles", "has_factory": True,
+                           "current": current, "queue": queue,
+                           "paused": False, "ready_to_place": False}]}
 
 
 class RunnerTests(unittest.TestCase):
@@ -191,13 +223,13 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(result["status"], "ok")
             self.assertIn("42", result["stdout"])
 
-    def test_orders_facade(self):
+    def test_old_orders_namespace_is_hidden(self):
         with tempfile.TemporaryDirectory() as home:
             result = GamePythonRunner(FakePort(), Path(home)).run(
-                code="print(game.orders.move([1, 2], 10, 20))",
+                code="print(game.commands.move([1, 2], (10, 20)))",
                 file=None, timeout_s=10)
             self.assertEqual(result["status"], "ok")
-            self.assertIn("move", result["stdout"])
+            self.assertIn("completed_steps", result["stdout"])
 
     def test_notify_through_worker(self):
         from ra2yr_agent.mcp.events import EventHub
@@ -225,12 +257,43 @@ class RunnerTests(unittest.TestCase):
                 {"op": "set_mode", "mode": "repair", "on": True},
             ]))
 
+    def test_produce_uses_sidebar_cameos_and_reports_the_delta(self):
+        port = SidebarPort()
+        with tempfile.TemporaryDirectory() as home:
+            result = GamePythonRunner(port, Path(home)).run(
+                code="print(game.commands.produce('MTNK', 2))",
+                file=None, timeout_s=10)
+            self.assertEqual(result["status"], "ok")
+            self.assertIn("'observed': 2", result["stdout"])
+            self.assertEqual(len(port.cameo_clicks), 2)
+
+    def test_commands_stop_uses_the_ui_command(self):
+        port = FakePort()
+        with tempfile.TemporaryDirectory() as home:
+            result = GamePythonRunner(port, Path(home)).run(
+                code="print(game.commands.stop([1]))", file=None, timeout_s=10)
+            self.assertEqual(result["status"], "ok")
+            self.assertIn("StopObject", result["stdout"])
+            self.assertEqual(port.last_ui, ("command", "StopObject", 0))
+
+    def test_debug_namespace_is_opt_in(self):
+        with tempfile.TemporaryDirectory() as home:
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("RA2YR_DEBUG_API", None)
+                result = GamePythonRunner(FakePort(), Path(home)).run(
+                    code="print(hasattr(game, 'debug'))", file=None, timeout_s=10)
+                self.assertEqual(result["stdout"].strip(), "False")
+            with patch.dict(os.environ, {"RA2YR_DEBUG_API": "1"}):
+                result = GamePythonRunner(FakePort(), Path(home)).run(
+                    code="print(hasattr(game, 'debug'))", file=None, timeout_s=10)
+                self.assertEqual(result["stdout"].strip(), "True")
+
     def test_expanded_observation_and_buildings(self):
         with tempfile.TemporaryDirectory() as home:
             result = GamePythonRunner(FakePort(), Path(home)).run(
                 code=("print(game.observe.production_state())\n"
                       "print(game.observe.map_cells(1, 2))\n"
-                      "print(game.buildings.rally(3, 4, 5))\n"),
+                      "print(game.observe.player_state())\n"),
                 file=None, timeout_s=10)
             self.assertEqual(result["status"], "ok")
             self.assertIn("lines", result["stdout"])
@@ -308,11 +371,15 @@ class SpecTests(unittest.TestCase):
         names = {item["name"] for item in method_table()}
         self.assertIn("observe.units", names)
         self.assertIn("clock.wait_frames", names)
-        self.assertIn("orders.move", names)
-        self.assertIn("beacons.place", names)
-        self.assertIn("ui.click", names)
-        self.assertIn("buildings.rally", names)
-        self.assertIn("superweapon.launch", names)
+        self.assertIn("commands.stop", names)
+        self.assertIn("commands.produce", names)
+        self.assertIn("commands.primary", names)
+        self.assertIn("commands.beacon_place", names)
+        self.assertIn("commands.set_rally", names)
+        self.assertIn("commands.fire", names)
+        self.assertIn("ui.command", names)
+        self.assertNotIn("orders.move", names)
+        self.assertNotIn("buildings.rally", names)
         self.assertIn("game: _Game", stub_text())
 
 

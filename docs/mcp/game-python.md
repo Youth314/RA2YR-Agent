@@ -1,6 +1,6 @@
 # game_python 工具
 
-`game_python` 是 MCP 的系统元工具：模型提交 Python 代码或工作区脚本，由独立 worker 执行。暴露只读观察、非 UI 写命令、基础 UI 操作和帧等待。
+`game_python` 是 MCP 的系统元工具：模型提交 Python 代码或工作区脚本，由独立 worker 执行。暴露只读观察、UI 语义命令、UI 原语和帧等待。
 
 ## 参数
 

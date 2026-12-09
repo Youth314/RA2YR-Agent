@@ -714,6 +714,7 @@ class EnginePort:
         return self.ui_sequence([
             {"op": "set_mode", "mode": "beacon", "on": True},
             {"op": "click", "cell": cell},
+            {"op": "set_mode", "mode": "beacon", "on": False},
         ])
 
     def ui_beacon_select(self, cell: tuple[int, int]) -> dict[str, Any]:

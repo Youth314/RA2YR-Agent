@@ -25,7 +25,7 @@
 
 ## M1 设计
 
-- 公开层：`game.ui` 用 `GameAPI`；`game.commands` 用 `GameCommands`；`game.orders` 暂留旧路径。
+- 公开层：`game.ui` 是原语层；`game.commands` 是默认语义层；旧 `game.orders/production/buildings/beacons/superweapon` 默认不暴露，仅在 `RA2YR_DEBUG_API=1` 时挂到 `game.debug`。
 - 方法：`move/force_move/attack/force_attack/attack_move/guard`、`repair/sell/set_rally`；显式语义方法共享内部 order builder。
 - 批量：`repair/sell` 接收建筑列表，一次序列。
 - 选中集：每个操作显式设置，不复用上一次选中。
@@ -57,7 +57,8 @@
 - [ ] P2 两级快照与 generation 键控完成
 - [ ] P3–P4 能力迁移，原生 fallback 有明确清单
 - [ ] P5–P6 stage/路径/状态完成，双路径删除
-- [ ] M1 GameAPI/GameCommands 接入 game_python
+- [x] M1 GameAPI/GameCommands 接入 game_python
+- [x] game_python 三层门面（observe/commands/ui）与受控 debug；旧写路径默认不可达
 - [ ] M2 SessionRouter、事件/notify/outbox 完成
 - [ ] M3 默认 actions 迁移，旧 tools 删除
 - [ ] M4 路径/Wait/deadline/性能验证完成
