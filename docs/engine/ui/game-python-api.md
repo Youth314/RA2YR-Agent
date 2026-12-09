@@ -84,7 +84,8 @@
 
 ### 超武与信标
 
-- `commands.fire(index, cell=None, target_id=None) -> dict`：发射超武；`index` 是 `observe.game_info` 里当前玩家 `superweapons` 的 `type`。必须先确认该类型已授予且 `charged=true`，否则拒绝；`cell` 与 `target_id` 二选一。发射前会清掉 repair/sell/beacon/waypoint 等残留侧栏模式，发射后轮询 `charged` 是否变成 false；只有看到消耗才返回 `fired:true`，否则 `fired:false/outcome:"rejected"` 并说明可能被残留模式或无效目标吃掉。超时空（序号 3/4）的两段式 UI 尚未封装，会明确拒绝，暂用 `game.debug.superweapon.chronosphere` 对照
+- `commands.fire(index, cell=None, target_id=None) -> dict`：发射超武；`index` 是 `observe.game_info` 里当前玩家 `superweapons` 的 `type`。必须先确认该类型已授予且 `charged=true`，否则拒绝；`cell` 与 `target_id` 二选一。发射前会清掉 repair/sell/beacon/waypoint 等残留侧栏模式，发射后轮询 `charged` 是否变成 false；只有看到消耗才返回 `fired:true`，否则 `fired:false/outcome:"rejected"` 并说明可能被残留模式或无效目标吃掉。超时空（序号 3/4）请改用 `commands.chronosphere`；`commands.fire` 会明确拒绝。
+- `commands.chronosphere(source, target) -> dict`：两段式 UI：先点 Chronosphere 图标并点源格，再点目标格；源格与目标格必须不同、都在地图内。返回 `fired/outcome`，只有源超武 `charged` 被观察到消耗才 `ok`；第二段进入后失败可能已消耗充能，不能重试。
 - `commands.beacon_place(cell) -> dict`：开信标模式、点击、关模式。同一格已有信标（含己方/盟友）时直接拒绝，返回可读的 `beacon_occupied`（next_action=`choose_cell`），避免同格多信标无法按 slot 编辑
 - `commands.beacon_remove(slot=None, cell=None) -> dict`：选中信标后按 Delete；同格多信标必须传 `slot`
 - `commands.beacon_text(text, slot=None, cell=None) -> dict`：设置信标文本；这是显式保留的 native 例外

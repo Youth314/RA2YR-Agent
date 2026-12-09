@@ -249,6 +249,10 @@ message UiSuperweapon {
   bool submitted = 6;
   // Result only: an action was produced and the target click was dispatched.
   bool fired = 7;
+  // Leave Display+0x11B8 armed after the click (Chronosphere stage 1).
+  bool keep_mode = 8;
+  // Result only: Display+0x11B8 after the click.
+  int32 sw_index = 9;
 }
 
 // Enumerates or clicks a sidebar cameo by AbstractType/ItemIndex.

@@ -901,8 +901,11 @@ class EnginePort:
             right_click=right_click, shift=shift)
 
     def ui_superweapon(self, *, index: int, cell: tuple[int, int],
-                       target_id: int | None = None) -> dict[str, Any]:
+                       target_id: int | None = None,
+                       keep_mode: bool = False) -> dict[str, Any]:
         """Click a SuperWeaponType target; index is the 0..11 type enum."""
+        if not isinstance(keep_mode, bool):
+            raise ValueError("keep_mode must be a boolean")
         if isinstance(index, bool) or not isinstance(index, int) or index < 0:
             raise ValueError("index must be a nonnegative integer")
         if (not isinstance(cell, tuple) or len(cell) != 2 or
@@ -915,7 +918,8 @@ class EnginePort:
         self._require_in_game()
         address = None if target_id is None else self._pool.resolve_address(target_id)
         return self._game_commands().ui_superweapon(
-            index=index, cell=cell, object_address=address)
+            index=index, cell=cell, object_address=address,
+            keep_mode=keep_mode)
 
     def ui_place_building(self, *, type: str,
                           cell: tuple[int, int]) -> dict[str, Any]:

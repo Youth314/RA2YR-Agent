@@ -183,6 +183,10 @@ class Commands:
             "cell": None if cell is None else list(cell),
             "target_id": target_id})
 
+    def chronosphere(self, source, target):
+        return self._rpc.call("commands.chronosphere", {
+            "source": list(source), "target": list(target)})
+
     def beacon_place(self, cell):
         return self._rpc.call("commands.beacon_place", {"cell": list(cell)})
 
@@ -350,9 +354,14 @@ class UI:
     def right_click(self):
         return self._rpc.call("ui.right_click")
 
-    def superweapon_click(self, index, cell, target_id=None):
+    def superweapon_click(self, index, cell, target_id=None, keep_mode=False):
         return self._rpc.call("ui.superweapon", {
-            "index": int(index), "cell": list(cell), "target_id": target_id})
+            "index": int(index), "cell": list(cell), "target_id": target_id,
+            "keep_mode": bool(keep_mode)})
+
+    def chronosphere(self, source, target):
+        return self._rpc.call("commands.chronosphere", {
+            "source": list(source), "target": list(target)})
 
     def beacon_place(self, cell):
         return self._rpc.call("ui.beacon_place", {"cell": list(cell)})

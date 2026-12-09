@@ -84,10 +84,12 @@ class RA2YRCppGameCommands:
                 "available": list(response.available)}
 
     def ui_superweapon(self, *, index: int, cell: tuple[int, int],
-                       object_address: int | None = None) -> dict[str, Any]:
+                       object_address: int | None = None,
+                       keep_mode: bool = False) -> dict[str, Any]:
         """Click a SuperWeaponType target; index is the 0..11 type enum."""
         request = self.proto.commands_game.UiSuperweapon(
-            index=int(index), cell_x=int(cell[0]), cell_y=int(cell[1]))
+            index=int(index), cell_x=int(cell[0]), cell_y=int(cell[1]),
+            keep_mode=bool(keep_mode))
         if object_address is not None:
             request.has_object = True
             request.object_address = int(object_address)
@@ -97,7 +99,8 @@ class RA2YRCppGameCommands:
                 "UI superweapon submission is unknown: missing game-loop "
                 "receipt; do not automatically retry")
         return {"submitted": bool(response.submitted),
-                "fired": bool(response.fired)}
+                "fired": bool(response.fired),
+                "sw_index": int(response.sw_index)}
 
     def ui_place_building(self, *, object_address: int,
                           cell: tuple[int, int]) -> dict[str, Any]:

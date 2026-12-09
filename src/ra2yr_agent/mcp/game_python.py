@@ -434,7 +434,7 @@ class GamePythonRunner:
                     f"superweapon type {index} is not charged yet")
             if index in (3, 4):
                 raise GamePythonError(
-                    "chronosphere requires the two-stage UI command, not yet migrated")
+                    "chronosphere requires commands.chronosphere (two-stage UI)")
             cell = (tuple(int(v) for v in params["cell"])
                     if params.get("cell") else None)
             if cell is None:
@@ -470,6 +470,74 @@ class GamePythonRunner:
                                "no charge was consumed; the click was likely "
                                "consumed by a residual UI mode or an invalid target",
                     "ui": self._result(ui)}
+        if method == "commands.chronosphere":
+            source = tuple(int(v) for v in params["source"])
+            target = tuple(int(v) for v in params["target"])
+            if source == target:
+                raise GamePythonError("source and target cells must differ")
+            self._port.refresh_state(force=True)
+            width, height = self._port._map_size
+            for label, cell in (("source", source), ("target", target)):
+                if (cell[0] >= width or cell[1] >= height):
+                    raise GamePythonError(f"{label} cell is outside the map")
+            info = self._port.get_game_info()
+            player = next((row for row in info.get("players", ())
+                           if row.get("current_player")), None)
+            source_power = next((row for row in
+                                 ((player or {}).get("superweapons") or ())
+                                 if int(row.get("type", -1)) == 3), None)
+            if source_power is None or not source_power.get("charged"):
+                raise GamePythonError("Chronosphere is not charged")
+            first = self._port.ui_superweapon(
+                index=3, cell=source, keep_mode=True)
+            if not first.get("fired") or int(first.get("sw_index", -1)) != 4:
+                self._port.ui_right_click()
+                return {"submitted": True, "fired": False,
+                        "outcome": "rejected", "changed": False,
+                        "warning": "source click did not arm the destination stage"}
+            self._port.wait_frames(1, timeout=2)
+            try:
+                second = self._port.ui_superweapon(
+                    index=4, cell=target, keep_mode=False)
+            except Exception as error:  # noqa: BLE001 - first stage already armed
+                try:
+                    self._port.ui_right_click()
+                except Exception:  # noqa: BLE001 - best effort cancel
+                    pass
+                return {"submitted": True, "fired": None,
+                        "outcome": "unknown", "changed": None,
+                        "warning": f"destination click failed after source "
+                                   f"activation; no automatic retry: {error}"}
+            after = None
+            try:
+                for _ in range(15):
+                    self._port.wait_frames(2, timeout=3)
+                    self._port.refresh_state(force=True)
+                    info = self._port.get_game_info()
+                    player = next((row for row in info.get("players", ())
+                                   if row.get("current_player")), None)
+                    after = next((row for row in
+                                  ((player or {}).get("superweapons") or ())
+                                  if int(row.get("type", -1)) == 3), None)
+                    if after is not None and not after.get("charged"):
+                        break
+            except Exception as error:  # noqa: BLE001 - submitted, unknown
+                return {"submitted": True, "fired": None,
+                        "outcome": "unknown", "changed": None,
+                        "warning": f"warp submitted but the charge could not "
+                                   f"be observed: {error}"}
+            fired = bool(after is not None and not after.get("charged"))
+            return {"source": {"x": source[0], "y": source[1]},
+                    "target": {"x": target[0], "y": target[1]},
+                    "submitted": True, "fired": fired,
+                    "outcome": "ok" if fired else "partial",
+                    "changed": fired,
+                    "charged": None if after is None else after.get("charged"),
+                    "warning": "" if fired else
+                               "destination was dispatched but the source charge "
+                               "was not observed as consumed; do not retry",
+                    "first": self._result(first),
+                    "second": self._result(second)}
         if method == "commands.beacon_place":
             cell = tuple(int(v) for v in params["cell"])
             ui = self._port.ui_beacon_place(cell)
@@ -651,7 +719,8 @@ class GamePythonRunner:
             return self._port.ui_superweapon(
                 index=int(params["index"]),
                 cell=tuple(int(v) for v in params["cell"]),
-                target_id=params.get("target_id"))
+                target_id=params.get("target_id"),
+                keep_mode=bool(params.get("keep_mode", False)))
         if method == "ui.beacon_place":
             return self._port.ui_beacon_place(
                 tuple(int(v) for v in params["cell"]))
