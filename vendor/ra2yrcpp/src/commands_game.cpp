@@ -16,6 +16,7 @@
 #include "types.h"
 
 #include <SessionClass.h>
+#include <BuildingClass.h>
 #include <DisplayClass.h>
 #include <CommandClass.h>
 #include <FactoryClass.h>
@@ -1925,46 +1926,49 @@ auto ui_place_building() {
       // provides the build data and the building provides the type. Passing
       // the building in the factory slot leaves CurrentBuildingType null and
       // the next placement tick dereferences it.
-      auto* building = reinterpret_cast<TechnoClass*>(args.object_address());
+      auto* building = reinterpret_cast<BuildingClass*>(
+          static_cast<std::uintptr_t>(args.object_address()));
       auto* house = reinterpret_cast<HouseClass*>(player->self());
-      FactoryClass* native_factory = nullptr;
-      if (auto* factories = FactoryClass::Array.get()) {
-        for (auto* candidate : *factories) {
-          if (candidate != nullptr && candidate->Object == building &&
-              candidate->Owner == house) {
-            native_factory = candidate;
-            break;
+      // The engine keeps the placement type in 0x880990. A rejected click
+      // leaves it set so the player can try another cell; reuse that mode
+      // instead of failing the begin call.
+      auto* active_type = *reinterpret_cast<BuildingTypeClass**>(0x880990);
+      if (active_type != nullptr) {
+        if (active_type != building->Type) {
+          throw std::runtime_error(
+              "another building is already being placed; right-click to cancel it");
+        }
+      } else {
+        FactoryClass* native_factory = nullptr;
+        if (auto* factories = FactoryClass::Array.get()) {
+          for (auto* candidate : *factories) {
+            if (candidate != nullptr && candidate->Object == building &&
+                candidate->Owner == house) {
+              native_factory = candidate;
+              break;
+            }
           }
         }
-      }
-      if (native_factory == nullptr) {
-        throw std::runtime_error("completed building has no live factory");
-      }
-      using BeginPlaceFn = bool(__thiscall*)(void*, void*, void*);
-      const bool begun = reinterpret_cast<BeginPlaceFn>(0x4FB840)(
-          reinterpret_cast<void*>(player->self()),
-          reinterpret_cast<void*>(native_factory),
-          reinterpret_cast<void*>(building));
-      if (!begun) {
-        throw std::runtime_error("cannot begin building placement");
+        if (native_factory == nullptr) {
+          throw std::runtime_error("completed building has no live factory");
+        }
+        using BeginPlaceFn = bool(__thiscall*)(void*, void*, void*);
+        const bool begun = reinterpret_cast<BeginPlaceFn>(0x4FB840)(
+            reinterpret_cast<void*>(house),
+            reinterpret_cast<void*>(native_factory),
+            reinterpret_cast<void*>(building));
+        if (!begun) {
+          throw std::runtime_error("cannot begin building placement");
+        }
       }
       CellStruct cell{};
       cell.X = static_cast<short>(args.cell_x());
       cell.Y = static_cast<short>(args.cell_y());
-      // Let the engine's own click decision validate the cell; a forced
-      // LeftUp here would place on an invalid footprint.
+      // Let the engine's own click decision validate the cell; an invalid
+      // cell keeps the placement mode so the caller can try another cell.
       const int action = dispatch_click(display, cell, nullptr);
-      if (action == 0) {
-        reinterpret_cast<void(__thiscall*)(void*, unsigned)>(0x693840)(
-            display, 0);
-        auto result = args;
-        result.set_placed(false);
-        result.set_submitted(true);
-        command->command_data()->M.PackFrom(result);
-        return;
-      }
       auto result = args;
-      result.set_placed(true);
+      result.set_placed(action != 0);
       result.set_submitted(true);
       command->command_data()->M.PackFrom(result);
     });
