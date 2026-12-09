@@ -37514,7 +37514,7 @@
       "reason": "Declarations for the read-only query commands"
     },
     "src/protocol/ra2yrproto/ra2yrproto/ra2yr.proto": {
-      "sha256": "3cbaa54a7ff9c01285b5296d0a44640a2793767753026096767f12c24c1ee3b1",
+      "sha256": "fcaf143d7a2e8443784f7fcdf5ce57dfb826533ea2f07d79d39cd499a61897a6",
       "reason": "Add unit attack target, passenger details, weapon data, extra unit actions, match score rows, and building footprint visibility; reserve the object footprint flag for a future safe native implementation, and add the building rally point fields, and add the beacon rows and session game mode to the snapshot"
     },
     "src/protocol/ra2yrproto/ra2yrproto/commands_yr.proto": {
@@ -37522,7 +37522,7 @@
       "reason": "Report a per-cell placement verdict with each place query"
     },
     "src/ra2/state_parser.cpp": {
-      "sha256": "5887545c1cdb4035b749ffaffac89b36429113213a3b70f8c909701f04d2075d",
+      "sha256": "d7de74e6e101fe1a9153f63810000c6827a8baa6dad96ec3c08c39783c021f66",
       "mode": "100644",
       "reason": "Parse the local player unit attack target, passenger composition, weapon slot index, and the score screen totals; clear reused messages every frame; derive the explored bit from CopyFlags and export the current visibility and shroud counter; reset the map parse cache when a scenario changes; keep the native building footprint flag off because MapClass/GetBuilding is unsafe during scenario loading, and project TechnoClass::Focus as a building rally point, and project the beacon rows from the global manager. Report InfantryClass::IsDeployed so observe.units distinguishes deployed infantry"
     },
@@ -37652,8 +37652,8 @@
       "reason": "Declare the score screen parser, the cell visibility and shroud counter fields, and the map parse cache reset, and declare the beacon projection"
     },
     "src/commands_yr.cpp": {
-      "sha256": "0c79dc080b3c775e1106d106d988f8e48e18f28a275d1d143fe3c43a146f6f23",
-      "reason": "parse the score screen totals when the state is requested, and report both display checks for every place-query cell"
+      "sha256": "2884f133a05f0dadd7e697d14f70e070f66a2f3a34ce91fdf940aa9f67bf9870",
+      "reason": "parse the score screen totals when the state is requested, and report both display checks for every place-query cell. Convert the clicked cell to the foundation top-left before the native placement checks, matching the real click path"
     },
     "src/native_log.cpp": {
       "sha256": "41ef4e41992c3e1333c4139c4355ff2f11824e10c342763976ec762942a3c782",

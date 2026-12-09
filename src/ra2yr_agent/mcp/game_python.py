@@ -196,6 +196,13 @@ class GamePythonRunner:
             pointer = self._port._pool.resolve_address(
                 building, kind="buildings", owned=True)
             observed = self._port._objects.get(pointer)
+            if observed is not None and not bool(getattr(
+                    observed, "can_be_primary_factory", False)):
+                return {"building_id": building, "submitted": False,
+                        "outcome": "rejected", "changed": False,
+                        "warning": "building type cannot lead a production line; "
+                                   "primary factory only applies to production "
+                                   "buildings and construction yards"}
             if observed is not None and bool(getattr(observed, "is_primary_factory", False)):
                 return {"building_id": building, "submitted": True,
                         "changed": False}
@@ -374,12 +381,29 @@ class GamePythonRunner:
         if method == "commands.fire":
             if (params.get("cell") is None) == (params.get("target_id") is None):
                 raise GamePythonError("exactly one of cell or target_id is required")
+            index = int(params["index"])
+            self._port.refresh_state(force=True)
+            info = self._port.get_game_info()
+            player = next((row for row in info.get("players", ())
+                           if row.get("current_player")), None)
+            powers = (player or {}).get("superweapons") or ()
+            power = next((row for row in powers
+                          if int(row.get("type", -1)) == index), None)
+            if power is None:
+                raise GamePythonError(
+                    f"no superweapon type {index} is granted to the local player")
+            if not power.get("charged"):
+                raise GamePythonError(
+                    f"superweapon type {index} is not charged yet")
+            if index in (3, 4):
+                raise GamePythonError(
+                    "chronosphere requires the two-stage UI command, not yet migrated")
             cell = (tuple(int(v) for v in params["cell"])
                     if params.get("cell") else None)
             if cell is None:
                 cell = self._cells().cell_of(int(params["target_id"]))
             ui = self._port.ui_superweapon(
-                index=int(params["index"]), cell=cell,
+                index=index, cell=cell,
                 target_id=params.get("target_id"))
             return {"submitted": True, "outcome": "ok", "changed": True,
                     "ui": self._result(ui)}

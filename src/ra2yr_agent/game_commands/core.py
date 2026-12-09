@@ -208,9 +208,9 @@ class GameCommands:
                     if mode == "force_attack" and target is None]
         if terminal and terminal[-1] != len(parsed) - 1:
             raise ValueError(
-                "a force-attack point on bare ground must be the last path point")
+                "a force-attack point on the ground must be the last path point")
         if loop and terminal:
-            raise ValueError("a looped path cannot end with force-attack ground")
+            raise ValueError("a looped path cannot end with a ground force-attack")
         if loop and len(parsed) < 3:
             raise ValueError("a looped path needs at least three points")
         self._refresh()

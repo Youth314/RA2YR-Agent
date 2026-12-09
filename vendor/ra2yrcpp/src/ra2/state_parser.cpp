@@ -288,6 +288,9 @@ void ClassParser::Building() {
   T->set_occupants(static_cast<i32>(P->Occupants.Count));
   T->set_being_repaired(P->IsBeingRepaired);
   T->set_is_primary_factory(P->IsPrimaryFactory);
+  T->set_can_be_primary_factory(
+      P->Type != nullptr &&
+      (P->Type->Factory != AbstractType::None || P->Type->ConstructionYard));
   // TechnoClass::Focus (+0x218) is the engine's rally/focus pointer. For a
   // factory it is the destination of newly produced units; the engine applies a
   // rally point by queueing an asynchronous ARCHIVE event that eventually calls

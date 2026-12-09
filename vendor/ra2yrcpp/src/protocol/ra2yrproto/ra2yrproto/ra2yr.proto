@@ -343,6 +343,9 @@ message Object {
   TargetClass target = 31;
   // Raw target pointer, used to map the target onto a pooled observation.
   uint32 pointer_target = 32;
+  // Whether the building type can lead a production line (factory or
+  // construction yard). A UI-set primary on anything else is a no-op.
+  bool can_be_primary_factory = 36;
   // Reserved for a future safe native footprint check. The parser keeps it
   // false because MapClass/GetBuilding is unsafe during scenario loading; the
   // Python projection derives building visibility from the map cells instead.

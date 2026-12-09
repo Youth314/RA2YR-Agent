@@ -321,7 +321,8 @@ class SplitStateTests(unittest.TestCase):
         full = engine.query_buildings(fields=["*"])["buildings"][0]
         self.assertEqual(set(full), {"id", "visible", "observed_frame", "type_id", "type_name",
                                      "owner_house_id", "is_mine", "health", "position", "garrison",
-                                     "being_repaired", "is_primary_factory", "rally_point"})
+                                     "being_repaired", "is_primary_factory",
+                                     "can_be_primary_factory", "rally_point"})
         self.assertIsNone(full["rally_point"])
         self.assertEqual(engine.query_buildings(owner="self")["returned"], 0)
         self.assertEqual(engine.query_buildings(owner=1)["returned"], 1)

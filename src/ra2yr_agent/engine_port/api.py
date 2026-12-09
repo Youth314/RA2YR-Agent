@@ -774,6 +774,14 @@ class EnginePort:
                 any(isinstance(v, bool) or not isinstance(v, int) or v < 0
                     for v in cell)):
             raise ValueError("cell must be a nonnegative (x, y) tuple")
+        self.refresh_state(force=True)
+        self._require_in_game()
+        for row in self._player_state.get("beacons") or ():
+            if (row.get("cell_x"), row.get("cell_y")) == cell:
+                raise ActionError(
+                    "beacon_occupied",
+                    f"a beacon already occupies cell {cell}; choose another cell",
+                    retryable=True)
         return self.ui_sequence([
             {"op": "set_mode", "mode": "beacon", "on": True},
             {"op": "click", "cell": cell},
@@ -1358,6 +1366,13 @@ class EnginePort:
         # the object stays local and nobody else can ever see it.
         self._require_beacon_session()
         self._require_beacon_house()
+        for row in self._player_state.get("beacons") or ():
+            if (row.get("cell_x"), row.get("cell_y")) == (cell_x, cell_y):
+                raise ActionError(
+                    "beacon_occupied",
+                    f"a beacon already occupies cell ({cell_x}, {cell_y}); "
+                    "choose another cell",
+                    retryable=True)
         # Three slots per house; the native call refuses silently when full.
         if len(self._own_beacons()) >= BEACON_SLOTS:
             raise ActionError(

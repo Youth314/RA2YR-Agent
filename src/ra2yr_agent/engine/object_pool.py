@@ -21,7 +21,8 @@ UNIT_FIELDS = frozenset({
 BUILDING_FIELDS = ((UNIT_FIELDS - {"mission", "veterancy", "passengers", "passenger_types",
                                    "inside_transport", "target", "weapon", "type_name_zh",
                                    "deployed", "deploying"})
-                   | {"garrison", "being_repaired", "is_primary_factory", "rally_point"})
+                   | {"garrison", "being_repaired", "is_primary_factory",
+                      "can_be_primary_factory", "rally_point"})
 #: Always returned when the caller names fields, so a row can be referenced later.
 IDENTITY_FIELDS = ("id", "visible", "observed_frame")
 #: Returned when the caller passes no field list: what an agent needs most often.

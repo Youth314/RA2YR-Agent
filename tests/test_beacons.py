@@ -118,7 +118,7 @@ class PlaceBeaconTests(BeaconTestBase):
         self.reader.state.beacons = [beacon(0, 1, 1), beacon(1, 2, 2),
                                      beacon(2, 3, 3)]
         with self.assertRaises(ActionError) as caught:
-            self.port.place_beacon(cell_x=4, cell_y=4)
+            self.port.place_beacon(cell_x=0, cell_y=0)
         self.assertEqual(caught.exception.code, "beacon_limit")
         self.assertFalse(caught.exception.retryable)
         self.assertEqual(self.commands.beacon_calls, [])
@@ -137,7 +137,7 @@ class PlaceBeaconTests(BeaconTestBase):
             beacon(1, 2, 2, mine=False, owner=1),
             beacon(2, 3, 3, mine=False, owner=1),
         ]
-        self.port.place_beacon(cell_x=3, cell_y=3)
+        self.port.place_beacon(cell_x=0, cell_y=0)
         self.assertEqual(len(self.commands.beacon_calls), 1)
 
     def test_arguments_are_checked_before_the_game_is_touched(self):

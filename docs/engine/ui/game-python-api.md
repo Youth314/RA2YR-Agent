@@ -31,7 +31,7 @@
 ## 观察
 
 - `observe.units(**filters) -> dict`：查询已观测单位；返回 `units` 与 `frame`。filters：`id`、`type_name`、`owner`（`self`，或玩家编号及其纯数字字符串）、`visible`、`fields`；取交集。
-- `observe.buildings(**filters) -> dict`：查询已观测建筑；返回 `buildings` 与 `frame`。filters 同 `observe.units`。
+- `observe.buildings(**filters) -> dict`：查询已观测建筑；返回 `buildings` 与 `frame`。filters 同 `observe.units`。建筑行含 `can_be_primary_factory`（该类型是否能领导产线：生产建筑或基地车/建造厂）与 `is_primary_factory`（当前是否已是主工厂）。
 - `observe.game_info() -> dict`：对局阶段（`stage=2` 表示 `in_game`）、帧号、玩家名单、国家、败北状态与 `superweapons` 序号表。
 - `observe.player_state() -> dict`：当前玩家的身份、资金、电力与信标（`slot` 用于删除或改字）。
 - `observe.production_state() -> dict`：按侧边栏顺序返回六条产线；`has_factory` 只表示该产线是否设置了主工厂指针，**不是产线可用性**；`current` 是在产物品，`queue` 是后续队列，`ready_to_place` 表示建筑已完工等待放置。该投影按主工厂指针归线，主工厂指针为空时可能漏掉实际产线；需要可靠状态时用 `observe.production_status(type)`。
@@ -56,14 +56,14 @@
 - `commands.deploy(objects) -> dict`：D 命令；单位部署/收起、运输卸载、建筑撤驻军。载具卸载只有在载具静止时才生效，移动中执行会无效（游戏机制）
 - `commands.scatter(objects) -> dict`：散开
 - `commands.enter(unit_ids, target_id) -> dict`：选中单位后点击目标；占领、渗透、维修、进入统一由引擎判定
-- `commands.path(unit_ids, points, loop=False) -> dict`：路径/巡逻；每个点可以是 `(x, y)`、`{"target": id}` 或带 `mode` 的映射，`mode` 为 `move`、`attack`、`attack_move`、`force_move`、`force_attack`；指向无覆盖物地面的 `force_attack` 必须是最后一个点
+- `commands.path(unit_ids, points, loop=False) -> dict`：路径/巡逻，**至少两个点**；只有一个目的地时用 `commands.move`。每个点可以是 `(x, y)`、`{"target": id}` 或带 `mode` 的映射，`mode` 为 `move`、`attack`、`attack_move`、`force_move`、`force_attack`。`force_attack` 指向地面（包括矿石等可破坏覆盖物）时必须是最后一个点；指向对象的 `force_attack` 可以作为中间点
 
 ### 建筑
 
 - `commands.repair(building_ids, on=True) -> dict`：设置维修状态；进入维修模式逐座点击，只点击当前状态与目标不同的建筑
 - `commands.sell(building_ids) -> dict`：批量变卖建筑（进入变卖模式逐座点击）
 - `commands.set_rally(building_id, cell) -> dict`：设置建筑集结点
-- `commands.primary(building_id) -> dict`：设主工厂；已经是主工厂时返回 `changed=false` 且不点击，不会取消
+- `commands.primary(building_id) -> dict`：设主工厂；只有 `can_be_primary_factory=true` 的建筑（生产建筑或建造厂）可以设置，其他类型返回 `submitted:false/outcome:"rejected"` 并说明原因；已经是主工厂时返回 `changed=false` 且不点击，不会取消
 - `commands.redeploy(building_id, cell) -> dict`：选中基地车后点击目标格，收起并移动
 - `commands.deploy` 已覆盖建筑撤驻军，不再单独提供 `unload` 方法
 
@@ -77,8 +77,8 @@
 
 ### 超武与信标
 
-- `commands.fire(index, cell=None, target_id=None) -> dict`：发射超武；`index` 来自 `observe.game_info` 的 `superweapons` 序号；`cell` 与 `target_id` 二选一。超时空（序号 3/4）的两段式 UI 尚未封装，暂用 `game.debug.superweapon.chronosphere` 对照
-- `commands.beacon_place(cell) -> dict`：开信标模式、点击、关模式
+- `commands.fire(index, cell=None, target_id=None) -> dict`：发射超武；`index` 是 `observe.game_info` 里当前玩家 `superweapons` 的 `type`。必须先确认该类型已授予且 `charged=true`，否则拒绝；`cell` 与 `target_id` 二选一。超时空（序号 3/4）的两段式 UI 尚未封装，会明确拒绝，暂用 `game.debug.superweapon.chronosphere` 对照
+- `commands.beacon_place(cell) -> dict`：开信标模式、点击、关模式。同一格已有信标（含己方/盟友）时直接拒绝，避免同格多信标无法按 slot 编辑
 - `commands.beacon_remove(slot=None, cell=None) -> dict`：选中信标后按 Delete；同格多信标必须传 `slot`
 - `commands.beacon_text(text, slot=None, cell=None) -> dict`：设置信标文本；这是显式保留的 native 例外
 
