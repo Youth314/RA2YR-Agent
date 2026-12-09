@@ -204,6 +204,24 @@ class GameCommands:
         parsed = [self._path_point(point) for point in points]
         if len(parsed) < 2:
             raise ValueError("a path needs at least two points")
+        object_points = [(index, target, mode)
+                         for index, (_, target, mode) in enumerate(parsed)
+                         if target is not None]
+        if object_points:
+            if len(object_points) > 1:
+                raise ValueError(
+                    "a path can use one object target, and it must be the first "
+                    "point; object ids cannot be used after Wait, so issue "
+                    "separate commands for multiple targets")
+            index, _, mode = object_points[0]
+            if index != 0:
+                raise ValueError(
+                    "an object target must be the first path point; object ids "
+                    "cannot be used after Wait")
+            if mode == "force_move":
+                raise ValueError(
+                    "force_move applies to ground cells; use force_attack for "
+                    "an object target")
         terminal = [index for index, (_, target, mode) in enumerate(parsed)
                     if mode == "force_attack" and target is None]
         if terminal and terminal[-1] != len(parsed) - 1:

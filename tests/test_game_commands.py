@@ -102,7 +102,6 @@ class GameCommandTests(unittest.TestCase):
 
     def test_path_points_can_target_objects_and_set_modifiers(self):
         self.commands.path([1], [
-            (1, 2),
             {"target": 10},
             {"cell": (3, 4), "mode": "force_move"},
             {"cell": (5, 6), "mode": "force_attack"},
@@ -110,8 +109,6 @@ class GameCommandTests(unittest.TestCase):
         self.assertEqual(self.last(), (
             SetSelection((1,)),
             SetMode("waypoint", True),
-            Click((1, 2)),
-            Wait(2),
             Click((5, 6), object_id=10),
             Wait(2),
             SetModifiers(alt=True),
