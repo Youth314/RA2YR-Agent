@@ -520,7 +520,7 @@ class EnginePort:
                     "has_factory": False, "current": None,
                     "factory_current": None, "is_current": False,
                     "queued": 0, "total": 0, "paused": False,
-                    "ready_to_place": False}
+                    "on_hold": False, "ready_to_place": False}
         factory, current_entry, current, queued = next(
             (match for match in matches if match[2] is not None), matches[0])
         total = sum((1 if match[2] is not None else 0) + match[3]
@@ -541,6 +541,7 @@ class EnginePort:
             "queued": int(queued),
             "total": int(total),
             "paused": bool(getattr(factory, "is_suspended", False) and not ready),
+            "on_hold": bool(getattr(factory, "on_hold", False)),
             "ready_to_place": ready,
         }
 

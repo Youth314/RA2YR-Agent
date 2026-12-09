@@ -53,7 +53,7 @@ METHODS: tuple[Method, ...] = (
            "等待帧推进并返回到达的帧号，不发送游戏操作"),
     Method("observe.list_buildable", "observe.list_buildable(**filters) -> dict", "查询当前可建造项"),
     Method("observe.production_state", "observe.production_state() -> dict", "查询六条产线状态（按主工厂指针归线）"),
-    Method("observe.production_status", "observe.production_status(type) -> dict", "按类型查询真实在产/排队/暂停/就绪状态"),
+    Method("observe.production_status", "observe.production_status(type) -> dict", "按类型查询在产/排队/暂停/on_hold/就绪状态"),
     Method("observe.place_query", "observe.place_query(type, cells) -> dict", "引擎放置预检：legal 候选与逐格 proximity/can_place（锚点级）"),
     Method("observe.map_cells", "observe.map_cells(x, y, width=1, height=1, fields=None) -> dict", "读取地图矩形"),
     Method("groups.set", "groups.set(name, unit_ids) -> dict", "保存会话编组"),
