@@ -228,6 +228,24 @@ class GamePythonRunner:
             if status["total"] == 0:
                 raise GamePythonError(
                     f'"{type_name}" is not in production; the cameo would only queue a new item')
+            current = status.get("current") or {}
+            is_current = current.get("type_id") == item["type_id"]
+            if method == "commands.cancel" and params.get("all"):
+                ui = sidebar.click(item, tab, right_click=True, shift=True)
+                after = self._port.production_status(type=type_name)
+                return {"submitted": True, "outcome": "ok", "changed": True,
+                        "paused": bool(after.get("paused")),
+                        "ui": self._result(ui)}
+            if method in {"commands.pause", "commands.resume"} and not is_current:
+                raise GamePythonError(
+                    f'"{type_name}" is queued, not the current item; pause/resume '
+                    "only apply to the item being produced")
+            if method == "commands.cancel" and not is_current:
+                ui = sidebar.click(item, tab, right_click=True)
+                after = self._port.production_status(type=type_name)
+                return {"submitted": True, "outcome": "ok", "changed": True,
+                        "paused": bool(after.get("paused")),
+                        "ui": self._result(ui)}
             if method == "commands.pause":
                 if status.get("paused"):
                     return {"submitted": True, "outcome": "ok",
@@ -245,9 +263,7 @@ class GamePythonRunner:
                 return {"submitted": True, "outcome": "ok", "changed": True,
                         "paused": bool(after.get("paused")),
                         "ui": self._result(ui)}
-            if params.get("all"):
-                ui = sidebar.click(item, tab, right_click=True, shift=True)
-            elif status.get("ready_to_place") or status.get("paused"):
+            if status.get("ready_to_place") or status.get("paused"):
                 ui = sidebar.click(item, tab, right_click=True)
             else:
                 sidebar.click(item, tab, right_click=True)
