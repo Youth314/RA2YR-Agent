@@ -209,15 +209,25 @@ auto place_query() {
         auto* P = reinterpret_cast<BuildingTypeClass*>(B->pointer_self());
         auto* fnd = ra2::abi::BuildingTypeClass_GetFoundationData::call(
             cb->abi(), P, true);
+        // The engine stores the clicked cell and derives the foundation's
+        // top-left from it. The native checks (and the real click path) all
+        // expect that top-left, not the clicked cell.
+        const int width = P->GetFoundationWidth();
+        const int height = P->GetFoundationHeight(true);
+        const int offset_x = -((width - 1) >> 1);
+        const int offset_y = -((height - 1) >> 1);
         const auto p_DisplayClass = 0x87F7E8u;
         for (auto& c : args.coordinates()) {
-          auto cell_s = ra2::coord_to_cell(c);
+          const auto click = ra2::coord_to_cell(c);
           auto* v = r.add_verdicts();
           v->mutable_cell()->CopyFrom(c);
-          if (cell_s.X < 0 || cell_s.Y < 0) {
+          if (click.X < 0 || click.Y < 0) {
             continue;
           }
-          auto* cs = reinterpret_cast<CellStruct*>(&cell_s);
+          CellStruct top_left{};
+          top_left.X = static_cast<short>(click.X + offset_x);
+          top_left.Y = static_cast<short>(click.Y + offset_y);
+          auto* cs = &top_left;
           const bool proximity = ra2::abi::DisplayClass_Passes_Proximity_Check::call(
               cb->abi(), p_DisplayClass, P, house->array_index(), fnd, cs);
           const bool proximity_extra = ra2::abi::DisplayClass_SomeCheck::call(
