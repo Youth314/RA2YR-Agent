@@ -275,15 +275,27 @@ class GamePythonRunner:
                     "ui": self._result(ui)}
         if method == "commands.place":
             cell = tuple(int(v) for v in params["cell"])
-            ui = self._port.ui_place_building(
-                type=str(params["type"]), cell=cell)
-            placed = bool(ui.get("placed", False))
+            type_name = str(params["type"])
+            status = self._port.production_status(type=type_name)
+            if not status.get("ready_to_place"):
+                raise GamePythonError(
+                    f'"{type_name}" is not ready to place (no completed building)')
+            sidebar = self._sidebar()
+            item, tab = sidebar.resolve(type_name)
+            # Match the player's click: right-click exits any stale placement,
+            # the READY cameo picks the building up, then the cell click places.
+            self._port.ui_right_click()
+            sidebar.click(item, tab)
+            self._api_layer().click(cell)
+            self._port.wait_frames(2, timeout=2)
+            after = self._port.production_status(type=type_name)
+            placed = not bool(after.get("ready_to_place"))
             return {"submitted": True, "outcome": "ok" if placed else "rejected",
                     "placed": placed, "changed": placed,
                     "cell": {"x": cell[0], "y": cell[1]},
                     "warning": "" if placed else
                                "engine rejected the cell (invalid footprint or build radius); placement mode stays active until ui.right_click()",
-                    "ui": self._result(ui)}
+                    "details": {"requested": cell, "observed_ready": bool(after.get("ready_to_place"))}}
         if method == "commands.fire":
             if (params.get("cell") is None) == (params.get("target_id") is None):
                 raise GamePythonError("exactly one of cell or target_id is required")
@@ -470,10 +482,6 @@ class GamePythonRunner:
                 shift=bool(params.get("shift", False)))
         if method == "ui.right_click":
             return self._port.ui_right_click()
-        if method == "ui.place_building":
-            return self._port.ui_place_building(
-                type=str(params["type"]),
-                cell=tuple(int(v) for v in params["cell"]))
         if method == "ui.superweapon":
             return self._port.ui_superweapon(
                 index=int(params["index"]),

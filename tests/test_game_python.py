@@ -158,6 +158,8 @@ class SidebarPort(FakePort):
     def __init__(self):
         self.produced = 0
         self.cameo_clicks = []
+        self.ready = True
+        self.place_ok = True
 
     def _resolve_type(self, type_name):
         return {"type_id": "MTNK", "type_name": "MTNK", "line": "vehicles",
@@ -166,17 +168,22 @@ class SidebarPort(FakePort):
     def ui_sidebar_cameos(self, *, tab):
         return ["1:2"] if tab == 3 else []
 
+    def production_status(self, *, type):
+        return {"type_id": type, "line": "vehicles", "has_factory": True,
+                "total": self.produced, "paused": False,
+                "ready_to_place": self.ready}
+
+    def ui_right_click(self):
+        return {"submitted": True}
+
     def ui_sidebar_cameo(self, *, tab, item_type, item_index,
                          right_click=False, shift=False):
         self.cameo_clicks.append((tab, item_type, item_index, right_click, shift))
         if not right_click:
             self.produced += 1
+            if self.place_ok:
+                self.ready = False
         return {"submitted": True}
-
-    def production_status(self, *, type):
-        return {"type_id": type, "line": "vehicles", "has_factory": True,
-                "total": self.produced, "paused": False,
-                "ready_to_place": False}
 
     def get_production_state(self):
         current = {"type_id": "MTNK", "type_name": "MTNK"} if self.produced else None
@@ -279,7 +286,7 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(len(port.cameo_clicks), 2)
 
     def test_place_reports_the_engine_decision(self):
-        port = FakePort()
+        port = SidebarPort()
         with tempfile.TemporaryDirectory() as home:
             result = GamePythonRunner(port, Path(home)).run(
                 code="print(game.commands.place('GADEPT', (1, 2)))",
@@ -287,6 +294,7 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(result["status"], "ok")
             self.assertIn("'placed': True", result["stdout"])
             port.place_ok = False
+            port.ready = True
             result = GamePythonRunner(port, Path(home)).run(
                 code="print(game.commands.place('GADEPT', (1, 2)))",
                 file=None, timeout_s=10)

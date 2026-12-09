@@ -346,10 +346,6 @@ class UI:
     def right_click(self):
         return self._rpc.call("ui.right_click")
 
-    def place_building(self, type, cell):
-        return self._rpc.call("ui.place_building", {
-            "type": type, "cell": list(cell)})
-
     def superweapon_click(self, index, cell, target_id=None):
         return self._rpc.call("ui.superweapon", {
             "index": int(index), "cell": list(cell), "target_id": target_id})

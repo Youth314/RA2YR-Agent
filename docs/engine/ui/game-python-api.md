@@ -72,7 +72,7 @@
 - `commands.pause(type) -> dict`：右键一次暂停，进度保留
 - `commands.resume(type) -> dict`：左键一次恢复；只恢复，不增加生产数量
 - `commands.cancel(type, all=False) -> dict`：`all=True` 为 Shift+右键取消全部；就绪建筑右键取消并退款；在产时右键先暂停、再右键减一个，保持暂停；已暂停时右键减一个
-- `commands.place(type, cell) -> dict`：进入放置模式并点击目标格；非法格返回 `placed=false`，放置模式保持，可用 `ui.right_click()` 取消后再换格重试
+- `commands.place(type, cell) -> dict`：先右键退出旧放置模式，再点 READY 图标进入放置，然后点击目标格；非法格返回 `placed=false`，放置模式保持，可用 `ui.right_click()` 取消后再换格重试
 
 ### 超武与信标
 
@@ -92,7 +92,6 @@
 - `ui.sidebar_cameos(tab) -> list`：列出页签上的 cameo，格式 `type:index`
 - `ui.sidebar_cameo(tab, item_type, item_index, right_click=False, shift=False) -> dict`：点击 cameo
 - `ui.right_click() -> dict`：右键
-- `ui.place_building(type, cell) -> dict`：放置已完工建筑
 - `ui.superweapon_click(index, cell, target_id=None) -> dict`：超武点击
 - `ui.beacon_place(cell) -> dict` / `ui.beacon_select(cell) -> dict` / `ui.beacon_delete() -> dict`：信标原语
 - `ui.path_loop(cell) -> dict`：闭合路径节点
