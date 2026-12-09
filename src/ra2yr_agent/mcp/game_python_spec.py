@@ -15,6 +15,8 @@ class Method:
 
 
 METHODS: tuple[Method, ...] = (
+    Method("docs.list", "docs.list() -> list", "列出可只读查阅的文档"),
+    Method("docs.read", "docs.read(name) -> dict", "读取一份文档的全文（只读）"),
     Method("events.subscribe", "events.subscribe(name, types=None, where=None, cooldown_frames=0) -> dict", "订阅游戏事件"),
     Method("events.unsubscribe", "events.unsubscribe(name) -> dict", "取消事件订阅"),
     Method("events.list", "events.list() -> list", "列出事件订阅"),

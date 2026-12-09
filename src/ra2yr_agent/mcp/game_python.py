@@ -14,10 +14,16 @@ from typing import Any, Mapping
 
 from ra2yr_agent.game_api import GameAPI
 from ra2yr_agent.game_commands import GameCommands
+from ra2yr_agent.paths import REPO_ROOT
 
 from .game_python_spec import method_table
 
 MAX_TIMEOUT = 120.0
+
+#: Agent-facing documents served read-only; paths stay inside the checkout.
+DOCS = {
+    "game-python-api": ("game_python API", REPO_ROOT / "docs/engine/ui/game-python-api.md"),
+}
 
 
 class GamePythonError(RuntimeError):
@@ -57,11 +63,14 @@ class GamePythonRunner:
 
     def __init__(self, port: Any, workspace: Path, *,
                  idle_ttl_s: float = 600.0, events: Any | None = None,
-                 client: str | None = None) -> None:
+                 client: str | None = None, prepare_layout: bool = True) -> None:
         self._port = port
         self._events = events
         self._client = client or "<anonymous>"
         self._workspace = Path(workspace)
+        # A caller-owned workspace (the session directory) already has its own
+        # layout; only the application-owned scratch directory is created here.
+        self._prepare_layout = bool(prepare_layout)
         self._idle_ttl_s = float(idle_ttl_s)
         self._lock = threading.RLock()
         self._proc: subprocess.Popen | None = None
@@ -123,6 +132,18 @@ class GamePythonRunner:
             return self._result(self._command_layer().path(
                 params["unit_ids"], [tuple(p) for p in params["points"]],
                 loop=bool(params.get("loop", False))))
+        if method == "docs.list":
+            return [{"name": name, "title": title} for name, (title, _path) in DOCS.items()]
+        if method == "docs.read":
+            name = params.get("name")
+            if not isinstance(name, str) or name not in DOCS:
+                raise ValueError(f"unknown document: {name!r}")
+            title, path = DOCS[name]
+            try:
+                text = path.read_text(encoding="utf-8")
+            except OSError as error:
+                raise ValueError(f"document is unavailable: {name}") from error
+            return {"name": name, "title": title, "text": text}
         if method == "observe.units":
             return self._port.query_units(**dict(params))
         if method == "observe.buildings":
@@ -256,8 +277,9 @@ class GamePythonRunner:
 
     def _start(self) -> None:
         self._workspace.mkdir(parents=True, exist_ok=True)
-        (self._workspace / "lib").mkdir(exist_ok=True)
-        (self._workspace / "scripts").mkdir(exist_ok=True)
+        if self._prepare_layout:
+            (self._workspace / "lib").mkdir(exist_ok=True)
+            (self._workspace / "scripts").mkdir(exist_ok=True)
         env = dict(os.environ)
         env["PYTHONPATH"] = str(Path(__file__).resolve().parents[2])
         self._proc = subprocess.Popen(

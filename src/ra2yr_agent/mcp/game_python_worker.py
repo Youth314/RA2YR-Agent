@@ -261,6 +261,17 @@ class UI:
         return self._rpc.call("ui.set_mode", {"mode": mode, "on": bool(on)})
 
 
+class Docs:
+    def __init__(self, rpc: Rpc) -> None:
+        self._rpc = rpc
+
+    def list(self):
+        return self._rpc.call("docs.list")
+
+    def read(self, name):
+        return self._rpc.call("docs.read", {"name": name})
+
+
 class Game:
     def __init__(self, rpc: Rpc) -> None:
         self.observe = Observe(rpc)
@@ -274,6 +285,7 @@ class Game:
         self.buildings = Buildings(rpc)
         self.superweapon = Superweapon(rpc)
         self.ui = UI(rpc)
+        self.docs = Docs(rpc)
         self._rpc = rpc
 
     def notify(self, message, data=None):
@@ -308,7 +320,12 @@ def _install_audit_hook(workspace: Path) -> None:
 def main() -> int:
     init = json.loads(sys.__stdin__.readline() or "{}")
     workspace = Path(init["workspace"]).resolve()
-    sys.path.insert(0, str(workspace / "lib"))
+    # `lib` is the application-owned scratch layout; `helpers` is the agent's
+    # own workspace convention. Both are importable when they exist.
+    for name in ("lib", "helpers"):
+        path = workspace / name
+        if path.is_dir():
+            sys.path.insert(0, str(path))
     _install_audit_hook(workspace)
     rpc = Rpc()
     game = Game(rpc)

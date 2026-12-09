@@ -153,6 +153,32 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(result["status"], "ok")
             self.assertIn("'id': 3", result["stdout"])
 
+    def test_docs_are_listed_and_read_only(self):
+        with tempfile.TemporaryDirectory() as home:
+            result = GamePythonRunner(FakePort(), Path(home)).run(
+                code=("print(game.docs.list())\n"
+                      "page = game.docs.read('game-python-api')\n"
+                      "print(page['title'], len(page['text']) > 100)\n"
+                      "print(hasattr(game.docs, 'write'))\n"),
+                file=None, timeout_s=10)
+            self.assertEqual(result["status"], "ok")
+            self.assertIn("game-python-api", result["stdout"])
+            self.assertIn("game_python API True", result["stdout"])
+            self.assertIn("False", result["stdout"])
+
+    def test_session_workspace_helpers_are_importable(self):
+        with tempfile.TemporaryDirectory() as home:
+            workspace = Path(home)
+            (workspace / "helpers").mkdir()
+            (workspace / "helpers" / "helper.py").write_text("VALUE = 42\n")
+            runner = GamePythonRunner(FakePort(), workspace, prepare_layout=False)
+            result = runner.run(code="from helper import VALUE\nprint(VALUE)",
+                                file=None, timeout_s=10)
+            self.assertEqual(result["status"], "ok")
+            self.assertIn("42", result["stdout"])
+            # A caller-owned workspace is not given the application scratch dirs.
+            self.assertFalse((workspace / "lib").exists())
+
     def test_file_can_import_workspace_lib(self):
         with tempfile.TemporaryDirectory() as home:
             (Path(home) / "lib").mkdir()

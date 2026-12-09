@@ -40,6 +40,9 @@ MAX_LINE_LENGTH = 1_048_576
 #: Request metadata key carrying the calling session, set by the client plugin.
 CLIENT_META = "ra2yr/client"
 
+#: Request metadata key naming the session workspace `game_python` may use.
+WORKSPACE_META = "ra2yr/workspace"
+
 
 class MCPServer:
     def __init__(self, engine_port: Any | None = None,
@@ -358,9 +361,11 @@ class MCPServer:
                 "invalid_arguments", "missing argument(s): " + ", ".join(sorted(missing)),
                 retryable=False, action="fix_arguments"))
         client = self._client(params)
+        meta = params.get("_meta", {})
+        workspace = meta.get(WORKSPACE_META) if isinstance(meta, Mapping) else None
         if action is None:
             try:
-                value = (self._game_python(arguments, client)
+                value = (self._game_python(arguments, client, workspace)
                          if system else self._lifecycle(name, arguments, client))
             except ToolError as exc:
                 return self._tool_error(exc)
@@ -515,7 +520,7 @@ class MCPServer:
             pass
         with self._game_runners_guard:
             runners, self._game_runners = list(self._game_runners.values()), {}
-        for _, runner in runners:
+        for _port, _workspace, runner in runners:
             runner.close()
         self._close_runtimes()
         self._catalog.close()
@@ -571,7 +576,7 @@ class MCPServer:
         with self._game_runners_guard:
             entry = self._game_runners.pop(key, None)
         if entry is not None:
-            entry[1].close()
+            entry[2].close()
         if hasattr(self, "_events"):
             self._events.clear(key)
 
@@ -581,7 +586,8 @@ class MCPServer:
             return self._seat_locks.setdefault(key, RLock())
 
     def _game_python(self, arguments: Mapping[str, Any],
-                     client: str | None = None) -> dict[str, Any]:
+                     client: str | None = None,
+                     workspace: str | None = None) -> dict[str, Any]:
         """Execute model code in an isolated worker with read-only game access."""
         from ra2yr_agent.mcp.game_python import (GamePythonError,
                                                  GamePythonRunner,
@@ -600,24 +606,40 @@ class MCPServer:
         if file is not None and not isinstance(file, str):
             raise ToolError("invalid_arguments", "file must be a string",
                             retryable=False, action="fix_arguments")
+        session_workspace: Path | None = None
+        if workspace is not None:
+            if not isinstance(workspace, str) or workspace == "":
+                raise ToolError("invalid_arguments",
+                                "session workspace must be a non-empty path",
+                                retryable=False, action="fix_arguments")
+            candidate = Path(workspace)
+            if not candidate.is_absolute() or not candidate.is_dir():
+                raise ToolError(
+                    "invalid_arguments",
+                    "session workspace must be an existing absolute directory",
+                    retryable=False, action="fix_arguments")
+            session_workspace = candidate
         with self._seat_lock(client):
             port = self._port(client)
             home = AgentHome.from_env(required=False)
             root = home.root if home is not None else Path.home() / ".ra2yr-agent"
             seat = self._registry.seat_of(client) if self._registry is not None else None
             key = f"seat-{seat.index}" if seat is not None else "default"
+            runner_workspace = session_workspace or workspace_for(root, key)
             timeout = arguments.get("timeout_s", 30)
             runner_key = client or "<anonymous>"
             with self._game_runners_guard:
                 entry = self._game_runners.get(runner_key)
-                if entry is None or entry[0] is not port:
+                if (entry is None or entry[0] is not port
+                        or entry[1] != runner_workspace):
                     if entry is not None:
-                        entry[1].close()
-                    entry = (port, GamePythonRunner(
-                        port, workspace_for(root, key),
-                        events=self._events, client=client))
+                        entry[2].close()
+                    entry = (port, runner_workspace, GamePythonRunner(
+                        port, runner_workspace,
+                        events=self._events, client=client,
+                        prepare_layout=session_workspace is None))
                     self._game_runners[runner_key] = entry
-                runner = entry[1]
+                runner = entry[2]
             try:
                 return runner.run(
                     code=code, file=file, timeout_s=float(timeout),

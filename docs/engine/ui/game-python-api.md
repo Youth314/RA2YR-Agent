@@ -1,8 +1,10 @@
 # game_python API
 
-`game_python` 在隔离 worker 中执行 Python。P2 暴露只读观察、非 UI 写命令和帧等待；UI 写操作仍不开放。
+`game_python` 在隔离 worker 中执行 Python，提供只读观察、帧等待、事件、非 UI 写命令、UI 选择/点击/模式和只读文档。
 
 ## API
+- `docs.list() -> list`：列出可只读查阅的文档
+- `docs.read(name) -> dict`：读取一份文档的全文（只读，没有写接口）
 - `events.subscribe(name, types=None, where=None, cooldown_frames=0) -> dict`：订阅游戏事件
 - `events.unsubscribe(name) -> dict`：取消事件订阅
 - `events.list() -> list`：列出事件订阅
