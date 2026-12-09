@@ -218,10 +218,6 @@ class GameCommands:
                 raise ValueError(
                     "an object target must be the first path point; object ids "
                     "cannot be used after Wait")
-            if mode == "force_move":
-                raise ValueError(
-                    "force_move applies to ground cells; use force_attack for "
-                    "an object target")
         terminal = [index for index, (_, target, mode) in enumerate(parsed)
                     if mode == "force_attack" and target is None]
         if terminal and terminal[-1] != len(parsed) - 1:

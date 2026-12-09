@@ -120,6 +120,22 @@ class GameCommandTests(unittest.TestCase):
             SetMode("waypoint", False),
         ))
 
+    def test_path_force_move_can_target_an_infantry_object(self):
+        self.commands.path([1], [
+            {"target": 10, "mode": "force_move"},
+            {"cell": (3, 4)},
+        ])
+        self.assertEqual(self.last(), (
+            SetSelection((1,)),
+            SetMode("waypoint", True),
+            SetModifiers(alt=True),
+            Click((5, 6), object_id=10),
+            Wait(2),
+            SetModifiers(),
+            Click((3, 4)),
+            SetMode("waypoint", False),
+        ))
+
     def test_force_attack_ground_must_be_last(self):
         with self.assertRaises(ValueError):
             self.commands.path([1], [
