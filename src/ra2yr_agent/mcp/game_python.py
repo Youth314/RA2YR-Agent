@@ -280,6 +280,18 @@ class GamePythonRunner:
             if not status.get("ready_to_place"):
                 raise GamePythonError(
                     f'"{type_name}" is not ready to place (no completed building)')
+            query = self._port.place_query(
+                type=type_name, cells=[[cell[0], cell[1]]])
+            if not query["legal"]:
+                verdict = next(iter(query.get("verdicts") or ()), {})
+                return {"submitted": False, "outcome": "rejected",
+                        "placed": False, "changed": False,
+                        "cell": {"x": cell[0], "y": cell[1]},
+                        "warning": (f"cell ({cell[0]}, {cell[1]}) is not legal for "
+                                    f"{type_name}: proximity="
+                                    f"{verdict.get('proximity')}, can_place="
+                                    f"{verdict.get('can_place')}"),
+                        "details": {"verdict": verdict}}
             sidebar = self._sidebar()
             item, tab = sidebar.resolve(type_name)
             # Match the player's click: right-click exits any stale placement,
@@ -390,6 +402,9 @@ class GamePythonRunner:
             return self._port.get_production_state()
         if method == "observe.production_status":
             return self._port.production_status(type=str(params["type"]))
+        if method == "observe.place_query":
+            return self._port.place_query(
+                type=str(params["type"]), cells=list(params["cells"]))
         if method == "observe.map_cells":
             return self._port.get_map_cells(
                 x=int(params["x"]), y=int(params["y"]),

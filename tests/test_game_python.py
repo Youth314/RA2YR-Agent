@@ -176,6 +176,13 @@ class SidebarPort(FakePort):
     def ui_right_click(self):
         return {"submitted": True}
 
+    def place_query(self, *, type, cells):
+        cell = {"x": int(cells[0][0]), "y": int(cells[0][1])}
+        return {"legal": [cell] if self.place_ok else [],
+                "verdicts": [{"cell": cell, "proximity": self.place_ok,
+                              "proximity_extra": self.place_ok,
+                              "can_place": self.place_ok}]}
+
     def ui_sidebar_cameo(self, *, tab, item_type, item_index,
                          right_click=False, shift=False):
         self.cameo_clicks.append((tab, item_type, item_index, right_click, shift))

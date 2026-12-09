@@ -59,6 +59,10 @@ class Observe:
     def production_status(self, type):
         return self._rpc.call("observe.production_status", {"type": type})
 
+    def place_query(self, type, cells):
+        return self._rpc.call("observe.place_query", {
+            "type": type, "cells": [list(cell) for cell in cells]})
+
     def map_cells(self, x, y, width=1, height=1, fields=None):
         return self._rpc.call("observe.map_cells", {
             "x": x, "y": y, "width": width, "height": height,
