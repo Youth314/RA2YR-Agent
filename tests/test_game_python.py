@@ -167,6 +167,11 @@ class SidebarPort(FakePort):
             self.produced += 1
         return {"submitted": True}
 
+    def production_status(self, *, type):
+        return {"type_id": type, "line": "vehicles", "has_factory": True,
+                "total": self.produced, "paused": False,
+                "ready_to_place": False}
+
     def get_production_state(self):
         current = {"type_id": "MTNK", "type_name": "MTNK"} if self.produced else None
         queue = ([{"type_id": "MTNK", "type_name": "MTNK",

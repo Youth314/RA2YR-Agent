@@ -7,7 +7,7 @@ import logging
 import math
 import os
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
 from typing import Any
 from threading import Condition, Lock, RLock, Thread
@@ -485,6 +485,63 @@ class EnginePort:
     def _line_row(self, line: str) -> dict[str, Any]:
         return next(row for row in self._production_rows() if row["line"] == line)
 
+    def production_status(self, *, type: str) -> dict[str, Any]:
+        """Report one type's real production state across owned factories.
+
+        ``get_production_state`` attributes a factory to a line only through
+        the house's primary-factory pointers, so it can hide an active line.
+        This scan uses the factories' current/queued types directly.
+        """
+        item = self._resolve_type(type)
+        self.refresh_state(force=True)
+        matches = []
+        for factory in self._factories:
+            if int(getattr(factory, "owner", 0)) != self._house_pointer:
+                continue
+            current = None
+            pointer = int(getattr(factory, "object", 0) or 0)
+            entry = self._objects.get(pointer)
+            if entry is not None:
+                candidate = self._catalog.get(int(entry.pointer_technotypeclass))
+                if candidate and self._same_type(candidate, item):
+                    current = candidate
+            queued = 0
+            for queued_pointer in getattr(factory, "queued_objects", ()):
+                candidate = self._catalog.get(int(queued_pointer))
+                if candidate and self._same_type(candidate, item):
+                    queued += 1
+            if current is not None or queued:
+                matches.append((factory, current, queued))
+        if not matches:
+            return {"type_id": item["type_id"], "line": item["line"],
+                    "has_factory": False, "current": None, "queued": 0,
+                    "total": 0, "paused": False, "ready_to_place": False}
+        factory, current, queued = next(
+            (match for match in matches if match[1] is not None), matches[0])
+        total = sum((1 if match[1] is not None else 0) + match[2]
+                    for match in matches)
+        return {
+            "type_id": item["type_id"],
+            "line": LINE_NAMES.get(int(getattr(factory, "line", 0)), item["line"]),
+            "has_factory": True,
+            "current": (None if current is None else
+                        {"type_id": current["type_id"],
+                         "type_name": current.get("type_name")}),
+            "queued": int(queued),
+            "total": int(total),
+            "paused": bool(getattr(factory, "is_suspended", False)
+                           and current is not None
+                           and not getattr(factory, "completed", False)),
+            "ready_to_place": bool(getattr(factory, "completed", False)
+                                   and current is not None
+                                   and item["kind"] == "building"),
+        }
+
+    @staticmethod
+    def _same_type(entry: Mapping[str, Any], item: Mapping[str, Any]) -> bool:
+        return (entry.get("type_id") in (item.get("type_id"), item.get("type_name"))
+                or entry.get("type_name") in (item.get("type_id"), item.get("type_name")))
+
     def produce(self, *, type: str, count: int = 1) -> dict[str, Any]:
         """Queue one type; units queue up behind the current item, buildings do not."""
         if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= MAX_COUNT:
@@ -603,8 +660,6 @@ class EnginePort:
     def _ready_factory(self, item: dict[str, Any]) -> Any:
         for factory in self._factories:
             if factory.owner != self._house_pointer or not factory.completed:
-                continue
-            if LINE_NAMES.get(int(factory.line)) not in BUILDING_LINES:
                 continue
             entry = self._objects.get(factory.object)
             if entry is None:
