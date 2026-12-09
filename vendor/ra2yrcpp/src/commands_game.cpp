@@ -18,6 +18,7 @@
 #include <SessionClass.h>
 #include <DisplayClass.h>
 #include <CommandClass.h>
+#include <FactoryClass.h>
 #include <TechnoClass.h>
 
 #include <fmt/core.h>
@@ -1920,28 +1921,48 @@ auto ui_place_building() {
       if (factory == nullptr) {
         throw std::runtime_error("completed building has no factory");
       }
+      // 0x4FB840 takes (player, FactoryClass*, BuildingClass*): the factory
+      // provides the build data and the building provides the type. Passing
+      // the building in the factory slot leaves CurrentBuildingType null and
+      // the next placement tick dereferences it.
+      auto* building = reinterpret_cast<TechnoClass*>(args.object_address());
+      auto* house = reinterpret_cast<HouseClass*>(player->self());
+      FactoryClass* native_factory = nullptr;
+      if (auto* factories = FactoryClass::Array.get()) {
+        for (auto* candidate : *factories) {
+          if (candidate != nullptr && candidate->Object == building &&
+              candidate->Owner == house) {
+            native_factory = candidate;
+            break;
+          }
+        }
+      }
+      if (native_factory == nullptr) {
+        throw std::runtime_error("completed building has no live factory");
+      }
       using BeginPlaceFn = bool(__thiscall*)(void*, void*, void*);
       const bool begun = reinterpret_cast<BeginPlaceFn>(0x4FB840)(
           reinterpret_cast<void*>(player->self()),
-          reinterpret_cast<void*>(factory->object()),
-          reinterpret_cast<void*>(args.object_address()));
+          reinterpret_cast<void*>(native_factory),
+          reinterpret_cast<void*>(building));
       if (!begun) {
         throw std::runtime_error("cannot begin building placement");
       }
       CellStruct cell{};
       cell.X = static_cast<short>(args.cell_x());
       cell.Y = static_cast<short>(args.cell_y());
-      auto* bytes = reinterpret_cast<unsigned char*>(display);
-      *reinterpret_cast<CellStruct*>(bytes + 0x1174) = cell;
-      *reinterpret_cast<short*>(bytes + 0x1178) = 0;
-      *reinterpret_cast<short*>(bytes + 0x117A) = 0;
-      bytes[0x1180] = 1;
-      bytes[0x1181] = 1;
-      const CoordStruct coord = CellClass::Cell2Coord(cell);
-      using LeftUpFn = void(__thiscall*)(
-          void*, const CoordStruct*, const CellStruct*, void*, int, unsigned);
-      reinterpret_cast<LeftUpFn>(0x4AB9B0)(
-          display, &coord, &cell, nullptr, 0, 0);
+      // Let the engine's own click decision validate the cell; a forced
+      // LeftUp here would place on an invalid footprint.
+      const int action = dispatch_click(display, cell, nullptr);
+      if (action == 0) {
+        reinterpret_cast<void(__thiscall*)(void*, unsigned)>(0x693840)(
+            display, 0);
+        auto result = args;
+        result.set_placed(false);
+        result.set_submitted(true);
+        command->command_data()->M.PackFrom(result);
+        return;
+      }
       auto result = args;
       result.set_placed(true);
       result.set_submitted(true);
