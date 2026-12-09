@@ -37,3 +37,70 @@ export function maskAllow(names) {
     }
     return [...allow].sort();
 }
+/**
+ * Keep the preset's Agents restricted to the preset's own tools.
+ *
+ * `restrict()` re-emits `tools/change`, so a listener that reconciles on that
+ * event re-enters itself before the new mask is recorded. One reconcile runs at
+ * a time; an event raised by the restriction itself is absorbed, and the outer
+ * `reconcileAll` still visits every Agent.
+ */
+export class PresetToolMask {
+    #environment;
+    #masks = new Map();
+    #reconciling = false;
+    constructor(environment) {
+        this.#environment = environment;
+    }
+    /** Bring one Agent's restriction in line with its current inherited tools. */
+    reconcile(agent) {
+        if (this.#reconciling)
+            return;
+        this.#reconciling = true;
+        try {
+            this.#apply(agent);
+        }
+        catch (error) {
+            this.#environment.warn('ra2yr: inherited-tool mask failed', error);
+        }
+        finally {
+            this.#reconciling = false;
+        }
+    }
+    /** Reconcile every live Agent; safe to call from a registry event. */
+    reconcileAll(agents) {
+        for (const agent of agents)
+            this.reconcile(agent);
+    }
+    /** Drop one Agent's restriction; leaving the preset removes it immediately. */
+    forget(agent) {
+        const current = this.#masks.get(agent);
+        this.#masks.delete(agent);
+        current?.dispose();
+    }
+    /** Release every installed restriction. */
+    dispose() {
+        for (const current of this.#masks.values())
+            current.dispose();
+        this.#masks.clear();
+    }
+    #apply(agent) {
+        const environment = this.#environment;
+        if (environment.composed(agent) !== environment.presetId) {
+            this.forget(agent);
+            return;
+        }
+        const allow = maskAllow(environment.inheritedToolNames(agent));
+        // The preset scope may not have contributed its tools yet; a later
+        // tools/change re-runs this instead of installing an empty mask.
+        if (allow.length === 0)
+            return;
+        const signature = allow.join(',');
+        const current = this.#masks.get(agent);
+        if (current?.signature === signature)
+            return;
+        const dispose = environment.restrict(agent, allow);
+        this.#masks.set(agent, { signature, dispose });
+        current?.dispose();
+    }
+}
