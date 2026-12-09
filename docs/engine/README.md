@@ -14,7 +14,7 @@ UI 动作层的入口见 [UI 动作层](ui/README.md)：执行约定、能力清
 
 ## 修改接口时
 
-修改 EnginePort 的方法、参数、返回结构或错误约定时，同步更新[调用接口文档](../actions/interfaces.md)，并检查本机学习仓库中的扩展 Action。学习仓库独立于主仓 Git，主仓 CI 不会自动覆盖其代码；本地校验与测试方式见[学习工作区](../learning/README.md#创建和验证扩展)。
+修改 EnginePort 的方法、参数、返回结构或错误约定时，同步更新[调用接口文档](../actions/interfaces.md)；`game_python` 的 API 文档在[游戏 Python 接口](../engine/ui/game-python-api.md)同步维护。
 
 ## 使用方式
 

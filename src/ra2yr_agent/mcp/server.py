@@ -5,10 +5,8 @@ from __future__ import annotations
 import concurrent.futures
 import json
 import logging
-import shutil
 import sys
 import time
-import uuid
 
 from ra2yr_agent.observability import record, trace_context
 from pathlib import Path
@@ -525,52 +523,6 @@ class MCPServer:
         self._close_runtimes()
         self._catalog.close()
 
-    def _reload_actions(self) -> dict[str, Any]:
-        """Rebuild the catalog; running instances keep their old code."""
-        catalog = build_catalog()
-        with self._runtime_lock:
-            runtimes = list(self._runtimes.values())
-        for runtime in runtimes:
-            runtime.replace_actions(catalog.actions.values())
-        self._catalog = catalog
-        self._write({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
-        return {"reloaded": True, "source": catalog.source,
-                "tools": [tool["name"] for tool in catalog.tools],
-                "disabled": sorted(catalog.disabled)}
-
-    def _sync_actions(self) -> dict[str, Any]:
-        """Replace the learning tree's default Actions with the packaged ones."""
-        from ra2yr_agent.actions.loader import (ACTIONS_DIR, DEFAULT_DIR, LEARNING_DIR,
-                                                sync_defaults)
-        from ra2yr_agent.paths import AgentHome
-
-        home = AgentHome.from_env(required=False)
-        if home is None:
-            raise GameProcessError(
-                "sync_actions needs RA2YR_AGENT_HOME; without a home the packaged "
-                "defaults are used directly and there is nothing to sync")
-        default = home.root / LEARNING_DIR / ACTIONS_DIR / DEFAULT_DIR
-        seeded = not default.exists()
-        backup = default.with_name(f".default-backup-{uuid.uuid4().hex}")
-        if default.exists():
-            default.rename(backup)
-        try:
-            path = sync_defaults(home)
-            # The synced files are only visible after a catalog rebuild; do both so
-            # a single host call makes the packaged defaults usable. If the new
-            # default cannot be loaded, put the previous tree back.
-            reloaded = self._reload_actions()
-        except Exception:
-            if default.exists():
-                shutil.rmtree(default, ignore_errors=True)
-            if backup.exists():
-                backup.rename(default)
-            raise
-        if backup.exists():
-            shutil.rmtree(backup, ignore_errors=True)
-        return {"synced": str(path), "seeded": seeded, "reloaded": True,
-                "tools": reloaded["tools"], "disabled": reloaded["disabled"]}
-
     def _drop_game_python(self, client: str | None) -> None:
         key = client or "<anonymous>"
         with self._game_runners_guard:
@@ -652,10 +604,6 @@ class MCPServer:
                                 action="fix_arguments", **self._seat_context(client)) from error
     def _lifecycle(self, name: str, arguments: Mapping[str, Any],
                    client: str | None = None) -> dict[str, Any]:
-        if name == "reload_actions":
-            return self._reload_actions()
-        if name == "sync_actions":
-            return self._sync_actions()
         if name == "connect_seat":
             return self._connect_seat(arguments, client)
         return self._match_lifecycle(name, arguments, client)

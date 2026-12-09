@@ -18,35 +18,23 @@ DSH bundle that connects the RA2YR MCP server and delivers its events to the gam
 | `maxPending` | 32 | 队列上限，达到即立即投递 |
 | `targetSession` | `''` | 投递目标；空则回退到成功调用 `connect_seat` 的会话，多会话时建议显式指定 |
 
-## 对战预设与工具收敛
+## 单预设与工具收敛
 
-bundle 补丁同时声明 `ra2yr` 对战预设：MCP 连接在 profile 根挂一次，两个预设各挂一条 `ra2yr-tools` 行，只发布该预设可见的工具；没有挂工具行的会话看不到游戏工具。同包的根入口 `dsh-ra2yr-agent`（`lib/index.js`）负责把该预设的 Agent 收敛到本服务的工具与提示词段落；`dsh-ra2yr-agent/mcp`（`lib/mcp.js`）仍作为兼容入口导出，当前补丁不挂它。
+bundle 补丁声明一个 `ra2yr` 对战预设：MCP 连接在 profile 根挂一次，预设挂一条 `ra2yr-tools` 行，只发布该预设可见的工具。同包的根入口 `dsh-ra2yr-agent`（`lib/index.js`）负责把该预设的 Agent 收敛到预设自己的工具与提示词段落；`dsh-ra2yr-agent/mcp`（`lib/mcp.js`）仍作为兼容入口导出，当前补丁不挂它。
 
 | 键 | 默认 | 说明 |
 | --- | --- | --- |
 | `presetId` | `ra2yr` | 受约束的预设标识 |
-| `toolPrefix` | `mcp__ra2yr__` | 游戏工具名前缀，文件与通信工具另按角色名单开放 |
-| `keepSections` | harness identity 与 persona 两段 | 玩家请求允许保留的系统提示词段落名 |
-| `hostKeepSections` | 上述两段、`mcp:ra2yr` 与维护工具说明 | 主持请求允许保留的段落名 |
+| `keepSections` | identity、persona 两段、`mcp:ra2yr` 与预设工具说明 | 该预设请求允许保留的系统提示词段落名 |
+| `dropSources` | `plugin:dsh-codegraph` | 进入游戏会话前丢弃的注入消息来源 |
 
-根入口在 `agent/created`、`agent-preset/selected` 和 `tools/change` 时更新工具 allow 名单：玩家保留游戏工具、通信与只读文件／图片／搜索；主持在此之上保留编辑、命令、skill 与联网。继承工具通过 `ctx.tools.restrict({allow})` 收窄，执行期 guard 同时覆盖 Agent 自有注册工具，拒绝未允许工具和权限升级参数。玩家工具行的 `includeExtensions:true` 将服务端严格标记 `_meta.ra2yr_extension:true` 的工具加入静态名单；主持保持原名单且不接纳扩展。
+预设自己挂载 `agent-instructions`、`tool-fs`、`tool-fs-search`、`tool-bash`、`tool-jobs` 和 `ra2yr-tools`。预设不继承 profile 根的插件行，但 Agent 会继承根作用域注册的工具（CodeGraph、web、skill、子代理控制等），所以根入口在 `agent/created`、`agent-preset/selected` 和 `tools/change` 时用 `ctx.tools.restrict({allow})` 把继承工具收敛到预设自己的 10 个工具加 `mcp__ra2yr__` 命名空间。`restrict()` 会同步触发 `tools/change`，遮罩实现带重入护栏，避免监听器自我递归。
 
-工具收敛不涉及系统提示词：CodeGraph、GitHub MCP、MCP resources、交付与运行时说明都由各自的插件注册成段落。根入口因此在 `system-prompt/assemble` 里分别按 `keepSections` 与 `hostKeepSections` 过滤两个角色的段落：主持保留 bash、文件与联网工具的说明，但 CodeGraph、GitHub MCP 等无关段落仍然排除；其他预设原样返回。默认保留 `harness:identity` 与 persona 的两段；本仓库的补丁额外保留 `mcp:ra2yr`，让游戏自己的工具说明随服务端更新。
+系统提示词由预设的 persona、服务端 `mcp:ra2yr` 和各工具自己的段落组成；根入口在 `system-prompt/assemble` 里按 `keepSections` 精确过滤，CodeGraph、GitHub MCP、MCP resources、交付与运行时说明都不进入游戏会话。persona 保持运行时上下文开启，Agent 因此能看到自己的工作目录与文件策略。
 
-表单分成「对局」「地图」「显示」三个页签，切换页签不丢失未保存的草稿。「对局」页只有玩家槽位与对局两张卡片，槽位在上；科技等级与随机种子在展开「高级配置」后并入对局卡片。「地图」页只放地图选择；「显示」页放显示设置，展开高级配置后追加后端、归档路径与准备路径。JSON 视图不分区，仍编辑整份文档。未填写的字段以占位符显示准备脚本的默认值，开关显示生效状态，只有改动过的字段才会写入文件。
+## 工作区与沙箱
 
-预设的 persona 只声明身份；工具能力与结果语义属于服务端下发的 `mcp:ra2yr`，怎么打属于 Agent 自己，两者都不在 persona 里重复。persona 行还负责 `includeRuntimeContext: false`，抑制可选通用快照；角色说明、工作目录与权限等 required 上下文仍由相应服务提供。
-
-## 角色权限
-
-工具面由预设决定，没有运行时模式切换：玩家只执行对局并只读检索学习资料，主持在管理对局之外常驻维护学习仓库。
-
-- 玩家：游戏工具、`send_message`、`read`／`read_image`／`glob`／`grep`；写入、命令、skill 与联网都不可用。
-- 主持：生命周期与 `spawn_player`，以及编辑、命令、skill、`web_search`／`web_fetch`；写入限于 learning，已有 read-only 策略不会自动提升。
-
-维护插件只挂在主持预设：玩家组合不挂 bash、skill 与 web，因此即使掩码出错也没有可越界的工具。赛后由玩家通过 `send_message` 把结论交给主持统一写入。persona 行的 `includeRuntimeContext: false` 让请求缺少可选目录快照，所以角色上下文自己声明工作目录。
-
-两个预设在首轮步骤前把有效 cwd 设为已初始化的学习目录，同时本包根沙箱策略将对应预设的写入根限制到该目录；主仓链接只读、部署配置不可写。原始 session header 保持不变。工作空间初始化、策略替换与升级注意事项统一见[学习工作区](../../../docs/learning/README.md#dsh-工作空间与权限)。
+每个玩家会话使用人创建并维护的长期工作区（DSH 工作目录）：`AGENTS.md` 作为基线上下文，`notes/` 与 `helpers/` 分别放长期经验和可复用 Python。文件沙箱保持开启，`sandbox-policy` 按会话 cwd 解析 `workspace-write` 根，bash 与文件工具被限制在该工作区内；超出工作区的操作走 DSH 审批策略。生命周期（注册、启动、停止、取钥匙）由设置页在根连接上调用，Agent 看不到这些工具。
 
 调用已经开始后遇到超时、取消或异常，不自动重放或主动 dispose 共享连接；只有传输实际关闭后，下一次明确调用才重新连接。命令结果未知时应查询对账，不盲目重试。
 

@@ -12,13 +12,12 @@
 | `cache/` | 可重新生成的缓存 |
 | `tmp/` | 受管临时文件 |
 | `diagnostics/` | 诊断证据包 |
-| `learning/` | 独立 Git 学习仓库，保存扩展 Action、知识和本地测试 |
 
 目录约定不表示上述功能均已启用，也不授予自动清空整个根目录的权限。外部日志和状态写入功能须显式配置 HOME；构建与 interop scratch 在未配置 HOME 时使用仓库 `build/tmp/`，不使用隐式系统临时目录。
 
 ## 配置发现与迁移
 
-首次使用可通过[统一部署入口](setup.md#1-初始化应用目录)显式创建上述子目录及配置模板；重复初始化保留已有文件。初始化、环境加载和旧配置导入是独立操作，不会因设置环境变量而自动迁移数据。学习目录的 Git、初始知识和开发链接需额外执行 `python3 scripts/setup.py init-learning`，边界见[学习工作区](../learning/README.md)。学习模块输出仍拒绝符号链接路径；只有显式开发参考链接允许读取主仓目标，不授予写主仓的权限。
+首次使用可通过[统一部署入口](setup.md#1-初始化应用目录)显式创建上述子目录及配置模板；重复初始化保留已有文件。初始化、环境加载和旧配置导入是独立操作，不会因设置环境变量而自动迁移数据。Agent 的长期经验与脚本放在各自的 DSH 工作区，不再由应用 HOME 维护共享学习目录。
 
 游戏配置按显式命令行参数、`RA2YR_GAME_CONFIG`、HOME 下 `config/game-runtime.local.json` 的顺序选择；Action 配置可通过 `RA2YR_ACTIONS_CONFIG` 指定，否则读取 HOME 下 `config/actions.local.json`。未设置 HOME 时保留仓库 `config/` 的兼容读取路径。已设置 HOME 时不会因新位置缺少配置而悄悄回退旧默认文件。
 

@@ -13,7 +13,7 @@ description: 在主仓 src/ra2yr_agent/actions/default/ 编写或修改 Action�
 | `tests/` | 补充或调整测试 |
 | `docs/actions/catalog.md` | 由 `scripts/gen_action_docs.py` 生成，不手工编辑 |
 
-扩展不要写进主仓：用户 Action 放在 `<home>/learning/actions/`（`default/` 除外）。`base.py`、加载器、MCP server 与 EnginePort 不在白名单内；确实需要改时先说明。
+扩展不再单独存放：Action 只从包内目录加载。`base.py`、加载器、MCP server 与 EnginePort 不在白名单内；确实需要改时先说明。
 
 允许执行：
 
@@ -126,10 +126,9 @@ ACTION = Action(
 ## 文本与加载
 
 - 模型可见文本直接写在 Action 文件：`description` 和每个顶层参数的 `description`；不要新增 `prompts/tools/*.json`（生命周期工具除外）。
-- 主仓内置文件放在 `src/ra2yr_agent/actions/default/`；HOME 内置副本在 `<home>/learning/actions/default/`，由 `sync_actions` 维护。
-- 开关在 `<home>/learning/actions.json`，按 `id`；部署 `config/actions.local.json` 只能继续收窄。
-- 修改文件后由主持调用 `reload_actions`；运行中的实例保留旧代码，新派发使用新目录。核心 Python 变更仍需重启 MCP。
-- `sync_actions` 只替换 `default/`，`extensions/` 与 `actions.json` 保留。
+- 内置文件放在 `src/ra2yr_agent/actions/default/`，按文件扫描，不需要登记清单。
+- 开关在部署 `config/actions.local.json`（或 `RA2YR_ACTIONS_CONFIG`），按 `id` 只能关闭。
+- 修改文件后重启 MCP 服务才会生效；没有运行时重载入口。
 
 ## 验证
 
@@ -143,7 +142,7 @@ python3 -m unittest discover -s tests -v
 - 新工具使 `tools/list` 加一；事件处理器不增加条目。
 - 工具描述和每个顶层参数都有中文说明；schema 约束与实现一致。
 - 非法参数在触达游戏前被拒绝；边界错误码符合 conventions。
-- 配置关闭后工具消失；`reload_actions` 后新工具出现。
+- 配置关闭后工具消失；重启 MCP 后新工具出现。
 - `catalog.md` 已重新生成。
 
 ## 失败处理

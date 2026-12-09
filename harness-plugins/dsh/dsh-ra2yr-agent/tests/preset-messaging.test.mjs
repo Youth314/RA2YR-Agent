@@ -48,7 +48,7 @@ test('agent-facing MCP list has the seat, the script entry and migration Actions
   assert.deepEqual(names.slice(0, 2), ['connect_seat', 'game_python'])
   assert.equal(names.length, 28)
   for (const name of ['register_match', 'get_seat_keys', 'list_matches', 'start_match',
-    'stop_match', 'reload_actions', 'sync_actions']) {
+    'stop_match']) {
     assert.equal(names.includes(name), false, `agent must not see ${name}`)
   }
 })

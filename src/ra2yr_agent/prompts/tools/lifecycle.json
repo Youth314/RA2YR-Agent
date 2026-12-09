@@ -32,14 +32,6 @@
       "force": "true 直接强制终止，false 先请求正常关闭再终止。"
     }
   },
-  "reload_actions": {
-    "description": "重新读取 <home>/learning/actions 下的默认与扩展 Action 文件及其开关，刷新 tools/list；不必重启 MCP。运行中的实例继续使用旧代码，新派发使用新目录。",
-    "parameters": {}
-  },
-  "sync_actions": {
-    "description": "把主仓打包的默认 Action 原子同步到 <home>/learning/actions/default/，保留用户入口与 actions.json 开关，并刷新 tools/list；不必重启 MCP。仅在设置 RA2YR_AGENT_HOME 时有意义。",
-    "parameters": {}
-  },
   "game_python": {
     "description": "在按席位常驻的隔离 worker 中执行 Python，通过受控 game API 观察当前席位、订阅/取消游戏事件、主动 notify，并调用语义命令、非 UI 写命令与基础 UI 操作。不开放裸 sequence；reset 会重启 worker 并清空命名空间。",
     "parameters": {

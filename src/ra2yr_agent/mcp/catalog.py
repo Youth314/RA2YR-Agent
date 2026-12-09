@@ -13,8 +13,6 @@ from ra2yr_agent.actions.base import Action
 from ra2yr_agent.actions.loader import action_id, load_actions
 from ra2yr_agent.prompts import tool_description, tool_input_schema
 
-from ra2yr_agent.paths import AgentHome
-
 from .config import ToolSettings, load_settings
 
 
@@ -63,20 +61,6 @@ LIFECYCLE_TOOLS: tuple[dict[str, Any], ...] = (
             },
             "required": ["match"],
             "additionalProperties": False,
-        }),
-    },
-    {
-        "name": "reload_actions",
-        "description": tool_description("reload_actions"),
-        "inputSchema": tool_input_schema("reload_actions", {
-            "type": "object", "properties": {}, "additionalProperties": False,
-        }),
-    },
-    {
-        "name": "sync_actions",
-        "description": tool_description("sync_actions"),
-        "inputSchema": tool_input_schema("sync_actions", {
-            "type": "object", "properties": {}, "additionalProperties": False,
         }),
     },
     {
@@ -166,26 +150,21 @@ class ToolCatalog:
 
 
 def build_catalog(settings: ToolSettings | None = None) -> ToolCatalog:
-    loaded = load_actions(AgentHome.from_env(required=False))
+    loaded = load_actions()
     by_id = {action_id(action): action for action in loaded.actions}
     settings = settings or load_settings(known=frozenset(by_id))
-    # ``actions.json`` is the action switch; deployment config can narrow it
-    # further but never re-enable something the action tree disabled.
-    enabled = loaded.enabled & settings.enabled
+    # Deployment config can only narrow the packaged catalog.
+    enabled = settings.enabled
     gameplay_tools: list[dict[str, Any]] = []
     for identity, action in by_id.items():
         if identity not in enabled or not action.exposes_tool:
             continue
-        tool = action.tool_definition()
-        if identity in loaded.extensions:
-            tool = {**tool, "_meta": {"ra2yr_extension": True}}
-        gameplay_tools.append(tool)
+        gameplay_tools.append(action.tool_definition())
     tools: list[dict[str, Any]] = [*gameplay_tools, *LIFECYCLE_TOOLS, *SYSTEM_TOOLS]
     enabled_actions = {action.name: action for identity, action in by_id.items()
                        if identity in enabled}
-    disabled_ids = (set(by_id) - loaded.enabled) | set(settings.disabled)
     disabled_names = frozenset(action.name for identity, action in by_id.items()
-                               if identity in disabled_ids)
+                               if identity in settings.disabled)
     return ToolCatalog(
         tools=tuple(tools),
         actions=enabled_actions,

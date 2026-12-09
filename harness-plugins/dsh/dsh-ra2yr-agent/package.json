@@ -24,10 +24,6 @@
     "./tools": {
       "types": "./lib/tools.d.ts",
       "default": "./lib/tools.js"
-    },
-    "./learning-policy": {
-      "types": "./lib/learning-policy.d.ts",
-      "default": "./lib/learning-policy.js"
     }
   },
   "files": [

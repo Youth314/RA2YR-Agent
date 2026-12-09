@@ -30,7 +30,7 @@ ra2yrcpp 和 cnc-ddraw 的维护补丁分别记录在[引擎来源清单](../../
 python3 scripts/setup.py --home "$HOME/ra2yr-agent-data" init
 ```
 
-该命令创建 `config/`、`state/`、`logs/`、`cache/`、`tmp/`、`diagnostics/`、`learning/`，以及两个部署配置文件。独立学习仓库另用 `python3 scripts/setup.py init-learning` 明确初始化，详见[学习工作区](../learning/README.md)。游戏配置采用目录池形态，产物目录指向当前 checkout，Windows Python 默认填写 `python.exe`；`source_dir`、`instances_root`、`spawner_archive` 和 `map_file` 留空，必须填写后才能准备游戏。Action 配置默认启用全部内置 Action；默认动作在 `init-learning` 时播种到 `learning/actions/default/`。配置字段见[准备游戏目录](build-and-prepare.md#准备游戏目录)。
+该命令创建 `config/`、`state/`、`logs/`、`cache/`、`tmp/`、`diagnostics/`，以及两个部署配置文件。游戏配置采用目录池形态，产物目录指向当前 checkout，Windows Python 默认填写 `python.exe`；`source_dir`、`instances_root`、`spawner_archive` 和 `map_file` 留空，必须填写后才能准备游戏。Action 配置默认启用全部内置 Action，只能继续收窄。配置字段见[准备游戏目录](build-and-prepare.md#准备游戏目录)。
 
 初始化可以重复执行，已有配置原样保留，既不自动升级也不覆盖；更改 checkout 后需要自行核对产物路径。目录解析不创建数据，`init` 才执行创建；磁盘故障等失败可能留下已创建内容，修复原因后重试即可，脚本不会自动删除已有目录。目录与写入约束见[应用目录说明](storage.md)。
 
