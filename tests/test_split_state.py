@@ -21,6 +21,14 @@ class SplitStateTests(unittest.TestCase):
         engine.refresh_state(force=True)
         self.assertIsNone(engine._frame_probe_error)
 
+    def test_a_successful_read_advances_the_frame_clock(self):
+        reader = Reader()
+        engine = EnginePort(reader)
+        engine._frame = 1
+        reader.state.current_frame = 77
+        engine.refresh_state(force=True)
+        self.assertEqual(engine.frame, 77)
+
     def test_public_surface_and_signatures(self):
         public = {name for name, value in inspect.getmembers(EnginePort)
                   if not name.startswith("_") and callable(value)}

@@ -392,6 +392,10 @@ class EnginePort:
             self._connection = "disconnected"
             raise
         self._connection = "connected"
+        # Any successful state read is also a clock read. Without this, a
+        # stalled pump leaves wait_frames on an old frame even though observe
+        # already sees a newer one.
+        self._set_frame(int(state.current_frame))
         signature = tuple(sorted((house.self, house.array_index, house.current_player)
                                  for house in state.houses if house.self))
         key = (int(state.stage), state.current_frame, signature)
