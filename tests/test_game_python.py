@@ -139,6 +139,12 @@ class FakePort:
         self.last_ui = ("click_object", object_id, cell)
         return {"submitted": True}
 
+    place_ok = True
+
+    def ui_place_building(self, *, type, cell):
+        self.last_ui = ("place", type, cell)
+        return {"placed": self.place_ok}
+
     def ui_command(self, *, name, wwkey=0):
         self.last_ui = ("command", name, wwkey)
         return {"submitted": True, "command": name}
@@ -271,6 +277,22 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(result["status"], "ok")
             self.assertIn("'observed': 2", result["stdout"])
             self.assertEqual(len(port.cameo_clicks), 2)
+
+    def test_place_reports_the_engine_decision(self):
+        port = FakePort()
+        with tempfile.TemporaryDirectory() as home:
+            result = GamePythonRunner(port, Path(home)).run(
+                code="print(game.commands.place('GADEPT', (1, 2)))",
+                file=None, timeout_s=10)
+            self.assertEqual(result["status"], "ok")
+            self.assertIn("'placed': True", result["stdout"])
+            port.place_ok = False
+            result = GamePythonRunner(port, Path(home)).run(
+                code="print(game.commands.place('GADEPT', (1, 2)))",
+                file=None, timeout_s=10)
+            self.assertEqual(result["status"], "ok")
+            self.assertIn("'placed': False", result["stdout"])
+            self.assertIn("'outcome': 'rejected'", result["stdout"])
 
     def test_commands_stop_uses_the_ui_command(self):
         port = FakePort()
