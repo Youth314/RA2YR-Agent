@@ -49,7 +49,7 @@ export async function apply(ctx, config) {
         if (stopped)
             return;
         const available = connection.tools();
-        const wanted = selectTools(available, config.tools, config.includeExtensions);
+        const wanted = selectTools(available, config.tools);
         const definitions = wanted.map(tool => createMcpToolDefinition(ctx, {
             name: publicName(config.serverName, tool.name),
             rawName: tool.name,

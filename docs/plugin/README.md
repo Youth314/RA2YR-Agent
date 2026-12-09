@@ -12,13 +12,13 @@
 
 ## 配置内容
 
-插件包的 [cordis.patch.yml](../../harness-plugins/dsh/dsh-ra2yr-agent/cordis.patch.yml) 是 Cordis **补丁列表**，`insert` 添加 profile 根 MCP 连接、`ra2yr` 对战预设、`ra2yr-host` 主持预设和本包根行；根行把两个预设的工具与提示词收敛到本服务。`package.json` 的 `dsh.bundle.patch` 指向该文件，安装 bundle 后由 Host 在启动或重载时自动套用。连接只在 profile 根挂一次（`ra2yr-connection`），两个预设各挂一条工具发布行（`ra2yr-tools`）；同一服务只需这一条连接，避免重复连接和重复事件。
+插件包的 [cordis.patch.yml](../../harness-plugins/dsh/dsh-ra2yr-agent/cordis.patch.yml) 是 Cordis **补丁列表**，`insert` 添加 profile 根 MCP 连接、单个 `ra2yr` 对战预设和本包根行；根行只保留该预设的提示词段落。`package.json` 的 `dsh.bundle.patch` 指向该文件，安装 bundle 后由 Host 在启动或重载时自动套用。连接只在 profile 根挂一次（`ra2yr-connection`），预设挂一条工具发布行（`ra2yr-tools`）；同一服务只需这一条连接，避免重复连接和重复事件。
 
 | 设置 | 作用 |
 | --- | --- |
 | `id: ra2yr-connection` | profile 根连接配置标识，整个 profile 只挂一次 |
 | `name` | 连接入口 `dsh-ra2yr-agent/connection` |
-| `id: ra2yr-tools` | 每个预设的工具发布行，只发布该预设的 `tools` 子集 |
+| `id: ra2yr-tools` | 预设在根连接上发布的工具子集 |
 | `serverName: ra2yr` | 模型可见工具的命名空间，区别于配置项 ID |
 | `transport: stdio` | Host 管理 Python 子进程，通过 stdin/stdout 交换 MCP 消息 |
 | `command` / `args` / `cwd` | 解释器、[启动脚本](../../scripts/run_mcp.py)与工作目录，均为本机绝对路径 |
@@ -47,42 +47,35 @@ dsh plugin add /home/youthz/ra2yr-agent/harness-plugins/dsh/dsh-ra2yr-agent --pr
 
 启用配置 HMR 时，profile 补丁可原地加载；HMR 未启用时需要有意重启 Host。不要把“保存成功”或浏览器刷新当作激活证据；必须检查配置项实际激活，并确认模型能看到 `mcp__ra2yr__...` 工具。修改插件源码后要重新构建 `lib/` 并在 Host 中重载该配置项，Host 不监视仓库源码。
 
-补丁分层：`dsh-ra2yr-agent/connection` 只在 **profile 根**挂一次；每个预设分别挂本包 `tools` 行，只发布该预设可见的游戏工具。预设 realm 不继承根作用域的工具插件，所以 DSH 默认 `tool-subagent-control` 也分别挂在对战和主持预设中；两个预设仍共享同一 MCP 进程与连接表，而没有挂工具行的会话完全看不到游戏工具。
+补丁分层：`dsh-ra2yr-agent/connection` 只在 **profile 根**挂一次；预设挂本包 `tools` 行，只发布该预设可见的游戏工具。预设 realm 不继承根作用域的工具插件，所以 `agent-instructions`、文件、检索和 bash 工具都挂在预设自己的组合里；没有挂工具行的会话完全看不到游戏工具。
 
 多个会话可以分别控制同一场对局的不同席位：插件在每次工具调用时把发起会话的标识放进协议侧元数据，服务端据此把调用路由到该会话控制的席位，并在事件上标注目标会话和对局 ID；`connect_seat` 成功后插件清空该会话的旧队列。被接管的会话不会收到广播，下一次工具调用返回 `seat_taken_over`。
 
 ## 开一局多人游戏
 
 1. 在「RA2YR 配置」页填好玩家槽位（名字、国家、颜色、出生点）和席位目录池根路径，再点「准备游戏」；准备步骤按 agent 数量并行准备对应目录，其余目录不动，手工写法见[同机多实例](../runtime/build-and-prepare.md#同机多实例)；
-2. 主持会话调用 `register_match`，取得 `match_id`、席位信息与 `seat_id`；本工具不返回钥匙；
-3. 按需创建或复用玩家会话，并按用户要求分配玩家；`spawn_player` 只是派生新玩家的便利工具，不要求每局新建会话；分配、改配置与起局都以用户要求为准，异常只上报，不自行替用户决定；
-4. 主持调用 `get_seat_keys` 读取钥匙表，再把每个席位的有效钥匙交给对应玩家：直接父子会话可用 DSH `send_message`，其他会话需手动中转；玩家调用 `connect_seat` 接管，成功后旧钥匙作废并换发新钥匙（新钥匙不返回给玩家），同时开始接收该席位事件，入局后回执带 `house_id`/`country`；
-5. 把开局信息（地图与席位）同步给玩家，等用户确认后调用 `start_match` 启动本局所有实例；起局前会核对各席目录的地图、引擎与共享对局参数；`start_match` 只启动游戏进程，不要求席位已连接，席位可以稍后 `connect_seat`；游戏工具本身仍要求先绑定席位；
-6. 自然结束需收到所有席位的 `match_ended` 并确认所有进程已退出；若实例仍运行，调用 `stop_match`。显式停止也只有在所有实例确认停止后才清理席位钥匙和绑定。需要换人时，把该席位当前钥匙交给新会话，由它 `connect_seat` 接管。
+2. 打开「RA2YR 对局」设置区，点「注册对局」取得席位信息；本步骤不返回钥匙；
+3. 按需创建或复用玩家会话；玩家会话选「RA2YR 对战」预设，工作目录选该玩家自己的工作区；
+4. 在席位面板读取每席明文钥匙，手动交给对应玩家会话；玩家调用 `connect_seat` 接管，成功后旧钥匙作废并换发新钥匙（新钥匙不返回给玩家），同时开始接收该席位事件，入局后回执带 `house_id`/`country`；
+5. 点「启动对局」启动本局所有实例；起局只启动游戏进程，不要求席位已连接，席位可以稍后 `connect_seat`；游戏工具本身仍要求先绑定席位；
+6. 自然结束需收到所有席位的 `match_ended` 并确认所有进程已退出；若实例仍运行，在面板点「停止对局」或「强制停止」。显式停止也只有在所有实例确认停止后才清理席位钥匙和绑定。需要换人时，把该席位当前钥匙交给新会话，由它 `connect_seat` 接管。
+
+对局生命周期由设置页在 profile 根连接上直接调用，不经过 agent 工具；因此玩家会话看不到也不需要 `register_match`、`start_match`、`stop_match`、`get_seat_keys` 或 `list_matches`。
 
 `get_seat_keys` 始终返回每个席位当前有效的钥匙，不轮换、不改变持有者；连接成功后会换发新钥匙，旧钥匙立即失效。成功接管后绑定持续有效，普通游戏工具调用无需重复 `connect_seat`；同一会话用新钥匙再次接管自己的席位会再次轮换钥匙，但不会产生接管通知。被其他会话接管的旧持有者在下一次调用时得到 `seat_taken_over`；同一场对局里一个会话只控制一个席位。单席位结束不会清除其他席位的授权；本局所有席位结束且进程全停后才清理整场凭证与绑定。
 
-## 主持预设
+## 单预设
 
-「RA2YR 主持」（`id: ra2yr-host`）发布对局生命周期工具（`register_match`、`get_seat_keys`、`list_matches`、`start_match`、`stop_match`），并保留可选的 `spawn_player`，用于派生新玩家（`tool-subagent` 的第二个实例必须使用独立工具名，base bundle 已占用 `subagent`）。
+「RA2YR 对战」（`id: ra2yr`）是唯一的游戏预设。它挂载 persona、compaction、`agent-instructions`、`tool-fs`、`tool-fs-search`、`tool-bash`、`tool-jobs` 和本包 `tools` 行：
 
-用 `spawn_player` 派生玩家时，子会话默认组合对战预设（`agentPreset: ra2yr`），因此拿到 `connect_seat` 和游戏操作工具，不拿对局生命周期工具；也可复用已有会话并手动交接钥匙。会话间通信由 DSH 默认 `send_message` 提供，与游戏和席位无关；该工具只允许直接父 Agent 与可继续子 Agent 互发消息，兄弟会话需经共同父会话中转。游戏事件仍按当前 holder 的 session 投递；对已结束回合的子 Agent，只有原父 Agent 仍在线且子代理服务可用时才能冷唤醒，否则事件会留在待处理队列并记录告警，待该会话再次运行时处理；收到换席或新局的首条定向事件时会清除旧队列，旧局事件不会带入新局。
+- `tools` 只发布 `connect_seat`、`game_python`，以及迁移期仍保留的旧 Action 工具；生命周期工具不发布。
+- 会话拥有自己的长期工作区（DSH 会话工作目录）。工作区里的 `AGENTS.md` 作为基线上下文进入请求，`notes/` 与 `helpers/` 分别保存长期经验和可复用 Python。
+- 文件沙箱保持启用：`sandbox-policy` 按会话 cwd 解析 `workspace-write` 根，bash 与文件工具被限制在该工作区内；需要超出工作区的写操作由 DSH 审批策略处理。
+- 不再有主持预设、`spawn_player`、`send_message`/子代理控制工具，也不再有共享学习仓库；学习与维护由人在 DSH 里完成。
 
-对战与主持预设都挂载 DSH 默认 `tool-subagent-control`，提供 `send_message` 和 `interrupt_agent`；RA2YR 掩码显式保留 `send_message`。玩家的对局钥匙不会自动注入，主持需私下手动交接。
+系统提示词由预设的 persona、本服务 `mcp:ra2yr` instructions 和各工具自己的段落组成，根行的 `keepSections` 决定哪些段落可以进入请求。默认保留 `harness:identity`、persona 两段、`mcp:ra2yr`，以及 `tool:read`、`tool:write`、`tool:edit`、`tool:glob`、`tool:grep`、`tool:bash`、`tool:jobs`。CodeGraph、GitHub MCP、MCP resources、deliverable 与运行时说明都不进入该会话；段落按名字精确匹配，新增工具段落时要把它加进 `keepSections`（或更新 [sections.ts](../../harness-plugins/dsh/dsh-ra2yr-agent/src/sections.ts) 的默认列表）。
 
-MCP 子进程的 stdout 只承载 JSON-RPC：等待服务就绪之类的进度信息一律走 stderr，协议流不会被日志污染。插件把子进程 stderr 的末尾 8 KiB 保留在内存中，供显式 `diagnose()` 读取，不自动转发；传输关闭后下一次明确调用会重新拉起子进程；已经开始的调用发生超时、取消或传输错误时不会自动重放，避免重复副作用。单次工具调用默认超时为 180 秒，足以覆盖多席位冷启动。
-
-主持是预设角色，不是某个会话的独占身份：MCP 不记录“唯一的 host 会话”，任何主持预设会话调用生命周期工具都等效。同时开多个主持会话由使用者自行避免；团队成员（team）工具由团队插件注册在 Agent 自己的作用域里，预设掩码无法隐藏，需要彻底去掉时停用该插件。
-
-## 对战预设
-
-新建会话时选择「RA2YR 对战」（`id: ra2yr`）。该会话保留玩家游戏工具、通信和只读文件／图片／搜索工具；扩展只接纳服务端标记并且部署允许的 Action。主持预设提供生命周期游戏工具与学习仓库维护工具，不因扩展取得玩家操作能力。
-
-根行同时使用 `ctx.tools.restrict()` 收窄继承工具，以及执行期 guard 拒绝不允许的 Agent 自有工具。玩家只保留游戏、通信与只读检索；主持额外保留编辑、命令、skill 与联网，并禁止通过工具审批参数扩大写入范围。两个预设的学习工作目录、底层沙箱和开发链接边界见[学习工作区](../learning/README.md#dsh-工作空间与权限)。
-
-系统提示词由两处决定：预设的 persona 只声明身份，根行的 `keepSections` 决定哪些段落可以进入请求。玩家默认保留 `harness:identity` 与 persona 两段，本仓库的补丁额外保留游戏自己的 `mcp:ra2yr`；主持另外保留 bash、文件与联网工具的说明。CodeGraph、GitHub MCP、MCP resources 与运行时说明都不进入这两类会话。段落按名字精确匹配，因此其他插件新增段落时默认被排除，需要保留就把它加进 `keepSections`。persona 行同时提供 `includeRuntimeContext: false`，通用的可选运行时快照不进入对战请求；角色说明和沙箱策略等 required 上下文仍会提供有效目录与权限边界。
-
-预设的插件列表是声明时的快照：DSH 给内置预设新增子插件时不会自动跟随，升级后需要对照 DSH 的 `standard` 预设复查。
+persona 行不再关闭运行时上下文：agent 需要看到自己的工作目录、文件策略和审批策略。预设的插件列表是声明时的快照，DSH 给内置预设新增子插件时不会自动跟随。
 
 插件包的根入口还提供一张「RA2YR 配置」设置页，用于读写按[应用目录规则](../runtime/storage.md#配置发现与迁移)选择的本机游戏配置：保存带修订号校验，不触发准备；派生文件仍由 [准备步骤](../runtime/build-and-prepare.md)重写，页面上的「准备游戏」按钮以后台任务执行该脚本并轮询结果。页面还核对各目录形态与准备状态（是否存在准备清单、启动器是否存在、生成文件哈希是否相符），用来决定是否跳过准备；输入路径存在性、固定指纹与路径重叠仍由准备步骤负责。
 
@@ -120,8 +113,8 @@ python3 -m unittest discover -s tests -p 'test_ra2yr_observation_smoke.py' -v
 
 重启 Host 后新建两个会话，一个选「RA2YR 对战」，一个保持默认预设，分别核对：
 
-1. 对战会话只包含玩家游戏工具、配置允许的扩展、通信及只读文件工具；默认预设会话不包含游戏工具。
-2. 对战会话保留 identity、persona、游戏说明、学习工作区约定和必要权限上下文，不包含 CodeGraph、GitHub MCP 或 MCP resources 段落；默认预设保持原样。
+1. 对战会话只包含 `connect_seat`、`game_python`、迁移期 Action 工具，以及工作区文件、检索、bash 与后台任务工具；默认预设会话不包含游戏工具。
+2. 对战会话保留 identity、persona、游戏说明和工作区的 `AGENTS.md`，不包含 CodeGraph、GitHub MCP 或 MCP resources 段落；默认预设保持原样。
 3. 在对战会话开始对话后，会话日志里最新一条 `request/header` 记录的工具集与第 1 条一致；工具可见性以实际请求为准，不以界面上出现的配置为准。
 
 ## 生命周期与排错
@@ -135,6 +128,6 @@ python3 -m unittest discover -s tests -p 'test_ra2yr_observation_smoke.py' -v
 - stdout 必须只包含 MCP JSON-RPC；调试信息使用 stderr。不要在启动命令前后加入会向 stdout 打印提示的 shell 包装。
 - DSH 默认可重连失去连接的 MCP 服务。Python 进程重启会重建对象池，之前记录的对象 ID 不可跨进程沿用，应重新查询。
 
-内置游戏工具仍采用预设显式名单，学习扩展由服务端标记后加入玩家工具集合；可见性配置不能把主持角色变成玩家。生产、放置、产线控制和单位命令会改变当前对局。扩展只加载学习目录中显式登记的受信任 Python 文件，不接受通过工具参数即时提交源码；文件沙箱不隔离 MCP 进程内的扩展执行。
+内置游戏工具仍采用预设显式名单；`game_python` 是脚本入口，`code`/`file` 由受控 worker 执行，不接受绕过工作的路径。生产、放置、产线控制和单位命令会改变当前对局。
 
 服务端事件由 [dsh-ra2yr-agent](../../harness-plugins/dsh/dsh-ra2yr-agent/README.md) 接收：它取代官方 mcp-client 连到同一个服务，把 `notifications/message` 按队列策略投递给游戏会话。投递策略与配置项见该包的 README 与 `cordis.patch.yml`。

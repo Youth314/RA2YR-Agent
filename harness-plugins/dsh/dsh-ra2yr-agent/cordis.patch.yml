@@ -1,24 +1,18 @@
-# Bundle patch: one MCP connection at the profile root, published into presets.
+# Bundle patch: one MCP connection at the profile root, published into one
+# agent preset.
 #
 # A preset realm does not inherit host tool plugins (agents are parented to the
 # preset's own composition), so a row mounted inside the preset would open its
-# own child process per preset. The connection therefore lives at the profile
-# root and is published as a service; each preset mounts a `tools` row that
-# publishes the subset it may see. Two presets share one process and one
-# binding table, and a session without a `tools` row sees no game tools at all.
+# own child process. The connection therefore lives at the profile root and is
+# published as a service; the preset mounts a `tools` row that publishes the
+# subset it may see. A session without a `tools` row sees no game tools at all.
 #
-# The package's root row (`dsh-ra2yr-agent`) narrows each RA2YR preset's
-# inherited tools to role game tools, read-only retrieval and communication;
-# an explicit review mask and dispatch guard prevent Agent-owned tool escapes.
-# Replace, never double-register, the root policy provider. Preserve base defaults
-# for every unrelated preset; the replacement only caps the two learning presets.
-- id: sandbox-policy
-  disabled: true
-
+# Match lifecycle (register/start/stop/keys) is driven by the settings page on
+# that same connection, so the agent-facing list carries no lifecycle tools.
+#
+# The file sandbox stays enabled: the preset's bash and file tools are confined
+# to each session's workspace, which is the human-created agent workspace.
 - insert:
-    - id: ra2yr-learning-policy
-      name: 'dsh-ra2yr-agent/learning-policy'
-
     - id: ra2yr-connection
       name: 'dsh-ra2yr-agent/connection'
       config:
@@ -37,18 +31,17 @@
       config:
         id: ra2yr
         name: RA2YR 对战
-        description: 红警 2 对局工具与 DSH 子会话沟通工具。
+        description: 红警 2 对局：game_python 操作与工作区文件工具。
         order: 5
         plugins:
           - id: persona
             name: '@deepseek-ai/dsh-persona'
             config:
-              # Identity only. What the tools do belongs to this server's
-              # `mcp:ra2yr` instructions, and how to play is the Agent's call.
-              # `includeRuntimeContext: false` is this row's other job: it keeps
-              # the working-directory, sandbox, approval and URL snapshots out.
-              includeRuntimeContext: false
-              prefix: 你是《红色警戒 2：尤里的复仇》的对战 Agent。
+              # Identity only. Tool usage belongs to this server's `mcp:ra2yr`
+              # instructions, and how to play is the Agent's call. Runtime
+              # context stays on: the Agent works in its own workspace and
+              # needs to see that directory and the file policy.
+              prefix: 你是《红色警戒 2：尤里的复仇》的对战 Agent。你通过 game_python 观察战场并操作游戏；对局的开闭和席位钥匙由用户负责，具体打法由你判断。
 
           - id: compaction
             name: cordis:group
@@ -61,14 +54,8 @@
               - id: command-compact
                 name: '@deepseek-ai/dsh-command-compact'
 
-          # Presets do not inherit profile-root tools; mount DSH's default
-          # parent-child control tools in the player composition itself.
-          - id: ra2yr-subagent-control
-            name: '@deepseek-ai/dsh-tool-subagent-control'
-
-          # Players only read the learning checkout; maintenance tooling stays
-          # in the host composition, so no write, command, skill or web plugin
-          # is mounted here at all.
+          # The workspace AGENTS.md enters as durable context; the fs tools are
+          # mounted here because presets do not inherit the profile-root ones.
           - id: agent-instructions
             name: '@deepseek-ai/dsh-agent-instructions'
             config:
@@ -79,16 +66,20 @@
             name: '@deepseek-ai/dsh-tool-fs-search'
             config:
               sampleOverCapGlobResults: false
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+          - id: tool-jobs
+            name: '@deepseek-ai/dsh-tool-jobs'
 
           - id: ra2yr-tools
             name: 'dsh-ra2yr-agent/tools'
             config:
               serverName: ra2yr
-              includeExtensions: true
-              # Players may claim a seat and use gameplay tools; match/process
-              # lifecycle controls are reserved for the host preset.
               tools:
                 - connect_seat
+                - game_python
+                # Migration-period Action tools, removed family by family as
+                # the UI action layer replaces them.
                 - clear_group
                 - control_production
                 - get_game_info
@@ -116,149 +107,7 @@
                 - stop_action
                 - unload_building
 
-    - id: preset-ra2yr-host
-      name: '@deepseek-ai/dsh-agent-preset'
-      config:
-        id: ra2yr-host
-        name: RA2YR 主持
-        description: 对局生命周期与 DSH 子会话沟通工具。
-        order: 6
-        plugins:
-          - id: persona
-            name: '@deepseek-ai/dsh-persona'
-            config:
-              includeRuntimeContext: false
-              prefix: 你是《红色警戒 2：尤里的复仇》的主持 Agent：管理对局，按需创建或联系玩家会话，手动分发席位钥匙，并负责启动与关闭实例；自己不操作部队。对局之间维护共享的学习仓库。
-
-          - id: compaction
-            name: cordis:group
-            group: true
-            isolate:
-              compaction: true
-              toolResultPruner: true
-            config:
-              - id: compaction-basic
-                name: '@deepseek-ai/dsh-compaction-basic'
-              - id: command-compact
-                name: '@deepseek-ai/dsh-command-compact'
-              - id: tool-result-pruner
-                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
-                config:
-                  thresholdChars: 8192
-                  headChars: 4096
-
-          - id: ra2yr-subagent
-            name: '@deepseek-ai/dsh-tool-subagent'
-            config:
-              provider: spawn
-              # The base bundle already owns the global `subagent` name, and two
-              # instances of this plugin must register distinct names.
-              toolName: spawn_player
-              # A spawned player composes the battle preset even when the host
-              # leaves the preset parameter out.
-              agentPreset: ra2yr
-
-          # Presets do not inherit profile-root tools; mount DSH's default
-          # parent-child control tools in the host composition itself.
-          - id: ra2yr-host-subagent-control
-            name: '@deepseek-ai/dsh-tool-subagent-control'
-
-          # Maintenance tooling lives here for good: players only read the
-          # learning checkout, so the host is the single writer.
-          - id: agent-instructions
-            name: '@deepseek-ai/dsh-agent-instructions'
-            config:
-              maxBytes: 65536
-          - id: tool-bash
-            name: '@deepseek-ai/dsh-tool-bash'
-            disabled: !!js process.platform === 'win32'
-          - id: tool-jobs
-            name: '@deepseek-ai/dsh-tool-jobs'
-          - id: tool-fs
-            name: '@deepseek-ai/dsh-tool-fs'
-          - id: tool-fs-search
-            name: '@deepseek-ai/dsh-tool-fs-search'
-            config:
-              sampleOverCapGlobResults: false
-          - id: skill-filesystem
-            name: '@deepseek-ai/dsh-skill-filesystem'
-          - id: tool-skill
-            name: '@deepseek-ai/dsh-tool-skill'
-          - id: tool-web
-            name: '@deepseek-ai/dsh-tool-web'
-            config:
-              search: true
-              fetch: true
-
-          - id: ra2yr-tools
-            name: 'dsh-ra2yr-agent/tools'
-            config:
-              serverName: ra2yr
-              includeExtensions: false
-              # Hosts change matches; unit orders stay with the players.
-              tools:
-                - register_match
-                - get_seat_keys
-                - list_matches
-                - start_match
-                - stop_match
-                - reload_actions
-                - sync_actions
-
-    # End-to-end test preset: lifecycle plus script execution, no Action tools.
-    # It exists so a test agent can drive a whole match through `game_python`
-    # without the player preset's Action allow list shaping what it can try.
-    - id: preset-ra2yr-test
-      name: '@deepseek-ai/dsh-agent-preset'
-      config:
-        id: ra2yr-test
-        name: RA2YR 测试
-        description: 端到端测试：管理对局并通过 game_python 执行脚本；不发布 Action 工具。
-        order: 7
-        plugins:
-          - id: persona
-            name: '@deepseek-ai/dsh-persona'
-            config:
-              includeRuntimeContext: false
-              prefix: 你是《红色警戒 2：尤里的复仇》的测试 Agent：通过 game_python 编写并执行脚本，用观察结果验证游戏行为。
-
-          - id: compaction
-            name: cordis:group
-            group: true
-            isolate:
-              compaction: true
-            config:
-              - id: compaction-basic
-                name: '@deepseek-ai/dsh-compaction-basic'
-              - id: command-compact
-                name: '@deepseek-ai/dsh-command-compact'
-
-          - id: ra2yr-tools
-            name: 'dsh-ra2yr-agent/tools'
-            config:
-              serverName: ra2yr
-              includeExtensions: false
-              # Lifecycle stays explicit; every gameplay call goes through code.
-              tools:
-                - connect_seat
-                - get_seat_keys
-                - list_matches
-                - register_match
-                - start_match
-                - stop_match
-                - game_python
-
     - id: ra2yr-agent
       name: 'dsh-ra2yr-agent'
       config:
         presetId: ra2yr
-        hostPresetId: ra2yr-host
-        toolPrefix: mcp__ra2yr__
-        # Every other section belongs to a plugin this preset does not carry:
-        # CodeGraph, the GitHub MCP server, MCP resources, deliverable and
-        # runtime guidance. The game's own instructions stay.
-        keepSections:
-          - harness:identity
-          - deployment:persona-prefix
-          - deployment:persona-suffix
-          - mcp:ra2yr

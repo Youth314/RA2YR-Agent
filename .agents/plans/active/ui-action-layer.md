@@ -61,7 +61,9 @@
 - [ ] M2 SessionRouter、事件/notify/outbox 完成
 - [ ] M3 默认 actions 迁移，旧 tools 删除
 - [ ] M4 路径/Wait/deadline/性能验证完成
-- [x] E2E harness 与 ra2yr-test 预设可用，真实对局默认场景通过
+- [x] E2E harness 可驱动真实对局默认场景（不依赖 DSH 预设）
+- [x] 单预设 ra2yr：工作区工具 + game_python；删除 host/test 预设与角色/学习掩码
+- [ ] 删除共享 learning 仓库（Python 包、脚本、学习技能与文档）
 
 ## 预计改动范围
 

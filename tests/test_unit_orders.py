@@ -361,7 +361,7 @@ class UnitOrderTests(unittest.TestCase):
         # Common receipt cautions defer to each tool's declared result semantics.
         instruction = server.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize",
                                      "params": {"protocolVersion": "2025-06-18"}})
-        self.assertIn("按具体工具声明理解结果", instruction["result"]["instructions"])
+        self.assertIn("观测是快照", instruction["result"]["instructions"])
         self.assertIn("派发回执不代表效果已经发生", instruction["result"]["instructions"])
         for name in ("order_units", "order_units_to_target", "order_units_to_cell"):
             tool = next(t for t in build_catalog().tools if t["name"] == name)

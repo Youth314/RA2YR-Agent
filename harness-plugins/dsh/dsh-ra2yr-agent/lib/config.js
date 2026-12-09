@@ -28,5 +28,4 @@ export const Config = z.object({
     maxPending: z.number().step(1).min(1).default(DEFAULT_MAX_PENDING),
     targetSession: z.string().default(''),
     tools: z.array(String).default([]),
-    includeExtensions: z.boolean().default(false),
 });

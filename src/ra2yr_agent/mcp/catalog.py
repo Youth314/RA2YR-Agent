@@ -95,7 +95,7 @@ SYSTEM_TOOLS: tuple[dict[str, Any], ...] = (
     {
         "name": "game_python",
         "description": tool_description("game_python"),
-        "inputSchema": {
+        "inputSchema": tool_input_schema("game_python", {
             "type": "object",
             "properties": {
                 "code": {"type": "string"},
@@ -105,7 +105,7 @@ SYSTEM_TOOLS: tuple[dict[str, Any], ...] = (
                 "reset": {"type": "boolean", "default": False},
             },
             "additionalProperties": False,
-        },
+        }),
     },
 )
 

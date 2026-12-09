@@ -1,18 +1,18 @@
 {
   "register_match": {
-    "description": "注册或刷新当前多人对局配置：读取席位目录、校验端口与准备状态，返回 match_id、changed、keys_rotated 与每个席位的 seat_id、席位序号、目录、端口和持有状态。准备配置指纹变化时重建对局并换发钥匙；仅席位名称/端口变化时原地更新并关闭旧连接；运行中拒绝任何变化；配置无变化时重复调用返回同一场对局。不返回钥匙；钥匙由 get_seat_keys 读取、由主持分发。",
+    "description": "注册或刷新当前多人对局配置：读取席位目录、校验端口与准备状态，返回 match_id、changed、keys_rotated 与每个席位的 seat_id、席位序号、目录、端口和持有状态。准备配置指纹变化时重建对局并换发钥匙；仅席位名称/端口变化时原地更新并关闭旧连接；运行中拒绝任何变化；配置无变化时重复调用返回同一场对局。不返回钥匙；钥匙由设置页的席位面板读取、由用户分发。",
     "parameters": {}
   },
   "get_seat_keys": {
-    "description": "读取当前对局的席位钥匙表：每个席位的 seat_id、席位序号、名称、端口、是否已被持有，以及当前有效的钥匙。钥匙是接管席位的能力：谁拿到它，谁就能通过 connect_seat 成为该席位的持有者；每次成功接管都会换发新钥匙，旧钥匙立即失效。本工具不轮换、不改变持有者，只应由主持会话使用，并只通过 send_message 发给目标席位。",
+    "description": "读取当前对局的席位钥匙表：每个席位的 seat_id、席位序号、名称、端口、是否已被持有，以及当前有效的钥匙。钥匙是接管席位的能力：谁拿到它，谁就能通过 connect_seat 成为该席位的持有者；每次成功接管都会换发新钥匙，旧钥匙立即失效。本工具不轮换、不改变持有者，只由设置页的席位面板调用；agent 会话不调用它。",
     "parameters": {
       "match": "对局标识；只有一场对局时可省略。"
     }
   },
   "connect_seat": {
-    "description": "凭席位钥匙接管一个玩家席位。钥匙是能力凭证：成功后 MCP 记住这个会话对应哪个席位，工具调用与事件都会路由到它；同时旧钥匙立即失效、换发新钥匙，旧持有者无法再用旧钥匙接管。返回 match_id、seat_id 与席位序号，进入对局后附带本地玩家的 house_id 与 country。一个会话同一时间只持有一个席位；接管新席位会释放原席位。密钥失效不是错误重试信号，向主持索取新钥匙即可。",
+    "description": "凭席位钥匙接管一个玩家席位。钥匙是能力凭证：成功后 MCP 记住这个会话对应哪个席位，工具调用与事件都会路由到它；同时旧钥匙立即失效、换发新钥匙，旧持有者无法再用旧钥匙接管。返回 match_id、seat_id 与席位序号，进入对局后附带本地玩家的 house_id 与 country。一个会话同一时间只持有一个席位；接管新席位会释放原席位。密钥失效不是错误重试信号，向用户索取新钥匙即可。",
     "parameters": {
-      "key": "席位钥匙，由主持或上一位持钥者通过消息提供。失效或未知的钥匙会被拒绝。"
+      "key": "席位钥匙，由用户通过消息提供。失效或未知的钥匙会被拒绝。"
     }
   },
   "list_matches": {
@@ -33,11 +33,11 @@
     }
   },
   "reload_actions": {
-    "description": "重新读取 <home>/learning/actions 下的默认与扩展 Action 文件及其开关，刷新 tools/list；不必重启 MCP。运行中的实例继续使用旧代码，新派发使用新目录。仅主持可使用。",
+    "description": "重新读取 <home>/learning/actions 下的默认与扩展 Action 文件及其开关，刷新 tools/list；不必重启 MCP。运行中的实例继续使用旧代码，新派发使用新目录。",
     "parameters": {}
   },
   "sync_actions": {
-    "description": "把主仓打包的默认 Action 原子同步到 <home>/learning/actions/default/，保留用户入口与 actions.json 开关，并刷新 tools/list；不必重启 MCP。仅在设置 RA2YR_AGENT_HOME 时有意义。仅主持可使用。",
+    "description": "把主仓打包的默认 Action 原子同步到 <home>/learning/actions/default/，保留用户入口与 actions.json 开关，并刷新 tools/list；不必重启 MCP。仅在设置 RA2YR_AGENT_HOME 时有意义。",
     "parameters": {}
   },
   "game_python": {
@@ -46,7 +46,7 @@
       "code": "要执行的 Python 源码；与 file 二选一。",
       "file": "工作区相对路径的脚本；与 code 二选一。",
       "timeout_s": "执行超时秒数，范围 1–120，默认 30。",
-      "reset": "预留的重置开关；P1 每次调用使用新 worker。"
+      "reset": "重启该席位的 worker，丢弃其中的变量与已导入模块；正常调用复用同一 worker。"
     }
   }
 }

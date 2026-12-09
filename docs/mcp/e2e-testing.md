@@ -44,11 +44,9 @@ python3 scripts/e2e_match.py --config config/game-runtime.local.json --stop
 - 失败时抛出异常（或用非零状态退出），harness 将其视为失败；
 - 默认场景 [basic_match.py](../../scripts/e2e/basic_match.py) 要求席位已进入对局，选择第一个可移动的己方单位，向东移动两格，并按帧轮询到观测格子发生变化；单位速度与游戏速度无关。
 
-## 测试预设
+## 与 DSH 预设的关系
 
-`harness-plugins/dsh/dsh-ra2yr-agent/cordis.patch.yml` 的 `ra2yr-test` 预设只发布 `game_python`、`connect_seat`、`get_seat_keys`、`list_matches`、`register_match`、`start_match`、`stop_match`，不发布 Action 工具。它用于让测试 Agent 在 DSH 里自由编写脚本，而玩家预设的工具清单不影响测试用例。
-
-预设改动在 DSH 重新加载配置后生效。
+脚本直接以 MCP 客户端身份启动 `scripts/run_mcp.py`，自己完成 `initialize`、`tools/list`、`register_match`、`start_match` 与 `connect_seat`，不经过 DSH 预设。因此单预设 `ra2yr` 收窄后的工具面不影响测试用例：脚本能看到并调用全部服务端工具，包括不发布给 agent 的生命周期工具。
 
 ## 限制
 
