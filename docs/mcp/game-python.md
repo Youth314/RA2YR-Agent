@@ -34,14 +34,15 @@
 
 ## 工作区
 
+DSH 会话的工作目录就是工作区：由人创建并长期保留，`AGENTS.md` 提供长期约定，`helpers/` 加入 `sys.path`。没有会话目录时回退到应用自有目录：
+
 ```text
 $RA2YR_AGENT_HOME/state/game_python/seats/<seat>/
 ├── scripts/
-├── lib/
-└── docs/
+└── lib/
 ```
 
-`lib` 会加入 `sys.path`，脚本可以 `from helper import ...`。
+`lib` 与 `helpers/` 在存在时都会加入 `sys.path`，脚本可以 `from your_module import ...`。`file` 是相对工作区的路径。
 
 ## API
 
