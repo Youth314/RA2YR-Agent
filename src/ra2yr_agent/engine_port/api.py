@@ -1111,12 +1111,19 @@ class EnginePort:
             raise ActionError("not_in_game", "no active match", retryable=True)
         self._require_in_game()
         pointer = self._pool.resolve_address(building_id, kind="buildings", owned=True)
+        # The engine's primary-factory event toggles. The UI capability only
+        # applies to a non-primary factory, so an already-primary building must
+        # not be toggled off: that leaves the line's factory pointer inconsistent
+        # and a later Suspend/Resume can crash the engine.
+        observed = self._objects.get(pointer)
+        if observed is not None and bool(getattr(observed, "is_primary_factory", False)):
+            return {"building_id": building_id, "submitted": True, "changed": False}
         try:
             self._game_commands().set_primary_factory(pointer=pointer)
         finally:
             # Dispatch may change state even when its acknowledgement is lost.
             self._pool_ready = False
-        return {"building_id": building_id, "submitted": True}
+        return {"building_id": building_id, "submitted": True, "changed": True}
 
     def set_rally_point(self, *, building_id: int, x: int, y: int) -> dict[str, Any]:
         """Move one factory's rally point; query_buildings exposes the applied cell as rally_point."""

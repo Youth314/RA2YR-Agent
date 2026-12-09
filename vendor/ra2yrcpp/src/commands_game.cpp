@@ -569,6 +569,16 @@ auto set_primary_factory() {
           AbstractType::Building) {
         throw std::runtime_error("primary factory must be a building");
       }
+      // The network Primary event toggles; the UI capability only sets a
+      // non-primary factory. Toggling an already-primary building off leaves
+      // the line's factory pointer inconsistent and a later Suspend can crash
+      // the engine, so report the no-op instead of queueing the event.
+      if (object->is_primary_factory()) {
+        auto result = args;
+        result.set_submitted(true);
+        command->command_data()->M.PackFrom(result);
+        return;
+      }
       // The engine's own click path derives the line from the building type and
       // decides whether this building can lead one at all.
       if (!abi->ClickEvent(address, ra2yrproto::ra2yr::NETWORK_EVENT_Primary)) {

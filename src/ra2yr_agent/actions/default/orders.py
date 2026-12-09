@@ -167,7 +167,7 @@ ACTIONS = (
     ),
     Action(
         name="set_primary_factory",
-        description='将一座当前观测到且属于本机玩家的建筑设为其产线的主工厂，影响后续单位的出厂位置。无法担任主工厂的建筑会被拒绝；需后续查询 is_primary_factory 和产线状态确认。',
+        description='将一座当前观测到且属于本机玩家的建筑设为其产线的主工厂，影响后续单位的出厂位置。只设置、不取消：建筑已经是主工厂时返回 changed=false 且不发送引擎事件；无法担任主工厂的建筑会被拒绝。需后续查询 is_primary_factory 和产线状态确认。',
         input_schema=_described({
             "type": "object",
             "required": ["building_id"],

@@ -70,7 +70,7 @@
 
 - `buildings.redeploy(building_id, x, y) -> dict`：回收为基地车
 - `buildings.unload(building_id) -> dict`：撤出驻军
-- `buildings.primary(building_id) -> dict`：设主工厂
+- `buildings.primary(building_id) -> dict`：设主工厂；已是主工厂时 `changed=false` 且不发送事件，不会取消
 - `buildings.rally(building_id, x, y) -> dict`：设集结点（与 `commands.set_rally` 等价）
 - `groups.set(name, unit_ids) -> dict` / `groups.query() -> dict` / `groups.clear(name) -> dict`：保存、查询、删除会话编组
 - `beacons.place(cell_x, cell_y) -> dict`：放置信标

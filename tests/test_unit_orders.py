@@ -296,12 +296,23 @@ class UnitOrderTests(unittest.TestCase):
     def test_primary_factory_targets_one_owned_building(self):
         mine = self._own_building()
         self.assertEqual(self.port.set_primary_factory(building_id=mine),
-                         {"building_id": mine, "submitted": True})
+                         {"building_id": mine, "submitted": True, "changed": True})
         self.assertEqual(self.commands.primaries, [dict(pointer=905)])
         for bad in ([], True, -1, 1.5, self.own, self.building, 999999):
             with self.subTest(building_id=bad), self.assertRaises((ValueError, TypeError)):
                 self.port.set_primary_factory(building_id=bad)
         self.assertEqual(len(self.commands.primaries), 1)
+
+    def test_an_already_primary_factory_is_not_toggled_off(self):
+        self.reader.state.objects.append(
+            unit(pointer_self=906, object_type=6, is_primary_factory=True))
+        self.port.refresh_state(force=True)
+        rows = self.port.query_buildings(owner="self",
+                                         fields=["id", "is_primary_factory"])["buildings"]
+        mine = next(b["id"] for b in rows if b.get("is_primary_factory"))
+        self.assertEqual(self.port.set_primary_factory(building_id=mine),
+                         {"building_id": mine, "submitted": True, "changed": False})
+        self.assertEqual(self.commands.primaries, [])
 
     def test_mcp_exposes_primary_factory(self):
         mine = self._own_building()
