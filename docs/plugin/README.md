@@ -47,7 +47,7 @@ dsh plugin add /home/youthz/ra2yr-agent/harness-plugins/dsh/dsh-ra2yr-agent --pr
 
 启用配置 HMR 时，profile 补丁可原地加载；HMR 未启用时需要有意重启 Host。不要把“保存成功”或浏览器刷新当作激活证据；必须检查配置项实际激活，并确认模型能看到 `mcp__ra2yr__...` 工具。修改插件源码后要重新构建 `lib/` 并在 Host 中重载该配置项，Host 不监视仓库源码。
 
-补丁分层：`dsh-ra2yr-agent/connection` 只在 **profile 根**挂一次；预设挂本包 `tools` 行，只发布该预设可见的游戏工具。预设 realm 不继承根作用域的工具插件，所以 `agent-instructions`、文件、检索和 bash 工具都挂在预设自己的组合里；没有挂工具行的会话完全看不到游戏工具。
+补丁分层：`dsh-ra2yr-agent/connection` 只在 **profile 根**挂一次；预设挂本包 `tools` 行，只发布该预设可见的游戏工具。预设不继承根作用域的插件行，所以 `agent-instructions`、文件、检索和 bash 工具都挂在预设自己的组合里；但根作用域注册的工具会被 Agent 继承，因此根行还要按名称遮罩（CodeGraph、web、skill、子代理控制等），只保留预设自己的工具和 `mcp__ra2yr__` 命名空间。没有挂工具行的会话完全看不到游戏工具。
 
 多个会话可以分别控制同一场对局的不同席位：插件在每次工具调用时把发起会话的标识放进协议侧元数据，服务端据此把调用路由到该会话控制的席位，并在事件上标注目标会话和对局 ID；`connect_seat` 成功后插件清空该会话的旧队列。被接管的会话不会收到广播，下一次工具调用返回 `seat_taken_over`。
 

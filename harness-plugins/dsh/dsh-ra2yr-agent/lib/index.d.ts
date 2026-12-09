@@ -13,7 +13,7 @@ import type { Context } from '@deepseek-ai/cordis';
 import z from '@deepseek-ai/schemastery';
 /** Cordis plugin name used by loader diagnostics. */
 export declare const name = "ra2yr-agent";
-/** The preset registry is read lazily, so no service is required up front. */
+/** Tool and agent registries drive the inherited-tool mask. */
 export declare const inject: string[];
 /** Resolved plugin config. */
 export interface Config {

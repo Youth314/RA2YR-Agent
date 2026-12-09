@@ -1,11 +1,14 @@
 # Bundle patch: one MCP connection at the profile root, published into one
 # agent preset.
 #
-# A preset realm does not inherit host tool plugins (agents are parented to the
+# A preset does not inherit host plugin rows (agents are parented to the
 # preset's own composition), so a row mounted inside the preset would open its
 # own child process. The connection therefore lives at the profile root and is
 # published as a service; the preset mounts a `tools` row that publishes the
-# subset it may see. A session without a `tools` row sees no game tools at all.
+# subset it may see. Tools registered at the profile root (CodeGraph, web,
+# skills, subagent control) are still inherited, so the root row masks them
+# down to the preset's own set; a session without a `tools` row sees no game
+# tools at all.
 #
 # Match lifecycle (register/start/stop/keys) is driven by the settings page on
 # that same connection, so the agent-facing list carries no lifecycle tools.

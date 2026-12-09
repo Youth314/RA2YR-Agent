@@ -17,9 +17,11 @@ import { commonSections, prepareFingerprint, prepareScope, prepareSections } fro
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import { scopeOf, scopeParentOf } from '@deepseek-ai/dsh-scope'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-system-prompt'
+import type {} from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { ConfigConflictError, ConfigLocationError, MANIFEST_NAME, defaultRepoRoot,
   prepareMode, readStatus, resolveConfigPath, saveConfig,
@@ -31,12 +33,13 @@ import { MATCH_CHANNEL, MATCH_METHODS, configView, type MatchConfigSnapshot,
 import { type PreparePlan, PrepareRunner } from './prepare-runner.ts'
 import { prepareStageOrder } from './prepare-progress.ts'
 import { DEFAULT_KEPT_SECTIONS, selectSections } from './sections.ts'
+import { maskAllow } from './tool-mask.ts'
 
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'ra2yr-agent'
 
-/** The preset registry is read lazily, so no service is required up front. */
-export const inject: string[] = []
+/** Tool and agent registries drive the inherited-tool mask. */
+export const inject = ['tools', 'agents']
 
 /** Resolved plugin config. */
 export interface Config {
@@ -90,6 +93,56 @@ export function apply(ctx: Context, config: Config): void {
   const composed = (agent: Agent): string | undefined =>
     (ctx.get('agentPresets') as AgentPresetLookup | undefined)?.composedPreset(agent.ctx)
   const inPreset = (preset: string | undefined): boolean => preset === config.presetId
+
+  // The profile root owns tools this preset does not carry (CodeGraph, web,
+  // skills, subagent control). A restriction at the Agent scope filters what it
+  // inherits while leaving the preset's own registrations in place.
+  const masks = new Map<Agent, { signature: string; dispose: () => void }>()
+  const reconcileMask = (agent: Agent): void => {
+    if (!inPreset(composed(agent))) {
+      const stale = masks.get(agent)
+      masks.delete(agent)
+      stale?.dispose()
+      return
+    }
+    const scope = scopeOf(agent.ctx)
+    if (scope === undefined) return
+    const allow = maskAllow(ctx.tools.schemas(scopeParentOf(scope)).map(tool => tool.name))
+    const signature = allow.join(',')
+    const current = masks.get(agent)
+    if (current?.signature === signature) return
+    if (allow.length === 0) {
+      // An empty allow list would hide even the preset's tools if the preset
+      // scope has not contributed them yet; wait for tools/change instead.
+      return
+    }
+    const dispose = agent.ctx.tools.restrict({ allow })
+    masks.set(agent, { signature, dispose })
+    current?.dispose()
+  }
+  const reconcileMasks = (): void => { for (const agent of ctx.agents.list()) reconcileMask(agent) }
+  ctx.on('agent/created', ({ agent }): undefined => {
+    reconcileMask(agent)
+    return undefined
+  })
+  ctx.on('agent-preset/selected', (): undefined => {
+    reconcileMasks()
+    return undefined
+  })
+  ctx.on('tools/change', (): undefined => {
+    reconcileMasks()
+    return undefined
+  })
+  ctx.on('agent/disposed', ({ agent }): undefined => {
+    const current = masks.get(agent)
+    masks.delete(agent)
+    current?.dispose()
+    return undefined
+  })
+  ctx.effect(() => () => {
+    for (const entry of masks.values()) entry.dispose()
+    masks.clear()
+  }, 'ra2yr-agent.masks')
 
   const sourceKind = (message: unknown): string | undefined =>
     (message as { source?: { kind?: unknown } } | undefined)?.source?.kind as string | undefined

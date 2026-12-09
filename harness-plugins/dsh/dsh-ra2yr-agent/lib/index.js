@@ -12,6 +12,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { commonSections, prepareFingerprint, prepareScope, prepareSections } from "./prepare-scope.js";
+import { scopeOf, scopeParentOf } from '@deepseek-ai/dsh-scope';
 import z from '@deepseek-ai/schemastery';
 import { ConfigConflictError, ConfigLocationError, MANIFEST_NAME, defaultRepoRoot, prepareMode, readStatus, resolveConfigPath, saveConfig, targetDirectories } from "./config-surface.js";
 import { validateConfig } from "./config-validate.js";
@@ -20,10 +21,11 @@ import { MATCH_CHANNEL, MATCH_METHODS, configView, MatchJobRunner, matchResponse
 import { PrepareRunner } from "./prepare-runner.js";
 import { prepareStageOrder } from "./prepare-progress.js";
 import { DEFAULT_KEPT_SECTIONS, selectSections } from "./sections.js";
+import { maskAllow } from "./tool-mask.js";
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'ra2yr-agent';
-/** The preset registry is read lazily, so no service is required up front. */
-export const inject = [];
+/** Tool and agent registries drive the inherited-tool mask. */
+export const inject = ['tools', 'agents'];
 /** Schema with the defaults the loader applies before `apply` runs. */
 export const Config = z.object({
     presetId: z.string().default('ra2yr'),
@@ -51,6 +53,59 @@ const PREPARE_TIMEOUT_MS = 600_000;
 export function apply(ctx, config) {
     const composed = (agent) => ctx.get('agentPresets')?.composedPreset(agent.ctx);
     const inPreset = (preset) => preset === config.presetId;
+    // The profile root owns tools this preset does not carry (CodeGraph, web,
+    // skills, subagent control). A restriction at the Agent scope filters what it
+    // inherits while leaving the preset's own registrations in place.
+    const masks = new Map();
+    const reconcileMask = (agent) => {
+        if (!inPreset(composed(agent))) {
+            const stale = masks.get(agent);
+            masks.delete(agent);
+            stale?.dispose();
+            return;
+        }
+        const scope = scopeOf(agent.ctx);
+        if (scope === undefined)
+            return;
+        const allow = maskAllow(ctx.tools.schemas(scopeParentOf(scope)).map(tool => tool.name));
+        const signature = allow.join(',');
+        const current = masks.get(agent);
+        if (current?.signature === signature)
+            return;
+        if (allow.length === 0) {
+            // An empty allow list would hide even the preset's tools if the preset
+            // scope has not contributed them yet; wait for tools/change instead.
+            return;
+        }
+        const dispose = agent.ctx.tools.restrict({ allow });
+        masks.set(agent, { signature, dispose });
+        current?.dispose();
+    };
+    const reconcileMasks = () => { for (const agent of ctx.agents.list())
+        reconcileMask(agent); };
+    ctx.on('agent/created', ({ agent }) => {
+        reconcileMask(agent);
+        return undefined;
+    });
+    ctx.on('agent-preset/selected', () => {
+        reconcileMasks();
+        return undefined;
+    });
+    ctx.on('tools/change', () => {
+        reconcileMasks();
+        return undefined;
+    });
+    ctx.on('agent/disposed', ({ agent }) => {
+        const current = masks.get(agent);
+        masks.delete(agent);
+        current?.dispose();
+        return undefined;
+    });
+    ctx.effect(() => () => {
+        for (const entry of masks.values())
+            entry.dispose();
+        masks.clear();
+    }, 'ra2yr-agent.masks');
     const sourceKind = (message) => message?.source?.kind;
     const dropped = new Set([
         ...config.dropSources.filter(kind => kind !== ''),
