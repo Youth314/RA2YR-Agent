@@ -205,10 +205,18 @@ class RA2YRCppGameCommands:
             kind = operation.get("op")
             item = request.operations.add()
             if kind == "set_selection":
-                addresses = operation.get("object_addresses")
-                if not isinstance(addresses, (list, tuple)):
-                    raise ValueError(f"operation {index} needs object_addresses")
-                item.set_selection.object_addresses.extend(int(v) for v in addresses)
+                unique_ids = operation.get("object_unique_ids")
+                if unique_ids is not None:
+                    if not isinstance(unique_ids, (list, tuple)):
+                        raise ValueError(f"operation {index} needs object_unique_ids")
+                    item.set_selection.object_unique_ids.extend(
+                        int(v) for v in unique_ids)
+                else:
+                    addresses = operation.get("object_addresses")
+                    if not isinstance(addresses, (list, tuple)):
+                        raise ValueError(f"operation {index} needs object_addresses")
+                    item.set_selection.object_addresses.extend(
+                        int(v) for v in addresses)
             elif kind == "set_mode":
                 name = operation.get("mode")
                 if name not in modes:
@@ -240,10 +248,14 @@ class RA2YRCppGameCommands:
                     raise ValueError(f"operation {index} needs a nonnegative cell")
                 item.click.cell_x = int(cell[0])
                 item.click.cell_y = int(cell[1])
-                address = operation.get("object_address")
-                if address is not None:
-                    item.click.has_object = True
-                    item.click.object_address = int(address)
+                unique_id = operation.get("object_unique_id")
+                if unique_id is not None:
+                    item.click.object_unique_id = int(unique_id)
+                else:
+                    address = operation.get("object_address")
+                    if address is not None:
+                        item.click.has_object = True
+                        item.click.object_address = int(address)
             else:
                 raise ValueError(f"operation {index} has unknown op: {kind}")
         response = self.async_client.execute(request)
