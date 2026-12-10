@@ -119,7 +119,7 @@ def _whitespace(old, new, label):
         a.write_bytes(old)
         b.write_bytes(new)
         result = _git("-c", "core.whitespace=blank-at-eol,blank-at-eof,space-before-tab",
-                      "-c", "core.attributesFile=/dev/null", "diff", "--no-index", "--check",
+                      "-c", f"core.attributesFile={os.devnull}", "diff", "--no-index", "--check",
                       "--", str(a), str(b), cwd=directory, check=False)
         _require(result.returncode in (0, 1) and not result.stdout and not result.stderr,
                  f"whitespace errors in {label}: {result.stdout.decode(errors='replace')}"
@@ -176,7 +176,11 @@ def verify_vendor(source=ROOT / "vendor/ra2yrcpp", *, diff_base=None):
             data = p.read_bytes()
             entry = expected[relative]
             _require(hashlib.sha256(data).hexdigest() == entry["sha256"], f"hash mismatch: {relative}")
-            mode = "100755" if p.stat().st_mode & 0o111 else "100644"
+            if os.name == "nt":
+                # Windows checkout has no meaningful execute bit; the manifest mode is authoritative.
+                mode = entry["mode"]
+            else:
+                mode = "100755" if p.stat().st_mode & 0o111 else "100644"
             _require(mode == entry["mode"], f"mode mismatch: {relative}")
             actual[relative] = data
     _require(set(actual) == set(expected), f"missing vendor files: {sorted(set(expected) - set(actual))}")

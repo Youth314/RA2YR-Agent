@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Prepare a new isolated Windows game directory, or refresh an existing one."""
 import argparse
-import base64
 from contextlib import contextmanager
 import hashlib
 import json
@@ -26,15 +25,14 @@ else:
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from ra2yr_agent.runtime import process as game_process
-from ra2yr_agent.paths import subprocess_environment
 from ra2yr_agent.runtime import affinity
+from ra2yr_agent.runtime import platform as runtime_platform
 from ra2yr_agent.runtime.instance import (DEFAULT_SERVICE_PORT, DEFAULT_UDP_PORT,
                                           match_instances, default_config_path)
 from ra2yr_agent.spawn_schema import KIND_BOOL, KIND_INT, SPAWN_FIELDS
 
 UPSTREAM = ROOT / "vendor/ra2yrcpp"
 SPAWNER_ARCHIVE_SHA256 = "a6d4a85cca7d5c56d864c5a36d9283214d66fb7b5e7ca47b0b65b2078a6bb95f"
-POWERSHELL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
 RECORD_NAME = "game-runtime-manifest.json"
 LAUNCHER = "gamemd-spawn-ra2yrcpp.exe"
 LOADER_LOGS = ("patch.stdout.txt", "patch.stderr.txt")
@@ -109,7 +107,7 @@ def timed_stage(name):
 
 
 def windows_path(path):
-    return subprocess.check_output(["wslpath", "-w", str(path)], text=True).strip()
+    return runtime_platform.windows_path(path)
 
 
 def quote(value):
@@ -117,12 +115,7 @@ def quote(value):
 
 
 def powershell(command, timeout=60):
-    encoded = base64.b64encode(command.encode("utf-16le")).decode()
-    # Windows tools answer in the console encoding; decoding must not fail the run.
-    return subprocess.run([POWERSHELL, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
-                          capture_output=True, text=True, encoding="utf-8", errors="replace",
-                          timeout=timeout, check=True, cwd=ROOT,
-                          env=subprocess_environment(windows=True))
+    return runtime_platform.powershell(command, timeout=timeout, cwd=ROOT)
 
 
 def validate_target(source, target, protected=(), *, existing=False):
@@ -161,13 +154,13 @@ def read_config(path):
         root = data["instances_root"]
         if not isinstance(root, str) or not root:
             raise ValueError("instances_root must be a path")
-        if not Path(root).is_absolute():
-            raise ValueError("Use an absolute WSL path for instances_root")
+        if not runtime_platform.is_absolute_path(root):
+            raise ValueError("Use an absolute path for instances_root")
     if any(not isinstance(data[key], str) or not data[key] for key in required):
         raise ValueError("All config values must be nonempty strings")
     for key in required - {"windows_python"}:
-        if not Path(data[key]).is_absolute():
-            raise ValueError(f"Use an absolute WSL path for {key}")
+        if not runtime_platform.is_absolute_path(data[key]):
+            raise ValueError(f"Use an absolute path for {key}")
     if "port" in data:
         port = data["port"]
         if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
@@ -191,8 +184,8 @@ def read_config(path):
             directory = item.get("target_dir")
             if not isinstance(directory, str) or not directory:
                 raise ValueError(f"instances[{index}].target_dir must be a path")
-            if not Path(directory).is_absolute():
-                raise ValueError(f"Use an absolute WSL path for instances[{index}].target_dir")
+            if not runtime_platform.is_absolute_path(directory):
+                raise ValueError(f"Use an absolute path for instances[{index}].target_dir")
             if Path(directory).resolve() in seen:
                 raise ValueError(f"instances[{index}].target_dir is listed twice")
             seen.add(Path(directory).resolve())
@@ -204,8 +197,8 @@ def read_config(path):
         maps_dir = data["maps_dir"]
         if not isinstance(maps_dir, str):
             raise ValueError("maps_dir must be a string")
-        if maps_dir and not maps_dir.startswith("/"):
-            raise ValueError("Use an absolute WSL path for maps_dir")
+        if maps_dir and not runtime_platform.is_absolute_path(maps_dir):
+            raise ValueError("Use an absolute path for maps_dir")
     game_display.settings(data)
     affinity.settings(data)
     return data
@@ -348,7 +341,7 @@ class TargetWriter:
 
 def ensure_not_running(target):
     """Fail closed if the managed Windows launcher is running or cannot be checked."""
-    if not Path(game_process.POWERSHELL).is_file():
+    if not runtime_platform.powershell_available():
         raise ValueError("Windows process inspection is required before preparing game files")
     running = game_process.instance_processes(target / LAUNCHER, require_paths=True)
     if running:

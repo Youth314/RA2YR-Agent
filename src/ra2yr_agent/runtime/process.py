@@ -6,7 +6,6 @@ attributed to this project; namesakes elsewhere are never touched.
 
 from __future__ import annotations
 
-import base64
 import json
 import re
 import socket
@@ -15,12 +14,11 @@ import time
 from pathlib import Path
 
 from ra2yr_agent.paths import subprocess_environment
+from ra2yr_agent.runtime import platform as runtime_platform
 
-POWERSHELL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
 #: Windows tools cannot start from a directory WSL does not share, such as /tmp.
 #: Every call pins this directory instead of inheriting the caller's working directory.
 WORKDIR = Path(__file__).resolve().parents[3]
-TASKKILL = "/mnt/c/Windows/System32/taskkill.exe"
 EXE = "gamemd-spawn-ra2yrcpp.exe"
 ARGUMENT = "-SPAWN"
 #: The service starts listening about three seconds after launch in practice.
@@ -39,18 +37,11 @@ NO_STDIN = subprocess.DEVNULL
 
 
 def powershell(command, timeout=60):
-    encoded = base64.b64encode(command.encode("utf-16le")).decode()
-    # Windows tools answer in the console encoding; decoding must not fail the run.
-    return subprocess.run(
-        [POWERSHELL, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
-        capture_output=True, text=True, encoding="utf-8", errors="replace",
-        timeout=timeout, check=True, cwd=WORKDIR, stdin=NO_STDIN,
-        env=subprocess_environment(windows=True))
+    return runtime_platform.powershell(command, timeout=timeout, cwd=WORKDIR)
 
 
 def windows_path(path):
-    return subprocess.check_output(["wslpath", "-w", str(path)], text=True,
-                                   stdin=NO_STDIN).strip()
+    return runtime_platform.windows_path(path)
 
 
 def normalize(path):
@@ -325,6 +316,7 @@ def request_close(pid):
 
 def terminate(pid):
     # taskkill reports in the Windows console encoding, not UTF-8.
-    subprocess.run([TASKKILL, "/PID", str(pid), "/F"], capture_output=True, text=True,
-                   encoding="utf-8", errors="replace", timeout=60, cwd=WORKDIR,
-                   stdin=NO_STDIN, env=subprocess_environment(windows=True))
+    subprocess.run([runtime_platform.taskkill_executable(), "/PID", str(pid), "/F"],
+                   capture_output=True, text=True, encoding="utf-8", errors="replace",
+                   timeout=60, cwd=WORKDIR, stdin=NO_STDIN,
+                   env=subprocess_environment(windows=True))
