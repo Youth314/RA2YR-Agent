@@ -65,7 +65,7 @@ class CurrentStateTests(unittest.TestCase):
         reader.state.objects += [unit(object_type=6, pointer_house=200)]
         engine = EnginePort(reader)
         result = engine.get_player_state()
-        self.assertEqual(reader.calls, ["game_state", "map_data"])
+        self.assertEqual(reader.calls, ["game_state", "map_data", "object_diff"])
         self.assertIs(result["stage"], GameStage.IN_GAME)
         self.assertEqual(result["player"]["money"], 5000)
         self.assertEqual(result["player"]["power"], {"output": 300, "drain": 100})
@@ -211,7 +211,7 @@ class CurrentStateTests(unittest.TestCase):
         reader.state.object_types = []
         engine = EnginePort(reader)
         row = engine.query_units()["units"][0]
-        self.assertEqual(reader.calls, ["game_state", "map_data", "initial_game_state"])
+        self.assertEqual(reader.calls, ["game_state", "map_data", "initial_game_state", "object_diff"])
         self.assertEqual(row["health"]["maximum"], 125)
         self.assertEqual(row["type_name"], "GI")
         reader.initial.object_types[0].name = "IFV"

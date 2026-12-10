@@ -708,6 +708,18 @@ message MatchScore {
   int32 score = 7;
 }
 
+// Diff of the local player's visible objects between snapshots.
+message ObjectDiff {
+  uint32 frame = 1;
+  uint32 revision = 2;
+  // True for the first snapshot after a reset or frame rollback.
+  bool full = 3;
+  repeated Object added = 4;
+  repeated Object updated = 5;
+  // Stable Engine UniqueIDs that left the visible set.
+  repeated uint32 removed = 6;
+}
+
 message StorageValue {
   GameState game_state = 1;
   MapData map_data = 2;
@@ -717,6 +729,7 @@ message StorageValue {
   GameState load_state = 6;
   // Lightweight current-frame read; does not project objects or the map.
   uint32 current_frame = 7;
+  ObjectDiff object_diff = 8;
 }
 
 enum UnitAction {

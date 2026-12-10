@@ -190,6 +190,7 @@ struct StateSave : public GameDataInterface {
     }
 
     ra2::mark_visible_objects(gbuf, sval->map_data());
+    ra2::update_object_diff(gbuf, sval->mutable_object_diff());
 
     if (initial_state == nullptr) {
       initial_state = data()->sv.mutable_initial_game_state();

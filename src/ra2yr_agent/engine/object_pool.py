@@ -92,6 +92,7 @@ class ObjectPool:
         self._free = list(range(self.capacity))
         self._by_address: dict[int, int] = {}
         self._by_id: dict[int, int] = {}
+        self._by_unique: dict[int, int] = {}
         self._public_by_unique: dict[int, int] = {}
         self.frame: int | None = None
         self.player_id: int | None = None
@@ -115,30 +116,43 @@ class ObjectPool:
             row = deepcopy(row)
             unique_id = int(row.pop("unique_id", 0) or address)
             rows.append((address, kind, row, unique_id))
+        current_unique = {unique_id for _, _, _, unique_id in rows}
         for address in retired:
             slot = self._by_address.pop(address)
             old = self._slots[slot]
+            # The same engine identity may move to another address (transport,
+            # deployment, scenario snapshot churn); keep its public id.
+            if old.get("unique_id") in current_unique:
+                continue
             old["alive"] = False
+            self._by_unique.pop(old.get("unique_id"), None)
             self._public_by_unique.pop(old.get("unique_id"), None)
             heapq.heappush(self._free, slot)
         for slot in self._by_id.values():
-            self._slots[slot]["data"]["visible"] = False
+            if self._slots[slot]["data"].get("visible"):
+                self._slots[slot]["data"]["visible"] = False
         for address, kind, row, unique_id in rows:
-            slot = self._by_address.get(address)
+            slot = self._by_unique.get(unique_id)
+            if slot is not None and self._slots[slot]["alive"]:
+                old_address = self._slots[slot].get("address")
+                if old_address != address:
+                    self._by_address.pop(old_address, None)
+            else:
+                slot = self._by_address.get(address)
             if slot is not None:
                 old = self._slots[slot]
                 old_row = old["data"]
-                # Owner/health changes are attributes of the same object; only
-                # a different kind/type at the same address indicates reuse.
-                old_sig = (old["kind"], old_row.get("type_id"),
-                           old.get("unique_id"))
-                new_sig = (kind, row.get("type_id"), unique_id)
+                # Same UniqueID is the same engine object; only a different
+                # identity at the same address indicates reuse.
+                old_sig = old.get("unique_id")
+                new_sig = unique_id
                 if old_sig != new_sig:
                     # The address was reused by a different object between
                     # observations. Retire the old public id instead of
                     # silently rebinding it to the new object.
                     old["alive"] = False
                     old_row["visible"] = False
+                    self._by_unique.pop(old.get("unique_id"), None)
                     self._public_by_unique.pop(old.get("unique_id"), None)
                     self._by_address.pop(address, None)
                     heapq.heappush(self._free, slot)
@@ -154,13 +168,82 @@ class ObjectPool:
                     self._public_by_unique[unique_id] = record_id
                 self._by_address[address] = slot
                 self._by_id[record_id] = slot
+                self._by_unique[unique_id] = slot
             else:
                 record_id = self._slots[slot]["data"]["id"]
             row.update(id=record_id, visible=True, observed_frame=frame)
             self._slots[slot] = {"address": address, "unique_id": unique_id,
                                  "alive": True, "kind": kind, "data": row}
+            self._by_address[address] = slot
+            self._by_unique[unique_id] = slot
         self.frame = frame
         self.player_id = player_id
+
+    def apply_diff(self, rows: list[tuple[str, dict[str, Any]]],
+                   removed: list[int], *, full: bool,
+                   frame: int, player_id: int) -> None:
+        """Apply an engine-side visible-object diff to the public pool."""
+        current: set[int] = set()
+        prepared = []
+        for kind, row in rows:
+            row = deepcopy(row)
+            unique_id = int(row.pop("unique_id", 0) or 0)
+            if unique_id in (0, 0xFFFFFFFF):
+                continue
+            if unique_id in current:
+                continue
+            current.add(unique_id)
+            prepared.append((kind, row, unique_id))
+
+        if full:
+            for unique_id, slot in list(self._by_unique.items()):
+                if unique_id not in current:
+                    self._retire_slot(slot, unique_id)
+
+        for unique_id in removed:
+            slot = self._by_unique.get(unique_id)
+            if slot is not None:
+                self._retire_slot(slot, unique_id)
+
+        for kind, row, unique_id in prepared:
+            slot = self._by_unique.get(unique_id)
+            if slot is None or not self._slots[slot]["alive"]:
+                slot = self._allocate_slot(unique_id)
+            record = self._slots[slot]
+            public_id = record["data"]["id"]
+            row.update(id=public_id, visible=True, observed_frame=frame)
+            record["kind"] = kind
+            record["data"] = row
+            record["alive"] = True
+        self.frame = frame
+        self.player_id = player_id
+
+    def _retire_slot(self, slot: int, unique_id: int) -> None:
+        record = self._slots[slot]
+        record["alive"] = False
+        record["data"]["visible"] = False
+        self._by_unique.pop(unique_id, None)
+        self._public_by_unique.pop(unique_id, None)
+        self._by_address.pop(record.get("address"), None)
+        heapq.heappush(self._free, slot)
+
+    def _allocate_slot(self, unique_id: int) -> int:
+        slot = heapq.heappop(self._free)
+        old = self._slots[slot]
+        if old is not None:
+            self._by_id.pop(old["data"]["id"], None)
+            self._by_unique.pop(old.get("unique_id"), None)
+            self._public_by_unique.pop(old.get("unique_id"), None)
+        public_id = self._public_by_unique.get(unique_id)
+        if public_id is None or public_id in self._by_id:
+            public_id = self._new_public_id()
+            self._public_by_unique[unique_id] = public_id
+        self._by_id[public_id] = slot
+        self._by_unique[unique_id] = slot
+        self._slots[slot] = {"address": 0, "unique_id": unique_id,
+                             "alive": True, "kind": "units",
+                             "data": {"id": public_id, "visible": True}}
+        return slot
 
     def _new_public_id(self) -> int:
         while True:

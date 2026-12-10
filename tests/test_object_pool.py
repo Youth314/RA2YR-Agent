@@ -30,7 +30,7 @@ class ObjectPoolTests(unittest.TestCase):
         self.assertEqual(result["returned"], 1)
         self.assertEqual(result["frame"], 42)
         self.assertEqual(result["current_player_house_id"], 0)
-        self.assertEqual(reader.calls, ["game_state", "map_data"])
+        self.assertEqual(reader.calls, ["game_state", "map_data", "object_diff"])
         row = result["units"][0]
         self.assertEqual(set(row), {"id", "type_id", "type_name", "type_name_zh",
                                     "is_mine", "health", "position"})
@@ -78,7 +78,7 @@ class ObjectPoolTests(unittest.TestCase):
         self.assertEqual(result["units"][0]["health"]["current"], 10)
         self.assertEqual(result["units"][0]["id"], first["id"])
         self.assertEqual(result["units"][0]["observed_frame"], 43)
-        self.assertEqual(reader.calls, ["game_state", "map_data"] * 2)
+        self.assertEqual(reader.calls, ["game_state", "map_data", "object_diff"] * 2)
 
     def test_never_seen_hidden_objects_are_not_revealed(self):
         reader, engine = self.make_engine([
@@ -337,8 +337,48 @@ class ObjectPoolTests(unittest.TestCase):
             self.assertEqual(data["returned"], 1)
             self.assertEqual(data["units"][0]["mission"], {"value": 2, "name": "MOVE"})
             self.assertEqual(response["result"]["structuredContent"], data)
-        self.assertEqual(reader.calls, ["game_state", "map_data"] * 2)
+        self.assertEqual(reader.calls, ["game_state", "map_data", "object_diff"] * 2)
 
+
+class ObjectDiffPoolTests(unittest.TestCase):
+    @staticmethod
+    def row(unique_id, health=75):
+        return {"unique_id": unique_id, "type_id": "GI", "type_name": "GI",
+                "type_name_zh": "美国大兵", "owner_house_id": 0, "is_mine": True,
+                "mission": 2, "veterancy": None,
+                "health": {"current": health, "maximum": 125},
+                "position": {"x": 257, "y": 257, "z": 0, "cell_x": 1, "cell_y": 1}}
+
+    def test_full_diff_allocates_and_reconciles_ids(self):
+        pool = ObjectPool(capacity=4)
+        pool.apply_diff([("units", self.row(11)), ("units", self.row(22))],
+                        [], full=True, frame=1, player_id=0)
+        ids = {uid: pool._slots[slot]["data"]["id"]
+               for uid, slot in pool._by_unique.items()}
+        self.assertEqual(set(ids), {11, 22})
+        pool.apply_diff([("units", self.row(11)), ("units", self.row(33))],
+                        [], full=True, frame=2, player_id=0)
+        rows = {uid: pool._slots[slot]["data"]["id"]
+                for uid, slot in pool._by_unique.items()}
+        self.assertEqual(rows[11], ids[11])
+        self.assertNotIn(33, ids)
+        self.assertNotEqual(rows[33], ids[11])
+
+    def test_updated_preserves_id_and_removed_then_added_changes_it(self):
+        pool = ObjectPool(capacity=4)
+        pool.apply_diff([("units", self.row(11))], [], full=True,
+                        frame=1, player_id=0)
+        old = pool.query_units()["units"][0]["id"]
+        pool.apply_diff([("units", self.row(11, health=50))], [], full=False,
+                        frame=2, player_id=0)
+        updated = pool.query_units()["units"][0]
+        self.assertEqual(updated["id"], old)
+        self.assertEqual(updated["health"]["current"], 50)
+        pool.apply_diff([], [11], full=False, frame=3, player_id=0)
+        self.assertEqual(pool.query_units()["units"], [])
+        pool.apply_diff([("units", self.row(11))], [], full=False,
+                        frame=4, player_id=0)
+        self.assertNotEqual(pool.query_units()["units"][0]["id"], old)
 
 class FixedPoolStorageTests(unittest.TestCase):
     @staticmethod

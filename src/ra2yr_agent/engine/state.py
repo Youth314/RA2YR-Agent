@@ -116,6 +116,74 @@ def _superweapons(house) -> list[dict[str, Any]]:
     return rows
 
 
+def project_object_row(obj: Any, kind: str, type_info: Any,
+                       owner: int | None, player_id: int,
+                       cell: tuple[int, int]) -> dict[str, Any]:
+    """Build one public object row; shared by full snapshots and diffs."""
+    key = "buildings" if obj.object_type == 6 else "units"
+    name = type_name(type_info.name if type_info is not None else "", obj.object_type)
+    row = {
+        "unique_id": int(getattr(obj, "unique_id", 0) or obj.pointer_self),
+        "type_name": name,
+        "type_id": getattr(type_info, "id", None) if type_info is not None else None,
+        "owner_house_id": owner,
+        "is_mine": owner == player_id if owner is not None else None,
+        "health": {
+            "current": obj.health,
+            "maximum": type_info.strength if type_info is not None and type_info.strength > 0 else None,
+        },
+        "position": {
+            "x": obj.coordinates.x,
+            "y": obj.coordinates.y,
+            "z": obj.coordinates.z,
+            "cell_x": cell[0],
+            "cell_y": cell[1],
+        },
+    }
+    if key == "units":
+        row["type_name_zh"] = type_name_zh(name, obj.object_type)
+        row["mission"] = _enum_or_none(Mission, obj.current_mission)
+        row["veterancy"] = _enum_or_none(Veterancy, obj.veterancy)
+        row["passengers"] = {
+            "current": obj.passengers if obj.passengers >= 0 else None,
+            "maximum": obj.max_passengers if obj.max_passengers >= 0 else None,
+        }
+        row["inside_transport"] = bool(obj.in_transport)
+        row["passenger_types"] = _passenger_types(obj, row["is_mine"])
+        row["weapon"] = current_weapon(obj, type_info)
+        row["target"] = target_of(obj)
+        row["deployed"] = bool(getattr(obj, "deployed", False))
+        row["deploying"] = bool(getattr(obj, "deploying", False))
+        if row["is_mine"] is not True:
+            row["mission"] = None
+            row["veterancy"] = None
+            row["passengers"] = {"current": None, "maximum": None}
+    else:
+        row["garrison"] = {
+            "current": obj.occupants if obj.occupants >= 0 else None,
+            "maximum": obj.max_occupants if obj.max_occupants >= 0 else None,
+        }
+        row["being_repaired"] = bool(obj.being_repaired)
+        row["is_primary_factory"] = bool(obj.is_primary_factory)
+        row["can_be_primary_factory"] = bool(getattr(obj, "can_be_primary_factory", False))
+        # The engine keeps a building's rally point in TechnoClass::Focus
+        # and applies it through an asynchronous ARCHIVE event, so this read
+        # can lag the command by a frame. -1 means no cell focus, not "no
+        # rally point": a factory may create a default one on its own.
+        rally_x = getattr(obj, "rally_x", -1)
+        rally_y = getattr(obj, "rally_y", -1)
+        row["rally_point"] = (
+            {"x": rally_x, "y": rally_y}
+            if rally_x >= 0 and rally_y >= 0 else None)
+        if row["is_mine"] is not True:
+            row["garrison"] = {"current": None, "maximum": None}
+            row["being_repaired"] = None
+            row["is_primary_factory"] = None
+            row["can_be_primary_factory"] = None
+            row["rally_point"] = None
+    return row
+
+
 def project_state(
     state: Any, map_data: Any | None, *, type_catalog: Any = (),
 ) -> tuple[dict[str, Any], dict[str, Any], list[tuple[int, str, dict[str, Any]]]]:
@@ -197,66 +265,8 @@ def project_state(
             continue
         key = "buildings" if obj.object_type == 6 else "units"
         type_info = types.get(obj.pointer_technotypeclass)
-        name = type_name(type_info.name if type_info is not None else "", obj.object_type)
-        row = {
-            "unique_id": int(getattr(obj, "unique_id", 0) or obj.pointer_self),
-            "type_name": name,
-            "type_id": getattr(type_info, "id", None) if type_info is not None else None,
-            "owner_house_id": owner,
-            "is_mine": owner == player.array_index if owner is not None else None,
-            "health": {
-                "current": obj.health,
-                "maximum": type_info.strength if type_info is not None and type_info.strength > 0 else None,
-            },
-            "position": {
-                "x": obj.coordinates.x,
-                "y": obj.coordinates.y,
-                "z": obj.coordinates.z,
-                "cell_x": cell[0],
-                "cell_y": cell[1],
-            },
-        }
-        if key == "units":
-            row["type_name_zh"] = type_name_zh(name, obj.object_type)
-            row["mission"] = _enum_or_none(Mission, obj.current_mission)
-            row["veterancy"] = _enum_or_none(Veterancy, obj.veterancy)
-            row["passengers"] = {
-                "current": obj.passengers if obj.passengers >= 0 else None,
-                "maximum": obj.max_passengers if obj.max_passengers >= 0 else None,
-            }
-            row["inside_transport"] = bool(obj.in_transport)
-            row["passenger_types"] = _passenger_types(obj, row["is_mine"])
-            row["weapon"] = current_weapon(obj, type_info)
-            row["target"] = target_of(obj)
-            row["deployed"] = bool(getattr(obj, "deployed", False))
-            row["deploying"] = bool(getattr(obj, "deploying", False))
-            if row["is_mine"] is not True:
-                row["mission"] = None
-                row["veterancy"] = None
-                row["passengers"] = {"current": None, "maximum": None}
-        else:
-            row["garrison"] = {
-                "current": obj.occupants if obj.occupants >= 0 else None,
-                "maximum": obj.max_occupants if obj.max_occupants >= 0 else None,
-            }
-            row["being_repaired"] = bool(obj.being_repaired)
-            row["is_primary_factory"] = bool(obj.is_primary_factory)
-            row["can_be_primary_factory"] = bool(getattr(obj, "can_be_primary_factory", False))
-            # The engine keeps a building's rally point in TechnoClass::Focus
-            # and applies it through an asynchronous ARCHIVE event, so this read
-            # can lag the command by a frame. -1 means no cell focus, not "no
-            # rally point": a factory may create a default one on its own.
-            rally_x = getattr(obj, "rally_x", -1)
-            rally_y = getattr(obj, "rally_y", -1)
-            row["rally_point"] = (
-                {"x": rally_x, "y": rally_y}
-                if rally_x >= 0 and rally_y >= 0 else None)
-            if row["is_mine"] is not True:
-                row["garrison"] = {"current": None, "maximum": None}
-                row["being_repaired"] = None
-                row["is_primary_factory"] = None
-                row["can_be_primary_factory"] = None
-                row["rally_point"] = None
+        row = project_object_row(obj, key, type_info, owner,
+                                 player.array_index, cell)
         observed.append((obj.pointer_self, key, row))
     game_info["match_scores"] = _match_scores(state)
     return game_info, player_state, observed

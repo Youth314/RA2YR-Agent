@@ -16,6 +16,8 @@ from ..engine.buildable import (KINDS, LINE_NAMES, LINES, project_buildable,
                                 readable_entries)
 from ..engine.map import (project_map_cells, validate_map_area,
                           validate_map_fields)
+from ..engine.observations import _cell_coordinates, UNIT_TYPES
+from ..engine.state import project_object_row
 from ..engine.object_pool import ObjectPool, normalize_owner, validate_query
 from ..engine.observations import UNIT_TYPES, QueryValidationError
 from ..engine.production import (BUILDING_LINES, MAX_PLACE_CELLS,
@@ -151,6 +153,7 @@ class EnginePort:
         self._pool_ready = False
         self._pool_signature: tuple | None = None
         self._cache_key: tuple | None = None
+        self._last_diff_revision: int | None = None
         self._game_info: dict[str, Any] = {}
         self._player_state: dict[str, Any] = {}
         self._frame = 0
@@ -158,6 +161,8 @@ class EnginePort:
         self._house_index = -1
         self._objects: dict[int, Any] = {}
         self._catalog: dict[int, dict[str, Any]] = {}
+        self._type_infos: dict[int, Any] = {}
+        self._houses: dict[int, int] = {}
         self._overlay_types: dict[int, Any] = {}
         self._factories: Any = ()
         self._map_data: Any = None
@@ -335,10 +340,13 @@ class EnginePort:
         self._pool_ready = False
         self._pool_signature = None
         self._cache_key = None
+        self._last_diff_revision = None
         self._game_info = {}
         self._player_state = {}
         self._objects = {}
         self._factories = ()
+        self._type_infos = {}
+        self._houses = {}
         self._overlay_types = {}
         self._house_pointer = 0
         self._house_index = -1
@@ -355,11 +363,19 @@ class EnginePort:
                        if house.current_player), None)
         self._house_pointer = int(player.self) if player is not None else 0
         self._house_index = int(player.array_index) if player is not None else -1
-        if type_catalog:
+        self._type_infos = {
+            item.pointer_self: item
+            for catalog in (getattr(state, "object_types", ()), type_catalog)
+            for item in catalog or () if item.pointer_self
+        }
+        self._houses = {int(house.self): int(house.array_index)
+                        for house in getattr(state, "houses", ())
+                        if getattr(house, "self", 0)}
+        if self._type_infos:
             self._catalog = {
-                item.pointer_self: {"type_id": getattr(item, "id", ""),
-                                    "type_name": item.name}
-                for item in type_catalog if item.pointer_self
+                pointer: {"type_id": getattr(item, "id", ""),
+                          "type_name": item.name}
+                for pointer, item in self._type_infos.items()
             }
         overlay_types: dict[int, Any] = {}
         for catalog in (getattr(state, "object_types", ()), type_catalog):
@@ -394,6 +410,11 @@ class EnginePort:
             raise ValueError("force must be a boolean")
         was_ready = self._pool_ready
         self._pool_ready = False
+        if not force and self._last_diff_revision is not None and was_ready:
+            applied = self._try_apply_object_diff()
+            if applied is not None:
+                self._pool_ready = True
+                return applied
         try:
             state = self._reader.read_value("game_state").data.game_state
         except RA2YRCppError:
@@ -452,7 +473,69 @@ class EnginePort:
         self._map_data = map_data
         self._map_size = ((int(map_data.width), int(map_data.height))
                           if map_data is not None else (0, 0))
+        # Establish the diff baseline; the next incremental read must be
+        # revision+1 from this snapshot.
+        self._last_diff_revision = None
+        if state.stage == GameStage.IN_GAME:
+            try:
+                baseline = self._reader.read_value("object_diff").data.object_diff
+                if int(baseline.frame) >= int(state.current_frame):
+                    self._last_diff_revision = int(baseline.revision)
+            except Exception:  # noqa: BLE001 - diff is an optimization only
+                pass
         return {"stage": game_info["stage"], "frame": self._pool.frame, "refreshed": True}
+
+    def _try_apply_object_diff(self) -> dict[str, Any] | None:
+        """Apply one contiguous ObjectDiff; None means fall back to full."""
+        try:
+            diff = self._reader.read_value("object_diff").data.object_diff
+        except Exception:  # noqa: BLE001 - fall back to full state
+            return None
+        frame = int(diff.frame)
+        revision = int(diff.revision)
+        if revision == self._last_diff_revision:
+            if frame < self._frame:
+                return None
+            # Same snapshot was already applied; avoid a needless full refresh
+            # when several queries happen within one frame.
+            return {"stage": self._game_info.get("stage"), "frame": frame,
+                    "refreshed": False}
+        if (diff.full or self._last_diff_revision is None or
+                revision != self._last_diff_revision + 1 or
+                frame < self._frame or self._map_data is None or
+                not self._house_index >= 0):
+            return None
+        if not self._game_info or self._game_info.get("frame") is None:
+            return None
+        player_id = int(self._house_index)
+        rows: list[tuple[str, dict[str, Any]]] = []
+        for item in list(diff.added) + list(diff.updated):
+            camera = "units"
+            if int(item.object_type) == 6:
+                camera = "buildings"
+            elif int(item.object_type) not in UNIT_TYPES:
+                continue
+            cell = _cell_coordinates(self._map_data,
+                                     int(item.coordinates.x),
+                                     int(item.coordinates.y))
+            if cell is None:
+                continue
+            owner = self._houses.get(int(item.pointer_house))
+            type_info = self._type_infos.get(int(item.pointer_technotypeclass))
+            rows.append((camera, project_object_row(
+                item, camera, type_info, owner, player_id, cell)))
+        try:
+            self._pool.apply_diff(rows, [int(value) for value in diff.removed],
+                                  full=False, frame=frame, player_id=player_id)
+        except Exception:  # noqa: BLE001 - pool state must remain consistent
+            return None
+        self._set_frame(frame)
+        self._game_info["frame"] = frame
+        if self._player_state:
+            self._player_state["frame"] = frame
+        self._last_diff_revision = revision
+        return {"stage": self._game_info.get("stage"), "frame": frame,
+                "refreshed": True}
 
     def get_game_info(self) -> dict[str, Any]:
         """Return phase/frame and public House roster, without private economy."""

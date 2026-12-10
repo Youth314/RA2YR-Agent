@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <array>
+#include <map>
 #include <set>
 #include <stdexcept>
 #include <vector>
@@ -1014,6 +1015,79 @@ void ra2::mark_visible_objects(ra2yrproto::ra2yr::GameState* G,
     }
     object.set_visibility(visible ? 1u : 2u);
   }
+}
+
+namespace {
+
+struct ObjectDiffCache {
+  std::map<std::uint32_t, std::string> rows;
+  std::uint32_t frame = 0;
+  std::uint32_t revision = 0;
+  bool initialized = false;
+};
+
+ObjectDiffCache object_diff_cache;
+
+}  // namespace
+
+void ra2::update_object_diff(ra2yrproto::ra2yr::GameState* G,
+                             ra2yrproto::ra2yr::ObjectDiff* diff) {
+  const bool in_game =
+      G->stage() == ra2yrproto::ra2yr::LoadStage::STAGE_INGAME;
+  const bool rollback = object_diff_cache.initialized &&
+      G->current_frame() < object_diff_cache.frame;
+  const bool reset = !in_game || rollback || !object_diff_cache.initialized;
+
+  diff->set_frame(G->current_frame());
+  diff->set_revision(++object_diff_cache.revision);
+  diff->set_full(reset);
+  diff->clear_added();
+  diff->clear_updated();
+  diff->clear_removed();
+
+  std::map<std::uint32_t, const ra2yrproto::ra2yr::Object*> current;
+  std::map<std::uint32_t, std::string> current_rows;
+  if (in_game) {
+    for (const auto& object : G->objects()) {
+      if (object.visibility() != 1 || object.unique_id() == 0 ||
+          object.unique_id() == 0xFFFFFFFFu) {
+        continue;
+      }
+      const auto id = object.unique_id();
+      if (current.count(id) != 0) {
+        continue;
+      }
+      current.emplace(id, &object);
+      current_rows.emplace(id, object.SerializeAsString());
+    }
+  }
+
+  if (reset) {
+    for (const auto& [id, object] : current) {
+      (void)id;
+      diff->add_added()->CopyFrom(*object);
+    }
+  } else {
+    for (const auto& [id, object] : current) {
+      const auto old = object_diff_cache.rows.find(id);
+      if (old == object_diff_cache.rows.end()) {
+        diff->add_added()->CopyFrom(*object);
+      } else if (old->second != current_rows.at(id)) {
+        diff->add_updated()->CopyFrom(*object);
+      }
+    }
+    for (const auto& [id, _] : object_diff_cache.rows) {
+      (void)_;
+      if (current.count(id) == 0) {
+        diff->add_removed(id);
+      }
+    }
+  }
+
+  object_diff_cache.rows = std::move(current_rows);
+  object_diff_cache.frame = G->current_frame();
+  // Leaving IN_GAME forces the next in-game snapshot to be full.
+  object_diff_cache.initialized = in_game;
 }
 
 void ra2::parse_HouseClasses(ra2yrproto::ra2yr::GameState* G) {
