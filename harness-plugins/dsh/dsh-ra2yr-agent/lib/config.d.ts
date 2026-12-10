@@ -25,6 +25,8 @@ export interface Config {
     headers: Record<string, string>;
     /** Timeout for one tool call in milliseconds. */
     toolCallTimeoutMs: number;
+    /** Timeout for the initial MCP handshake, including child startup. */
+    startupTimeoutMs: number;
     /** Reject plugin activation when the initial connection fails. */
     failOnStartupError: boolean;
     /** Queued events tolerated before the bridge delivers immediately. */

@@ -23,7 +23,6 @@
         transport: stdio
         command: !!js process.env.RA2YR_PYTHON || '/usr/bin/python3'
         args: [ 'scripts/run_mcp.py' ]
-        cwd: !!js process.env.RA2YR_AGENT_ROOT || process.cwd()
         # Queued events tolerated before the batch is delivered immediately.
         maxPending: 32
         # Empty: the bridge targets events by seat holder, or by connect_seat.

@@ -13,6 +13,8 @@ const DEFAULT_MAX_PENDING = 32;
 // A cold start launches every seat and waits for each service port; a
 // multi-seat launch legitimately takes longer than a minute.
 const DEFAULT_TOOL_CALL_TIMEOUT_MS = 180_000;
+/** Bound the initial MCP handshake so a dead child cannot stall the Host. */
+const DEFAULT_STARTUP_TIMEOUT_MS = 15_000;
 /** Schema with the defaults the loader applies before `apply` runs. */
 export const Config = z.object({
     transport: z.union(['stdio', 'streamable-http']).default('stdio'),
@@ -24,6 +26,7 @@ export const Config = z.object({
     url: z.string().default(''),
     headers: z.dict(String).default({}),
     toolCallTimeoutMs: z.number().default(DEFAULT_TOOL_CALL_TIMEOUT_MS),
+    startupTimeoutMs: z.number().default(DEFAULT_STARTUP_TIMEOUT_MS),
     failOnStartupError: z.boolean().default(false),
     maxPending: z.number().step(1).min(1).default(DEFAULT_MAX_PENDING),
     targetSession: z.string().default(''),

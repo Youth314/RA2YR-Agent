@@ -19,6 +19,7 @@ import { LoggingMessageNotificationParamsSchema } from '@modelcontextprotocol/co
 import type { Config } from './config.ts'
 import { runtimeLocationEnv } from './config-surface.ts'
 import { hostLogger, newTraceId, type HostLogger } from './host-log.ts'
+import { resolveAgentRoot } from './repo-location.ts'
 
 /** Metadata key the server reads the calling session from. */
 export const CLIENT_META = 'ra2yr/client'
@@ -47,6 +48,7 @@ function createTransport(config: Config, logger: HostLogger, traceId: string, in
       requestInit: { headers: config.headers },
     })
   }
+  const cwd = resolveAgentRoot(config.cwd, process.env.RA2YR_AGENT_ROOT, config.args)
   return new class extends StdioClientTransport {
     override async start(): Promise<void> {
       await super.start()
@@ -55,12 +57,33 @@ function createTransport(config: Config, logger: HostLogger, traceId: string, in
   }({
     command: config.command,
     args: config.args,
-    cwd: config.cwd,
+    cwd,
     env: { ...scrubbedParentEnv(), ...runtimeLocationEnv(), ...config.env,
       ...logger.childEnvironment(traceId, instanceId) },
     // Keep untrusted diagnostic output in memory, never automatic log records.
     stderr: 'pipe',
   })
+}
+
+/** Bound the initial handshake; an unresponsive child must not stall the Host. */
+async function connectWithTimeout(client: Client, transport: Transport,
+                                  timeoutMs: number, serverName: string): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error(
+        `MCP server ${serverName} did not answer initialize within ${String(timeoutMs)}ms`,
+      ))
+    }, timeoutMs)
+  })
+  try {
+    await Promise.race([client.connect(transport), timeout])
+  } catch (error) {
+    try { await client.close() } catch { /* already closed */ }
+    throw error
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
 }
 
 /** Retain bounded, untrusted stderr only in memory for an explicit diagnostic read. */
@@ -175,7 +198,8 @@ export async function open(
       instance_id: instanceId, process_id: pid, result: 'error', error_code: 'transport_error' })
   }
   try {
-    await client.connect(transport)
+    await connectWithTimeout(client, transport, config.startupTimeoutMs ?? 15_000,
+      config.serverName)
     logger.emit({ component: 'mcp', phase: 'connection.ready', trace_id: connectionTrace,
       instance_id: instanceId, process_id: pid, result: 'ok' })
   } catch (error) {

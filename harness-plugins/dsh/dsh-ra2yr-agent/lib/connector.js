@@ -14,6 +14,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { LoggingMessageNotificationParamsSchema } from '@modelcontextprotocol/core';
 import { runtimeLocationEnv } from "./config-surface.js";
 import { hostLogger, newTraceId } from "./host-log.js";
+import { resolveAgentRoot } from "./repo-location.js";
 /** Metadata key the server reads the calling session from. */
 export const CLIENT_META = 'ra2yr/client';
 /** Metadata key naming the session workspace `game_python` may use. */
@@ -37,6 +38,7 @@ function createTransport(config, logger, traceId, instanceId, onStarted) {
             requestInit: { headers: config.headers },
         });
     }
+    const cwd = resolveAgentRoot(config.cwd, process.env.RA2YR_AGENT_ROOT, config.args);
     return new class extends StdioClientTransport {
         async start() {
             await super.start();
@@ -45,12 +47,35 @@ function createTransport(config, logger, traceId, instanceId, onStarted) {
     }({
         command: config.command,
         args: config.args,
-        cwd: config.cwd,
+        cwd,
         env: { ...scrubbedParentEnv(), ...runtimeLocationEnv(), ...config.env,
             ...logger.childEnvironment(traceId, instanceId) },
         // Keep untrusted diagnostic output in memory, never automatic log records.
         stderr: 'pipe',
     });
+}
+/** Bound the initial handshake; an unresponsive child must not stall the Host. */
+async function connectWithTimeout(client, transport, timeoutMs, serverName) {
+    let timer;
+    const timeout = new Promise((_resolve, reject) => {
+        timer = setTimeout(() => {
+            reject(new Error(`MCP server ${serverName} did not answer initialize within ${String(timeoutMs)}ms`));
+        }, timeoutMs);
+    });
+    try {
+        await Promise.race([client.connect(transport), timeout]);
+    }
+    catch (error) {
+        try {
+            await client.close();
+        }
+        catch { /* already closed */ }
+        throw error;
+    }
+    finally {
+        if (timer !== undefined)
+            clearTimeout(timer);
+    }
 }
 /** Retain bounded, untrusted stderr only in memory for an explicit diagnostic read. */
 function createStderrTail() {
@@ -129,7 +154,7 @@ export async function open(ctx, config, onEvent, onSeatBound = () => { }, onClos
             instance_id: instanceId, process_id: pid, result: 'error', error_code: 'transport_error' });
     };
     try {
-        await client.connect(transport);
+        await connectWithTimeout(client, transport, config.startupTimeoutMs ?? 15_000, config.serverName);
         logger.emit({ component: 'mcp', phase: 'connection.ready', trace_id: connectionTrace,
             instance_id: instanceId, process_id: pid, result: 'ok' });
     }

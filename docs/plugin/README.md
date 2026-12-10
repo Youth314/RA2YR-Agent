@@ -21,11 +21,11 @@
 | `id: ra2yr-tools` | 预设在根连接上发布的工具子集 |
 | `serverName: ra2yr` | 模型可见工具的命名空间，区别于配置项 ID |
 | `transport: stdio` | Host 管理 Python 子进程，通过 stdin/stdout 交换 MCP 消息 |
-| `command` / `args` / `cwd` | 解释器、[启动脚本](../../scripts/run_mcp.py)与工作目录，均为本机绝对路径 |
+| `command` / `args` | 解释器与[启动脚本](../../scripts/run_mcp.py)；`cwd` 自动解析到链接包所在仓库，可用 `RA2YR_AGENT_ROOT` 覆盖 |
 | `maxPending: 32` | 事件队列上限，达到即立即投递；无目标会话时丢弃最旧并告警 |
 | `targetSession` | 事件投递目标；空值投给成功调用 `connect_seat` 的会话 |
 
-连接的 `cwd` 优先使用 `RA2YR_AGENT_ROOT`；未设置时使用 Host 的当前工作目录，可能不是仓库根目录，建议显式设置。`command`、`args` 不是 shell 命令行，不执行 `source`、变量展开或 shell 管道。
+连接的 `cwd` 优先使用显式配置，其次 `RA2YR_AGENT_ROOT`，最后是链接包所在仓库；不再依赖 Host 的当前工作目录。找不到 `scripts/run_mcp.py` 时启动会明确失败，初次握手默认 15 秒超时。`command`、`args` 不是 shell 命令行，不执行 `source`、变量展开或 shell 管道。
 
 游戏连接默认使用 `127.0.0.1:14521`；可在启动 DSH 前设置 `RA2YR_HOST`、`RA2YR_PORT`、`RA2YR_TIMEOUT`，或在配置项的 `env` 中显式指定字符串值。绑定路径等细节见 [EnginePort 运行前提](../engine/README.md#运行前提)。本服务不需要 GitHub token 或模型 API key，配置中不要复制其他 MCP 的凭据。
 

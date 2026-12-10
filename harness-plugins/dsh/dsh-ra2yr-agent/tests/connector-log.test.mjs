@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { HostLogger } from '../lib/host-log.js'
+import { packageRepositoryRoot } from '../lib/repo-location.js'
 
 const hooks = registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -25,6 +26,7 @@ const hooks = registerHooks({
             this.transport = transport;
             globalThis.ra2yrConnectorTest.transport = transport;
             await transport.start?.();
+            if (globalThis.ra2yrConnectorTest.hang) await new Promise(() => {});
             if (globalThis.ra2yrConnectorTest.connectError) throw globalThis.ra2yrConnectorTest.connectError;
           }
           getInstructions() { return ''; }
@@ -53,7 +55,8 @@ const setup = (diagnostics = false, quietQueries = false) => {
   globalThis.ra2yrConnectorTest = { calls: [] }
   const context = { logger: { warn: () => {} } }
   const config = { transport: 'stdio', command: '/stub/SECRET_COMMAND', args: ['SECRET_ARGUMENT'],
-    cwd: '/stub', env: { SECRET_KEY: 'SECRET_ENV' }, serverName: 'ra2yr', toolCallTimeoutMs: 100 }
+    cwd: '/stub', env: { SECRET_KEY: 'SECRET_ENV' }, serverName: 'ra2yr', toolCallTimeoutMs: 100,
+    startupTimeoutMs: 15_000 }
   return { logger, context, config, state: globalThis.ra2yrConnectorTest }
 }
 const readRecords = async logger => {
@@ -140,6 +143,25 @@ test('logging failures do not fail, retry or alter a successful MCP command', as
   assert.equal(state.calls.length, 1)
   assert.equal(logger.stats().failed, true)
   await assert.rejects(logger.export(), /write failed/)
+})
+
+test('stdio launcher uses the linked package repository when the configured cwd is invalid', async () => {
+  const { logger, context, config, state } = setup()
+  config.cwd = '/not-a-checkout'
+  config.args = ['scripts/run_mcp.py']
+  const connection = await open(context, config, () => {}, () => {}, () => {}, logger)
+  assert.equal(state.transport.params.cwd, packageRepositoryRoot())
+  await connection.dispose()
+})
+
+test('startup timeout rejects instead of waiting forever', async () => {
+  const { logger, context, config, state } = setup()
+  config.startupTimeoutMs = 25
+  state.hang = true
+  const started = Date.now()
+  await assert.rejects(open(context, config, () => {}, () => {}, () => {}, logger),
+    /did not answer initialize within 25ms/)
+  assert.ok(Date.now() - started < 1000)
 })
 
 test('connection startup failures are classified without storing arbitrary error text', async () => {
