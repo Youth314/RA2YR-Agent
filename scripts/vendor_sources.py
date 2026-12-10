@@ -119,6 +119,8 @@ def _whitespace(old, new, label):
         a.write_bytes(old)
         b.write_bytes(new)
         result = _git("-c", "core.whitespace=blank-at-eol,blank-at-eof,space-before-tab",
+                      "-c", "core.autocrlf=false", "-c", "core.safecrlf=false",
+                      "-c", "core.eol=lf",
                       "-c", f"core.attributesFile={os.devnull}", "diff", "--no-index", "--check",
                       "--", str(a), str(b), cwd=directory, check=False)
         _require(result.returncode in (0, 1) and not result.stdout and not result.stderr,
