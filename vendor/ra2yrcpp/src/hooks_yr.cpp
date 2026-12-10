@@ -189,6 +189,8 @@ struct StateSave : public GameDataInterface {
       update_MapData(sval->mutable_map_data(), gbuf->cells_difference());
     }
 
+    ra2::mark_visible_objects(gbuf, sval->map_data());
+
     if (initial_state == nullptr) {
       initial_state = data()->sv.mutable_initial_game_state();
       initial_state->CopyFrom(*gbuf);

@@ -187,6 +187,11 @@ def project_state(
         visible = _shroud_visible(map_data, cell[0], cell[1])
         if obj.object_type == 6:
             visible = visible or obj.pointer_self in visible_addresses
+        engine_visibility = int(getattr(obj, "visibility", 0) or 0)
+        if engine_visibility == 1:
+            visible = True
+        elif engine_visibility == 2:
+            visible = False
         owner = houses.get(obj.pointer_house)
         if not visible:
             continue

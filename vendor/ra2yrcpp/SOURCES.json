@@ -37514,17 +37514,17 @@
       "reason": "Declarations for the read-only query commands"
     },
     "src/protocol/ra2yrproto/ra2yrproto/ra2yr.proto": {
-      "sha256": "573c192ee8bd816a21ed671388b5fd5237d4800647cd4248998c4a00e1f8670c",
-      "reason": "Add unit attack target, passenger details, weapon data, extra unit actions, match score rows, and building footprint visibility; reserve the object footprint flag for a future safe native implementation, and add the building rally point fields, and add the beacon rows and session game mode to the snapshot. Carry engine UniqueID internally and allow UI operations to reference it. Add a lightweight current-frame read"
+      "sha256": "2df9488b0db917026d5d254158d9e4bb9eb6f260238dd1f79852af9aeb41f029",
+      "reason": "Add unit attack target, passenger details, weapon data, extra unit actions, match score rows, and building footprint visibility; reserve the object footprint flag for a future safe native implementation, and add the building rally point fields, and add the beacon rows and session game mode to the snapshot. Carry engine UniqueID internally and allow UI operations to reference it. Add a lightweight current-frame read. Compute engine-side object visibility including building footprints"
     },
     "src/protocol/ra2yrproto/ra2yrproto/commands_yr.proto": {
       "sha256": "822a6bbf6334358dca5ea88d9e874ee9ca3ea48ed63816cfef62f6048bff5680",
       "reason": "Report a per-cell placement verdict with each place query"
     },
     "src/ra2/state_parser.cpp": {
-      "sha256": "711ddabe15ce0a8ce5f681682883efcf319088f67fdd5a0d8c999c805c9c074c",
+      "sha256": "2c3f47449ebcbc8a2e38fa9ed75b1c0669c93eaf02ae8695789c0d5aec98c8c9",
       "mode": "100644",
-      "reason": "Parse the local player unit attack target, passenger composition, weapon slot index, and the score screen totals; clear reused messages every frame; derive the explored bit from CopyFlags and export the current visibility and shroud counter; reset the map parse cache when a scenario changes; keep the native building footprint flag off because MapClass/GetBuilding is unsafe during scenario loading, and project TechnoClass::Focus as a building rally point, and project the beacon rows from the global manager. Carry engine UniqueID internally and allow UI operations to reference it"
+      "reason": "Parse the local player unit attack target, passenger composition, weapon slot index, and the score screen totals; clear reused messages every frame; derive the explored bit from CopyFlags and export the current visibility and shroud counter; reset the map parse cache when a scenario changes; keep the native building footprint flag off because MapClass/GetBuilding is unsafe during scenario loading, and project TechnoClass::Focus as a building rally point, and project the beacon rows from the global manager. Carry engine UniqueID internally and allow UI operations to reference it. Compute engine-side object visibility including building footprints"
     },
     "src/protocol/ra2yrproto/ra2yrproto/production.proto": {
       "sha256": "e3c8711dd07b957a7a2bdb0ef0b533e8f26ca1c6b405d3e9952a44666289579a",
@@ -37600,9 +37600,9 @@
       "reason": "Report a stable service instance id so clients can rebind after a game restart, and carry an optional command trace id"
     },
     "src/hooks_yr.cpp": {
-      "sha256": "27b5fca3b4e34e96d0368647612398842c98450ed6d8a9d697c55a4a0d021128",
+      "sha256": "6ddd7627470eb01ac15b88c9e3dc7a1e71a05b5edb0751a9b0684c8a2d0ec939",
       "mode": "100644",
-      "reason": "Latch the match outcome every frame so match_ended can report won/lost, expose the score screen totals with the state snapshot, carry the loss cell in unit_lost, reset the map parse cache when a scenario changes, and publish radar_event from RadarEventClass::Create for the notifications without a dedicated event, and export the session game mode and beacon rows with each snapshot"
+      "reason": "Latch the match outcome every frame so match_ended can report won/lost, expose the score screen totals with the state snapshot, carry the loss cell in unit_lost, reset the map parse cache when a scenario changes, and publish radar_event from RadarEventClass::Create for the notifications without a dedicated event, and export the session game mode and beacon rows with each snapshot. Compute engine-side object visibility including building footprints"
     },
     "src/hooks_yr.hpp": {
       "sha256": "7c704b568affc94644e9727670236d8ffb84098ee992783b3621dadb488fdb8b",
@@ -37648,8 +37648,8 @@
       "reason": "Resolve and validate the native Chronosphere pair once for both entry points; the direct single-player sequence keeps stage-transition gating and multiplayer queues the same two positions as SPECIAL_PLACE events"
     },
     "src/ra2/state_parser.hpp": {
-      "sha256": "a026aab3e9aa2a10fb7b56239d9ecbca3f7b3ce5e42850b1cd94f3ef8dc32f24",
-      "reason": "Declare the score screen parser, the cell visibility and shroud counter fields, and the map parse cache reset, and declare the beacon projection"
+      "sha256": "2319cbd1f6d8d6fe13f3d60a925e65348a1a63efffa048eb5f2bb528f0ee0c48",
+      "reason": "Declare the score screen parser, the cell visibility and shroud counter fields, and the map parse cache reset, and declare the beacon projection. Compute engine-side object visibility including building footprints"
     },
     "src/commands_yr.cpp": {
       "sha256": "e209398a286e6140f265aac46165652f1e4466e2a554c4c34304c7662e50f79b",

@@ -170,6 +170,11 @@ parse_AbstractTypeClasses(
     ra2::abi::ABIGameMD* abi);
 
 void parse_Objects(ra2yrproto::ra2yr::GameState* G, ra2::abi::ABIGameMD* abi);
+
+// Mark each object visible/hidden for the local player using the map snapshot.
+// Buildings count as visible when any footprint cell is visible.
+void mark_visible_objects(ra2yrproto::ra2yr::GameState* G,
+                          const ra2yrproto::ra2yr::MapData& map);
 void parse_HouseClasses(ra2yrproto::ra2yr::GameState* G);
 
 //: Fill the score screen totals; empty until the game has built them.

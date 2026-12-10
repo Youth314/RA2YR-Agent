@@ -349,6 +349,9 @@ message Object {
   // Engine AbstractClass::UniqueID. Internal identity only: it is global and
   // not fog-filtered, so it must not become the public observation id.
   uint32 unique_id = 37;
+  // 0 = not computed, 1 = visible, 2 = hidden. Computed by the engine-side
+  // projection so the client does not need its own shroud rule.
+  uint32 visibility = 38;
   // Reserved for a future safe native footprint check. The parser keeps it
   // false because MapClass/GetBuilding is unsafe during scenario loading; the
   // Python projection derives building visibility from the map cells instead.

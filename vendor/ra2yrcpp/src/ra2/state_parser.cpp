@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <array>
+#include <set>
 #include <stdexcept>
 #include <vector>
 
@@ -977,6 +978,42 @@ void ra2::parse_Objects(ra2yrproto::ra2yr::GameState* G,
   auto* H = G->mutable_objects();
   (void)ra2yrcpp::protocol::truncate(
       H, parse_object_array(abi, TechnoClass::Array.get(), H, 0));
+}
+
+void ra2::mark_visible_objects(ra2yrproto::ra2yr::GameState* G,
+                               const ra2yrproto::ra2yr::MapData& map) {
+  if (map.width() == 0 || map.height() == 0 || map.cells_size() == 0) {
+    return;
+  }
+  std::set<std::uintptr_t> attached;
+  for (const auto& cell : map.cells()) {
+    if (cell.shrouded()) {
+      continue;
+    }
+    for (const auto& object : cell.objects()) {
+      if (object.pointer_self() != 0) {
+        attached.insert(object.pointer_self());
+      }
+    }
+  }
+  const auto width = static_cast<int>(map.width());
+  const auto height = static_cast<int>(map.height());
+  for (auto& object : *G->mutable_objects()) {
+    const int cell_x = object.coordinates().x() / 256;
+    const int cell_y = object.coordinates().y() / 256;
+    bool visible = false;
+    if (cell_x >= 0 && cell_y >= 0 && cell_x < width && cell_y < height) {
+      const auto index = static_cast<std::size_t>(cell_y) * width + cell_x;
+      if (index < static_cast<std::size_t>(map.cells_size())) {
+        visible = !map.cells(static_cast<int>(index)).shrouded();
+      }
+    }
+    if (object.object_type() == 6) {
+      visible = visible ||
+          attached.count(object.pointer_self()) > 0;
+    }
+    object.set_visibility(visible ? 1u : 2u);
+  }
 }
 
 void ra2::parse_HouseClasses(ra2yrproto::ra2yr::GameState* G) {
