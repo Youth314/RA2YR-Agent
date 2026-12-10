@@ -310,6 +310,10 @@ auto read_value() {
     auto* fld = sf[0];
     auto* D = A.mutable_data();
 
+    if (fld->name() == "current_frame") {
+      D->set_current_frame(static_cast<unsigned>(Unsorted::CurrentFrame));
+      return;
+    }
     if (fld->name() == "game_state") {
       // The score screen appears after the game loop stops, so read its totals
       // now instead of serving the snapshot captured on the last frame.

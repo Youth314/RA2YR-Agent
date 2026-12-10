@@ -618,6 +618,8 @@ class GamePythonRunner:
             return self._port.get_game_info()
         if method == "observe.player_state":
             return self._port.get_player_state()
+        if method == "clock.current_frame":
+            return self._port.current_frame()
         if method == "clock.wait_frames":
             return self._port.wait_frames(
                 int(params.get("count", 1)), timeout=params.get("timeout"))

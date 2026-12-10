@@ -205,6 +205,14 @@ class EnginePort:
                 raise ValueError(f"action host is missing: {', '.join(missing)}")
         self._action_host = host
 
+    def current_frame(self) -> dict[str, Any]:
+        """Read the live frame without projecting objects or the map."""
+        with self._reader_lock:
+            value = self._reader.read_value("current_frame").data.current_frame
+        frame = int(value)
+        self._set_frame(frame)
+        return {"frame": frame}
+
     def wait_frames(self, count: int, *, timeout: float | None = None,
                     cancel: Any | None = None) -> int:
         """Block until the game frame reaches ``当前帧 + count``; return that frame.

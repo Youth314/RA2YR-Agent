@@ -43,7 +43,7 @@ class SplitStateTests(unittest.TestCase):
                           "set_group", "query_groups", "clear_group",
                                   "notify_agent", "set_notice_sink", "subscribe_events",
                                   "start_events", "close",
-                                  "attach_game", "wait_frames", "frames", "attach_action_host",
+                                  "attach_game", "current_frame", "wait_frames", "frames", "attach_action_host",
                                   "ui_select", "ui_click_cell", "ui_click_object", "ui_set_mode",
                                   "ui_sequence", "ui_command", "ui_commands", "ui_right_click",
                                   "ui_sidebar_tab", "ui_sidebar_cameo", "ui_sidebar_cameos",

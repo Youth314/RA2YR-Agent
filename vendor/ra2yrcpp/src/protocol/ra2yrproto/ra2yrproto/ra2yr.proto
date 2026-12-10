@@ -712,6 +712,8 @@ message StorageValue {
   EventListsSnapshot event_buffer = 4;
   MapDataSoA map_data_soa = 5;
   GameState load_state = 6;
+  // Lightweight current-frame read; does not project objects or the map.
+  uint32 current_frame = 7;
 }
 
 enum UnitAction {

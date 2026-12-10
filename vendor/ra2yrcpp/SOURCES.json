@@ -37514,8 +37514,8 @@
       "reason": "Declarations for the read-only query commands"
     },
     "src/protocol/ra2yrproto/ra2yrproto/ra2yr.proto": {
-      "sha256": "4a9c7790d04db363c7a7961a9b59de1612ef4dbff954236d5319720a7428f8a6",
-      "reason": "Add unit attack target, passenger details, weapon data, extra unit actions, match score rows, and building footprint visibility; reserve the object footprint flag for a future safe native implementation, and add the building rally point fields, and add the beacon rows and session game mode to the snapshot. Carry engine UniqueID internally and allow UI operations to reference it"
+      "sha256": "573c192ee8bd816a21ed671388b5fd5237d4800647cd4248998c4a00e1f8670c",
+      "reason": "Add unit attack target, passenger details, weapon data, extra unit actions, match score rows, and building footprint visibility; reserve the object footprint flag for a future safe native implementation, and add the building rally point fields, and add the beacon rows and session game mode to the snapshot. Carry engine UniqueID internally and allow UI operations to reference it. Add a lightweight current-frame read"
     },
     "src/protocol/ra2yrproto/ra2yrproto/commands_yr.proto": {
       "sha256": "822a6bbf6334358dca5ea88d9e874ee9ca3ea48ed63816cfef62f6048bff5680",
@@ -37652,8 +37652,8 @@
       "reason": "Declare the score screen parser, the cell visibility and shroud counter fields, and the map parse cache reset, and declare the beacon projection"
     },
     "src/commands_yr.cpp": {
-      "sha256": "745c866d6c4968b03bda522f6defb0f40e1c527bf75cd92ad268a40cd96e13b1",
-      "reason": "parse the score screen totals when the state is requested, and report both display checks for every place-query cell. Convert the clicked cell to the foundation top-left before the native placement checks, matching the real click path"
+      "sha256": "e209398a286e6140f265aac46165652f1e4466e2a554c4c34304c7662e50f79b",
+      "reason": "parse the score screen totals when the state is requested, and report both display checks for every place-query cell. Convert the clicked cell to the foundation top-left before the native placement checks, matching the real click path. Add a lightweight current-frame read"
     },
     "src/native_log.cpp": {
       "sha256": "41ef4e41992c3e1333c4139c4355ff2f11824e10c342763976ec762942a3c782",

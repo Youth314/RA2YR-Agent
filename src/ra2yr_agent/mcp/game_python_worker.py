@@ -77,6 +77,9 @@ class Clock:
         return self._rpc.call("clock.wait_frames",
                               {"count": count, "timeout": timeout})
 
+    def current_frame(self):
+        return self._rpc.call("clock.current_frame", {})
+
 
 class Events:
     def __init__(self, rpc: Rpc) -> None:
