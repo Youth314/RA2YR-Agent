@@ -1,6 +1,6 @@
 # 部署故障排查
 
-先运行 `python3 scripts/setup.py --home "$RA2YR_HOME" doctor --stage <build|prepare> --json`，保留完整输出；它只读检查，不会启动游戏或修改目录。需要提交问题时，再附上 `python3 scripts/diagnose_game.py --collect` 生成的诊断包，并先检查其中的本机路径。
+先运行 `python3 scripts/setup.py --home "$DATA_HOME" doctor --stage <build|prepare|artifacts> --json`（下文用 `DATA_HOME` 表示实际应用目录），保留完整输出；它只读检查，不会启动游戏或修改目录。需要提交问题时，再附上 `python3 scripts/diagnose_game.py --collect` 生成的诊断包，并先检查其中的本机路径。
 
 ## WSL 连不上 Windows 游戏
 
@@ -13,6 +13,19 @@
 - 现象：`ModuleNotFoundError: No module named 'iced_x86'`。
 - loader patch 由配置中的 Windows Python 执行；在该解释器中安装 `iced_x86`，不要装到 WSL 的 Python。
 - 用 `--windows-python` 指定实际解释器路径；含空格的路径保留原样，由 PowerShell 处理。
+
+## release 安装或校验失败
+
+- 现象：`release manifest`、`SHA256SUMS` 或某个文件哈希不符。
+- 重新下载完整 zip，不要手工改文件名或清单；`artifacts install` 发现目标已有不同文件时会拒绝覆盖。
+- 用 `python3 scripts/setup.py --home "$DATA_HOME" artifacts verify --json` 定位具体文件；仍失败时核对 release 页面和来源证明。
+- 安装后游戏配置仍指向旧路径时，检查 `artifacts_dir`；`artifacts install` 默认更新 HOME 配置，可用 `--config` 明确指定。
+
+## doctor 报目录重叠或跨卷
+
+- `doctor --stage prepare` 会检查目标与游戏源、artifacts、HOME、仓库是否重叠，并比较源和目标所在文件系统。
+- 目标必须与游戏源同卷以支持 MIX 硬链接；不要用复制目录绕过，修改变量或重新选择 `target_dir`／`instances_root`。
+- 符号链接路径会被拒绝；改用实际目录。
 
 ## spawner 哈希不匹配
 

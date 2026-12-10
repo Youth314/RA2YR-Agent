@@ -19,7 +19,8 @@
 - 本地未提交和已暂存差异：分别执行 `git diff --check` 与 `git diff --cached --check`。
 - 文档链接与锚点：执行 `python3 scripts/check_docs.py`；同时检查生成的 Action 目录。
 - 默认构建新鲜度：执行 `python3 scripts/check_build_current.py`；没有 `build/game-runtime` 时跳过，产物与当前 vendor 源码不一致时提示重建。
-- 部署预检与验收：`python3 scripts/setup.py doctor --stage build --json` 与 `python3 scripts/setup.py verify --json`。
+- 部署预检与验收：`python3 scripts/setup.py doctor --stage build --json`、`python3 scripts/setup.py doctor --stage prepare --json` 与 `python3 scripts/setup.py verify --json`。
+- release 包：`python3 scripts/release.py package` 生成 zip，`python3 scripts/release.py verify --archive <zip>` 校验；安装后用 `doctor --stage artifacts --json` 验收。
 
 离线脚本测试从仓库根目录执行 `python3 -m unittest discover -s tests -v`，使用 Python 3.11 及以上版本，不启动游戏。生命周期与命令队列回归测试在检测到 `c++` 编译器时编译并运行标准 C++17 测试（含退出/入队并发）；缺少编译器时明确跳过该项，其余测试仍运行。
 

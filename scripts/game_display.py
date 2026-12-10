@@ -45,7 +45,7 @@ def settings(config):
     # comes from the patched vendor build. A configured path is still validated.
     if archive not in (None, ""):
         if not isinstance(archive, str) or not Path(archive).is_absolute():
-            raise ValueError("display.archive must be an absolute WSL path")
+            raise ValueError("display.archive must be an absolute path")
         result["archive"] = archive
     for key, default, minimum in (("width", 1280, 640), ("height", 720, 480)):
         number = value.get(key, default)

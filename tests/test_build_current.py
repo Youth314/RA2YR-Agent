@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts import check_build_current
+from scripts import check_build_current, release
 
 CURRENT = {"source_revision": "ee215f5a", "source_fingerprint": "1bfa08b5"}
 
@@ -89,6 +89,34 @@ class BuildCurrentTests(unittest.TestCase):
             ok, message = self.check(build)
             self.assertFalse(ok)
             self.assertIn("does not match its manifest", message)
+
+    def test_release_artifacts_must_match_vendor_and_their_manifest(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as root:
+            artifacts = Path(root) / "built"
+            artifacts.mkdir()
+            entries = {}
+            for name in release.ENGINE_FILES:
+                data = b"MZ" + name.encode()
+                (artifacts / name).write_bytes(data)
+                entries[name] = {"sha256": hashlib.sha256(data).hexdigest()}
+            (artifacts / "manifest.json").write_text(json.dumps({
+                "source_revision": CURRENT["source_revision"],
+                "source_fingerprint": CURRENT["source_fingerprint"],
+                "files": entries}), encoding="utf-8")
+            archive = Path(root) / "release.zip"
+            release.package(artifacts, archive, "0.1.0", without_ddraw=True)
+            destination = Path(root) / "installed"
+            release.install(archive, destination)
+            with patch.object(check_build_current.vendor_sources, "verify_vendor",
+                              return_value=CURRENT):
+                ok, message = check_build_current.check_release(destination)
+            self.assertTrue(ok)
+            self.assertIn("matches vendor", message)
+            (destination / "libra2yrcpp.dll").write_bytes(b"tampered")
+            ok, message = check_build_current.check_release(destination)
+            self.assertFalse(ok)
+            self.assertIn("invalid", message)
 
     def test_main_returns_nonzero_for_a_stale_build(self):
         with tempfile.TemporaryDirectory() as root, \
