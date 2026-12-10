@@ -110,6 +110,9 @@ class FakePort:
         def resolve_address(self, object_id, **kwargs):
             return 0x1000 + int(object_id)
 
+        def resolve_unique_id(self, object_id, **kwargs):
+            return 0x2000 + int(object_id)
+
         def kind_of(self, object_id):
             return "units" if int(object_id) < 100 else "buildings"
 

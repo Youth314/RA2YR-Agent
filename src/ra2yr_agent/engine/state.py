@@ -194,6 +194,7 @@ def project_state(
         type_info = types.get(obj.pointer_technotypeclass)
         name = type_name(type_info.name if type_info is not None else "", obj.object_type)
         row = {
+            "unique_id": int(getattr(obj, "unique_id", 0) or obj.pointer_self),
             "type_name": name,
             "type_id": getattr(type_info, "id", None) if type_info is not None else None,
             "owner_house_id": owner,

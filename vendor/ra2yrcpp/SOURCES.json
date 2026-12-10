@@ -37514,17 +37514,17 @@
       "reason": "Declarations for the read-only query commands"
     },
     "src/protocol/ra2yrproto/ra2yrproto/ra2yr.proto": {
-      "sha256": "fcaf143d7a2e8443784f7fcdf5ce57dfb826533ea2f07d79d39cd499a61897a6",
-      "reason": "Add unit attack target, passenger details, weapon data, extra unit actions, match score rows, and building footprint visibility; reserve the object footprint flag for a future safe native implementation, and add the building rally point fields, and add the beacon rows and session game mode to the snapshot"
+      "sha256": "4a9c7790d04db363c7a7961a9b59de1612ef4dbff954236d5319720a7428f8a6",
+      "reason": "Add unit attack target, passenger details, weapon data, extra unit actions, match score rows, and building footprint visibility; reserve the object footprint flag for a future safe native implementation, and add the building rally point fields, and add the beacon rows and session game mode to the snapshot. Carry engine UniqueID internally and allow UI operations to reference it"
     },
     "src/protocol/ra2yrproto/ra2yrproto/commands_yr.proto": {
       "sha256": "822a6bbf6334358dca5ea88d9e874ee9ca3ea48ed63816cfef62f6048bff5680",
       "reason": "Report a per-cell placement verdict with each place query"
     },
     "src/ra2/state_parser.cpp": {
-      "sha256": "908515cc7b0e318d0999e2642f4f32f43ec3e5dc22a0abc9a7db8ff61d1fda70",
+      "sha256": "711ddabe15ce0a8ce5f681682883efcf319088f67fdd5a0d8c999c805c9c074c",
       "mode": "100644",
-      "reason": "Parse the local player unit attack target, passenger composition, weapon slot index, and the score screen totals; clear reused messages every frame; derive the explored bit from CopyFlags and export the current visibility and shroud counter; reset the map parse cache when a scenario changes; keep the native building footprint flag off because MapClass/GetBuilding is unsafe during scenario loading, and project TechnoClass::Focus as a building rally point, and project the beacon rows from the global manager"
+      "reason": "Parse the local player unit attack target, passenger composition, weapon slot index, and the score screen totals; clear reused messages every frame; derive the explored bit from CopyFlags and export the current visibility and shroud counter; reset the map parse cache when a scenario changes; keep the native building footprint flag off because MapClass/GetBuilding is unsafe during scenario loading, and project TechnoClass::Focus as a building rally point, and project the beacon rows from the global manager. Carry engine UniqueID internally and allow UI operations to reference it"
     },
     "src/protocol/ra2yrproto/ra2yrproto/production.proto": {
       "sha256": "e3c8711dd07b957a7a2bdb0ef0b533e8f26ca1c6b405d3e9952a44666289579a",
@@ -37547,8 +37547,8 @@
       "reason": "Declare the production control commands"
     },
     "src/commands_game.cpp": {
-      "sha256": "3a5359d90918f1c3e4c518ad61616bd321f36f9ef21cf538b8151dbf74377898",
-      "reason": "Pass target objects through for attack/capture/repair, dispatch guard as Area_Guard, stop as the idle event, attack_ground on a cell, protect a friendly target, repack a building through its cell-click slot, enqueue multiplayer repair as a standard REPAIR OutList event using verified UniqueID/Abstract RTTI, preserve explicit single-player repair, enqueue multiplayer superweapon launch as a standard SPECIAL_PLACE OutList event while keeping direct single-player dispatch, queue the two Chronosphere stages as ordered SPECIAL_PLACE events in multiplayer, and name the out-of-map destination error, and place, remove and retitle beacons through the manager's select-then-act path, and report per-source rejections for partial unit order batches; Schedule all UI write commands through a service-level UI queue with total deadlines, per-tick budgets, operation limits, domain outcomes, and thread-safe connection-close cancellation. Skip the network Primary event when the building is already the line's primary factory; that event toggles, and unsetting it leaves production inconsistent. Pass the live FactoryClass pointer to the placement begin, then dispatch the placement cell through DecideAction/LeftUp so an invalid footprint is rejected instead of force-placed. Reuse an active placement mode when the type matches and keep it after an invalid click, matching the player. Clear residual sidebar modes before a superweapon launch. Keep the stage-2 superweapon index armed for Chronosphere UI composition",
+      "sha256": "a89e75ce358e21248c8b564e62127f8562a5272a7577a16f8188b1df3fdf4270",
+      "reason": "Pass target objects through for attack/capture/repair, dispatch guard as Area_Guard, stop as the idle event, attack_ground on a cell, protect a friendly target, repack a building through its cell-click slot, enqueue multiplayer repair as a standard REPAIR OutList event using verified UniqueID/Abstract RTTI, preserve explicit single-player repair, enqueue multiplayer superweapon launch as a standard SPECIAL_PLACE OutList event while keeping direct single-player dispatch, queue the two Chronosphere stages as ordered SPECIAL_PLACE events in multiplayer, and name the out-of-map destination error, and place, remove and retitle beacons through the manager's select-then-act path, and report per-source rejections for partial unit order batches; Schedule all UI write commands through a service-level UI queue with total deadlines, per-tick budgets, operation limits, domain outcomes, and thread-safe connection-close cancellation. Skip the network Primary event when the building is already the line's primary factory; that event toggles, and unsetting it leaves production inconsistent. Pass the live FactoryClass pointer to the placement begin, then dispatch the placement cell through DecideAction/LeftUp so an invalid footprint is rejected instead of force-placed. Reuse an active placement mode when the type matches and keep it after an invalid click, matching the player. Clear residual sidebar modes before a superweapon launch. Keep the stage-2 superweapon index armed for Chronosphere UI composition. Resolve UI selection/click targets by engine UniqueID at execution",
       "mode": "100644"
     },
     "src/ra2/state_context.cpp": {
@@ -37561,8 +37561,8 @@
       "reason": "Define repair toggle parity and object target identity for offline regression"
     },
     "src/protocol/ra2yrproto/ra2yrproto/commands_game.proto": {
-      "sha256": "beb5fc4a5b9ab02d2807bf10749cbbf1a797d9829b35d5fd0897e5d5da295705",
-      "reason": "Add two-cell Chronosphere command with explicit stage receipts and record the single-player direct or multiplayer enqueue semantics for both superweapon and Chronosphere receipts, and add the beacon place, remove and set-text commands, and add partial unit-order rejection results. Let a superweapon click leave the stage-2 index armed for Chronosphere composition"
+      "sha256": "4c71a2bdfa3af611f71e426efdb3003daf9e73336bafa5c78420272966738ed0",
+      "reason": "Add two-cell Chronosphere command with explicit stage receipts and record the single-player direct or multiplayer enqueue semantics for both superweapon and Chronosphere receipts, and add the beacon place, remove and set-text commands, and add partial unit-order rejection results. Let a superweapon click leave the stage-2 index armed for Chronosphere composition. Carry engine UniqueID internally and allow UI operations to reference it"
     },
     "src/command/command_manager.hpp": {
       "sha256": "2cf5abde27b63ee7e4976dc237ce8861659fea9dd32d67cdff92dc39f22f3618",

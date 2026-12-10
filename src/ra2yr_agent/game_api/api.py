@@ -36,7 +36,7 @@ class SubmittedUnknown(GameAPIError):
 
 
 class IdentityResolver(Protocol):
-    def resolve_address(self, object_id: int) -> int: ...
+    def resolve_unique_id(self, object_id: int) -> int: ...
 
 
 @dataclass(frozen=True)
@@ -130,9 +130,9 @@ class GameAPI:
         self._max_total_wait_frames = int(max_total_wait_frames)
         self._lock = RLock()
 
-    def _address(self, object_id: int) -> int:
+    def _unique_id(self, object_id: int) -> int:
         try:
-            return int(self._identity.resolve_address(_object_id(object_id)))
+            return int(self._identity.resolve_unique_id(_object_id(object_id)))
         except GameAPIError:
             raise
         except Exception as error:
@@ -164,17 +164,13 @@ class GameAPI:
         # no interleaving with another UI write on this instance.
         with self._lock:
             payload: list[dict[str, Any]] = []
-            saw_wait = False
             total_wait = 0
             for operation in operations:
                 if isinstance(operation, SetSelection):
-                    if saw_wait and operation.object_ids:
-                        raise ValueError(
-                            "object ids cannot be used after Wait; addresses may be reused")
                     payload.append({
                         "op": "set_selection",
-                        "object_addresses": [self._address(i)
-                                             for i in operation.object_ids],
+                        "object_unique_ids": [self._unique_id(i)
+                                              for i in operation.object_ids],
                     })
                 elif isinstance(operation, SetMode):
                     if operation.mode not in _MODES:
@@ -189,18 +185,14 @@ class GameAPI:
                         "alt": bool(operation.alt), "shift": bool(operation.shift),
                     })
                 elif isinstance(operation, Click):
-                    if saw_wait and operation.object_id is not None:
-                        raise ValueError(
-                            "object ids cannot be used after Wait; addresses may be reused")
                     item: dict[str, Any] = {
                         "op": "click", "cell": _cell(operation.cell)}
                     if operation.object_id is not None:
-                        item["object_address"] = self._address(operation.object_id)
+                        item["object_unique_id"] = self._unique_id(operation.object_id)
                     payload.append(item)
                 elif isinstance(operation, PathLoop):
                     payload.append({"op": "path_loop", "cell": _cell(operation.cell)})
                 elif isinstance(operation, Wait):
-                    saw_wait = True
                     frames = int(operation.frames)
                     if not 1 <= frames <= self._max_wait_frames:
                         raise ValueError(

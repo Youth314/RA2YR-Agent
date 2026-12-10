@@ -109,22 +109,27 @@ class ObjectPool:
         if new_count > len(self._free) + len(retired):
             raise QueryValidationError("object pool capacity exhausted")
         # Copy before committing, so a bad payload cannot partially update the pool.
-        rows = [(address, kind, deepcopy(row)) for address, kind, row in observed]
+        rows = []
+        for address, kind, row in observed:
+            row = deepcopy(row)
+            unique_id = int(row.pop("unique_id", 0) or 0)
+            rows.append((address, kind, row, unique_id))
         for address in retired:
             slot = self._by_address.pop(address)
             self._slots[slot]["alive"] = False
             heapq.heappush(self._free, slot)
         for slot in self._by_id.values():
             self._slots[slot]["data"]["visible"] = False
-        for address, kind, row in rows:
+        for address, kind, row, unique_id in rows:
             slot = self._by_address.get(address)
             if slot is not None:
                 old = self._slots[slot]
                 old_row = old["data"]
                 # Owner/health changes are attributes of the same object; only
                 # a different kind/type at the same address indicates reuse.
-                old_sig = (old["kind"], old_row.get("type_id"))
-                new_sig = (kind, row.get("type_id"))
+                old_sig = (old["kind"], old_row.get("type_id"),
+                           old.get("unique_id"))
+                new_sig = (kind, row.get("type_id"), unique_id)
                 if old_sig != new_sig:
                     # The address was reused by a different object between
                     # observations. Retire the old public id instead of
@@ -146,7 +151,8 @@ class ObjectPool:
             else:
                 record_id = self._slots[slot]["data"]["id"]
             row.update(id=record_id, visible=True, observed_frame=frame)
-            self._slots[slot] = {"address": address, "alive": True, "kind": kind, "data": row}
+            self._slots[slot] = {"address": address, "unique_id": unique_id,
+                                 "alive": True, "kind": kind, "data": row}
         self.frame = frame
         self.player_id = player_id
 
@@ -154,6 +160,28 @@ class ObjectPool:
     def generation(self) -> int:
         """Identity-cache generation; changes when the pool is replaced."""
         return self._generation
+
+    def resolve_unique_id(self, id: int, *, kind: str | None = None,
+                          owned: bool = False) -> int:
+        """Resolve a live public id to the engine's stable UniqueID."""
+        slot = self._by_id.get(id)
+        if slot is None:
+            raise QueryValidationError(f"unknown or expired object id: {id}")
+        record = self._slots[slot]
+        row = record["data"]
+        # Commands may keep using an object that entered shroud after it was
+        # acquired, matching normal player behavior. Only death/removal retires
+        # the identity; the public observation row still carries visible=false.
+        if not record["alive"]:
+            raise QueryValidationError(f"object {id} is no longer on the map")
+        if kind is not None and record["kind"] != kind:
+            raise QueryValidationError(f"object {id} is not a {kind} object")
+        if owned and (self.player_id is None or row["owner_house_id"] != self.player_id):
+            raise QueryValidationError(f"object {id} is not owned by the current player")
+        unique_id = int(record.get("unique_id", 0) or 0)
+        if unique_id in (0, 0xFFFFFFFF):
+            raise QueryValidationError(f"object {id} has no stable engine identity")
+        return unique_id
 
     def resolve_address(self, id: int, *, kind: str | None = None,
                         owned: bool = False) -> int:

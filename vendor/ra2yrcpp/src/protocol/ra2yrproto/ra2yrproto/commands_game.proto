@@ -129,6 +129,8 @@ message UiClick {
   bool has_object = 3;
   uint32 object_address = 4;
   reserved 5, 8, 9;
+  // Stable engine identity; 0 means fall back to object_address.
+  uint32 object_unique_id = 10;
   // Result only: the request was evaluated.
   bool submitted = 6;
   // Result only: the UI handler was invoked.
@@ -144,6 +146,8 @@ enum UiMode {
 
 message UiSetSelection {
   repeated uint32 object_addresses = 1;
+  // Stable engine identities; when non-empty, addresses are ignored.
+  repeated uint32 object_unique_ids = 2;
 }
 
 message UiSetMode {

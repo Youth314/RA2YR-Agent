@@ -17,7 +17,7 @@ class FakeIdentity:
     def __init__(self, addresses):
         self.addresses = addresses
 
-    def resolve_address(self, object_id):
+    def resolve_unique_id(self, object_id):
         return self.addresses[object_id]
 
 
@@ -44,18 +44,18 @@ class FakeCommands:
 class GameAPITests(unittest.TestCase):
     def setUp(self):
         self.commands = FakeCommands()
-        self.api = GameAPI(self.commands, FakeIdentity({7: 0x1000}), max_wait_frames=5)
+        self.api = GameAPI(self.commands, FakeIdentity({7: 0x2000}), max_wait_frames=5)
 
     def test_click_resolves_object(self):
         self.api.click((10, 20), object_id=7)
         self.assertEqual(self.commands.sequences[-1], [
-            {"op": "click", "cell": (10, 20), "object_address": 0x1000},
+            {"op": "click", "cell": (10, 20), "object_unique_id": 0x2000},
         ])
 
     def test_select_is_sequence(self):
         self.api.select(7)
         self.assertEqual(self.commands.sequences[-1], [
-            {"op": "set_selection", "object_addresses": [0x1000]},
+            {"op": "set_selection", "object_unique_ids": [0x2000]},
         ])
 
     def test_sequence_orders_operations(self):
@@ -68,7 +68,7 @@ class GameAPITests(unittest.TestCase):
             PathLoop((3, 4)),
         )
         self.assertEqual(self.commands.sequences[-1], [
-            {"op": "set_selection", "object_addresses": [0x1000]},
+            {"op": "set_selection", "object_unique_ids": [0x2000]},
             {"op": "set_modifiers", "ctrl": True, "alt": False, "shift": False},
             {"op": "click", "cell": (1, 2)},
             {"op": "wait", "frames": 2},
@@ -76,9 +76,11 @@ class GameAPITests(unittest.TestCase):
             {"op": "path_loop", "cell": (3, 4)},
         ])
 
-    def test_object_after_wait_rejected(self):
-        with self.assertRaises(ValueError):
-            self.api.sequence(Wait(1), Click((1, 2), object_id=7))
+    def test_object_after_wait_uses_unique_id(self):
+        self.api.sequence(Wait(1), Click((1, 2), object_id=7))
+        self.assertEqual(self.commands.sequences[-1][-1],
+                         {"op": "click", "cell": (1, 2),
+                          "object_unique_id": 0x2000})
 
     def test_total_wait_limit(self):
         with self.assertRaises(ValueError):

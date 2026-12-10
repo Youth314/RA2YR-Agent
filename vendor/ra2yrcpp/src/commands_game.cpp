@@ -1205,6 +1205,20 @@ ObjectClass* find_object(unsigned address) {
   return nullptr;
 }
 
+ObjectClass* find_object_by_unique_id(unsigned unique_id) {
+  if (unique_id == 0 || unique_id == 0xFFFFFFFFu) {
+    return nullptr;
+  }
+  auto* array = TechnoClass::Array.get();
+  for (int i = 0; i < array->Count; ++i) {
+    auto* object = array->GetItem(i);
+    if (object != nullptr && object->UniqueID == unique_id) {
+      return object;
+    }
+  }
+  return nullptr;
+}
+
 bool apply_selection(const std::set<unsigned>& wanted) {
   using SelectFn = bool(__thiscall*)(void*);
   using DeselectFn = void(__thiscall*)(void*);
@@ -1331,7 +1345,12 @@ auto ui_click() {
       cell.X = static_cast<short>(args.cell_x());
       cell.Y = static_cast<short>(args.cell_y());
       ObjectClass* target = nullptr;
-      if (args.has_object()) {
+      if (args.object_unique_id() != 0) {
+        target = find_object_by_unique_id(args.object_unique_id());
+        if (target == nullptr) {
+          throw std::runtime_error("target object is no longer available");
+        }
+      } else if (args.has_object()) {
         target = find_object(args.object_address());
         if (target == nullptr) {
           throw std::runtime_error("target object is not available");
@@ -1508,8 +1527,19 @@ bool run_ui_sequence(UiSequenceJob& job) {
       switch (op.op_case()) {
         case ra2yrproto::commands::UiOperation::kSetSelection: {
           std::set<unsigned> wanted;
-          for (const auto address : op.set_selection().object_addresses()) {
-            wanted.insert(address);
+          if (op.set_selection().object_unique_ids_size() > 0) {
+            for (const auto unique_id : op.set_selection().object_unique_ids()) {
+              auto* object = find_object_by_unique_id(unique_id);
+              if (object == nullptr) {
+                throw std::runtime_error(
+                    "selected object is no longer available");
+              }
+              wanted.insert(reinterpret_cast<unsigned>(object));
+            }
+          } else {
+            for (const auto address : op.set_selection().object_addresses()) {
+              wanted.insert(address);
+            }
           }
           if (!apply_selection(wanted)) {
             throw std::runtime_error("selection was not fully applied");
@@ -1548,7 +1578,12 @@ bool run_ui_sequence(UiSequenceJob& job) {
           cell.X = static_cast<short>(click.cell_x());
           cell.Y = static_cast<short>(click.cell_y());
           ObjectClass* target = nullptr;
-          if (click.has_object()) {
+          if (click.object_unique_id() != 0) {
+            target = find_object_by_unique_id(click.object_unique_id());
+            if (target == nullptr) {
+              throw std::runtime_error("target object is no longer available");
+            }
+          } else if (click.has_object()) {
             target = find_object(click.object_address());
             if (target == nullptr) {
               throw std::runtime_error("target object is not available");

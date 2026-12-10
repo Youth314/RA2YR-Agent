@@ -314,6 +314,14 @@ class ObjectPoolTests(unittest.TestCase):
         self.assertEqual(row["owner_house_id"], 1)
         self.assertEqual(row["health"]["current"], 100)
 
+    def test_same_address_with_a_new_unique_id_gets_a_new_public_id(self):
+        reader, engine = self.make_engine()
+        original_id = engine.query_units()["units"][0]["id"]
+        reader.state.current_frame = 43
+        reader.state.objects[0].unique_id = 999
+        row = engine.query_units()["units"][0]
+        self.assertNotEqual(row["id"], original_id)
+
     def test_mcp_refreshes_once_per_query_and_serializes_readable_enums(self):
         reader, engine = self.make_engine()
         server = MCPServer(engine_port=engine)

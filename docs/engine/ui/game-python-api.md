@@ -63,7 +63,7 @@
 - `commands.deploy(objects) -> dict`：D 命令；单位部署/收起、运输卸载、建筑撤驻军。载具卸载只有在载具静止时才生效，移动中执行会无效（游戏机制）
 - `commands.scatter(objects) -> dict`：散开
 - `commands.enter(unit_ids, target_id) -> dict`：选中单位后点击目标；占领、渗透、维修、进入统一由引擎判定
-- `commands.path(unit_ids, points, loop=False) -> dict`：路径/巡逻，**至少两个点**；只有一个目的地时用 `commands.move`。每个点可以是 `(x, y)`、`{"target": id}` 或带 `mode` 的映射，`mode` 为 `move`、`attack`、`attack_move`、`force_move`、`force_attack`。`force_attack` 指向地面（包括矿石等可破坏覆盖物）时必须是最后一个点；指向对象的 `force_attack` 可以作为中间点
+- `commands.path(unit_ids, points, loop=False) -> dict`：路径/巡逻，**至少两个点**；只有一个目的地时用 `commands.move`。每个点可以是 `(x, y)`、`{"target": id}` 或带 `mode` 的映射，`mode` 为 `move`、`attack`、`attack_move`、`force_move`、`force_attack`。对象目标可以出现在多个点，执行到该步时按稳定引擎身份重新解析；对象已死则该步失败并返回 `partial`。对象目标支持 `force_attack`（Ctrl 攻击）和 `force_move`（Alt 点击，可碾压步兵）；`force_attack` 指向地面（包括矿石等可破坏覆盖物）时必须是最后一个点
 
 ### 建筑
 

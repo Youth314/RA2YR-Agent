@@ -331,6 +331,7 @@ void ClassParser::Infantry() {
 
 void ClassParser::parse() {
   T->set_pointer_self(reinterpret_cast<u32>(c.src));
+  T->set_unique_id(reinterpret_cast<AbstractClass*>(c.src)->UniqueID);
   auto t = ra2::abi::AbstractClass_WhatAmI::call(
       c.abi, reinterpret_cast<AbstractClass*>(c.src));
 

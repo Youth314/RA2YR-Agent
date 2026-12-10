@@ -120,6 +120,23 @@ class GameCommandTests(unittest.TestCase):
             SetMode("waypoint", False),
         ))
 
+    def test_path_can_target_multiple_objects_across_waits(self):
+        self.commands.path([1], [
+            {"target": 10},
+            {"target": 11},
+            {"cell": (3, 4)},
+        ])
+        self.assertEqual(self.last(), (
+            SetSelection((1,)),
+            SetMode("waypoint", True),
+            Click((5, 6), object_id=10),
+            Wait(2),
+            Click((7, 8), object_id=11),
+            Wait(2),
+            Click((3, 4)),
+            SetMode("waypoint", False),
+        ))
+
     def test_path_force_move_can_target_an_infantry_object(self):
         self.commands.path([1], [
             {"target": 10, "mode": "force_move"},
