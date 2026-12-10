@@ -391,7 +391,7 @@ class SetupTests(unittest.TestCase):
                 patch.object(setup.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
             self.assertTrue(setup.iced_x86_available(r"D:\Python\python.exe"))
         self.assertEqual(run.call_args.args[0],
-                         [r"D:\Python\python.exe", "-c", "import iced_x86"])
+                         [r"D:\Python\python.exe", "-B", "-c", "import iced_x86"])
         with patch.object(setup.runtime_platform, "is_windows", return_value=True), \
                 patch.object(setup.subprocess, "run", return_value=subprocess.CompletedProcess([], 1)):
             self.assertFalse(setup.iced_x86_available("python.exe"))

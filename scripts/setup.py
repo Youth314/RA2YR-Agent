@@ -197,8 +197,10 @@ def _target_checks(config: dict, home: AgentHome, source: Path,
             checks.append((False, f"target is not a directory: {label}"))
             continue
         overlapping = [name for name, path in protected if _overlaps(target, path)]
-        checks.append((not overlapping,
-                       f"target does not overlap {', '.join(overlapping) or 'inputs'}: {label}"))
+        if overlapping:
+            checks.append((False, f"target overlaps {', '.join(overlapping)}: {label}"))
+        else:
+            checks.append((True, f"target does not overlap inputs: {label}"))
         try:
             checks.append((_same_device(target, source),
                            f"target shares a filesystem with the game source: {label}"))
@@ -266,11 +268,11 @@ def iced_x86_available(value: str) -> bool:
     """Run the configured Windows Python once; importing iced_x86 writes nothing."""
     try:
         if runtime_platform.is_windows():
-            result = subprocess.run([value, "-c", "import iced_x86"], capture_output=True,
+            result = subprocess.run([value, "-B", "-c", "import iced_x86"], capture_output=True,
                                     text=True, timeout=30, check=False)
         else:
             result = prepare_game.powershell(
-                "& " + prepare_game.quote(value) + " -c 'import iced_x86'; exit $LASTEXITCODE",
+                "& " + prepare_game.quote(value) + " -B -c 'import iced_x86'; exit $LASTEXITCODE",
                 timeout=30)
         return result.returncode == 0
     except (OSError, subprocess.SubprocessError):
@@ -368,12 +370,18 @@ def check(home: AgentHome, stage: str) -> list[tuple[bool, str]]:
 def render_checks(checks: list[tuple[bool, str]], stage: str, as_json: bool) -> str:
     """Render a check result in a form an agent can parse or a human can read."""
     ok = all(item[0] for item in checks)
+    hint = ("See docs/runtime/inputs.md for external input acquisition and directory rules."
+            if not ok and stage in ("prepare", "artifacts") else None)
     if as_json:
-        return json.dumps({"ok": ok, "stage": stage,
-                           "checks": [{"ok": passed, "message": message}
-                                      for passed, message in checks]},
-                          ensure_ascii=False, indent=2)
+        payload = {"ok": ok, "stage": stage,
+                   "checks": [{"ok": passed, "message": message}
+                              for passed, message in checks]}
+        if hint is not None:
+            payload["hint"] = hint
+        return json.dumps(payload, ensure_ascii=False, indent=2)
     lines = [f"{'PASS' if passed else 'MISSING'}: {message}" for passed, message in checks]
+    if hint is not None:
+        lines.append(hint)
     lines.append("Checks are preliminary; prepare validates hashes, ownership and Windows interop again.")
     return "\n".join(lines)
 
