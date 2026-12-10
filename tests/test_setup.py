@@ -416,7 +416,8 @@ class SetupTests(unittest.TestCase):
         config = json.loads(self.config("game-runtime.local.json").read_text())
         self.assertEqual(config["artifacts_dir"], str(destination))
         self.assertEqual(self.main("artifacts", "verify", "--dir", str(destination), "--json"), 0)
-        self.assertEqual(self.main("doctor", "--stage", "artifacts", "--json"), 0)
+        code = self.main("doctor", "--stage", "artifacts", "--json")
+        self.assertEqual(code, 0, self.stdout.getvalue())
 
     def test_doctor_target_checks_reject_overlap_and_cross_device(self):
         source = self.base / "source"
