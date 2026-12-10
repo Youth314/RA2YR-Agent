@@ -366,6 +366,12 @@ def load_context(config, *, existing=False):
     protected = (archive, map_file, artifacts, ROOT)
     if display.get("archive"):
         protected += (Path(display["archive"]),)
+    for label, path in (("game source directory", source), ("artifacts directory", artifacts)):
+        if not path.is_dir():
+            raise ValueError(f"Missing {label}: {path}")
+    for label, path in (("spawner archive", archive), ("map file", map_file)):
+        if not path.is_file():
+            raise ValueError(f"Missing {label}: {path}")
     source, target = validate_target(source, Path(config["target_dir"]), protected, existing=existing)
     display_dll = game_display.built_dll(artifacts) if display["backend"] == "cnc-ddraw" else None
     if digests.digest(archive) != SPAWNER_ARCHIVE_SHA256:

@@ -160,6 +160,39 @@ class PrepareSafetyTests(unittest.TestCase):
                 with self.subTest(value=value), self.assertRaisesRegex(ValueError, "cpu_affinity"):
                     prepare_game.read_config(config)
 
+    def test_missing_inputs_report_the_named_path(self):
+        with tempfile.TemporaryDirectory() as root:
+            base = Path(root)
+            source, artifacts, target = base / "source", base / "artifacts", base / "target"
+            source.mkdir()
+            artifacts.mkdir()
+            archive, map_file = base / "spawner.zip", base / "map.ini"
+            archive.write_bytes(b"archive")
+            map_file.write_bytes(b"[Map]\n[Basic]\n")
+            config = {"source_dir": str(source), "target_dir": str(target),
+                      "spawner_archive": str(archive), "map_file": str(map_file),
+                      "artifacts_dir": str(artifacts), "windows_python": "unused"}
+            cases = [
+                ("game source directory", "source_dir", source),
+                ("artifacts directory", "artifacts_dir", artifacts),
+                ("spawner archive", "spawner_archive", archive),
+                ("map file", "map_file", map_file),
+            ]
+            for label, key, path in cases:
+                with self.subTest(label=label):
+                    if path.is_dir():
+                        path.rmdir()
+                    else:
+                        path.unlink()
+                    with self.assertRaisesRegex(ValueError, label):
+                        prepare_game.load_context(config)
+                    if label == "game source directory":
+                        source.mkdir()
+                    elif label == "artifacts directory":
+                        artifacts.mkdir()
+                    else:
+                        path.write_bytes(b"[Map]\n[Basic]\n" if key == "map_file" else b"archive")
+
     def test_rejects_artifacts_without_current_vendor_fingerprint(self):
         for fingerprint in (None, "different-source"):
             with self.subTest(fingerprint=fingerprint), tempfile.TemporaryDirectory() as root:
