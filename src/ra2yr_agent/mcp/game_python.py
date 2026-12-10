@@ -490,12 +490,29 @@ class GamePythonRunner:
                 raise GamePythonError("Chronosphere is not charged")
             first = self._port.ui_superweapon(
                 index=3, cell=source, keep_mode=True)
-            if not first.get("fired") or int(first.get("sw_index", -1)) != 4:
+            if not first.get("fired"):
                 self._port.ui_right_click()
                 return {"submitted": True, "fired": False,
                         "outcome": "rejected", "changed": False,
-                        "warning": "source click did not arm the destination stage"}
+                        "warning": "source click did not dispatch"}
             self._port.wait_frames(1, timeout=2)
+            # The engine stores the source cell in the source SuperClass and
+            # keeps its charge after stage 1. Do not require sw_index==4 here:
+            # an older DLL or a mode reset can clear 0x11B8, while the stored
+            # source cell still lets the explicit stage-2 click work.
+            self._port.refresh_state(force=True)
+            info = self._port.get_game_info()
+            player = next((row for row in info.get("players", ())
+                           if row.get("current_player")), None)
+            source_after_first = next((row for row in
+                                       ((player or {}).get("superweapons") or ())
+                                       if int(row.get("type", -1)) == 3), None)
+            if source_after_first is None or not source_after_first.get("charged"):
+                self._port.ui_right_click()
+                return {"submitted": True, "fired": False,
+                        "outcome": "rejected", "changed": False,
+                        "warning": "source charge changed before the destination "
+                                   "click; stage 1 did not leave a usable source"}
             try:
                 second = self._port.ui_superweapon(
                     index=4, cell=target, keep_mode=False)
