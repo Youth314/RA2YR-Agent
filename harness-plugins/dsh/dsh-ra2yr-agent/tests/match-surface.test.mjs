@@ -288,7 +288,7 @@ test('a second action is busy, and status does not poll MCP while the job runs',
     'status reports the last matches instead of polling while a start runs')
   assert.equal(connection.calls.filter(call => call.name === 'list_matches').length, 1)
 
-  for (const [method, payload] of [['stop', { match: 'm1' }], ['register', {}]]) {
+  for (const [method, payload] of [['stop', { match: 'm1' }], ['register', {}], ['reset', {}]]) {
     const busy = await call(method, payload)
     assert.equal(busy.ok, false)
     assert.equal(busy.error.code, 'busy')
@@ -360,6 +360,87 @@ test('stop works without a saved config and forwards force', async t => {
   assert.match(settled.job.message, /已停止/)
 })
 
+test('reset stops every registered match before registering again', async t => {
+  const home = configHome(t)
+  useHome(t, home)
+  const connection = fakeConnection()
+    .on('list_matches', () => ok({ matches: [
+      { match: 'm1', name: '第一场', seats: [] },
+      { match: 'm2', name: '第二场', seats: [] },
+    ] }))
+    .on('stop_match', args => ok({
+      match: args.match,
+      seats: [{ seat: 0, state: 'stopped' }],
+    }))
+    .on('register_match', () => ok({
+      match_id: 'm3',
+      changed: true,
+      keys_rotated: true,
+      seats: [{ seat_index: 0 }, { seat_index: 1 }],
+    }))
+  const call = mount(connection)
+
+  const accepted = await call('reset')
+  assert.equal(accepted.ok, true)
+  assert.equal(accepted.value.job.kind, 'reset')
+  assert.match(accepted.value.job.message, /重置/)
+
+  const settled = await settle(call, value => value.job?.state === 'done')
+  assert.match(settled.job.message, /已重置 2 场旧对局/)
+  assert.match(settled.job.message, /钥匙/)
+
+  const lifecycle = connection.calls
+    .filter(call => call.name !== 'list_matches')
+    .map(call => [call.name, call.args])
+  assert.deepEqual(lifecycle, [
+    ['stop_match', { match: 'm1' }],
+    ['stop_match', { match: 'm2' }],
+    ['register_match', {}],
+  ])
+})
+
+test('reset does not register when a match cannot confirm every seat stopped', async t => {
+  const home = configHome(t)
+  useHome(t, home)
+  const connection = fakeConnection()
+    .on('list_matches', () => ok({ matches: [
+      { match: 'm1', name: '第一场', seats: [] },
+    ] }))
+    .on('stop_match', () => ok({
+      match: 'm1',
+      seats: [
+        { seat: 0, state: 'stopped' },
+        { seat: 1, state: 'running', stopped: false },
+      ],
+    }))
+    .on('register_match', () => ok({ match_id: 'm2' }))
+  const call = mount(connection)
+
+  await call('reset')
+  const settled = await settle(call, value => value.job?.state === 'failed')
+  assert.match(settled.job.message, /未创建新注册/)
+  assert.match(settled.job.message, /状态未确认/)
+  assert.equal(connection.calls.filter(call => call.name === 'register_match').length, 0)
+})
+
+test('reset registers when no match is left to stop', async t => {
+  const home = configHome(t)
+  useHome(t, home)
+  const connection = fakeConnection()
+    .on('list_matches', () => ok({ matches: [] }))
+    .on('register_match', () => ok({
+      match_id: 'm1', changed: true, keys_rotated: true,
+      seats: [{ seat_index: 0 }],
+    }))
+  const call = mount(connection)
+
+  const accepted = await call('reset')
+  assert.equal(accepted.ok, true)
+  const settled = await settle(call, value => value.job?.state === 'done')
+  assert.match(settled.job.message, /已注册/)
+  assert.equal(connection.calls.some(call => call.name === 'stop_match'), false)
+})
+
 test('a lifecycle result that reports failures ends the job as failed', async t => {
   const home = configHome(t)
   useHome(t, home)
@@ -395,7 +476,7 @@ test('missing config refuses actions with no_config but status stays readable', 
   assert.match(status.value.config.parseError, /ENOENT/)
   assert.deepEqual(status.value.matches, [])
 
-  for (const [method, payload] of [['register', {}], ['start', { match: 'm1' }]]) {
+  for (const [method, payload] of [['register', {}], ['start', { match: 'm1' }], ['reset', {}]]) {
     const refused = await call(method, payload)
     assert.equal(refused.ok, false)
     assert.equal(refused.error.code, 'no_config')

@@ -41,6 +41,10 @@ CLIENT_META = "ra2yr/client"
 #: Request metadata key naming the session workspace `game_python` may use.
 WORKSPACE_META = "ra2yr/workspace"
 
+#: A seat cannot be resolved before the settings page has registered a match.
+NO_MATCH_MESSAGE = ("当前还没有注册对局；请让用户在设置页注册对局，"
+                    "取得席位钥匙后用 connect_seat 接管。")
+
 
 class MCPServer:
     def __init__(self, engine_port: Any | None = None,
@@ -127,8 +131,7 @@ class MCPServer:
             return None
         seats = self._registry.seats()
         if not seats:
-            raise seat_unknown(
-                "当前 MCP 还没有对局；先调用 register_match 注册配置，再用 connect_seat 接管")
+            raise seat_unknown(NO_MATCH_MESSAGE)
         if client is None:
             raise seat_not_bound("the caller identity is missing; connect_seat needs it")
         seat = self._registry.seat_of(client)
@@ -136,7 +139,7 @@ class MCPServer:
             displaced = self._registry.displaced(client)
             if displaced is not None:
                 raise seat_taken_over(
-                    "你的席位已被接管，密钥已换发。不要重试；向主持报告并停止该席位的操作。",
+                    "你的席位已被接管，密钥已换发。不要重试；停止该席位的操作并向用户报告。",
                     match_id=displaced.get("match_id"),
                     seat_id=displaced.get("seat_id"),
                     seat_index=displaced.get("seat_index"))
@@ -146,7 +149,8 @@ class MCPServer:
         if seat.index in match.ended_seats:
             self._close_runtime_for(seat)
             raise match_ended(
-                "本席位所在对局已结束；等待主持或用户重开，可用 list_matches 查看状态",
+                "本席位所在对局已结束；请让用户在设置页重新注册并启动对局，"
+                "之后用新钥匙 connect_seat。",
                 match_id=match_id, seat_id=getattr(seat.manager, "seat_id", None),
                 seat_index=seat.index)
         return seat
@@ -168,19 +172,18 @@ class MCPServer:
         if seat is None or self._seat_engine_ready(seat):
             return
         # Keep the error on the same structured surface as ActionError: the
-        # model should wait/start the match, not treat a stopped game as a
-        # disconnected transport or retry the shortcut.
+        # model should ask the user to start the match and wait for in_game,
+        # not treat a stopped game as a disconnected transport or retry.
         raise ToolError(
             "not_in_game",
-            "this seat has no game in a match yet; start the match and wait for in_game "
-            "before calling gameplay Actions",
-            retryable=True, action="start_match", **self._seat_context(client))
+            "这个席位还没有正在运行的对局；请让用户在设置页启动对局，"
+            "等待游戏进入 in_game 后再调用游戏工具。",
+            retryable=True, action="wait_for_start", **self._seat_context(client))
 
     def _seat_port(self, client: str | None) -> Any:
         seat = self._bound_seat(client)
         if seat is None:
-            raise seat_unknown(
-                "当前 MCP 还没有对局；先调用 register_match 注册配置，再用 connect_seat 接管")
+            raise seat_unknown(NO_MATCH_MESSAGE)
         port = self._registry.engine(seat)
         self._bind_events(port, client)
         port.set_notice_sink(lambda envelope, seat=seat: self._notify_seat(seat, envelope))

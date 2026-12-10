@@ -1,18 +1,18 @@
 # MCP 服务
 
-stdio MCP 服务把 Action 发布成游戏工具，并额外提供 11 个生命周期工具。Action 工具的名字、描述、参数 schema、校验和实现由 Action 自带；生命周期工具由 [catalog.py](../../src/ra2yr_agent/mcp/catalog.py) 的 `LIFECYCLE_TOOLS` 维护，`EnginePort` 只被调用，本身不产生工具。
+stdio MCP 服务把 Action 发布成游戏工具，并额外提供 6 个生命周期工具。Action 工具的名字、描述、参数 schema、校验和实现由 Action 自带；生命周期工具由 [catalog.py](../../src/ra2yr_agent/mcp/catalog.py) 的 `LIFECYCLE_TOOLS` 维护，`EnginePort` 只被调用，本身不产生工具。
 
 能力语义、返回结构和错误约定集中在 [Action 可调用的接口](../actions/interfaces.md)与[约定](../actions/conventions.md)，本页只写传输层行为。
 
 ## 工具来源
 
-Action 工具清单以 [catalog.md](../actions/catalog.md) 为准；完整工具清单还要加上 [catalog.py](../../src/ra2yr_agent/mcp/catalog.py) 的 `LIFECYCLE_TOOLS`（11 个，参数与限制见[游戏进程生命周期接口](../runtime/game-process.md)）。
+Action 工具清单以 [catalog.md](../actions/catalog.md) 为准；完整工具清单还要加上 [catalog.py](../../src/ra2yr_agent/mcp/catalog.py) 的 `LIFECYCLE_TOOLS`（6 个，参数与限制见[游戏进程生命周期接口](../runtime/game-process.md)）。
 
 | 来源 | 说明 |
 | --- | --- |
 | Action（工具） | 出现在 `tools/list`，可被配置关闭 |
 | Action（事件处理器） | 不进 `tools/list`，调用返回 unknown tool |
-| 生命周期工具 | 11 个：单实例进程、连接、对局与席位工具；始终注册，其中单实例工具在多席位对局中不适用 |
+| 生命周期工具 | 6 个：席位连接与对局管理；始终注册，其中只有 `connect_seat` 发布给对战预设 |
 
 启用配置只作用于 Action，见 [actions/README](../actions/README.md#加载与配置)。
 
@@ -38,7 +38,7 @@ Action 工具清单以 [catalog.md](../actions/catalog.md) 为准；完整工具
 | 连接已退役 | `isError: true`；重新 `connect_seat` 或检查席位绑定 |
 | Action 被配置关闭 | `isError: true`，提示已被配置禁用 |
 
-席位与连接错误在 `structuredContent` 中返回稳定字段：`code`、`retryable`、`action`，并附可得的 `match_id`、`seat_id`、`seat_index`。`seat_taken_over` 不可重试，应向主持索取新钥匙；`game_disconnected` 可重试，重连后再次调用。
+席位与连接错误在 `structuredContent` 中返回稳定字段：`code`、`retryable`、`action`，并附可得的 `match_id`、`seat_id`、`seat_index`。`seat_taken_over` 不可重试，应向用户索取新钥匙；`game_disconnected` 可重试，重连后再次调用。
 
 工具错误不会伪装成空对局或任务执行结果。
 

@@ -31,6 +31,7 @@ const STATUS_METHOD = 'ra2yr-match/status'
 const REGISTER_METHOD = 'ra2yr-match/register'
 const START_METHOD = 'ra2yr-match/start'
 const STOP_METHOD = 'ra2yr-match/stop'
+const RESET_METHOD = 'ra2yr-match/reset'
 const KEYS_METHOD = 'ra2yr-match/keys'
 
 /** How often a running job is re-read; `list_matches` probes every seat. */
@@ -67,6 +68,7 @@ const JOB_LABEL: Readonly<Record<MatchJobView['kind'], string>> = {
   register: '注册对局',
   start: '启动对局',
   stop: '停止对局',
+  reset: '重置对局',
 }
 
 /** Identity text — a path, a match id, a key — reads as code in a row. */
@@ -270,6 +272,8 @@ export function MatchPanel({ rpc }: MatchPanelProps) {
 
   // A registration or a stop settles the binding table, so the keys read when
   // the job started can be out of date; read them once more when it settles.
+  // The status read when the job was accepted usually ran while it was still
+  // running and returned the cached matches, so reload them here as well.
   useEffect(() => {
     const state = job?.state ?? null
     const previous = settledJob.current
@@ -279,8 +283,9 @@ export function MatchPanel({ rpc }: MatchPanelProps) {
       // (or the match rows) carry the result it would only go stale.
       setNotice(null)
       setKeysRevision(revision => revision + 1)
+      void load()
     }
-  }, [job])
+  }, [job, load])
 
   /**
    * Run one action, report why it was refused, then re-read the status. The
@@ -337,6 +342,22 @@ export function MatchPanel({ rpc }: MatchPanelProps) {
     setStopFailed(!ok)
     setNotice(ok ? '已开始停止对局' : null)
   }, [act, matchId])
+
+  /**
+   * Drop every registered match and register the saved configuration again.
+   * The job stops running games first, so this is the escape hatch for a stale
+   * registration after re-preparing the game directories.
+   */
+  const resetMatch = useCallback(async () => {
+    if (matches.length === 0) return
+    if (!window.confirm('重置会结束所有已注册对局（启动的游戏会被关闭）、'
+      + '作废全部席位密钥，并按当前配置重新注册。继续？')) return
+    const ok = await act(RESET_METHOD, {}, () => {
+      setStopFailed(false)
+      setPicked(null)
+    })
+    setNotice(ok ? '已开始重置并重新注册对局' : null)
+  }, [act, matches.length])
 
   const config = status?.config ?? null
   // A corrupt file is not an absent one: registering would fail with the same
@@ -551,6 +572,14 @@ export function MatchPanel({ rpc }: MatchPanelProps) {
                     {jobRunning && job?.kind === 'start' ? '启动中…' : '启动'}
                   </Button>
                 )}
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={actionsLocked || !configReady}
+              onClick={() => { void resetMatch() }}
+            >
+              {jobRunning && job?.kind === 'reset' ? '重置中…' : '重置注册'}
+            </Button>
             <span style={{ fontSize: 12, opacity: 0.6 }}>
               {live
                 ? stopFailed ? '礼貌关闭失败时可以强制终止进程。' : '停止会先请求游戏自行退出，超时后再终止。'

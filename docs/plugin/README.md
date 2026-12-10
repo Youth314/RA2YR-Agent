@@ -58,7 +58,7 @@ dsh plugin add "$PWD/harness-plugins/dsh/dsh-ra2yr-agent" --profile web
 3. 按需创建或复用玩家会话；玩家会话选「RA2YR 对战」预设，工作目录选该玩家自己的工作区，例如 `D:\RA2YR\agents\player-a`；
 4. 在席位面板读取每席明文钥匙，手动交给对应玩家会话；玩家调用 `connect_seat` 接管，成功后旧钥匙作废并换发新钥匙（新钥匙不返回给玩家），同时开始接收该席位事件，入局后回执带 `house_id`/`country`；
 5. 点「启动对局」启动本局所有实例；起局只启动游戏进程，不要求席位已连接，席位可以稍后 `connect_seat`；游戏工具本身仍要求先绑定席位；
-6. 自然结束需收到所有席位的 `match_ended` 并确认所有进程已退出；若实例仍运行，在面板点「停止对局」或「强制停止」。显式停止也只有在所有实例确认停止后才清理席位钥匙和绑定。需要换人时，把该席位当前钥匙交给新会话，由它 `connect_seat` 接管。
+6. 自然结束需收到所有席位的 `match_ended` 并确认所有进程已退出；若实例仍运行，在面板点「停止对局」或「强制停止」。显式停止也只有在所有实例确认停止后才清理席位钥匙和绑定。重新准备过目录或注册状态异常时，点「重置注册」：面板会结束所有已注册对局、作废旧密钥，并按当前配置重新注册。需要换人时，把该席位当前钥匙交给新会话，由它 `connect_seat` 接管。
 
 对局生命周期由设置页在 profile 根连接上直接调用，不经过 agent 工具；因此玩家会话看不到也不需要 `register_match`、`start_match`、`stop_match`、`get_seat_keys` 或 `list_matches`。
 
@@ -68,7 +68,7 @@ dsh plugin add "$PWD/harness-plugins/dsh/dsh-ra2yr-agent" --profile web
 
 「RA2YR 对战」（`id: ra2yr`）是唯一的游戏预设。它挂载 persona、compaction、`agent-instructions`、`tool-fs`、`tool-fs-search`、`tool-bash`、`tool-jobs` 和本包 `tools` 行：
 
-- `tools` 只发布 `connect_seat`、`game_python`，以及迁移期仍保留的旧 Action 工具；生命周期工具不发布。
+- `tools` 只发布 `connect_seat`、`game_python`，以及迁移期仍保留的旧 Action 工具；注册、启动、停止、列对局与读钥匙这些对局管理工具不发布。
 - 会话拥有自己的长期工作区（DSH 会话工作目录）。工作区里的 `AGENTS.md` 作为基线上下文进入请求，`notes/` 与 `helpers/` 分别保存长期经验和可复用 Python。
 - 文件沙箱保持启用：`sandbox-policy` 按会话 cwd 解析 `workspace-write` 根，bash 与文件工具被限制在该工作区内；需要超出工作区的写操作由 DSH 审批策略处理。
 - 不再有主持预设、`spawn_player`、`send_message`/子代理控制工具，也不再有共享学习仓库；学习与维护由人在 DSH 里完成。
@@ -81,7 +81,7 @@ persona 行不再关闭运行时上下文：agent 需要看到自己的工作目
 
 设置页只编辑**目录池**一种形态：顶层写 `instances_root`，席位 `i` 使用 `<root>/inst-<i+1>`，目录数量由 agent 数量决定，不用手填路径，缺失的目录准备时自动创建。
 
-设置页另有「RA2YR 对局」区域（`settings.section`，profile 级，不绑定会话）：显示配置摘要、已注册对局的席位与进程状态、每席明文密钥，并提供注册、启动、停止与强制停止。注册/启动/停止通过 `/api/ra2yr-match/*` 作为后台任务执行，立即返回任务状态；面板轮询 `status`（任务进行中 2 秒，仅对局运行中 15 秒），任务结束后重新读取密钥。MCP 的生命周期调用全局串行，任务进行中的密钥读取会等待任务结束；MCP 子进程不可用时状态仍返回配置摘要与上次对局列表，并标注不可用。
+设置页另有「RA2YR 对局」区域（`settings.section`，profile 级，不绑定会话）：显示配置摘要、已注册对局的席位与进程状态、每席明文密钥，并提供注册、启动、停止、强制停止与重置注册。注册/启动/停止/重置通过 `/api/ra2yr-match/*` 作为后台任务执行，立即返回任务状态；重置会先结束现有对局，再按当前配置重新注册。面板轮询 `status`（任务进行中 2 秒，仅对局运行中 15 秒），任务结束后重新读取状态和密钥。MCP 的生命周期调用全局串行，任务进行中的密钥读取会等待任务结束；MCP 子进程不可用时状态仍返回配置摘要与上次对局列表，并标注不可用。
 
 旧配置里的 `target_dir`（单目录）和 `instances`（显式列表）仍然可以被准备脚本和 MCP 读取，但设置页只会显示一条转换提示和一个「转换为目录池」按钮；转换会按当前 `target_dir` 的上级目录猜出根路径，保存前可以修改。
 

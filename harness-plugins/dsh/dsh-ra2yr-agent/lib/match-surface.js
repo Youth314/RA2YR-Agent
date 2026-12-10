@@ -19,6 +19,7 @@ export const MATCH_METHODS = [
     'ra2yr-match/register',
     'ra2yr-match/start',
     'ra2yr-match/stop',
+    'ra2yr-match/reset',
     'ra2yr-match/keys',
 ];
 /** A missing or unreadable game configuration. */
@@ -327,6 +328,8 @@ async function handleMatch(method, payload, options) {
         return startReply(options, payload);
     if (method === 'ra2yr-match/stop')
         return stopReply(options, payload);
+    if (method === 'ra2yr-match/reset')
+        return resetReply(options);
     throw new MatchToolError(`未知的对局接口：${method}`);
 }
 /** One panel snapshot; a running job suppresses the `list_matches` call. */
@@ -385,6 +388,46 @@ function stopReply(options, payload) {
     const args = force === true ? { match, force: true } : { match };
     const job = options.jobs.start('stop', async () => stopOutcome(await callTool(options, 'stop_match', args)));
     return { ok: true, value: { job } };
+}
+/** Drop every registration, then register the saved configuration from disk. */
+function resetReply(options) {
+    options.jobs.assertIdle();
+    requireConfig(options);
+    const job = options.jobs.start('reset', async () => resetOutcome(options));
+    return { ok: true, value: { job } };
+}
+/**
+ * Stop all matches, then re-register from the saved configuration.
+ *
+ * A match that cannot confirm every seat stopped keeps the reset from
+ * registering a second time: two live registrations over one directory set
+ * would hand out keys to a game the panel no longer controls.
+ * @param options - route dependencies.
+ * @returns the job's readable outcome.
+ */
+async function resetOutcome(options) {
+    const matches = shapeMatches(await callTool(options, 'list_matches', {}));
+    const failures = [];
+    for (const match of matches) {
+        try {
+            const outcome = stopOutcome(await callTool(options, 'stop_match', { match: match.id }));
+            if (outcome.failed === true)
+                failures.push(outcome.message);
+        }
+        catch (error) {
+            failures.push(`对局 ${match.name === '' ? match.id : match.name}：${errorText(error)}`);
+        }
+    }
+    if (failures.length > 0) {
+        const detail = failures.map(text => text.replace(/[。.]$/, '')).join('；');
+        return { failed: true, message: `重置未完成，未创建新注册：${detail}。` };
+    }
+    const registered = await callTool(options, 'register_match', {});
+    return {
+        message: matches.length === 0
+            ? registerMessage(registered)
+            : `已重置 ${String(matches.length)} 场旧对局。${registerMessage(registered)}`,
+    };
 }
 /** Read seat keys only when explicitly asked; `status` never includes them. */
 async function keysReply(options, payload) {
@@ -537,6 +580,7 @@ function startingMessage(kind) {
         case 'register': return '正在注册对局…';
         case 'start': return '正在启动对局，等待所有席位就绪…';
         case 'stop': return '正在关闭对局…';
+        case 'reset': return '正在重置对局并重新读取配置…';
     }
 }
 /** Chinese label used by the busy refusal. */
@@ -545,6 +589,7 @@ function kindLabel(kind) {
         case 'register': return '注册对局';
         case 'start': return '启动对局';
         case 'stop': return '关闭对局';
+        case 'reset': return '重置对局';
     }
 }
 /** Config summary `map` is the map file's name, never its host path. */

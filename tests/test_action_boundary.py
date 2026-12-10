@@ -80,7 +80,7 @@ class BoundaryTests(unittest.TestCase):
         self.assertTrue(result["isError"])
         self.assertEqual(result["structuredContent"]["code"], "not_in_game")
         self.assertTrue(result["structuredContent"]["retryable"])
-        self.assertEqual(result["structuredContent"]["action"], "start_match")
+        self.assertEqual(result["structuredContent"]["action"], "wait_for_start")
 
     def test_native_command_failure_maps_to_command_failed(self):
         self.commands.error = RA2YRCppError("submission unknown")

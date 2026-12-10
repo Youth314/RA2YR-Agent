@@ -293,6 +293,7 @@ window.__ModuleLoader__.load({
 		const REGISTER_METHOD = "ra2yr-match/register";
 		const START_METHOD = "ra2yr-match/start";
 		const STOP_METHOD = "ra2yr-match/stop";
+		const RESET_METHOD = "ra2yr-match/reset";
 		const KEYS_METHOD = "ra2yr-match/keys";
 		/** How often a running job is re-read; `list_matches` probes every seat. */
 		const POLL_MS = 2e3;
@@ -322,7 +323,8 @@ window.__ModuleLoader__.load({
 		const JOB_LABEL = {
 			register: "注册对局",
 			start: "启动对局",
-			stop: "停止对局"
+			stop: "停止对局",
+			reset: "重置对局"
 		};
 		/** Identity text — a path, a match id, a key — reads as code in a row. */
 		const CODE = {
@@ -559,8 +561,9 @@ window.__ModuleLoader__.load({
 				if (previous === "running" && state !== null && state !== "running") {
 					setNotice(null);
 					setKeysRevision((revision) => revision + 1);
+					load();
 				}
-			}, [job]);
+			}, [job, load]);
 			/**
 			* Run one action, report why it was refused, then re-read the status. The
 			* seat keys are re-read when the job settles, since that is when the host has
@@ -619,6 +622,19 @@ window.__ModuleLoader__.load({
 				setStopFailed(!ok);
 				setNotice(ok ? "已开始停止对局" : null);
 			}, [act, matchId]);
+			/**
+			* Drop every registered match and register the saved configuration again.
+			* The job stops running games first, so this is the escape hatch for a stale
+			* registration after re-preparing the game directories.
+			*/
+			const resetMatch = (0, react.useCallback)(async () => {
+				if (matches.length === 0) return;
+				if (!window.confirm("重置会结束所有已注册对局（启动的游戏会被关闭）、作废全部席位密钥，并按当前配置重新注册。继续？")) return;
+				setNotice(await act(RESET_METHOD, {}, () => {
+					setStopFailed(false);
+					setPicked(null);
+				}) ? "已开始重置并重新注册对局" : null);
+			}, [act, matches.length]);
 			const config = status?.config ?? null;
 			const configReady = config?.exists === true && config.parseError === null;
 			const actionsLocked = busy || jobRunning;
@@ -933,47 +949,59 @@ window.__ModuleLoader__.load({
 									gap: 8,
 									flexWrap: "wrap"
 								},
-								children: [live ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+								children: [
+									live ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+										/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+											variant: "outline",
+											size: "sm",
+											disabled: actionsLocked,
+											onClick: () => {
+												stopMatch(false);
+											},
+											children: jobRunning && job?.kind === "stop" ? "停止中…" : "停止"
+										}),
+										(stopFailed || live) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+											variant: "outline",
+											size: "sm",
+											disabled: actionsLocked,
+											onClick: () => {
+												stopMatch(true);
+											},
+											children: "强制停止"
+										}),
+										jobRunning && job?.kind === "start" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+											style: {
+												fontSize: 12,
+												opacity: .6
+											},
+											children: "启动进行中，MCP 顺序执行，无法中断；结束后可再停止。"
+										})
+									] }) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+										variant: "primary",
+										size: "sm",
+										disabled: actionsLocked || !configReady,
+										onClick: () => {
+											startMatch();
+										},
+										children: jobRunning && job?.kind === "start" ? "启动中…" : "启动"
+									}),
 									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 										variant: "outline",
 										size: "sm",
-										disabled: actionsLocked,
+										disabled: actionsLocked || !configReady,
 										onClick: () => {
-											stopMatch(false);
+											resetMatch();
 										},
-										children: jobRunning && job?.kind === "stop" ? "停止中…" : "停止"
+										children: jobRunning && job?.kind === "reset" ? "重置中…" : "重置注册"
 									}),
-									(stopFailed || live) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-										variant: "outline",
-										size: "sm",
-										disabled: actionsLocked,
-										onClick: () => {
-											stopMatch(true);
-										},
-										children: "强制停止"
-									}),
-									jobRunning && job?.kind === "start" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 										style: {
 											fontSize: 12,
 											opacity: .6
 										},
-										children: "启动进行中，MCP 顺序执行，无法中断；结束后可再停止。"
+										children: live ? stopFailed ? "礼貌关闭失败时可以强制终止进程。" : "停止会先请求游戏自行退出，超时后再终止。" : "启动会依次拉起每个席位的游戏进程。"
 									})
-								] }) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-									variant: "primary",
-									size: "sm",
-									disabled: actionsLocked || !configReady,
-									onClick: () => {
-										startMatch();
-									},
-									children: jobRunning && job?.kind === "start" ? "启动中…" : "启动"
-								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-									style: {
-										fontSize: 12,
-										opacity: .6
-									},
-									children: live ? stopFailed ? "礼貌关闭失败时可以强制终止进程。" : "停止会先请求游戏自行退出，超时后再终止。" : "启动会依次拉起每个席位的游戏进程。"
-								})]
+								]
 							}),
 							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 								style: {

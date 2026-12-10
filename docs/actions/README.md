@@ -24,7 +24,7 @@ Action 是游戏操作工具的唯一入口：它自带名称、描述、参数 
 
 - `$RA2YR_AGENT_HOME/config/actions.local.json`（或 `RA2YR_ACTIONS_CONFIG`）按 `id` 关闭内置 Action；写错 id 会让加载失败；
 - 被关闭的工具不出现在 `tools/list`，直接调用返回「已被配置禁用」；事件处理器关闭后不再产生通知；
-- 6 个生命周期工具（含 `connect_seat`）与 `game_python` 不是 Action，始终注册。
+- 6 个生命周期工具（含 `connect_seat`）与 `game_python` 不是 Action，始终注册；对局管理类工具只由设置页调用。
 
 修改文本后重新生成 [catalog.md](catalog.md)，不要手工编辑生成文件；可在仓库根目录运行 `python3 scripts/gen_action_docs.py --check` 检查目录是否同步。
 
