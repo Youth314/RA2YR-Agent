@@ -90,7 +90,7 @@ print("all ids", [x["id"] for x in game.observe.buildings(owner="self")["buildin
 预期：
 
 - 旧 `id` 不再出现在当前建筑列表；
-- `observe.buildings(id=bid)` 为空（或 `visible=false` 历史行，取决于路径；当前 diff 路径应退休）；
+- `observe.buildings(id=bid)` 为空（公开 ID 退休，不保留陈旧行）；
 - 用旧 ID 下命令应被拒绝：
 
 ```python

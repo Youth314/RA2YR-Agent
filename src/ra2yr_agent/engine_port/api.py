@@ -462,8 +462,14 @@ class EnginePort:
         else:
             live_addresses = {obj.pointer_self for obj in state.objects
                               if obj.pointer_self and (obj.object_type in UNIT_TYPES or obj.object_type == 6)}
+            preserve = {obj.pointer_self for obj in state.objects
+                        if obj.pointer_self and
+                        (getattr(obj, "in_transport", False) or
+                         getattr(obj, "in_limbo", False) or
+                         not getattr(obj, "on_map", True))}
             self._pool.update(live_addresses, observed, frame=state.current_frame,
-                              player_id=player_state["player"]["house_id"])
+                              player_id=player_state["player"]["house_id"],
+                              preserve_addresses=preserve)
             self._pool_signature = signature
         self._game_info = game_info
         self._player_state = player_state
@@ -524,9 +530,18 @@ class EnginePort:
             type_info = self._type_infos.get(int(item.pointer_technotypeclass))
             rows.append((camera, project_object_row(
                 item, camera, type_info, owner, player_id, cell)))
+        preserve_uids = {
+            int(getattr(obj, "unique_id", 0))
+            for obj in self._objects.values()
+            if int(getattr(obj, "unique_id", 0)) and
+            (getattr(obj, "in_transport", False) or
+             getattr(obj, "in_limbo", False) or
+             not getattr(obj, "on_map", True))
+        }
         try:
             self._pool.apply_diff(rows, [int(value) for value in diff.removed],
-                                  full=False, frame=frame, player_id=player_id)
+                                  full=False, frame=frame, player_id=player_id,
+                                  preserve_unique_ids=preserve_uids)
         except Exception:  # noqa: BLE001 - pool state must remain consistent
             return None
         self._set_frame(frame)

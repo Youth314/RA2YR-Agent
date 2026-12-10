@@ -342,10 +342,7 @@ class SplitStateTests(unittest.TestCase):
         reader.state.objects[0].health = 1
         reader.state.current_frame += 1
         self.assertEqual(engine.query_buildings()["returned"], 0)
-        hidden = engine.query_buildings(visible=False, fields=["*"])["buildings"][0]
-        self.assertEqual(hidden["health"]["current"], 75)
-        self.assertEqual(hidden["garrison"], {"current": None, "maximum": None})
-        self.assertEqual(hidden["observed_frame"], 42)
+        self.assertEqual(engine.query_buildings(visible=False)["buildings"], [])
 
     def test_rally_point_projection_is_opt_in_and_player_scoped(self):
         reader = Reader()

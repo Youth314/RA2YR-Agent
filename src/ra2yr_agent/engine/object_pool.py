@@ -75,8 +75,8 @@ def validate_query(
 class ObjectPool:
     """Store only previously visible public data; liveness stays internal.
 
-    Retired slots retain last-seen data until reused. Their continued presence
-    in a historical query is not a claim that the underlying object is alive.
+    Retired slots are cleared immediately. Only objects explicitly preserved
+    (transport/off-map) remain as unobserved entries for group recovery.
     """
 
     def __init__(self, capacity: int = 65536) -> None:
@@ -100,6 +100,7 @@ class ObjectPool:
     def update(
         self, live_addresses: set[int], observed: list[tuple[int, str, dict[str, Any]]],
         *, frame: int, player_id: int,
+        preserve_addresses: set[int] | None = None,
     ) -> None:
         addresses = [address for address, _, _ in observed]
         if any(not address for address in addresses) or len(set(addresses)) != len(addresses):
@@ -107,7 +108,11 @@ class ObjectPool:
         if not set(addresses) <= live_addresses:
             raise QueryValidationError("visible objects must belong to the full object snapshot")
         new_count = len(set(addresses) - self._by_address.keys())
-        retired = set(self._by_address) - live_addresses
+        # An id is only valid while the object is currently visible. A live but
+        # unobserved object (fog, transport, off-map) retires its public id;
+        # if it reappears, it gets a new opaque id.
+        preserve = set(preserve_addresses or ())
+        retired = set(self._by_address) - set(addresses) - preserve
         if new_count > len(self._free) + len(retired):
             raise QueryValidationError("object pool capacity exhausted")
         # Copy before committing, so a bad payload cannot partially update the pool.
@@ -124,13 +129,15 @@ class ObjectPool:
             # deployment, scenario snapshot churn); keep its public id.
             if old.get("unique_id") in current_unique:
                 continue
-            old["alive"] = False
+            self._by_id.pop(old["data"]["id"], None)
             self._by_unique.pop(old.get("unique_id"), None)
             self._public_by_unique.pop(old.get("unique_id"), None)
+            self._slots[slot] = None
             heapq.heappush(self._free, slot)
         for slot in self._by_id.values():
-            if self._slots[slot]["data"].get("visible"):
-                self._slots[slot]["data"]["visible"] = False
+            record = self._slots[slot]
+            if record is not None and record["data"].get("visible"):
+                record["data"]["visible"] = False
         for address, kind, row, unique_id in rows:
             slot = self._by_unique.get(unique_id)
             if slot is not None and self._slots[slot]["alive"]:
@@ -150,11 +157,11 @@ class ObjectPool:
                     # The address was reused by a different object between
                     # observations. Retire the old public id instead of
                     # silently rebinding it to the new object.
-                    old["alive"] = False
-                    old_row["visible"] = False
+                    self._by_id.pop(old_row["id"], None)
                     self._by_unique.pop(old.get("unique_id"), None)
                     self._public_by_unique.pop(old.get("unique_id"), None)
                     self._by_address.pop(address, None)
+                    self._slots[slot] = None
                     heapq.heappush(self._free, slot)
                     slot = None
             if slot is None:
@@ -181,7 +188,8 @@ class ObjectPool:
 
     def apply_diff(self, rows: list[tuple[str, dict[str, Any]]],
                    removed: list[int], *, full: bool,
-                   frame: int, player_id: int) -> None:
+                   frame: int, player_id: int,
+                   preserve_unique_ids: set[int] | None = None) -> None:
         """Apply an engine-side visible-object diff to the public pool."""
         current: set[int] = set()
         prepared = []
@@ -195,12 +203,18 @@ class ObjectPool:
             current.add(unique_id)
             prepared.append((kind, row, unique_id))
 
+        preserve = set(preserve_unique_ids or ())
         if full:
             for unique_id, slot in list(self._by_unique.items()):
-                if unique_id not in current:
+                if unique_id not in current and unique_id not in preserve:
                     self._retire_slot(slot, unique_id)
 
         for unique_id in removed:
+            if unique_id in preserve:
+                slot = self._by_unique.get(unique_id)
+                if slot is not None:
+                    self._slots[slot]["data"]["visible"] = False
+                continue
             slot = self._by_unique.get(unique_id)
             if slot is not None:
                 self._retire_slot(slot, unique_id)
@@ -220,11 +234,11 @@ class ObjectPool:
 
     def _retire_slot(self, slot: int, unique_id: int) -> None:
         record = self._slots[slot]
-        record["alive"] = False
-        record["data"]["visible"] = False
+        self._by_id.pop(record["data"]["id"], None)
         self._by_unique.pop(unique_id, None)
         self._public_by_unique.pop(unique_id, None)
         self._by_address.pop(record.get("address"), None)
+        self._slots[slot] = None
         heapq.heappush(self._free, slot)
 
     def _allocate_slot(self, unique_id: int) -> int:
