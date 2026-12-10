@@ -168,7 +168,7 @@ if len(enemies) >= 2:
 
 ```python
 inf = game.observe.units(owner=1, type_name="GI", fields=["id"])["units"]
-veh = game.observe.units(owner="self", fields=["id"])["units"][0]
+veh = game.observe.units(owner="self", fields=["id", "position"])["units"][0]
 if inf:
     print(game.commands.path([veh["id"]], [
         {"target": inf[0]["id"], "mode": "force_move"},
@@ -208,9 +208,15 @@ print(a, b, c)
 先进入 repair/sell 模式，再尝试发射一个已充能超武（没有超武则记录跳过）：
 
 ```python
+powers = [p for p in game.observe.game_info()["players"]
+          if p.get("current_player") for p in p["superweapons"]]
+ready = [p for p in powers if p.get("charged") and p["type"] not in (3, 4)]
 game.ui.set_mode("sell", True)
 try:
-    print(game.commands.fire(3, cell=(10, 10)))
+    if ready:
+        print(game.commands.fire(ready[0]["type"], cell=(10, 10)))
+    else:
+        print("no single-stage charged superweapon; skipped")
 except Exception as e:
     print("rejected", type(e).__name__, e)
 finally:
