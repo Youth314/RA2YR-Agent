@@ -18,7 +18,7 @@ Windows 用户不装 WSL 构建工具也能部署：CI 交叉构建 Windows 产�
 ## 检查点
 
 - [ ] 现有产物打包后，临时 HOME 完成安装、`doctor --stage artifacts`、`prepare`、`verify`
-- [ ] 缺失游戏、地图或 spawner，以及目录重叠、跨文件系统时，`doctor` 拒绝并给出获取或修复提示
+- [x] 缺失游戏、地图或 spawner，以及目录重叠、跨文件系统时，`doctor` 拒绝并给出获取或修复提示
 - [ ] tag 干跑产出 zip、清单与来源证明，draft release 可复核
 - [ ] Windows runner 离线测试通过，平台路径单测覆盖
 - [ ] 文档、兼容性与链接检查通过，Windows 实机部署归档结果
