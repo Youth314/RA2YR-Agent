@@ -208,8 +208,9 @@ print(a, b, c)
 先进入 repair/sell 模式，再尝试发射一个已充能超武（没有超武则记录跳过）：
 
 ```python
-powers = [p for p in game.observe.game_info()["players"]
-          if p.get("current_player") for p in p["superweapons"]]
+player = next(p for p in game.observe.game_info()["players"]
+              if p.get("current_player"))
+powers = player.get("superweapons", [])
 ready = [p for p in powers if p.get("charged") and p["type"] not in (3, 4)]
 game.ui.set_mode("sell", True)
 try:
