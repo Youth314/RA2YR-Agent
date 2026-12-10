@@ -10,6 +10,7 @@
 
 # Game runtime build outputs and machine-specific configuration
 /build/
+/dist/
 /config/*.local.json
 /config/.ra2yr-prepare.json
 /local/

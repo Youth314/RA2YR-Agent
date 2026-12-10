@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 
+import release  # noqa: E402
 import vendor_sources  # noqa: E402
 
 DEFAULT_BUILD = ROOT / "build/game-runtime"
@@ -67,6 +68,20 @@ def check_ddraw(build_dir: Path) -> tuple[bool, str]:
     return True, f"ddraw build matches vendor {current['source_revision'][:8]}"
 
 
+def check_release(artifacts: Path) -> tuple[bool, str]:
+    """Verify an installed release against the current vendor sources."""
+    artifacts = Path(artifacts)
+    try:
+        summary = release.verify(artifacts)
+        manifest = json.loads((artifacts / release.MANIFEST).read_text(encoding="utf-8"))
+    except (OSError, ValueError, release.ReleaseError) as exc:
+        return False, f"release artifacts are invalid: {exc}"
+    current = vendor_sources.verify_vendor()
+    if manifest.get("source_fingerprint") != current["source_fingerprint"]:
+        return False, "release was built from different vendor sources; install a matching release"
+    return True, f"release {summary['version']} matches vendor {current['source_revision'][:8]}"
+
+
 def check(build_dir: Path) -> tuple[bool, str]:
     ok_engine, engine = check_engine(build_dir)
     ok_ddraw, ddraw = check_ddraw(build_dir)
@@ -76,8 +91,10 @@ def check(build_dir: Path) -> tuple[bool, str]:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-dir", type=Path, default=DEFAULT_BUILD)
+    parser.add_argument("--artifacts", type=Path,
+                        help="verify an installed release directory instead of a local build")
     args = parser.parse_args(argv)
-    ok, message = check(args.build_dir)
+    ok, message = check_release(args.artifacts) if args.artifacts else check(args.build_dir)
     print(("PASS: " if ok else "ERROR: ") + message, file=sys.stdout if ok else sys.stderr)
     return 0 if ok else 1
 

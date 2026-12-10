@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import call, patch
 
-from scripts import setup
+from scripts import release, setup
 from ra2yr_agent.actions import ACTION_NAMES
 from ra2yr_agent.mcp.config import load_settings
 from ra2yr_agent.paths import AREAS, AgentHome, HOME_ENV
@@ -349,18 +349,25 @@ class SetupTests(unittest.TestCase):
         Path(document["map_file"]).write_bytes(b"[Map]\n[Basic]\n")
         artifacts = Path(document["artifacts_dir"])
         artifacts.mkdir()
-        for name in ("manifest.json", "libra2yrcpp.dll", "ra2yrcppcli.exe", "addscn.exe"):
-            (artifacts / name).write_bytes(b"fixture")
+        import hashlib
+        entries = {}
+        for name in ("libra2yrcpp.dll", "ra2yrcppcli.exe", "addscn.exe"):
+            data = b"fixture"
+            (artifacts / name).write_bytes(data)
+            entries[name] = {"sha256": hashlib.sha256(data).hexdigest(), "size_bytes": len(data)}
+        (artifacts / "manifest.json").write_text(json.dumps({
+            "source_revision": "revision", "source_fingerprint": "fingerprint",
+            "files": entries}))
         windows = self.base / "python.exe"
         windows.write_bytes(b"fixture")
         document["windows_python"] = str(windows)
         game.write_text(json.dumps(document))
         self.assertEqual(self.main("init", "--import-config", str(game), "--confirm-import"), 0)
-        import hashlib
         with patch.object(setup.platform, "system", return_value="Linux"), \
                 patch.object(setup.platform, "release", return_value="microsoft-WSL2"), \
                 patch.object(setup.shutil, "which", return_value="/tools/wslpath"), \
-                patch.object(setup.prepare_game, "POWERSHELL", str(windows)), \
+                patch.object(setup.runtime_platform, "powershell_available", return_value=True), \
+                patch.object(setup, "iced_x86_available", return_value=True), \
                 patch.object(setup.prepare_game, "SPAWNER_ARCHIVE_SHA256", hashlib.sha256(archive.read_bytes()).hexdigest()):
             self.assertTrue(all(ok for ok, _ in setup.check(self.home, "prepare")))
             config = self.config("game-runtime.local.json")
@@ -378,6 +385,50 @@ class SetupTests(unittest.TestCase):
             failures = [name for ok, name in setup.check(self.home, "prepare") if not ok]
             self.assertIn("validated input: spawner_archive", failures)
             self.assertIn("validated input: map_file", failures)
+
+    def test_iced_x86_probe_uses_the_configured_windows_python(self):
+        with patch.object(setup.runtime_platform, "is_windows", return_value=True), \
+                patch.object(setup.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+            self.assertTrue(setup.iced_x86_available(r"D:\Python\python.exe"))
+        self.assertEqual(run.call_args.args[0],
+                         [r"D:\Python\python.exe", "-c", "import iced_x86"])
+        with patch.object(setup.runtime_platform, "is_windows", return_value=True), \
+                patch.object(setup.subprocess, "run", return_value=subprocess.CompletedProcess([], 1)):
+            self.assertFalse(setup.iced_x86_available("python.exe"))
+
+    def test_artifacts_install_updates_config_and_doctor_verifies(self):
+        self.assertEqual(self.main("init"), 0)
+        artifacts = self.base / "built"
+        artifacts.mkdir()
+        entries = {}
+        for name in release.ENGINE_FILES:
+            data = b"MZ" + name.encode()
+            (artifacts / name).write_bytes(data)
+            entries[name] = {"sha256": __import__("hashlib").sha256(data).hexdigest()}
+        (artifacts / "manifest.json").write_text(json.dumps({
+            "source_revision": "revision", "source_fingerprint": "fingerprint",
+            "files": entries}))
+        archive = self.base / "release.zip"
+        release.package(artifacts, archive, "0.1.0", without_ddraw=True)
+        destination = self.base / "release-install"
+        self.assertEqual(self.main("artifacts", "install", "--archive", str(archive),
+                                   "--dest", str(destination), "--json"), 0)
+        config = json.loads(self.config("game-runtime.local.json").read_text())
+        self.assertEqual(config["artifacts_dir"], str(destination))
+        self.assertEqual(self.main("artifacts", "verify", "--dir", str(destination), "--json"), 0)
+        self.assertEqual(self.main("doctor", "--stage", "artifacts", "--json"), 0)
+
+    def test_doctor_target_checks_reject_overlap_and_cross_device(self):
+        source = self.base / "source"
+        source.mkdir()
+        artifacts = self.base / "artifacts"
+        artifacts.mkdir()
+        checks = setup._target_checks({"target_dir": str(source)}, self.home, source, artifacts)
+        self.assertTrue(any(not ok and "overlap" in message for ok, message in checks))
+        with patch.object(setup, "_same_device", return_value=False):
+            checks = setup._target_checks({"target_dir": str(self.base / "target")},
+                                          self.home, source, artifacts)
+        self.assertTrue(any(not ok and "filesystem" in message for ok, message in checks))
 
     def test_relative_plugin_root_rejected_before_changing_cwd(self):
         self.assertEqual(self.main("init"), 0)
