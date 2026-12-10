@@ -539,12 +539,12 @@ class EnginePort:
 
     def get_game_info(self) -> dict[str, Any]:
         """Return phase/frame and public House roster, without private economy."""
-        self.refresh_state()
+        self.refresh_state(force=True)
         return deepcopy(self._game_info)
 
     def get_player_state(self) -> dict[str, Any]:
         """Return the current player's own economy and identity, or player=None."""
-        self.refresh_state()
+        self.refresh_state(force=True)
         return deepcopy(self._player_state)
 
     def list_buildable(
@@ -568,7 +568,7 @@ class EnginePort:
 
     def get_production_state(self) -> dict[str, Any]:
         """Report the six production lines of the current player."""
-        self.refresh_state()
+        self.refresh_state(force=True)
         return {"frame": self._frame, "lines": self._production_rows()}
 
     def _production_rows(self) -> list[dict[str, Any]]:

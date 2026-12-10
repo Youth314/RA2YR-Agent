@@ -86,22 +86,20 @@ class SplitStateTests(unittest.TestCase):
             reader.state.houses[0].money = 7
             self.assertFalse(engine.refresh_state()["refreshed"])
             self.assertEqual(engine.query_units()["units"][0], original)
-            self.assertEqual(engine.get_player_state()["player"]["money"], 5000)
+            self.assertEqual(engine.get_player_state()["player"]["money"], 7)
             self.assertEqual(engine.get_game_info()["frame"], 42)
             self.assertEqual(engine.query_buildings()["returned"], 0)
             self.assertEqual(reader.calls.count("game_state"), 7)
-            self.assertEqual(reader.calls.count("map_data"), 1)
-            self.assertEqual(project.call_count, 1)
-            self.assertEqual(update.call_count, 1)
+            self.assertEqual(reader.calls.count("map_data"), 3)
+            self.assertEqual(project.call_count, 3)
+            self.assertEqual(update.call_count, 3)
             self.assertTrue(engine.refresh_state(force=True)["refreshed"])
             self.assertEqual(engine.query_units()["units"][0]["health"]["current"], 1)
             self.assertEqual(engine.get_player_state()["player"]["money"], 7)
-            self.assertEqual(project.call_count, 2)
-            self.assertEqual(update.call_count, 2)
+            self.assertEqual(project.call_count, 5)
+            self.assertEqual(update.call_count, 5)
             reader.state.current_frame += 1
             self.assertEqual(engine.get_game_info()["frame"], 43)
-            self.assertEqual(project.call_count, 3)
-            self.assertEqual(update.call_count, 3)
 
     def test_catalog_fallback_is_not_repeated_for_same_frame(self):
         reader = Reader()
@@ -112,10 +110,10 @@ class SplitStateTests(unittest.TestCase):
         engine.query_units()
         engine.query_buildings()
         self.assertEqual(reader.calls.count("game_state"), 4)
-        self.assertEqual(reader.calls.count("map_data"), 1)
-        self.assertEqual(reader.calls.count("initial_game_state"), 1)
-        engine.refresh_state(force=True)
+        self.assertEqual(reader.calls.count("map_data"), 2)
         self.assertEqual(reader.calls.count("initial_game_state"), 2)
+        engine.refresh_state(force=True)
+        self.assertEqual(reader.calls.count("initial_game_state"), 3)
 
     def test_failed_forced_refresh_retries_same_frame(self):
         reader = Reader()

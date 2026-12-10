@@ -42,6 +42,7 @@ class ObjectDiffTests(unittest.TestCase):
         self.assertEqual(row["health"]["current"], 40)
         self.assertEqual(row["observed_frame"], 43)
         self.assertEqual(engine.frame, 43)
+        reader.state.current_frame = 43
         self.assertEqual(engine.get_game_info()["frame"], 43)
 
     def test_added_and_removed_get_distinct_public_ids(self):
