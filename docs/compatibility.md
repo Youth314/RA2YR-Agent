@@ -16,7 +16,7 @@
 | 地图 | 含 `[Map]` 和 `[Basic]` 的已解包纯 INI 地图 | `doctor --stage prepare`、`prepare` | `.mmx`、`.yro` 等容器不能直接使用 |
 | DSH | commit `687f282e8625c6b8d11ff58211a90524be2e4317` 的构建与离线测试组合 | 插件构建、类型检查、Node 测试 | 不是 Host、GUI 或游戏兼容验收，也不是最低版本承诺 |
 | 在线对战 | 不支持 | — | 修改版 spawner 不能用于 CnCNet 在线对局 |
-| 预构建 release | tag 构建的 Windows zip，含引擎与显示产物 | `artifacts verify`、`doctor --stage artifacts` | 通过源码 checkout 安装；原生 Windows 运行仍待验收 |
+| 预构建 release | tag 构建的 Windows zip，含引擎与显示产物 | `artifacts verify`、`doctor --stage artifacts` | 通过源码 checkout 安装；原生 Windows 的安装与 artifacts 校验已验收，游戏准备仍待验收 |
 
 ## 网络前提
 
