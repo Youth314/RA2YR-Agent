@@ -1,7 +1,7 @@
 # Action 目录
 
 > 本文件由 `scripts/gen_action_docs.py` 从 `src/ra2yr_agent/actions/` 生成，请勿手工编辑。
-> 当前共 44 个 Action：31 个工具、13 个事件处理器。
+> 当前共 42 个 Action：29 个工具、13 个事件处理器。
 
 ## 工具
 
@@ -31,8 +31,6 @@
 | `set_primary_factory` | 将一座当前观测到且属于本机玩家的建筑设为其产线的主工厂，影响后续单位的出厂位置。只设置、不取消：建筑已经是主工厂时返回 changed=false 且不发送引擎事件；无法担任主工厂的建筑会被拒绝。需后续查询 is_primary_factory 和产线状态确认。 | `building_id`（integer, 必填）：要设为主工厂的建筑观测 ID，来自 query_buildings。 |
 | `set_rally_point` | 设置一座当前观测到且属于本机玩家的工厂的集结点；可用 query_buildings 的 rally_point 回读（可能滞后一帧；null 表示未知，不等于没有集结点）。 | `building_id`（integer, 必填）：要设置集结点的工厂建筑观测 ID，来自 query_buildings。<br>`x`（integer, 必填）：集结点的地图格横坐标，不是引擎坐标。<br>`y`（integer, 必填）：集结点的地图格纵坐标，不是引擎坐标。 |
 | `unload_building` | 让一座当前观测到且属于本机玩家的建筑释放驻军，需后续查询 garrison 确认。运输载具卸载请改用 order_units，指定 action=unload。 | `building_id`（integer, 必填）：要释放驻军的建筑观测 ID，来自 query_buildings。 |
-| `launch_superweapon` | 向地图格派发当前玩家的一项超级武器或支援技能，包括核弹、闪电风暴、铁幕、伞兵、侦察机和力场护盾。目标必须是地图格，不能是单位或建筑。单人对局直接发射；联机对局按当前玩家的网络事件派发，各席位同帧执行。回执不代表效果已生效，需后续观测确认。 | `superweapon`（integer, 必填）：技能类型序号，来自 get_game_info 中当前玩家的 superweapons；类型 3、4 必须改用 launch_chronosphere，同时指定源区域和目标区域。<br>`x`（integer, 必填）：目标地图格横坐标，不是引擎坐标。<br>`y`（integer, 必填）：目标地图格纵坐标，不是引擎坐标。 |
-| `launch_chronosphere` | 在同一条命令中派发超时空传送的源区域和目标区域两阶段。单人对局直接执行；联机对局按当前玩家的网络事件依次派发两阶段，各席位同帧执行。回执只确认阶段派发，不保证传送成功，需要随后观测单位位置。失败时可能已有部分操作派发，或提交结果未知，绝不自动重试。 | `source_x`（integer, 必填）：源区域中心的地图格横坐标，不是引擎坐标。<br>`source_y`（integer, 必填）：源区域中心的地图格纵坐标，不是引擎坐标。<br>`target_x`（integer, 必填）：目标区域中心的地图格横坐标，不是引擎坐标。<br>`target_y`（integer, 必填）：目标区域中心的地图格纵坐标，不是引擎坐标。 |
 | `set_group` | 将一组当前观测到且属于本机玩家的单位命名，之后单位命令可用 group 代替重复传入 unit_ids。分组仅存在于当前会话；重启或新对局后旧 ID 失效，下令工具会跳过并报告。若已有同名分组，则替换它。 | `name`（string, 必填）：要创建或替换的会话分组名称。<br>`unit_ids`（array, 必填）：分组成员的单位观测 ID，来自 query_units。 |
 | `query_groups` | 列出会话中的分组及每个成员当前是否有效。单位被摧毁、离开地图或不再被观测到时，成员会变为无效；可用 set_group 重建分组。 | 无 |
 | `clear_group` | 移除一个会话分组的记录，不改变其中单位已有的命令。名称不存在时会在结果中说明，不作为错误处理。 | `name`（string, 必填）：要移除的会话分组名称。 |
