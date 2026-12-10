@@ -13,7 +13,7 @@
 | release 产物 | 下载本仓库 release，或本地构建 | `release-manifest.json`、`manifest.json` 与逐文件 SHA-256 |
 | DSH（可选） | 单独安装 DSH checkout | 版本与 Host 兼容性按[部署指引](setup.md#5-可选-dsh-接入)核对 |
 
-`map_file` 是本次部署实际使用的单个地图文件；可选的 `maps_dir` 只供设置页浏览和选择，`prepare` 不会从中自动挑地图。只填 `maps_dir` 而不填 `map_file` 会在 `doctor` 中失败。
+`map_file` 是本次部署实际使用的单个地图文件；可选的 `maps_dir` 只供设置页浏览和选择，`prepare` 不会从中自动挑地图。只填 `maps_dir` 而不填 `map_file` 会在 `doctor` 中失败。设置页只扫描 `maps_dir` 当前层的 `.map`，同名 `.png` 仅作预览；地图是外部输入，不随仓库或 release 分发，个人地图放在 `local/` 或部署根目录的 `inputs/maps/` 下。
 
 仓库不包含上述游戏资源、spawner 归档、地图或 Windows Python。需要联网获取的工具和资源由使用者自行安装；`setup.py` 不执行 `sudo`，也不写 shell 启动文件。
 
