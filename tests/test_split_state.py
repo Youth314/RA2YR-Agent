@@ -29,6 +29,21 @@ class SplitStateTests(unittest.TestCase):
         engine.refresh_state(force=True)
         self.assertEqual(engine.frame, 77)
 
+    def test_current_frame_falls_back_when_dll_lacks_the_field(self):
+        reader = Reader()
+        original = reader.read_value
+
+        def no_frame(field):
+            if field == "current_frame":
+                raise ValueError("field must be one of: game_state")
+            return original(field)
+
+        reader.read_value = no_frame
+        engine = EnginePort(reader)
+        result = engine.current_frame()
+        self.assertEqual(result["frame"], 42)
+        self.assertTrue(result["fallback"])
+
     def test_public_surface_and_signatures(self):
         public = {name for name, value in inspect.getmembers(EnginePort)
                   if not name.startswith("_") and callable(value)}

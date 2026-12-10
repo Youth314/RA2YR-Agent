@@ -211,12 +211,21 @@ class EnginePort:
         self._action_host = host
 
     def current_frame(self) -> dict[str, Any]:
-        """Read the live frame without projecting objects or the map."""
-        with self._reader_lock:
-            value = self._reader.read_value("current_frame").data.current_frame
-        frame = int(value)
-        self._set_frame(frame)
-        return {"frame": frame}
+        """Read the live frame without projecting objects or the map.
+
+        Older injected DLLs do not expose ``StorageValue.current_frame``; fall
+        back to a full snapshot so callers still get a correct frame instead of
+        a protocol error.
+        """
+        try:
+            with self._reader_lock:
+                value = self._reader.read_value("current_frame").data.current_frame
+            frame = int(value)
+            self._set_frame(frame)
+            return {"frame": frame}
+        except Exception:
+            self.refresh_state(force=True)
+            return {"frame": self._frame, "fallback": True}
 
     def wait_frames(self, count: int, *, timeout: float | None = None,
                     cancel: Any | None = None) -> int:
