@@ -115,4 +115,4 @@ python3 scripts/setup.py --home "$DATA_HOME" verify --game --json
 
 ## 许可
 
-本仓库自有部分使用 MIT 许可；`vendor/` 下的第三方源码各自遵循其许可，边界见[来源清单](vendor/ra2yrcpp/SOURCES.json)。
+本仓库自有部分使用 MIT 许可；`vendor/` 下的第三方源码各自遵循其许可，边界见[来源清单](vendor/ra2yrcpp/SOURCES.json)与[第三方代码与许可状态](THIRD-PARTY-NOTICES.md)。
