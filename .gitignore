@@ -3,6 +3,9 @@
 .env.*
 !.env.example
 
+# Editor state
+.vscode/
+
 /tmp/
 
 # Game runtime build outputs and machine-specific configuration

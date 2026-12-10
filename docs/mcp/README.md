@@ -6,7 +6,7 @@ stdio MCP 服务把 Action 发布成游戏工具，并额外提供 11 个生命�
 
 ## 工具来源
 
-Action 工具清单以 [catalog.md](../actions/catalog.md) 为准；完整工具清单还要加上 [catalog.py](../../src/ra2yr_agent/mcp/catalog.py) 的 `LIFECYCLE_TOOLS`（11 个，参数与限制见[游戏进程生命周期接口](../runtime/game-process.md#生命周期工具全貌)）。
+Action 工具清单以 [catalog.md](../actions/catalog.md) 为准；完整工具清单还要加上 [catalog.py](../../src/ra2yr_agent/mcp/catalog.py) 的 `LIFECYCLE_TOOLS`（11 个，参数与限制见[游戏进程生命周期接口](../runtime/game-process.md)）。
 
 | 来源 | 说明 |
 | --- | --- |
@@ -14,7 +14,7 @@ Action 工具清单以 [catalog.md](../actions/catalog.md) 为准；完整工具
 | Action（事件处理器） | 不进 `tools/list`，调用返回 unknown tool |
 | 生命周期工具 | 11 个：单实例进程、连接、对局与席位工具；始终注册，其中单实例工具在多席位对局中不适用 |
 
-启用配置只作用于 Action，见 [actions/README](../actions/README.md#配置开关)。
+启用配置只作用于 Action，见 [actions/README](../actions/README.md#加载与配置)。
 
 ## 传输约定
 

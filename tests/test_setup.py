@@ -394,7 +394,7 @@ class SetupTests(unittest.TestCase):
             run.assert_not_called()
 
     def test_uninitialized_stages_rejected_without_running_or_creating_home(self):
-        for args in (("env",), ("run", "--", sys.executable), ("build",), ("prepare",),
+        for args in (("env",), ("verify",), ("run", "--", sys.executable), ("build",), ("prepare",),
                      ("plugin", "--dsh-root", str(self.base))):
             with self.subTest(args=args), patch.object(setup, "run") as run:
                 self.assertNotEqual(self.main(*args), 0)
@@ -410,6 +410,88 @@ class SetupTests(unittest.TestCase):
                 self.assertFalse(self.home.root.exists())
                 self.assertEqual(list(self.base.iterdir()), [])
                 run.assert_not_called()
+
+    def test_init_path_settings_fill_config_and_json(self):
+        source = self.base / "source"
+        target = self.base / "target"
+        archive = self.base / "spawner.zip"
+        map_file = self.base / "map.map"
+        artifacts = self.base / "artifacts"
+        self.assertEqual(self.main("init", "--source-dir", str(source), "--target-dir", str(target),
+                                   "--spawner-archive", str(archive), "--map-file", str(map_file),
+                                   "--artifacts-dir", str(artifacts), "--windows-python", "python.exe",
+                                   "--json"), 0)
+        document = json.loads(self.config("game-runtime.local.json").read_text())
+        self.assertEqual(document["source_dir"], str(source))
+        self.assertEqual(document["target_dir"], str(target))
+        self.assertEqual(document["spawner_archive"], str(archive))
+        self.assertEqual(document["map_file"], str(map_file))
+        self.assertEqual(document["artifacts_dir"], str(artifacts))
+        self.assertEqual(document["windows_python"], "python.exe")
+        self.assertNotIn("instances_root", document)
+        payload = json.loads(self.stdout.getvalue())
+        self.assertTrue(payload["ok"])
+        self.assertEqual([item["action"] for item in payload["messages"]], ["created", "created"])
+
+    def test_init_rejects_relative_and_conflicting_settings_before_writing(self):
+        self.assertNotEqual(self.main("init", "--source-dir", "relative"), 0)
+        self.assertIn("absolute path", self.stderr.getvalue())
+        self.assertFalse(self.home.root.exists())
+        with self.assertRaises(ValueError):
+            setup._apply_settings({}, {"target_dir": str(self.base / "a"),
+                                      "instances_root": str(self.base / "b")})
+        game, _ = self.import_sources()
+        self.assertNotEqual(self.main("init", "--import-config", str(game), "--confirm-import",
+                                      "--source-dir", str(self.base / "source")), 0)
+        self.assertIn("cannot be combined", self.stderr.getvalue())
+        self.assertFalse(self.home.root.exists())
+
+    def test_env_outputs_posix_powershell_and_json(self):
+        self.assertEqual(self.main("init"), 0)
+        self.assertEqual(self.main("env", "--format", "powershell"), 0)
+        self.assertIn("$env:RA2YR_AGENT_HOME = '", self.stdout.getvalue())
+        self.assertEqual(self.main("env", "--format", "json"), 0)
+        payload = json.loads(self.stdout.getvalue())
+        self.assertEqual(set(payload), set(setup.ENV_KEYS))
+        self.assertEqual(payload[HOME_ENV], str(self.home.root))
+
+    def test_doctor_and_check_json_report_stage_and_ok(self):
+        with patch.object(setup, "check", return_value=[(True, "first"), (False, "second")]) as check:
+            self.assertNotEqual(self.main("doctor", "--json"), 0)
+            payload = json.loads(self.stdout.getvalue())
+            self.assertEqual(payload["stage"], "prepare")
+            self.assertFalse(payload["ok"])
+            self.assertEqual(payload["checks"], [{"ok": True, "message": "first"},
+                                                 {"ok": False, "message": "second"}])
+            check.assert_called_once_with(self.home, "prepare")
+        with patch.object(setup, "check", return_value=[(True, "ok")]):
+            self.assertEqual(self.main("check", "--stage", "build", "--json"), 0)
+            self.assertEqual(json.loads(self.stdout.getvalue())["stage"], "build")
+
+    def test_verify_runs_dry_run_and_optional_game_query(self):
+        self.assertEqual(self.main("init"), 0)
+        success = subprocess.CompletedProcess([], 0, "PASS handshake\n", "")
+        with patch.object(setup, "run_capture", return_value=success) as capture:
+            self.assertEqual(self.main("verify", "--json"), 0)
+            payload = json.loads(self.stdout.getvalue())
+            self.assertTrue(payload["ok"])
+            self.assertEqual([item["name"] for item in payload["checks"]], ["mcp-dry-run"])
+            self.assertEqual(capture.call_count, 1)
+        failure = subprocess.CompletedProcess([], 1, "", "connection refused\n")
+        with patch.object(setup, "run_capture", side_effect=[success, failure]) as capture:
+            self.assertNotEqual(self.main("verify", "--game", "--port", "14522", "--json"), 0)
+            payload = json.loads(self.stdout.getvalue())
+            self.assertEqual([item["name"] for item in payload["checks"]],
+                             ["mcp-dry-run", "game-read"])
+            self.assertIn("connection refused", payload["checks"][1]["stderr"])
+            self.assertEqual(capture.call_count, 2)
+
+    def test_verify_rejects_invalid_port_without_running_children(self):
+        self.assertEqual(self.main("init"), 0)
+        with patch.object(setup, "run_capture") as capture:
+            self.assertNotEqual(self.main("verify", "--port", "0"), 0)
+            self.assertIn("--port", self.stderr.getvalue())
+            capture.assert_not_called()
 
 
 if __name__ == "__main__":

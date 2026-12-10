@@ -175,11 +175,11 @@ check_vendor_sources() {
   fi
 }
 
-check_action_docs() {
-  if python3 scripts/gen_action_docs.py --check; then
-    printf 'PASS: generated Action catalog is current\n'
+check_docs() {
+  if python3 scripts/check_docs.py; then
+    printf 'PASS: Markdown links, anchors and generated Action catalog verified\n'
   else
-    printf 'ERROR: docs/actions/catalog.md is stale; run python3 scripts/gen_action_docs.py\n' >&2
+    printf 'ERROR: Markdown links/anchors failed or docs/actions/catalog.md is stale\n' >&2
     failures=$((failures + 1))
   fi
 }
@@ -199,7 +199,7 @@ check_diff_whitespace
 check_repo_state
 check_local_build
 check_vendor_sources
-check_action_docs
+check_docs
 check_python_tests
 
 if (( failures > 0 )); then

@@ -1,26 +1,27 @@
 # 首次部署与初始化
 
-当前部署基线为 **WSL＋Windows**：Python、构建工具及可选 DSH 在 WSL 中运行，游戏、PowerShell 和用于 patch 的 Python 在 Windows 中运行。游戏资源以合法安装的 Steam《红色警戒 2：尤里的复仇》为基线；其他发行版、原生 Windows 部署和免构建发行包尚未验收。
+当前完整部署路径为 **WSL＋Windows**：Python、构建工具及可选 DSH 在 WSL 中运行，游戏、PowerShell 和用于 patch 的 Python 在 Windows 中运行。支持范围与未验收组合见[兼容性矩阵](../compatibility.md)；首次部署优先按[快速开始](quickstart.md)走通主路径。
 
 ## 输入与依赖
 
 | 输入 | 获取及要求 |
 | --- | --- |
-| 项目源码 | 普通 Git clone 已包含 vendor 快照，无需初始化 submodule；Python 侧无第三方包依赖，要求 Python 3.11 以上 |
+| 项目源码 | 普通 Git clone 已包含 vendor 快照，无需初始化 submodule；MCP、准备与运行脚本使用标准库，要求 Python 3.11 以上；loader patch 使用 Windows Python，需要 `iced_x86` |
 | 游戏本体 | 请自行安装 Steam 游戏，并确认 `gamemd.exe`、`BINKW32.DLL`、`Blowfish.dll`、`RA2MD.INI` 和 MIX 资源；文件存在只说明输入初步齐全，不证明发行版兼容 |
 | WSL 构建工具 | Git、CMake、make、原生 protoc **3.21.12**、MinGW i686 的 gcc/g++/ar/objdump/windres、目标 zlib 头文件和静态库、MinGW runtime；目标 protobuf 从 vendor 构建 |
-| Windows 互操作 | WSL interop、`wslpath`、Windows PowerShell、可从 WSL 调用的 Windows Python；准备脚本使用 Windows 默认系统盘的 PowerShell 路径 |
+| Windows 互操作 | WSL interop、`wslpath`、Windows PowerShell、可从 WSL 调用的 Windows Python（安装 `iced_x86`）；准备脚本使用 Windows 默认系统盘的 PowerShell 路径 |
+| WSL 网络 | 能把 WSL 的 `127.0.0.1` 转发到 Windows 游戏服务，例如 mirrored networking；默认 NAT 模式通常不可达 |
 | spawner | [CnCNet yr-patches 归档](https://github.com/CnCNet/yr-patches/releases/download/latest/yr-patches.zip)，本地保存为 ZIP；下文说明固定哈希 |
 | 地图 | 需自行准备包含 `[Map]` 和 `[Basic]` 的已解包纯 INI 地图；`.mmx`／`.yro` 容器不能直接使用 |
 | DSH（可选） | 单独安装的 DSH 及其依赖、Node.js 和 pnpm；需核对精确版本／commit，不能将依赖声明中的 `*` 理解为全版本兼容 |
 
-请自行安装所需工具，可使用系统包管理器；setup 不自动执行 sudo、下载游戏或修改 shell 启动文件。安装包名随发行版变化，应按上表核对实际命令和版本；`check --stage build` 会报告缺失命令、protoc 版本及目标库。引擎 CMake 首次配置仍会获取固定提交的[独立 GoogleTest](https://github.com/google/googletest/archive/03597a01ee50ed33e9dfd640b249b4be3799d395.zip)，因此 vendor 完整不等于完全离线构建。
+请自行安装所需工具，可使用系统包管理器；setup 不自动执行 sudo、下载游戏或修改 shell 启动文件。安装包名随发行版变化，应按上表核对实际命令和版本；`doctor --stage build` 会报告缺失命令、protoc 版本及目标库。引擎 CMake 首次配置仍会获取固定提交的[独立 GoogleTest](https://github.com/google/googletest/archive/03597a01ee50ed33e9dfd640b249b4be3799d395.zip)，因此 vendor 完整不等于完全离线构建。
 
 spawner 的认可 SHA-256 为 `a6d4a85cca7d5c56d864c5a36d9283214d66fb7b5e7ca47b0b65b2078a6bb95f`，以[准备入口](../../scripts/prepare_game.py)的校验为准。上面的 URL 使用浮动 `latest`：若下载内容不匹配，应取得对应归档或经过维护者审查更新固定身份，不能跳过校验。文档没有承诺该历史归档始终可从 latest 下载。
 
 ### 补丁与分发边界
 
-ra2yrcpp 和 cnc-ddraw 的维护补丁分别记录在[引擎来源清单](../../vendor/ra2yrcpp/SOURCES.json)和[显示来源清单](../../vendor/cnc-ddraw/SOURCES.json)，构建直接使用修改后的 vendor 源码；无需额外手工套用本机补丁。准备使用的 patch 脚本和数据也取自 vendor，部署记录保留输入身份。构建会复制系统 `libwinpthread.a` 后仅修改副本，不要求改系统库。可运行 `python3 scripts/vendor_sources.py` 核对仓库源码；它不能证明其他 checkout 或系统环境没有本机修改。来源及许可统一见[组成与来源](build-and-prepare.md#组成与来源)，尤其 YRpp 授权仍待确认，不能据此直接分发预构建包或游戏本体。
+ra2yrcpp 和 cnc-ddraw 的维护补丁分别记录在[引擎来源清单](../../vendor/ra2yrcpp/SOURCES.json)和[显示来源清单](../../vendor/cnc-ddraw/SOURCES.json)，构建直接使用修改后的 vendor 源码；无需额外手工套用本机补丁。准备使用的 patch 脚本和数据也取自 vendor，部署记录保留输入身份；运行该工具的 Windows Python 需要安装 `iced_x86`。构建会复制系统 `libwinpthread.a` 后仅修改副本，不要求改系统库。可运行 `python3 scripts/vendor_sources.py` 核对仓库源码；它不能证明其他 checkout 或系统环境没有本机修改。来源及许可统一见[组成与来源](build-and-prepare.md#组成与来源)，尤其 YRpp 授权仍待确认，不能据此直接分发预构建包或游戏本体。
 
 ## 1. 初始化应用目录
 
@@ -31,6 +32,8 @@ python3 scripts/setup.py --home "$HOME/ra2yr-agent-data" init
 ```
 
 该命令创建 `config/`、`state/`、`logs/`、`cache/`、`tmp/`、`diagnostics/`，以及两个部署配置文件。游戏配置采用目录池形态，产物目录指向当前 checkout，Windows Python 默认填写 `python.exe`；`source_dir`、`instances_root`、`spawner_archive` 和 `map_file` 留空，必须填写后才能准备游戏。Action 配置默认启用全部内置 Action，只能继续收窄。配置字段见[准备游戏目录](build-and-prepare.md#准备游戏目录)。
+
+也可以在 `init` 时直接传 `--source-dir`、`--target-dir` 或 `--instances-root`、`--spawner-archive`、`--map-file`、`--artifacts-dir`、`--windows-python`，避免手工编辑 JSON；两种目录形态互斥。`--json` 输出 created/preserved 列表，便于 agent 读取。
 
 初始化可以重复执行，已有配置原样保留，既不自动升级也不覆盖；更改 checkout 后需要自行核对产物路径。目录解析不创建数据，`init` 才执行创建；磁盘故障等失败可能留下已创建内容，修复原因后重试即可，脚本不会自动删除已有目录。目录与写入约束见[应用目录说明](storage.md)。
 
@@ -48,24 +51,24 @@ python3 scripts/setup.py --home "$HOME/ra2yr-agent-data" init \
 
 ## 2. 加载环境与检查
 
-初始化不会改变父 shell 或运行中的 Host。可明确执行输出的 POSIX shell exports：
+初始化不会改变父 shell 或运行中的 Host。可明确执行输出的 POSIX shell exports；Windows 或 agent 可用 `--format powershell`、`--format json`：
 
 ```bash
 eval "$(python3 scripts/setup.py --home "$HOME/ra2yr-agent-data" env)"
-python3 scripts/setup.py check --stage build
+python3 scripts/setup.py --home "$HOME/ra2yr-agent-data" doctor --stage build
 ```
 
-`env` 只输出经过 shell 引用的变量设置：`RA2YR_AGENT_HOME`、指向该 HOME 的游戏／Action 配置路径、当前 checkout 的 `RA2YR_AGENT_ROOT` 和当前 Python 的 `RA2YR_PYTHON`。它不固化运行、席位或请求标识。setup 各阶段及 `run` 同样固定这些值，避免旧配置覆盖变量让不同入口读到不同文件；直接调用其他脚本时则遵循原有配置优先级。
+`env` 输出 `RA2YR_AGENT_HOME`、指向该 HOME 的游戏／Action 配置路径、当前 checkout 的 `RA2YR_AGENT_ROOT` 和当前 Python 的 `RA2YR_PYTHON`。它不固化运行、席位或请求标识。setup 各阶段及 `run` 同样固定这些值，避免旧配置覆盖变量让不同入口读到不同文件；直接调用其他脚本时则遵循原有配置优先级。
 
-也可以始终显式传 `--home`，不用 eval；该选项放在子命令之前。`check` 是只读的初步检查，不创建 HOME、不安装依赖、不连接或启动游戏。检查失败返回非零，按缺失项修复后重试；检查通过不替代准备入口的内容哈希、目录所有权和 Windows 实际互操作校验。`windows_python` 使用 Windows 绝对路径时，检查会通过 `wslpath -u` 转换后核对文件是否存在，配置原值不变；该检查不启动 Python，也不验证其版本或运行依赖。
+也可以始终显式传 `--home`，不用 eval；该选项放在子命令之前。`doctor` 是只读的初步检查，不创建 HOME、不安装依赖、不连接或启动游戏；`check` 保留为兼容别名。检查失败返回非零，按缺失项修复后重试；检查通过不替代准备入口的内容哈希、目录所有权和 Windows 实际互操作校验。`doctor --json` 输出 `ok`、`stage` 和逐项检查，便于 agent 判断。`windows_python` 使用 Windows 绝对路径时，检查会通过 `wslpath -u` 转换后核对文件是否存在，配置原值不变；该检查不启动 Python，也不验证其版本或 `iced_x86`。
 
 ## 3. 构建与准备
 
 ```bash
-python3 scripts/setup.py build --component engine --jobs 4
-python3 scripts/setup.py build --component ddraw --jobs 4
-python3 scripts/setup.py check --stage prepare
-python3 scripts/setup.py prepare
+python3 scripts/setup.py --home "$HOME/ra2yr-agent-data" build --component engine --jobs 4
+python3 scripts/setup.py --home "$HOME/ra2yr-agent-data" build --component ddraw --jobs 4
+python3 scripts/setup.py --home "$HOME/ra2yr-agent-data" doctor --stage prepare
+python3 scripts/setup.py --home "$HOME/ra2yr-agent-data" prepare
 ```
 
 请先补齐 HOME 中的游戏配置。构建和准备明确执行时才写产物或游戏副本，不会启动游戏。引擎规范产物在仓库构建目录，`RA2YR_AGENT_HOME` 不自动迁移构建或游戏目录；cnc-ddraw 为默认显示方案，选择 source 显示方案时还需安装目录中的相应显示文件。MIX 硬链接要求游戏源与目标在同一文件系统，修改链接资源会影响源安装；不要选择与输入重叠的目标。
@@ -73,12 +76,22 @@ python3 scripts/setup.py prepare
 已配置的引擎构建目录用 `build --component engine --reuse` 增量更新；cnc-ddraw 现有入口要求新构建目录，重建方法见[构建说明](build-and-prepare.md#构建)。setup 不自动删除旧产物。准备新目录失败会保留部分现场，不能直接视为已受管目录；选择新目标或检查后明确处理残留，详见[准备说明](build-and-prepare.md#准备游戏目录)。已受管副本使用：
 
 ```bash
-python3 scripts/setup.py prepare --update
+python3 scripts/setup.py --home "$HOME/ra2yr-agent-data" prepare --update
 ```
 
 局部更新可追加 `--only`，但必须同时指定 `--update`；字段与限制沿用准备入口。启动游戏不属于 setup 自动流程，后续操作见[运行操作](operations.md)或[DSH 接入](../plugin/README.md)。
 
-## 4. 可选 DSH 接入
+## 4. 验收
+
+准备完成后先做离线验收，不启动游戏：
+
+```bash
+python3 scripts/setup.py --home "$HOME/ra2yr-agent-data" verify --json
+```
+
+`verify` 启动临时 MCP 子进程，验证 stdio 握手和工具清单；`ok` 为 true 表示这一层通过。需要验证游戏读取时，先按[运行操作](operations.md)启动游戏，再执行 `verify --game --json`，或直接运行 `python3 scripts/smoke_observation.py`。
+
+## 5. 可选 DSH 接入
 
 ### 兼容基线
 
@@ -89,7 +102,7 @@ python3 scripts/setup.py prepare --update
 将所选 DSH checkout 的绝对路径设置到仅当前 shell 使用的变量，先在该 checkout 按 DSH 自身说明安装依赖并构建其类型声明。下面的命令会从该目录使用构建工具，不联网安装、不修改它的源码或 node_modules：
 
 ```bash
-python3 scripts/setup.py check --stage dsh
+python3 scripts/setup.py doctor --stage dsh
 python3 scripts/setup.py plugin --dsh-root "$DSH_ROOT"
 ```
 

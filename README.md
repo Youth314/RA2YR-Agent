@@ -2,13 +2,7 @@
 
 通过 MCP 把本地「红色警戒 2：尤里的复仇」游戏进程接入 AI Agent：读取战场信息、下达生产与作战命令，并在游戏事件发生时被唤醒。
 
-## 组成
-
-| 组件 | 作用 |
-| --- | --- |
-| MCP 服务 | 提供游戏工具与事件通知，可脱离 Harness 独立运行 |
-| 引擎接入 | 通过仓库内的 ra2yrcpp 快照与游戏进程通信 |
-| DSH 插件 | 把 MCP 服务接入 DeepSeek Harness 的完整示例 |
+> 状态：实验性项目。当前完整路径是 **WSL＋Windows 源码构建**；原生 Windows 运行与免构建 release 仍在计划中。支持范围以[兼容性矩阵](docs/compatibility.md)为准。
 
 ## 能做什么
 
@@ -17,34 +11,90 @@
 - 事件：建筑完成待放置、单位损失、玩家失败、低电力、产线资金暂停、建筑/矿车遭袭、建筑被毁、超武就绪/发射、对局生命周期
 - 运行时：构建并准备独立游戏副本、启停进程、可选的窗口化与后台运行
 
-## 快速开始
+## 不适合做什么
 
-当前部署基线为 **WSL＋Windows**，需自行准备 Steam 游戏本体、固定指纹的 spawner 归档和已解包地图；可选 DSH 接入还需要匹配的宿主及构建依赖。先按[从零部署指引](docs/runtime/setup.md)检查前置条件，再在仓库根目录初始化应用数据目录：
+- 不是 CnCNet 在线对战辅助或作弊工具。准备生成的修改版 spawner 不能用于在线对局，具体边界见[补丁与分发边界](docs/runtime/setup.md#补丁与分发边界)。
+- 不附带游戏本体、地图、spawner 归档或任何游戏资源；使用者需要自行合法安装游戏。
+- 不是开箱即用的游戏 AI；首次部署仍需要准备游戏目录、地图和运行配置。
+
+## 组成
+
+| 组件 | 作用 |
+| --- | --- |
+| MCP 服务 | 提供游戏工具与事件通知，可脱离 Harness 独立运行 |
+| 引擎接入 | 通过仓库内的 ra2yrcpp 快照与游戏进程通信 |
+| DSH 插件 | 把 MCP 服务接入 DeepSeek Harness 的完整示例 |
+
+## 安装方式
+
+| 方式 | 适合 | 当前状态 |
+| --- | --- | --- |
+| WSL＋Windows 源码构建 | 当前唯一的完整部署路径 | 可用 |
+| Windows 预构建 release | 不想安装 Linux 构建工具 | 计划中，尚无公开产物 |
+| 仅接入 MCP | 已有准备目录，接到其他 MCP 客户端 | 可用，但仍需先完成构建与准备 |
+
+## 快速开始（WSL＋Windows）
+
+前置条件、工具链细节和常见失败见[部署指引](docs/runtime/setup.md)与[快速开始](docs/runtime/quickstart.md)。以下命令在仓库根目录执行：
 
 ```bash
-python3 scripts/setup.py --home "$HOME/ra2yr-agent-data" init
-eval "$(python3 scripts/setup.py --home "$HOME/ra2yr-agent-data" env)"
-python3 scripts/setup.py check --stage build
+git clone https://github.com/Youth314/RA2YR-Agent.git
+cd RA2YR-Agent
+
+export RA2YR_HOME="$HOME/ra2yr-agent-data"
+python3 scripts/setup.py --home "$RA2YR_HOME" init \
+  --source-dir "/mnt/d/Steam/steamapps/common/Command & Conquer Red Alert II" \
+  --target-dir "/mnt/d/Games/ra2yr-instance" \
+  --spawner-archive "$HOME/Downloads/yr-patches.zip" \
+  --map-file "$HOME/Downloads/duel.map"
+
+python3 scripts/setup.py --home "$RA2YR_HOME" doctor --stage build
+python3 scripts/setup.py --home "$RA2YR_HOME" build --component engine --jobs 4
+python3 scripts/setup.py --home "$RA2YR_HOME" build --component ddraw --jobs 4
+python3 scripts/setup.py --home "$RA2YR_HOME" doctor --stage prepare
+python3 scripts/setup.py --home "$RA2YR_HOME" prepare
+python3 scripts/setup.py --home "$RA2YR_HOME" verify --json
 ```
 
-填写新目录中的游戏配置后，分阶段构建与准备；已有配置迁移及重试规则见[部署指引](docs/runtime/setup.md)：
+`doctor` 只做只读检查；`build` 和 `prepare` 只在显式调用时写产物或游戏副本，不会启动游戏。`verify --json` 的 `ok` 为 `true` 表示 MCP 握手和工具发现已通过，不等于游戏实机验收。
+
+## 验证部署
+
+离线验收：
 
 ```bash
-python3 scripts/setup.py build --component engine --jobs 4
-python3 scripts/setup.py build --component ddraw --jobs 4
-python3 scripts/setup.py check --stage prepare
-python3 scripts/setup.py prepare
-python3 scripts/setup.py run -- python3 scripts/run_mcp.py
+python3 scripts/setup.py --home "$RA2YR_HOME" verify --json
 ```
 
-Agent 的长期经验与可复用脚本放在人创建的工作区里；工作区结构和 `game_python` 文档查询方式见[Agent 工作区](docs/runtime/workspace.md)。
+游戏启动后做一次只读观测：
 
-这些步骤不会自动启动游戏。详细说明见[游戏侧运行环境](docs/runtime/README.md)，可选的宿主构建、安装及兼容性验收见 [DSH 接入](docs/plugin/README.md)。
+```bash
+python3 scripts/setup.py --home "$RA2YR_HOME" run -- python3 scripts/run_game.py start
+python3 scripts/setup.py --home "$RA2YR_HOME" verify --game --json
+```
+
+更多进程命令见[运行操作](docs/runtime/operations.md)，Agent 工作区见[Agent 工作区](docs/runtime/workspace.md)。
 
 ## 文档
 
 - [文档入口](docs/README.md)
+- [快速开始](docs/runtime/quickstart.md)
+- [兼容性与支持范围](docs/compatibility.md)
+- [从零部署与初始化](docs/runtime/setup.md)
 - [整体架构](docs/architecture.md)
+- [MCP 服务](docs/mcp/README.md)
+- [DSH 插件](docs/plugin/README.md)
+
+## 安全与合规
+
+- 游戏服务只应绑定本机回环地址；不要把端口暴露到局域网或公网。
+- 修改版 spawner、DLL 注入和游戏进程操作会影响游戏本体；准备脚本只写独立实验目录，不修改 Steam 安装目录。
+- 仓库不含游戏文件，也不授权分发游戏资源。YRpp 的再分发授权仍未确认，公开二进制 release 需另行核对。
+- 日志、配置和诊断包可能包含本机路径；提交 Issue 前先检查并清理个人信息。
+
+## 参与贡献
+
+贡献流程见[贡献指南](CONTRIBUTING.md)，开发环境与检查命令见[开发说明](docs/development.md)。较大改动先通过 Issue 确认范围；不要提交游戏文件、凭据、本地配置或构建产物。
 
 ## 许可
 
