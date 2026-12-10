@@ -23,6 +23,9 @@ MAX_TIMEOUT = 120.0
 #: Agent-facing documents served read-only; paths stay inside the checkout.
 DOCS = {
     "game-python-api": ("game_python API", REPO_ROOT / "docs/engine/ui/game-python-api.md"),
+    "visible-object-diff-tests": (
+        "可见对象 diff / 对象身份测试用例",
+        REPO_ROOT / "docs/engine/ui/visible-object-diff-tests.md"),
 }
 
 
