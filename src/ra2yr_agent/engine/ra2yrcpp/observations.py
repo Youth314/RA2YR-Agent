@@ -61,5 +61,13 @@ class RA2YRCppObservationReader:
             choices = ", ".join(READ_VALUE_FIELDS)
             raise ValueError(f"field must be one of: {choices}")
         request = self.proto.commands_yr.ReadValue()
-        getattr(request.data, field).SetInParent()
+        value = getattr(request.data, field)
+        if hasattr(value, "SetInParent"):
+            value.SetInParent()
+        elif field == "current_frame":
+            # Scalar proto fields have no SetInParent; a non-default value
+            # marks the selector, and C++ overwrites it with the live frame.
+            request.data.current_frame = 1
+        else:
+            raise ValueError(f"unsupported scalar read field: {field}")
         return self.client.execute(request)
