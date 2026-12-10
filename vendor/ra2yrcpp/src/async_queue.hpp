@@ -124,6 +124,55 @@ class AsyncQueue : public AsyncContainer {
     return res;
   }
 
+  // Pop items for which predicate is true, blocking until at least one match
+  // exists or the timeout expires. Pending commands do not notify this queue
+  // when their state changes, so re-scan in short slices instead of waiting
+  // for a single notification. This avoids returning empty immediately just
+  // because the queue contains a pending (not yet completed) command.
+  std::vector<T> pop_matching(
+      std::size_t count = 1, duration_t timeout = 0.0s,
+      std::function<bool(T&)> predicate = [](const T&) { return true; }) {
+    std::unique_lock<std::mutex> l(a_.get()->m);
+    const auto slice = std::chrono::milliseconds(5);
+    const auto deadline =
+        std::chrono::steady_clock::now() +
+        std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+            timeout);
+    while (!q_.any(predicate)) {
+      if (timeout <= 0.0s) {
+        return {};
+      }
+      const auto now = std::chrono::steady_clock::now();
+      if (now >= deadline) {
+        notify_all();
+        return {};
+      }
+      const auto wait_for = std::min<std::chrono::steady_clock::duration>(
+          deadline - now, slice);
+      if (a_.get()->cv.wait_for(l, wait_for,
+                                [&] { return q_.any(predicate); })) {
+        break;
+      }
+    }
+    std::vector<T> res;
+    std::vector<T> pred_false;
+    int num_pop = count < 1 ? size() : std::min(count, size());
+    while (num_pop-- > 0) {
+      auto& p = q_.front();
+      if (!predicate(p)) {
+        pred_false.emplace_back(std::move(p));
+      } else {
+        res.emplace_back(std::move(p));
+      }
+      q_.pop();
+    }
+    for (auto& p : pred_false) {
+      q_.emplace(std::move(p));
+    }
+    notify_all();
+    return res;
+  }
+
   bool empty() const { return size() == 0; }
 
   std::size_t size() const { return q_.size(); }

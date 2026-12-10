@@ -20,6 +20,8 @@
 
 #include <algorithm>
 #include <array>
+#include <map>
+#include <set>
 #include <stdexcept>
 #include <vector>
 
@@ -288,6 +290,9 @@ void ClassParser::Building() {
   T->set_occupants(static_cast<i32>(P->Occupants.Count));
   T->set_being_repaired(P->IsBeingRepaired);
   T->set_is_primary_factory(P->IsPrimaryFactory);
+  T->set_can_be_primary_factory(
+      P->Type != nullptr &&
+      (P->Type->Factory != AbstractType::None || P->Type->ConstructionYard));
   // TechnoClass::Focus (+0x218) is the engine's rally/focus pointer. For a
   // factory it is the destination of newly produced units; the engine applies a
   // rally point by queueing an asynchronous ARCHIVE event that eventually calls
@@ -318,10 +323,17 @@ void ClassParser::Infantry() {
   Foot();
   auto* P = reinterpret_cast<InfantryClass*>(c.src);
   set_type_class(P->Type, ra2yrproto::ra2yr::ABSTRACT_TYPE_INFANTRY);
+  // IsDeployed is not a virtual in this binary (the YRpp virtual declaration
+  // uses the wrong slot). The real 0x522510 reads SequenceAnim at +0x6C4 and
+  // reports sequences 27..30 as deployed; read that field directly.
+  const int sequence = *reinterpret_cast<const int*>(
+      reinterpret_cast<const char*>(P) + 0x6C4);
+  T->set_deployed(sequence >= 27 && sequence <= 30);
 }
 
 void ClassParser::parse() {
   T->set_pointer_self(reinterpret_cast<u32>(c.src));
+  T->set_unique_id(reinterpret_cast<AbstractClass*>(c.src)->UniqueID);
   auto t = ra2::abi::AbstractClass_WhatAmI::call(
       c.abi, reinterpret_cast<AbstractClass*>(c.src));
 
@@ -464,7 +476,9 @@ void TypeClassParser::parse() {
   } else if (t == OverlayTypeClass::AbsID) {
     OverlayType();
   } else {
-    eprintf("unknown TypeClass: {}", static_cast<int>(t));
+    // The abstract type array also contains Campaign, House and other
+    // non-ObjectType classes. They have no ObjectType fields; skip them
+    // instead of logging every entry on every snapshot.
   }
 }
 
@@ -965,6 +979,115 @@ void ra2::parse_Objects(ra2yrproto::ra2yr::GameState* G,
   auto* H = G->mutable_objects();
   (void)ra2yrcpp::protocol::truncate(
       H, parse_object_array(abi, TechnoClass::Array.get(), H, 0));
+}
+
+void ra2::mark_visible_objects(ra2yrproto::ra2yr::GameState* G,
+                               const ra2yrproto::ra2yr::MapData& map) {
+  if (map.width() == 0 || map.height() == 0 || map.cells_size() == 0) {
+    return;
+  }
+  std::set<std::uintptr_t> attached;
+  for (const auto& cell : map.cells()) {
+    if (cell.shrouded()) {
+      continue;
+    }
+    for (const auto& object : cell.objects()) {
+      if (object.pointer_self() != 0) {
+        attached.insert(object.pointer_self());
+      }
+    }
+  }
+  const auto width = static_cast<int>(map.width());
+  const auto height = static_cast<int>(map.height());
+  for (auto& object : *G->mutable_objects()) {
+    const int cell_x = object.coordinates().x() / 256;
+    const int cell_y = object.coordinates().y() / 256;
+    bool visible = false;
+    if (cell_x >= 0 && cell_y >= 0 && cell_x < width && cell_y < height) {
+      const auto index = static_cast<std::size_t>(cell_y) * width + cell_x;
+      if (index < static_cast<std::size_t>(map.cells_size())) {
+        visible = !map.cells(static_cast<int>(index)).shrouded();
+      }
+    }
+    if (object.object_type() == 6) {
+      visible = visible ||
+          attached.count(object.pointer_self()) > 0;
+    }
+    object.set_visibility(visible ? 1u : 2u);
+  }
+}
+
+namespace {
+
+struct ObjectDiffCache {
+  std::map<std::uint32_t, std::string> rows;
+  std::uint32_t frame = 0;
+  std::uint32_t revision = 0;
+  bool initialized = false;
+};
+
+ObjectDiffCache object_diff_cache;
+
+}  // namespace
+
+void ra2::update_object_diff(ra2yrproto::ra2yr::GameState* G,
+                             ra2yrproto::ra2yr::ObjectDiff* diff) {
+  const bool in_game =
+      G->stage() == ra2yrproto::ra2yr::LoadStage::STAGE_INGAME;
+  const bool rollback = object_diff_cache.initialized &&
+      G->current_frame() < object_diff_cache.frame;
+  const bool reset = !in_game || rollback || !object_diff_cache.initialized;
+
+  diff->set_frame(G->current_frame());
+  diff->set_revision(++object_diff_cache.revision);
+  diff->set_full(reset);
+  diff->clear_added();
+  diff->clear_updated();
+  diff->clear_removed();
+
+  std::map<std::uint32_t, const ra2yrproto::ra2yr::Object*> current;
+  std::map<std::uint32_t, std::string> current_rows;
+  if (in_game) {
+    for (const auto& object : G->objects()) {
+      if (object.visibility() != 1 || object.unique_id() == 0 ||
+          object.unique_id() == 0xFFFFFFFFu) {
+        continue;
+      }
+      const auto id = object.unique_id();
+      if (current.count(id) != 0) {
+        continue;
+      }
+      current.emplace(id, &object);
+      current_rows.emplace(id, object.SerializeAsString());
+    }
+  }
+
+  if (reset) {
+    for (const auto& [id, object] : current) {
+      (void)id;
+      diff->add_added()->CopyFrom(*object);
+    }
+  } else {
+    for (const auto& [id, object] : current) {
+      const auto old = object_diff_cache.rows.find(id);
+      if (old == object_diff_cache.rows.end()) {
+        diff->add_added()->CopyFrom(*object);
+      } else if (old->second != current_rows.at(id)) {
+        diff->add_updated()->CopyFrom(*object);
+      }
+    }
+    for (const auto& [id, _] : object_diff_cache.rows) {
+      (void)_;
+      if (current.count(id) == 0) {
+        diff->add_removed(id);
+      }
+    }
+  }
+
+  object_diff_cache.rows = std::move(current_rows);
+  object_diff_cache.frame = G->current_frame();
+  // Leaving IN_GAME forces the next in-game snapshot to be full.
+  object_diff_cache.initialized = in_game;
 }
 
 void ra2::parse_HouseClasses(ra2yrproto::ra2yr::GameState* G) {

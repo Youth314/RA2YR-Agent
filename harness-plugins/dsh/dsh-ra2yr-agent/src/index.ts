@@ -1,15 +1,11 @@
 /**
- * Narrow what a battle Agent can see: its inherited tools and its system prompt.
+ * Keep one preset's prompt free of the profile's unrelated guidance, and serve
+ * the settings page's configuration, preparation and match routes.
  *
- * The preset that composes this server decides which tools EXIST and which
- * persona text the Agent carries; this row decides what reaches that Agent's
- * requests. Two registries are narrowed separately because they are separate:
- * `ctx.tools.restrict()` filters the tool layer, while prompt sections are
- * contributed by their own rows and are filtered in the assembly waterfall.
- *
- * A blank Session may exist before its preset is chosen, so Agent creation
- * cannot be the only tool trigger: a rebind announces `agent-preset/selected`,
- * and `tools/change` covers this server's tools arriving after the Agent exists.
+ * The preset mounts its own tools and persona; prompt sections are still
+ * assembled from every registered row, so sections owned by plugins the preset
+ * does not carry (CodeGraph, other MCP servers, deliverable guidance) are
+ * filtered out here by exact name.
  *
  * @module dsh-ra2yr-agent
  */
@@ -31,53 +27,38 @@ import { ConfigConflictError, ConfigLocationError, MANIFEST_NAME, defaultRepoRoo
   prepareMode, readStatus, resolveConfigPath, saveConfig,
   targetDirectories } from './config-surface.ts'
 import { type ConfigIssue, validateConfig } from './config-validate.ts'
-import { registerRoleContext } from './role.ts'
 import { MAP_METHODS, mapReply } from './map-rpc.ts'
+import { MATCH_CHANNEL, MATCH_METHODS, configView, type MatchConfigSnapshot,
+  type MatchConnection, MatchJobRunner, matchResponse } from './match-surface.ts'
 import { type PreparePlan, PrepareRunner } from './prepare-runner.ts'
 import { prepareStageOrder } from './prepare-progress.ts'
-import { SurfacePolicy } from './policy.ts'
-import { LearningSandboxPolicy } from './learning-policy.ts'
-import { learningWorkspace, roleToolDenial, type RoomRole } from './learning.ts'
-import type {} from '@deepseek-ai/dsh-working-directory'
-import { DEFAULT_HOST_KEPT_SECTIONS, DEFAULT_KEPT_SECTIONS, selectSections } from './sections.ts'
+import { DEFAULT_KEPT_SECTIONS, selectSections } from './sections.ts'
+import { PresetToolMask } from './tool-mask.ts'
 
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'ra2yr-agent'
 
-/** Services the narrowing is built from; the preset registry is read lazily. */
-export const inject = ['tools', 'agents', 'workingDirectory', 'sandboxPolicy',
-  'sessions', 'sessionPersistence', 'sessionProjections', 'sessionQuery']
+/** Tool and agent registries drive the inherited-tool mask. */
+export const inject = ['tools', 'agents']
 
 /** Resolved plugin config. */
 export interface Config {
-  /** Preset whose Agents keep only this server's tools and sections. */
+  /** Preset whose Agents keep only this server's sections. */
   presetId: string
-  /** Preset that only runs the match lifecycle. */
-  hostPresetId: string
-  /** Model-facing name prefix that identifies this server's tools. */
-  toolPrefix: string
-  /** Exact system-prompt section names a player Agent may carry. */
+  /** Exact system-prompt section names that preset's Agents may carry. */
   keepSections: string[]
-  /** Exact system-prompt section names a host Agent may carry. */
-  hostKeepSections: string[]
   /** Checkout root for preparation and legacy config compatibility; empty resolves from this module. */
   repoRoot: string
   /** Injected message source kinds that a RA2YR turn drops instead of reading. */
   dropSources: string[]
-  /** Tools the host preset may not call; picking a wrong spawner is the real risk. */
-  denyInHost: string[]
 }
 
 /** Schema with the defaults the loader applies before `apply` runs. */
 export const Config = z.object({
   presetId: z.string().default('ra2yr'),
-  hostPresetId: z.string().default('ra2yr-host'),
-  toolPrefix: z.string().default('mcp__ra2yr__'),
   keepSections: z.array(String).default([...DEFAULT_KEPT_SECTIONS]),
-  hostKeepSections: z.array(String).default([...DEFAULT_HOST_KEPT_SECTIONS]),
   repoRoot: z.string().default(''),
   dropSources: z.array(String).default(['plugin:dsh-codegraph']),
-  denyInHost: z.array(String).default(['spawn_teammate']),
 }) as unknown as z<Partial<Config>, Config>
 
 /** Absolute path of the client RPC channel this bundle owns. */
@@ -104,109 +85,63 @@ interface AgentPresetLookup {
 }
 
 /**
- * Keep a preset's Agents on this server's tools and sections, and nothing else.
- * @param ctx - profile-root plugin context owning the listeners and masks.
- * @param config - preset identity, surviving tool prefix and section names.
+ * Keep one preset's prompt free of the profile's unrelated guidance.
+ * @param ctx - profile-root plugin context owning the listeners and routes.
+ * @param config - preset identity and the section names that survive.
  */
 export function apply(ctx: Context, config: Config): void {
   const composed = (agent: Agent): string | undefined =>
     (ctx.get('agentPresets') as AgentPresetLookup | undefined)?.composedPreset(agent.ctx)
+  const inPreset = (preset: string | undefined): boolean => preset === config.presetId
 
-  const policy = new SurfacePolicy<Agent>({
-    composedPreset: composed,
-    inheritedToolNames: agent => {
+  // The profile root owns tools this preset does not carry (CodeGraph, web,
+  // skills, subagent control). A restriction at the Agent scope filters what it
+  // inherits while leaving the preset's own registrations in place.
+  const mask = new PresetToolMask<Agent>({
+    presetId: config.presetId,
+    composed,
+    inheritedToolNames: (agent) => {
       const scope = scopeOf(agent.ctx)
-      if (scope === undefined) throw new Error('RA2YR 工具限制需要 Agent 工具作用域。')
-      return ctx.tools.schemas(scopeParentOf(scope)).map(tool => tool.name)
+      return scope === undefined
+        ? []
+        : ctx.tools.schemas(scopeParentOf(scope)).map(tool => tool.name)
     },
-    liveAgents: () => ctx.agents.list(),
-  }, {
-    playerPresetId: config.presetId,
-    hostPresetId: config.hostPresetId,
-    toolPrefix: config.toolPrefix,
+    restrict: (agent, allow) => agent.ctx.tools.restrict({ allow }),
+    warn: (message, error) => { ctx.logger.warn(message, error) },
   })
-
-  const learningPolicy = ctx.sandboxPolicy instanceof LearningSandboxPolicy ? ctx.sandboxPolicy : undefined
-  learningPolicy?.setRoleIds(config.presetId, config.hostPresetId)
-  const roleOf = (agent: Agent): RoomRole | undefined => {
-    const preset = composed(agent)
-    if (preset === config.hostPresetId) return 'host'
-    return preset === config.presetId ? 'player' : undefined
-  }
-  const isRoom = (agent: Agent): boolean => roleOf(agent) !== undefined
-  const reconcileMask = (agent: Agent): void => { policy.reconcile(agent) }
-  const reconcileMasks = (): void => { for (const agent of ctx.agents.list()) reconcileMask(agent) }
-  ctx.tools.guard(exec => {
-    const agent = exec.agent as Agent | undefined
-    if (agent === undefined) return undefined
-    const role = roleOf(agent)
-    if (role === undefined) return undefined
-    if (exec.name === 'spawn_player' && role !== 'host') return '仅主持可派生玩家。'
-    const denial = roleToolDenial(exec.name, exec.arguments, role, config.toolPrefix)
-    if (denial !== undefined) return denial
-    if (role === 'host'
-        && ['read', 'read_image', 'glob', 'grep', 'write', 'edit', 'bash', 'skill', 'web_search', 'web_fetch'].includes(exec.name)) {
-      const workspace = learningWorkspace()
-      if (workspace.error !== undefined) return workspace.error
-      if (learningPolicy === undefined) return '学习沙箱 policy 未挂载；不能仅凭 cwd 宣称写入隔离。'
-      if (['write', 'edit'].includes(exec.name)
-          && (ctx.get('fs') as { sandboxMode?: unknown } | undefined)?.sandboxMode === undefined) {
-        return '文件 sandbox enforcement 不可用；拒绝学习写入。'
-      }
-      if (exec.name === 'bash'
-          && (ctx.get('shell') as { sandboxMode?: unknown } | undefined)?.sandboxMode === undefined) {
-        return 'bash sandbox enforcement 不可用；拒绝执行命令。'
-      }
-    }
+  ctx.on('agent/created', ({ agent }): undefined => {
+    mask.reconcile(agent)
     return undefined
   })
-
-  // Fallback: the assembly hook above normally commits the directory before
-  // this runs, and this keeps a step that skipped assembly consistent.
-  ctx.on('agent/pre-step', async (payload, next) => {
-    const agent = payload.agent
-    reconcileMask(agent)
-    if (isRoom(agent)) {
-      const workspace = learningWorkspace()
-      if (workspace.root !== undefined && ctx.workingDirectory.get(agent.session) !== workspace.root) {
-        await ctx.workingDirectory.set(agent, workspace.root)
-      }
-    }
-    return next()
-  }, { prepend: true })
-
-  // Agent-scoped tools (the Team plugin registers them per Agent) are out of
-  // reach of the mask, so the host's forbidden calls are refused at dispatch:
-  // a teammate would inherit the host preset instead of composing the battle one.
-  const denyInHost = new Set(config.denyInHost.filter(name => name !== ''))
-  ctx.on('tools/pre-execute', async (exec, next) => {
-    const agent = exec.agent as Agent | undefined
-    if (agent !== undefined && denyInHost.has(exec.name)
-        && composed(agent) === config.hostPresetId) {
-      return { kind: 'deny', reason: `主持会话不使用 ${exec.name}；派生玩家请用 spawn_player。` }
-    }
-    return next()
+  ctx.on('agent-preset/selected', (): undefined => {
+    mask.reconcileAll(ctx.agents.list())
+    return undefined
   })
+  ctx.on('tools/change', (): undefined => {
+    mask.reconcileAll(ctx.agents.list())
+    return undefined
+  })
+  ctx.on('agent/disposed', ({ agent }): undefined => {
+    mask.forget(agent)
+    return undefined
+  })
+  ctx.effect(() => () => { mask.dispose() }, 'ra2yr-agent.masks')
 
   const sourceKind = (message: unknown): string | undefined =>
     (message as { source?: { kind?: unknown } } | undefined)?.source?.kind as string | undefined
   const dropped = new Set([
     ...config.dropSources.filter(kind => kind !== ''),
-    // Only relevant mid-turn: the step-1 case above ends the turn instead.
+    // Only relevant mid-turn: rejecting the step would end the turn.
     'subagent-settled',
   ])
 
   // Two kinds of message are noise inside a game room: another plugin's
   // automatic context (CodeGraph front-loads a structural excerpt into every
-  // user prompt) and a player's per-turn settlement notice. Both are removed
-  // the moment they enter the inbox, so they never claim a turn, never wake an
-  // idle host and never interrupt a running one. Filtering at the step instead
-  // would have to reject the step (`blocked` ends the turn) or enter it empty.
-  const roomOf = (preset: string | undefined): boolean =>
-    preset !== undefined && (preset === config.presetId || preset === config.hostPresetId)
-
+  // user prompt) and a child agent's per-turn settlement notice. Both are
+  // removed the moment they enter the inbox, so they never claim a turn or
+  // interrupt a running one.
   ctx.on('agent/inbox/inserted', ({ agent, message }): void => {
-    if (!roomOf(composed(agent))) return
+    if (!inPreset(composed(agent))) return
     const kind = sourceKind(message)
     if (kind === undefined || !dropped.has(kind)) return
     if (agent.inbox.remove(message.id)) {
@@ -217,7 +152,7 @@ export function apply(ctx: Context, config: Config): void {
 
   // Backstop for a message that a driver already claimed before the removal ran.
   ctx.on('agent/pre-step', async (payload, next) => {
-    if (!roomOf(composed(payload.agent))) return next()
+    if (!inPreset(composed(payload.agent))) return next()
     const decision = await next()
     if (decision.kind !== 'enter' || dropped.size === 0) return decision
     const kept = decision.messages.filter(message => {
@@ -231,54 +166,19 @@ export function apply(ctx: Context, config: Config): void {
     return { ...decision, messages: kept }
   })
 
-  ctx.on('agent/created', ({ agent }): undefined => {
-    reconcileMask(agent)
-    return undefined
-  })
-  ctx.on('agent-preset/selected', (): undefined => {
-    reconcileMasks()
-    return undefined
-  })
-  ctx.on('tools/change', (): undefined => {
-    reconcileMasks()
-    return undefined
-  })
-  ctx.on('agent/disposed', ({ agent }): undefined => {
-    policy.forget(agent)
-    return undefined
-  })
-  ctx.effect(() => () => { policy.dispose() }, 'ra2yr-agent.masks')
-
-  // Sections are registered by the plugins that own them, so a battle turn
-  // narrows them here; the tool mask above cannot reach this registry.
+  // Sections are registered by the plugins that own them, so a game turn
+  // narrows them here: tools the preset does not mount must not be described.
   ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
     const agent = context.agent
-    if (agent === undefined) return next()
-    const preset = composed(agent)
-    if (preset !== config.presetId && preset !== config.hostPresetId) return next()
-    // The prompt is assembled before `agent/pre-step`, so a switch there would
-    // leave this assembly — and any cwd-dependent baseline — on the old
-    // directory. Commit the room's directory before the other hooks run.
-    const workspace = learningWorkspace()
-    if (workspace.root !== undefined
-        && ctx.workingDirectory.get(agent.session) !== workspace.root) {
-      try {
-        await ctx.workingDirectory.set(agent, workspace.root, context.signal)
-      } catch (error) {
-        ctx.logger.warn(
-          `dsh-ra2yr-agent: could not switch the room to the learning workspace: ${String(error)}`)
-      }
-    }
+    if (agent === undefined || !inPreset(composed(agent))) return next()
     const upstream = await next()
-    // The host keeps its maintenance tool guidance; both roles still exclude the
-    // profile's unrelated plugin sections.
-    const kept = preset === config.hostPresetId ? config.hostKeepSections : config.keepSections
-    return { ...upstream, sections: selectSections(upstream.sections, kept) }
+    return { ...upstream, sections: selectSections(upstream.sections, config.keepSections) }
   }, { prepend: true })
 
   // The settings page reads through DSH's authenticated /api bridge: a route
   // here inherits the browser session auth the carrier already enforces, so the
   // page needs no separate credential and no Remote code generation.
+  const matchJobs = new MatchJobRunner()
   ctx.inject(['connection'], (scoped) => {
     for (const method of [STATUS_METHOD, SAVE_METHOD, PREPARE_METHOD, PREPARE_STATUS_METHOD,
       ...MAP_METHODS]) {
@@ -289,12 +189,25 @@ export function apply(ctx: Context, config: Config): void {
         fetch: (request) => configResponse(request, config.repoRoot, method),
       }), `ra2yr-agent: config ${method} route`)
     }
+    // The match panel drives the lifecycle on the profile's single MCP
+    // connection; the service is resolved per request so a slowly starting
+    // connection does not keep the routes from being registered.
+    for (const method of MATCH_METHODS) {
+      scoped.effect(() => scoped.connection.fetch.register({
+        path: `${MATCH_CHANNEL}/${method.slice('ra2yr-match/'.length)}`,
+        methods: ['POST'],
+        requestBody: 'buffered',
+        fetch: (request) => matchResponse(request, method, {
+          connection: () => scoped.get('ra2yrConnection') as MatchConnection | undefined,
+          jobs: matchJobs,
+          config: () => matchConfigSnapshot(config.repoRoot),
+        }),
+      }), `ra2yr-agent: match ${method} route`)
+    }
   })
 
-  registerRoleContext(ctx, roleOf,
-    agent => ctx.workingDirectory.get(agent.session))
-
   ctx.effect(() => () => { runner.dispose() }, 'ra2yr-agent: prepare runner')
+  ctx.effect(() => () => { matchJobs.dispose() }, 'ra2yr-agent: match runner')
 }
 
 /** One RPC reply in the Connection envelope; failures stay JSON too. */
@@ -327,6 +240,35 @@ async function configResponse(request: Request, repoRoot: string, method: string
     }
     return saveReply(resolved.path, payload, repository)
   })
+}
+
+/**
+ * Read the match panel's configuration summary.
+ *
+ * Kept in the host entry rather than the shared match surface: the browser
+ * imports that module for its view types only, and must not pull node:fs into
+ * its type-checking program.
+ * @param repoRoot - configured checkout root, or empty for this module's own.
+ * @returns path, existence and parsed content; never throws for a missing file.
+ */
+function matchConfigSnapshot(repoRoot: string): MatchConfigSnapshot {
+  let resolved: { path: string, origin: 'env' | 'default' }
+  try {
+    resolved = resolveConfigPath(repoRoot === '' ? defaultRepoRoot() : repoRoot, process.env)
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : String(error)
+    return {
+      view: configView('', false, null, message),
+      content: null,
+      error: message,
+    }
+  }
+  const status = readStatus(resolved.path, resolved.origin)
+  return {
+    view: configView(resolved.path, status.exists, status.content, status.parseError),
+    content: status.content,
+    error: status.content === null ? status.parseError : null,
+  }
 }
 
 /** How every route answers: one authenticated POST carrying a client envelope. */

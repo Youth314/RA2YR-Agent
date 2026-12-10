@@ -11,7 +11,8 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from ra2yr_agent.actions import ACTIONS, ACTION_NAMES, TOOL_NAMES
-from ra2yr_agent.mcp.catalog import LIFECYCLE_NAMES, LIFECYCLE_TOOLS, build_catalog
+from ra2yr_agent.mcp.catalog import (LIFECYCLE_NAMES, LIFECYCLE_TOOLS, SYSTEM_NAMES,
+                                     build_catalog)
 from ra2yr_agent.mcp.config import CONFIG_ENV, ToolSettings, load_settings
 from ra2yr_agent.mcp.server import MCPServer
 
@@ -24,7 +25,7 @@ class CatalogTests(unittest.TestCase):
     def test_every_tool_is_exposed_by_default(self):
         catalog = build_catalog(all_enabled())
         names = [tool["name"] for tool in catalog.tools]
-        self.assertEqual(sorted(names), sorted(TOOL_NAMES | LIFECYCLE_NAMES))
+        self.assertEqual(sorted(names), sorted(TOOL_NAMES | LIFECYCLE_NAMES | SYSTEM_NAMES))
         self.assertEqual(len(catalog.actions), len(ACTIONS))
         self.assertEqual(catalog.lifecycle, LIFECYCLE_NAMES)
 
@@ -50,7 +51,7 @@ class CatalogTests(unittest.TestCase):
         settings = ToolSettings(enabled=frozenset(), disabled=ACTION_NAMES, source="test")
         catalog = build_catalog(settings)
         self.assertEqual([tool["name"] for tool in catalog.tools],
-                         [tool["name"] for tool in LIFECYCLE_TOOLS])
+                         [tool["name"] for tool in LIFECYCLE_TOOLS] + sorted(SYSTEM_NAMES))
         self.assertEqual(catalog.lifecycle, LIFECYCLE_NAMES)
         self.assertEqual(catalog.actions, {})
 

@@ -34,7 +34,6 @@ flowchart LR
 | [actions/](actions/README.md) | 面向模型的游戏操作工具入口：工具与事件处理器 | `src/ra2yr_agent/actions/` |
 | [engine/](engine/README.md) | 与游戏进程的连接、观测刷新、事件接收 | `src/ra2yr_agent/engine_port/`、`src/ra2yr_agent/engine/` |
 | [mcp/](mcp/README.md) | 传输、工具注册与分发、配置开关 | `src/ra2yr_agent/mcp/` |
-| [learning/](learning/README.md) | 独立学习仓库初始化、扩展装载与开发入口 | `src/ra2yr_agent/learning/` |
 | [plugin/](plugin/README.md) | 把 MCP 服务接入 Harness，投递事件 | `harness-plugins/dsh/` |
 | [runtime/](runtime/README.md) | 构建、准备、启动、窗口化、进程清理 | `scripts/`、`src/ra2yr_agent/runtime/` |
 | — | 游戏内原生 hook 与事件源 | `vendor/ra2yrcpp/`（固定快照，本地改动登记在 `SOURCES.json`） |
@@ -53,7 +52,7 @@ flowchart LR
 
 | 路径 | 内容 |
 | --- | --- |
-| `src/ra2yr_agent/` | Python 包：engine、engine_port、actions、mcp、runtime、learning |
+| `src/ra2yr_agent/` | Python 包：engine、engine_port、actions、mcp、runtime |
 | `harness-plugins/dsh/` | DSH 插件包，独立安装 |
 | `scripts/` | 构建、准备、启动、文档生成等入口 |
 | `vendor/ra2yrcpp/` | 固定版本的引擎源码快照与本地改动登记 |

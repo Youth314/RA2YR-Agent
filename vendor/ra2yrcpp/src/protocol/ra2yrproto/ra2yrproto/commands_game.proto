@@ -119,3 +119,155 @@ message SetBeaconText {
   string text = 2;
   bool submitted = 3;
 }
+
+// Dispatches one resolved left-click through the game's own UI handler.
+// The cell is always recorded; object_address is set only when raw input
+// resolved to an object.
+message UiClick {
+  int32 cell_x = 1;
+  int32 cell_y = 2;
+  bool has_object = 3;
+  uint32 object_address = 4;
+  reserved 5, 8, 9;
+  // Stable engine identity; 0 means fall back to object_address.
+  uint32 object_unique_id = 10;
+  // Result only: the request was evaluated.
+  bool submitted = 6;
+  // Result only: the UI handler was invoked.
+  bool clicked = 7;
+}
+
+enum UiMode {
+  UI_MODE_REPAIR = 0;
+  UI_MODE_SELL = 1;
+  UI_MODE_WAYPOINT = 2;
+  UI_MODE_BEACON = 3;
+}
+
+message UiSetSelection {
+  repeated uint32 object_addresses = 1;
+  // Stable engine identities; when non-empty, addresses are ignored.
+  repeated uint32 object_unique_ids = 2;
+}
+
+message UiSetMode {
+  UiMode mode = 1;
+  bool on = 2;
+}
+
+message UiSetModifiers {
+  bool ctrl = 1;
+  bool alt = 2;
+  bool shift = 3;
+}
+
+message UiPathLoop {
+  int32 cell_x = 1;
+  int32 cell_y = 2;
+}
+
+message UiWait {
+  uint32 frames = 1;
+}
+
+message UiOperation {
+  oneof op {
+    UiSetSelection set_selection = 1;
+    UiSetMode set_mode = 2;
+    UiSetModifiers set_modifiers = 3;
+    UiClick click = 4;
+    UiPathLoop path_loop = 5;
+    UiWait wait = 6;
+  }
+}
+
+message UiSequence {
+  repeated UiOperation operations = 1;
+  bool submitted = 2;
+  int32 failed_step = 3;
+  string error = 4;
+  string outcome = 5;
+  int32 completed_steps = 6;
+  int32 last_action = 7;
+}
+
+// Applies an exact selection set through the game's own Select/Deselect
+// primitives. An empty list clears the current selection.
+message UiSelect {
+  repeated uint32 object_addresses = 1;
+  // Result only: the request was evaluated.
+  bool submitted = 2;
+  // Result only: every requested selection state was already correct or
+  // accepted by the game.
+  bool changed = 3;
+}
+
+// Executes a named game CommandClass through its normal Execute path.
+message UiCommand {
+  string name = 1;
+  // WWKey modifier bits: Shift=0x100, Ctrl=0x200, Alt=0x400.
+  uint32 wwkey = 5;
+  // Result only: the request was evaluated.
+  bool submitted = 2;
+  // Result only: a matching command was found and executed.
+  bool executed = 3;
+  // Result only: available command names when name is empty.
+  repeated string available = 4;
+}
+
+// Dispatches a right-click through DisplayClass::RightMouseButtonUp.
+message UiRightClick {
+  // Result only: the request was evaluated.
+  bool submitted = 1;
+  // Result only: the UI handler was invoked.
+  bool clicked = 2;
+}
+
+// Switches the sidebar's active tab through SidebarClass::SetActiveTab.
+message UiSidebarTab {
+  int32 tab = 1;
+  // Result only: the request was evaluated.
+  bool submitted = 2;
+}
+
+// Starts placement for a completed building and dispatches the placement
+// click through DisplayClass::LeftMouseButtonUp.
+message UiPlaceBuilding {
+  uint32 object_address = 1;
+  int32 cell_x = 2;
+  int32 cell_y = 3;
+  // Result only: the request was evaluated.
+  bool submitted = 4;
+  // Result only: the placement UI was invoked.
+  bool placed = 5;
+}
+
+// Selects a superweapon slot and dispatches a target click through the UI.
+message UiSuperweapon {
+  int32 index = 1;
+  int32 cell_x = 2;
+  int32 cell_y = 3;
+  bool has_object = 4;
+  uint32 object_address = 5;
+  // Result only: the request was evaluated.
+  bool submitted = 6;
+  // Result only: an action was produced and the target click was dispatched.
+  bool fired = 7;
+}
+
+// Enumerates or clicks a sidebar cameo by AbstractType/ItemIndex.
+message UiSidebarCameo {
+  int32 tab = 1;
+  int32 item_type = 2;
+  int32 item_index = 3;
+  // Result only: the request was evaluated.
+  bool submitted = 4;
+  // Result only: CameoClass::Action accepted the request.
+  bool clicked = 5;
+  // Result only: "type:index" list when item_type is negative.
+  repeated string available = 6;
+  // Right-click the cameo instead of starting production.
+  bool right_click = 7;
+  // Hold Shift for the action (used by cancel-all).
+  bool shift = 8;
+}

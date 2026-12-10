@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from copy import deepcopy
 import heapq
+import secrets
 from typing import Any
 
 from .observations import QueryValidationError
@@ -21,7 +22,8 @@ UNIT_FIELDS = frozenset({
 BUILDING_FIELDS = ((UNIT_FIELDS - {"mission", "veterancy", "passengers", "passenger_types",
                                    "inside_transport", "target", "weapon", "type_name_zh",
                                    "deployed", "deploying"})
-                   | {"garrison", "being_repaired", "is_primary_factory", "rally_point"})
+                   | {"garrison", "being_repaired", "is_primary_factory",
+                      "can_be_primary_factory", "rally_point"})
 #: Always returned when the caller names fields, so a row can be referenced later.
 IDENTITY_FIELDS = ("id", "visible", "observed_frame")
 #: Returned when the caller passes no field list: what an agent needs most often.
@@ -73,28 +75,32 @@ def validate_query(
 class ObjectPool:
     """Store only previously visible public data; liveness stays internal.
 
-    Retired slots retain last-seen data until reused. Their continued presence
-    in a historical query is not a claim that the underlying object is alive.
+    Retired slots are cleared immediately. Only objects explicitly preserved
+    (transport/off-map) remain as unobserved entries for group recovery.
     """
 
     def __init__(self, capacity: int = 65536) -> None:
         if isinstance(capacity, bool) or not isinstance(capacity, int) or capacity <= 0:
             raise ValueError("capacity must be a positive integer")
         self.capacity = capacity
-        self._next_id = 0
+        self._generation = 0
         self.reset()
 
     def reset(self) -> None:
+        self._generation += 1
         self._slots: list[dict[str, Any] | None] = [None] * self.capacity
         self._free = list(range(self.capacity))
         self._by_address: dict[int, int] = {}
         self._by_id: dict[int, int] = {}
+        self._by_unique: dict[int, int] = {}
+        self._public_by_unique: dict[int, int] = {}
         self.frame: int | None = None
         self.player_id: int | None = None
 
     def update(
         self, live_addresses: set[int], observed: list[tuple[int, str, dict[str, Any]]],
         *, frame: int, player_id: int,
+        preserve_addresses: set[int] | None = None,
     ) -> None:
         addresses = [address for address, _, _ in observed]
         if any(not address for address in addresses) or len(set(addresses)) != len(addresses):
@@ -102,34 +108,190 @@ class ObjectPool:
         if not set(addresses) <= live_addresses:
             raise QueryValidationError("visible objects must belong to the full object snapshot")
         new_count = len(set(addresses) - self._by_address.keys())
-        retired = set(self._by_address) - live_addresses
+        # An id is only valid while the object is currently visible. A live but
+        # unobserved object (fog, transport, off-map) retires its public id;
+        # if it reappears, it gets a new opaque id.
+        preserve = set(preserve_addresses or ())
+        retired = set(self._by_address) - set(addresses) - preserve
         if new_count > len(self._free) + len(retired):
             raise QueryValidationError("object pool capacity exhausted")
         # Copy before committing, so a bad payload cannot partially update the pool.
-        rows = [(address, kind, deepcopy(row)) for address, kind, row in observed]
+        rows = []
+        for address, kind, row in observed:
+            row = deepcopy(row)
+            unique_id = int(row.pop("unique_id", 0) or address)
+            rows.append((address, kind, row, unique_id))
+        current_unique = {unique_id for _, _, _, unique_id in rows}
         for address in retired:
             slot = self._by_address.pop(address)
-            self._slots[slot]["alive"] = False
+            old = self._slots[slot]
+            # The same engine identity may move to another address (transport,
+            # deployment, scenario snapshot churn); keep its public id.
+            if old.get("unique_id") in current_unique:
+                continue
+            self._by_id.pop(old["data"]["id"], None)
+            self._by_unique.pop(old.get("unique_id"), None)
+            self._public_by_unique.pop(old.get("unique_id"), None)
+            self._slots[slot] = None
             heapq.heappush(self._free, slot)
         for slot in self._by_id.values():
-            self._slots[slot]["data"]["visible"] = False
-        for address, kind, row in rows:
-            slot = self._by_address.get(address)
+            record = self._slots[slot]
+            if record is not None and record["data"].get("visible"):
+                record["data"]["visible"] = False
+        for address, kind, row, unique_id in rows:
+            slot = self._by_unique.get(unique_id)
+            if slot is not None and self._slots[slot]["alive"]:
+                old_address = self._slots[slot].get("address")
+                if old_address != address:
+                    self._by_address.pop(old_address, None)
+            else:
+                slot = self._by_address.get(address)
+            if slot is not None:
+                old = self._slots[slot]
+                old_row = old["data"]
+                # Same UniqueID is the same engine object; only a different
+                # identity at the same address indicates reuse.
+                old_sig = old.get("unique_id")
+                new_sig = unique_id
+                if old_sig != new_sig:
+                    # The address was reused by a different object between
+                    # observations. Retire the old public id instead of
+                    # silently rebinding it to the new object.
+                    self._by_id.pop(old_row["id"], None)
+                    self._by_unique.pop(old.get("unique_id"), None)
+                    self._public_by_unique.pop(old.get("unique_id"), None)
+                    self._by_address.pop(address, None)
+                    self._slots[slot] = None
+                    heapq.heappush(self._free, slot)
+                    slot = None
             if slot is None:
                 slot = heapq.heappop(self._free)
                 old = self._slots[slot]
                 if old is not None:
                     del self._by_id[old["data"]["id"]]
-                record_id = self._next_id
-                self._next_id += 1
+                record_id = self._public_by_unique.get(unique_id)
+                if record_id is None or record_id not in self._by_id:
+                    record_id = self._new_public_id()
+                    self._public_by_unique[unique_id] = record_id
                 self._by_address[address] = slot
                 self._by_id[record_id] = slot
+                self._by_unique[unique_id] = slot
             else:
                 record_id = self._slots[slot]["data"]["id"]
             row.update(id=record_id, visible=True, observed_frame=frame)
-            self._slots[slot] = {"address": address, "alive": True, "kind": kind, "data": row}
+            self._slots[slot] = {"address": address, "unique_id": unique_id,
+                                 "alive": True, "kind": kind, "data": row}
+            self._by_address[address] = slot
+            self._by_unique[unique_id] = slot
         self.frame = frame
         self.player_id = player_id
+
+    def apply_diff(self, rows: list[tuple[str, dict[str, Any]]],
+                   removed: list[int], *, full: bool,
+                   frame: int, player_id: int,
+                   preserve_unique_ids: set[int] | None = None) -> None:
+        """Apply an engine-side visible-object diff to the public pool."""
+        current: set[int] = set()
+        prepared = []
+        for kind, row in rows:
+            row = deepcopy(row)
+            unique_id = int(row.pop("unique_id", 0) or 0)
+            if unique_id in (0, 0xFFFFFFFF):
+                continue
+            if unique_id in current:
+                continue
+            current.add(unique_id)
+            prepared.append((kind, row, unique_id))
+
+        preserve = set(preserve_unique_ids or ())
+        if full:
+            for unique_id, slot in list(self._by_unique.items()):
+                if unique_id not in current and unique_id not in preserve:
+                    self._retire_slot(slot, unique_id)
+
+        for unique_id in removed:
+            if unique_id in preserve:
+                slot = self._by_unique.get(unique_id)
+                if slot is not None:
+                    self._slots[slot]["data"]["visible"] = False
+                continue
+            slot = self._by_unique.get(unique_id)
+            if slot is not None:
+                self._retire_slot(slot, unique_id)
+
+        for kind, row, unique_id in prepared:
+            slot = self._by_unique.get(unique_id)
+            if slot is None or not self._slots[slot]["alive"]:
+                slot = self._allocate_slot(unique_id)
+            record = self._slots[slot]
+            public_id = record["data"]["id"]
+            row.update(id=public_id, visible=True, observed_frame=frame)
+            record["kind"] = kind
+            record["data"] = row
+            record["alive"] = True
+        self.frame = frame
+        self.player_id = player_id
+
+    def _retire_slot(self, slot: int, unique_id: int) -> None:
+        record = self._slots[slot]
+        self._by_id.pop(record["data"]["id"], None)
+        self._by_unique.pop(unique_id, None)
+        self._public_by_unique.pop(unique_id, None)
+        self._by_address.pop(record.get("address"), None)
+        self._slots[slot] = None
+        heapq.heappush(self._free, slot)
+
+    def _allocate_slot(self, unique_id: int) -> int:
+        slot = heapq.heappop(self._free)
+        old = self._slots[slot]
+        if old is not None:
+            self._by_id.pop(old["data"]["id"], None)
+            self._by_unique.pop(old.get("unique_id"), None)
+            self._public_by_unique.pop(old.get("unique_id"), None)
+        public_id = self._public_by_unique.get(unique_id)
+        if public_id is None or public_id in self._by_id:
+            public_id = self._new_public_id()
+            self._public_by_unique[unique_id] = public_id
+        self._by_id[public_id] = slot
+        self._by_unique[unique_id] = slot
+        self._slots[slot] = {"address": 0, "unique_id": unique_id,
+                             "alive": True, "kind": "units",
+                             "data": {"id": public_id, "visible": True}}
+        return slot
+
+    def _new_public_id(self) -> int:
+        while True:
+            value = secrets.randbits(63)
+            if value and value not in self._by_id:
+                return value
+
+    @property
+    def generation(self) -> int:
+        """Identity-cache generation; changes when the pool is replaced."""
+        return self._generation
+
+    def resolve_unique_id(self, id: int, *, kind: str | None = None,
+                          owned: bool = False) -> int:
+        """Resolve a live public id to the engine's stable UniqueID."""
+        slot = self._by_id.get(id)
+        if slot is None:
+            raise QueryValidationError(f"unknown or expired object id: {id}")
+        record = self._slots[slot]
+        row = record["data"]
+        # The public id remains available for history, but a command must be
+        # planned while the object is currently observed. A call that races the
+        # shroud transition may still pass; after the next refresh it cannot.
+        if not record["alive"] or not row["visible"]:
+            raise QueryValidationError(
+                f"object {id} is not currently observed on the map")
+        if kind is not None and record["kind"] != kind:
+            raise QueryValidationError(f"object {id} is not a {kind} object")
+        if owned and (self.player_id is None or row["owner_house_id"] != self.player_id):
+            raise QueryValidationError(f"object {id} is not owned by the current player")
+        unique_id = int(record.get("unique_id", 0) or 0)
+        if unique_id in (0, 0xFFFFFFFF):
+            raise QueryValidationError(f"object {id} has no stable engine identity")
+        return unique_id
 
     def resolve_address(self, id: int, *, kind: str | None = None,
                         owned: bool = False) -> int:

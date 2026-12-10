@@ -1,8 +1,4 @@
-"""Action catalog: every tool and event handler this server can expose.
-
-Built-in and user Actions share one file loader; this module only exposes the
-packaged snapshot for code that does not provide an application home.
-"""
+"""Action catalog: every packaged tool and event handler this server exposes."""
 
 from __future__ import annotations
 

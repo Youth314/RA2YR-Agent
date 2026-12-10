@@ -38,8 +38,7 @@ const mount = (repoRoot) => {
     systemPrompt: { context: () => {} },
     connection: { fetch: { register: route => { routes.set(route.path, route.fetch); return () => {} } } },
   }
-  apply(context, { repoRoot, presetId: 'ra2yr', hostPresetId: 'ra2yr-host', toolPrefix: 'mcp__ra2yr__',
-    keepSections: [], dropSources: [], denyInHost: [] })
+  apply(context, { repoRoot, presetId: 'ra2yr', keepSections: [], dropSources: [] })
   return async (method, payload = {}) => {
     const response = await routes.get(`/api/ra2yr-config/${method}`)(new Request('http://offline.invalid/api', {
       method: 'POST', headers: { 'content-type': 'application/json' },

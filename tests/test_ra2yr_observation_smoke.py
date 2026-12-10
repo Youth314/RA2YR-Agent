@@ -6,7 +6,6 @@ import json
 import os
 import subprocess
 import sys
-import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -84,19 +83,12 @@ class FakeReader:
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def _seed_actions(home):
-    target = Path(home) / "learning" / "actions"
-    target.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(ROOT / "src/ra2yr_agent/actions/default", target / "default")
-
-
 class ObservationSmokeTest(unittest.TestCase):
     def setUp(self) -> None:
-        # Tool discovery must describe the built-in catalog, not whatever the
-        # host happens to have installed in its learning workspace.
+        # Tool discovery describes the packaged catalog; the temporary home only
+        # holds the trace writer's files.
         home = tempfile.TemporaryDirectory()
         self.addCleanup(home.cleanup)
-        _seed_actions(home.name)
         environment = patch.dict(os.environ, {"RA2YR_AGENT_HOME": home.name})
         environment.start()
         self.addCleanup(environment.stop)
@@ -151,12 +143,11 @@ class ObservationSmokeTest(unittest.TestCase):
                           "order_units_to_cell", "order_units_to_target", "order_units",
                           "sell_buildings", "redeploy_building", "set_building_repair",
                           "set_primary_factory", "set_rally_point", "unload_building",
-                          "launch_superweapon", "launch_chronosphere",
                           "set_group", "query_groups", "clear_group",
                           "place_beacon", "remove_beacon", "set_beacon_text",
                           "remove_all_beacons",
                           "register_match", "get_seat_keys", "list_matches", "start_match",
-                          "stop_match", "reload_actions", "sync_actions", "connect_seat"])
+                          "stop_match", "connect_seat", "game_python"])
         self.assertEqual(responses[2]["result"], {})
         self.assertTrue(responses[3]["result"]["isError"])
         self.assertIn("unsupported", responses[3]["result"]["content"][0]["text"])
@@ -244,12 +235,11 @@ class ObservationSmokeTest(unittest.TestCase):
                           "order_units_to_cell", "order_units_to_target", "order_units",
                           "sell_buildings", "redeploy_building", "set_building_repair",
                           "set_primary_factory", "set_rally_point", "unload_building",
-                          "launch_superweapon", "launch_chronosphere",
                           "set_group", "query_groups", "clear_group",
                           "place_beacon", "remove_beacon", "set_beacon_text",
                           "remove_all_beacons",
                           "register_match", "get_seat_keys", "list_matches", "start_match",
-                          "stop_match", "reload_actions", "sync_actions", "connect_seat"])
+                          "stop_match", "connect_seat", "game_python"])
         query_tool = next(tool for tool in tools["result"]["tools"]
                           if tool["name"] == "query_units")
         self.assertEqual(set(query_tool["inputSchema"]["properties"]),

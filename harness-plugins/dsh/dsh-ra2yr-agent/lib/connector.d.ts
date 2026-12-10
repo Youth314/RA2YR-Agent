@@ -15,6 +15,8 @@ import type { Config } from './config.ts';
 import { type HostLogger } from './host-log.ts';
 /** Metadata key the server reads the calling session from. */
 export declare const CLIENT_META = "ra2yr/client";
+/** Metadata key naming the session workspace `game_python` may use. */
+export declare const WORKSPACE_META = "ra2yr/workspace";
 /**
  * Readable message for an aborted MCP call.
  *
@@ -45,16 +47,4 @@ export interface OpenedConnection {
     /** Close the transport. */
     dispose(): Promise<void>;
 }
-/**
- * Open the connection once.
- *
- * `notifications/message` params go straight to `onEvent`; a throwing handler
- * is logged instead of breaking the transport. A successful `connect_seat`
- * reports the calling session to `onSeatBound`, so its queue starts clean.
- * @param ctx - plugin context owning the child process.
- * @param config - resolved server config.
- * @param onEvent - receiver for each notification's params.
- * @param onSeatBound - receiver for the session that bound a seat.
- * @returns the live connection handle.
- */
 export declare function open(ctx: Context, config: Config, onEvent: (params: unknown) => void, onSeatBound?: (agent: unknown) => void, onClose?: () => void, logger?: HostLogger): Promise<OpenedConnection>;

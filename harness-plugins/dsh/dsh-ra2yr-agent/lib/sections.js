@@ -1,12 +1,12 @@
 /**
- * Select the system-prompt sections a battle turn may carry.
+ * Select the system-prompt sections the game preset may carry.
  *
  * Kept free of harness imports so the rule can be tested without a running
  * agent. Registered MCP instructions and plugin guidance are prompt sections
- * contributed by their own rows, so narrowing a battle Agent's tools does not
- * narrow its prompt: the sections are filtered here, by name, from an explicit
- * allow list. An allow list is what keeps this independent of section names
- * this package does not own.
+ * contributed by their own rows, but the profile's unrelated plugins (CodeGraph,
+ * other MCP servers, deliverable guidance) contribute sections too. An allow
+ * list is what keeps this independent of section names this package does not
+ * own.
  *
  * @module dsh-ra2yr-agent/sections
  */
@@ -16,33 +16,23 @@ export const HARNESS_IDENTITY_SECTION = 'harness:identity';
 export const PERSONA_PREFIX_SECTION = 'deployment:persona-prefix';
 /** Section contributed by a scoped persona row. */
 export const PERSONA_SUFFIX_SECTION = 'deployment:persona-suffix';
-/** Sections a battle Agent keeps unless the row overrides the list. */
-export const DEFAULT_KEPT_SECTIONS = [
-    HARNESS_IDENTITY_SECTION,
-    PERSONA_PREFIX_SECTION,
-    PERSONA_SUFFIX_SECTION,
-];
-/** Guidance sections owned by the maintenance tools the host mounts. */
-export const HOST_TOOL_SECTIONS = [
-    'tool:bash',
+/** Sections owned by the tool rows the preset mounts. */
+export const TOOL_SECTIONS = [
     'tool:read',
     'tool:write',
     'tool:edit',
     'tool:glob',
     'tool:grep',
-    'tool:web_search',
-    'tool:web_fetch',
+    'tool:bash',
+    'tool:jobs',
 ];
-/**
- * Sections a host Agent keeps. The host mounts maintenance tools whose own
- * sections must survive, while the profile's unrelated plugins (CodeGraph,
- * GitHub MCP, runtime guidance) stay out just as they do for a player.
- */
-export const DEFAULT_HOST_KEPT_SECTIONS = [
-    ...DEFAULT_KEPT_SECTIONS,
+/** Sections a game Agent keeps. */
+export const DEFAULT_KEPT_SECTIONS = [
+    HARNESS_IDENTITY_SECTION,
+    PERSONA_PREFIX_SECTION,
+    PERSONA_SUFFIX_SECTION,
     'mcp:ra2yr',
-    'tool:spawn_player',
-    ...HOST_TOOL_SECTIONS,
+    ...TOOL_SECTIONS,
 ];
 /**
  * Keep only the named sections, preserving the assembly's order.

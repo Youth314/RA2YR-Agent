@@ -207,17 +207,42 @@ auto place_query() {
       // Call for each cell
       if (B != nullptr) {
         auto* P = reinterpret_cast<BuildingTypeClass*>(B->pointer_self());
-        auto* fnd = ra2::abi::BuildingTypeClass_GetFoundationData::call(
-            cb->abi(), P, true);
+        auto* fnd = P == nullptr ? nullptr :
+            ra2::abi::BuildingTypeClass_GetFoundationData::call(
+                cb->abi(), P, true);
+        // The engine stores the clicked cell and derives the foundation's
+        // top-left from it. The native checks (and the real click path) all
+        // expect that top-left, not the clicked cell. Derive the bounding box
+        // from the foundation list instead of calling the width/height natives:
+        // this keeps the query on the already-proven read-only path.
+        int min_x = 0x7FFFFFFF;
+        int min_y = 0x7FFFFFFF;
+        int max_x = -0x7FFFFFFF;
+        int max_y = -0x7FFFFFFF;
+        if (fnd != nullptr) {
+          for (auto* f = fnd; !(f->X == 0x7FFF && f->Y == 0x7FFF); ++f) {
+            min_x = std::min(min_x, static_cast<int>(f->X));
+            min_y = std::min(min_y, static_cast<int>(f->Y));
+            max_x = std::max(max_x, static_cast<int>(f->X));
+            max_y = std::max(max_y, static_cast<int>(f->Y));
+          }
+        }
+        const int width = (max_x >= min_x) ? max_x - min_x + 1 : 1;
+        const int height = (max_y >= min_y) ? max_y - min_y + 1 : 1;
+        const int offset_x = -((width - 1) >> 1);
+        const int offset_y = -((height - 1) >> 1);
         const auto p_DisplayClass = 0x87F7E8u;
         for (auto& c : args.coordinates()) {
-          auto cell_s = ra2::coord_to_cell(c);
+          const auto click = ra2::coord_to_cell(c);
           auto* v = r.add_verdicts();
           v->mutable_cell()->CopyFrom(c);
-          if (cell_s.X < 0 || cell_s.Y < 0) {
+          if (click.X < 0 || click.Y < 0 || fnd == nullptr || P == nullptr) {
             continue;
           }
-          auto* cs = reinterpret_cast<CellStruct*>(&cell_s);
+          CellStruct top_left{};
+          top_left.X = static_cast<short>(click.X + offset_x);
+          top_left.Y = static_cast<short>(click.Y + offset_y);
+          auto* cs = &top_left;
           const bool proximity = ra2::abi::DisplayClass_Passes_Proximity_Check::call(
               cb->abi(), p_DisplayClass, P, house->array_index(), fnd, cs);
           const bool proximity_extra = ra2::abi::DisplayClass_SomeCheck::call(
@@ -285,6 +310,10 @@ auto read_value() {
     auto* fld = sf[0];
     auto* D = A.mutable_data();
 
+    if (fld->name() == "current_frame") {
+      D->set_current_frame(static_cast<unsigned>(Unsorted::CurrentFrame));
+      return;
+    }
     if (fld->name() == "game_state") {
       // The score screen appears after the game loop stops, so read its totals
       // now instead of serving the snapshot captured on the last frame.

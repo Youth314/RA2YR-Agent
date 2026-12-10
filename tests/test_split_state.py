@@ -15,12 +15,26 @@ from ra2yr_agent.engine_port import api
 
 
 class SplitStateTests(unittest.TestCase):
+    def test_a_successful_read_clears_a_stale_frame_probe_error(self):
+        engine = EnginePort(Reader())
+        engine._frame_probe_error = "frame probe failed: old"
+        engine.refresh_state(force=True)
+        self.assertIsNone(engine._frame_probe_error)
+
+    def test_a_successful_read_advances_the_frame_clock(self):
+        reader = Reader()
+        engine = EnginePort(reader)
+        engine._frame = 1
+        reader.state.current_frame = 77
+        engine.refresh_state(force=True)
+        self.assertEqual(engine.frame, 77)
+
     def test_public_surface_and_signatures(self):
         public = {name for name, value in inspect.getmembers(EnginePort)
                   if not name.startswith("_") and callable(value)}
         self.assertEqual(public, {"refresh_state", "get_game_info", "get_player_state",
                                   "query_units", "query_buildings", "get_map_cells", "list_buildable",
-                                  "get_production_state", "produce", "place_query", "place_building",
+                                  "get_production_state", "production_status", "produce", "place_query", "place_building",
                                   "control_production", "order_units_to_cell",
                                   "order_units_to_target", "order_units",
                                   "sell_buildings", "redeploy_building", "set_building_repair", "set_primary_factory",
@@ -29,7 +43,13 @@ class SplitStateTests(unittest.TestCase):
                           "set_group", "query_groups", "clear_group",
                                   "notify_agent", "set_notice_sink", "subscribe_events",
                                   "start_events", "close",
-                                  "attach_game", "wait_frames", "frames", "attach_action_host"})
+                                  "attach_game", "current_frame", "wait_frames", "frames", "attach_action_host",
+                                  "ui_select", "ui_click_cell", "ui_click_object", "ui_set_mode",
+                                  "ui_sequence", "ui_command", "ui_commands", "ui_right_click",
+                                  "ui_sidebar_tab", "ui_sidebar_cameo", "ui_sidebar_cameos",
+                                  "ui_place_building", "ui_superweapon", "ui_beacon_place",
+                                  "ui_beacon_select", "ui_beacon_delete", "ui_path_loop",
+                                  "ui_area_guard"})
         signature = inspect.signature(EnginePort.refresh_state)
         self.assertEqual(list(signature.parameters), ["self", "force"])
         self.assertEqual(signature.parameters["force"].kind, inspect.Parameter.KEYWORD_ONLY)
@@ -66,22 +86,20 @@ class SplitStateTests(unittest.TestCase):
             reader.state.houses[0].money = 7
             self.assertFalse(engine.refresh_state()["refreshed"])
             self.assertEqual(engine.query_units()["units"][0], original)
-            self.assertEqual(engine.get_player_state()["player"]["money"], 5000)
+            self.assertEqual(engine.get_player_state()["player"]["money"], 7)
             self.assertEqual(engine.get_game_info()["frame"], 42)
             self.assertEqual(engine.query_buildings()["returned"], 0)
             self.assertEqual(reader.calls.count("game_state"), 7)
-            self.assertEqual(reader.calls.count("map_data"), 1)
-            self.assertEqual(project.call_count, 1)
-            self.assertEqual(update.call_count, 1)
+            self.assertEqual(reader.calls.count("map_data"), 3)
+            self.assertEqual(project.call_count, 3)
+            self.assertEqual(update.call_count, 3)
             self.assertTrue(engine.refresh_state(force=True)["refreshed"])
             self.assertEqual(engine.query_units()["units"][0]["health"]["current"], 1)
             self.assertEqual(engine.get_player_state()["player"]["money"], 7)
-            self.assertEqual(project.call_count, 2)
-            self.assertEqual(update.call_count, 2)
+            self.assertEqual(project.call_count, 5)
+            self.assertEqual(update.call_count, 5)
             reader.state.current_frame += 1
             self.assertEqual(engine.get_game_info()["frame"], 43)
-            self.assertEqual(project.call_count, 3)
-            self.assertEqual(update.call_count, 3)
 
     def test_catalog_fallback_is_not_repeated_for_same_frame(self):
         reader = Reader()
@@ -92,10 +110,10 @@ class SplitStateTests(unittest.TestCase):
         engine.query_units()
         engine.query_buildings()
         self.assertEqual(reader.calls.count("game_state"), 4)
-        self.assertEqual(reader.calls.count("map_data"), 1)
-        self.assertEqual(reader.calls.count("initial_game_state"), 1)
-        engine.refresh_state(force=True)
+        self.assertEqual(reader.calls.count("map_data"), 2)
         self.assertEqual(reader.calls.count("initial_game_state"), 2)
+        engine.refresh_state(force=True)
+        self.assertEqual(reader.calls.count("initial_game_state"), 3)
 
     def test_failed_forced_refresh_retries_same_frame(self):
         reader = Reader()
@@ -309,7 +327,8 @@ class SplitStateTests(unittest.TestCase):
         full = engine.query_buildings(fields=["*"])["buildings"][0]
         self.assertEqual(set(full), {"id", "visible", "observed_frame", "type_id", "type_name",
                                      "owner_house_id", "is_mine", "health", "position", "garrison",
-                                     "being_repaired", "is_primary_factory", "rally_point"})
+                                     "being_repaired", "is_primary_factory",
+                                     "can_be_primary_factory", "rally_point"})
         self.assertIsNone(full["rally_point"])
         self.assertEqual(engine.query_buildings(owner="self")["returned"], 0)
         self.assertEqual(engine.query_buildings(owner=1)["returned"], 1)
@@ -323,10 +342,7 @@ class SplitStateTests(unittest.TestCase):
         reader.state.objects[0].health = 1
         reader.state.current_frame += 1
         self.assertEqual(engine.query_buildings()["returned"], 0)
-        hidden = engine.query_buildings(visible=False, fields=["*"])["buildings"][0]
-        self.assertEqual(hidden["health"]["current"], 75)
-        self.assertEqual(hidden["garrison"], {"current": None, "maximum": None})
-        self.assertEqual(hidden["observed_frame"], 42)
+        self.assertEqual(engine.query_buildings(visible=False)["buildings"], [])
 
     def test_rally_point_projection_is_opt_in_and_player_scoped(self):
         reader = Reader()

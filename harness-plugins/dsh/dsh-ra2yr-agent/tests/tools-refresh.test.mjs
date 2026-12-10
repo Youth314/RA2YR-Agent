@@ -48,7 +48,7 @@ test('a refresh republishes the whole tool face without duplicate-name failures'
     logger: { error() {}, warn() {} },
   }
   await apply(ctx, {
-    serverName: 'ra2yr', tools: [], includeExtensions: true, failOnStartupError: false,
+    serverName: 'ra2yr', tools: [], failOnStartupError: false,
   })
   assert.deepEqual([...registered.keys()], ['mcp__ra2yr__first'])
 
@@ -86,7 +86,7 @@ test('a failed refresh restores the previous tool face instead of leaving zero t
     logger: { error: message => errors.push(message), warn() {} },
   }
   await apply(ctx, {
-    serverName: 'ra2yr', tools: [], includeExtensions: true, failOnStartupError: false,
+    serverName: 'ra2yr', tools: [], failOnStartupError: false,
   })
   tools.push({ name: 'second', description: 'second', inputSchema: { type: 'object' } })
   notify(tools)

@@ -167,7 +167,7 @@ ACTIONS = (
     ),
     Action(
         name="set_primary_factory",
-        description='将一座当前观测到且属于本机玩家的建筑设为其产线的主工厂，影响后续单位的出厂位置。无法担任主工厂的建筑会被拒绝；需后续查询 is_primary_factory 和产线状态确认。',
+        description='将一座当前观测到且属于本机玩家的建筑设为其产线的主工厂，影响后续单位的出厂位置。只设置、不取消：建筑已经是主工厂时返回 changed=false 且不发送引擎事件；无法担任主工厂的建筑会被拒绝。需后续查询 is_primary_factory 和产线状态确认。',
         input_schema=_described({
             "type": "object",
             "required": ["building_id"],
@@ -203,41 +203,6 @@ ACTIONS = (
             "additionalProperties": False,
         }, {'building_id': '要释放驻军的建筑观测 ID，来自 query_buildings。'}),
         invoke=lambda port, arguments: port.unload_building(**dict(arguments)),
-    ),
-    Action(
-        name="launch_superweapon",
-        description='向地图格派发当前玩家的一项超级武器或支援技能，包括核弹、闪电风暴、铁幕、伞兵、侦察机和力场护盾。目标必须是地图格，不能是单位或建筑。单人对局直接发射；联机对局按当前玩家的网络事件派发，各席位同帧执行。回执不代表效果已生效，需后续观测确认。',
-        input_schema=_described({
-            "type": "object",
-            "required": ["superweapon", "x", "y"],
-            "properties": {
-                "superweapon": {"type": "integer", "minimum": 0, "maximum": 11},
-                "x": {"type": "integer", "minimum": 0},
-                "y": {"type": "integer", "minimum": 0},
-            },
-            "additionalProperties": False,
-        }, {'superweapon': '技能类型序号，来自 get_game_info 中当前玩家的 superweapons；类型 3、4 必须改用 '
-                'launch_chronosphere，同时指定源区域和目标区域。',
- 'x': '目标地图格横坐标，不是引擎坐标。',
- 'y': '目标地图格纵坐标，不是引擎坐标。'}),
-        invoke=lambda port, arguments: port.launch_superweapon(**dict(arguments)),
-    ),
-    Action(
-        name="launch_chronosphere",
-        description='在同一条命令中派发超时空传送的源区域和目标区域两阶段。单人对局直接执行；联机对局按当前玩家的网络事件依次派发两阶段，各席位同帧执行。回执只确认阶段派发，不保证传送成功，需要随后观测单位位置。失败时可能已有部分操作派发，或提交结果未知，绝不自动重试。',
-        input_schema=_described({
-            "type": "object",
-            "required": ["source_x", "source_y", "target_x", "target_y"],
-            "properties": {
-                name: {"type": "integer", "minimum": 0, "maximum": 32767}
-                for name in ("source_x", "source_y", "target_x", "target_y")
-            },
-            "additionalProperties": False,
-        }, {'source_x': '源区域中心的地图格横坐标，不是引擎坐标。',
- 'source_y': '源区域中心的地图格纵坐标，不是引擎坐标。',
- 'target_x': '目标区域中心的地图格横坐标，不是引擎坐标。',
- 'target_y': '目标区域中心的地图格纵坐标，不是引擎坐标。'}),
-        invoke=lambda port, arguments: port.launch_chronosphere(**dict(arguments)),
     ),
     Action(
         name="set_group",

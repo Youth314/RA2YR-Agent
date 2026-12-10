@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
-import os
 import sys
-import tempfile
 import threading
 import unittest
 from io import StringIO
@@ -14,50 +13,41 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from ra2yr_agent.actions.loader import sync_defaults
+from ra2yr_agent.actions.base import Action
+from ra2yr_agent.actions.loader import LoadedActions, load_actions
 from ra2yr_agent.engine.ra2yrcpp.client import RA2YRCppError
 from ra2yr_agent.engine_port import EnginePort
+from ra2yr_agent.mcp import catalog as catalog_module
 from ra2yr_agent.mcp.server import MCPServer
-from ra2yr_agent.paths import AgentHome
 
-ROOT = Path(__file__).resolve().parents[1]
-BACKGROUND = '''import asyncio
-from ra2yr_agent.actions.base import Action
 
-async def run(ctx, trigger):
+async def _background(ctx, trigger):
     while True:
         await asyncio.sleep(0.01)
 
-ACTION = Action(name="bg_probe", id="bg_probe",
-    description="后台测试动作，持续运行直到被停止。",
-    input_schema={"type": "object", "properties": {}, "additionalProperties": False},
-    run=run, background=True)
-'''
 
-SLOW = '''import asyncio
-from ra2yr_agent.actions.base import Action
-
-async def run(ctx, trigger):
+async def _slow(ctx, trigger):
     await asyncio.sleep(60)
 
-ACTION = Action(name="slow_probe", id="slow_probe",
-    description="慢速测试动作，用于超时取消。",
-    input_schema={"type": "object", "properties": {}, "additionalProperties": False},
-    run=run)
-'''
 
-SYNC = '''from ra2yr_agent.actions.base import Action
-
-def invoke(port, arguments):
+def _sync(port, arguments):
     port.sync_started.set()
     port.sync_release.wait(2)
     return "late"
 
-ACTION = Action(name="sync_probe", id="sync_probe",
-    description="同步测试动作，用于停止回执。",
-    input_schema={"type": "object", "properties": {}, "additionalProperties": False},
-    invoke=invoke, requires_game=False)
-'''
+
+SCHEMA = {"type": "object", "properties": {}, "additionalProperties": False}
+PROBES = (
+    Action(name="bg_probe", id="bg_probe",
+           description="后台测试动作，持续运行直到被停止。",
+           input_schema=SCHEMA, run=_background, background=True),
+    Action(name="slow_probe", id="slow_probe",
+           description="慢速测试动作，用于超时取消。",
+           input_schema=SCHEMA, run=_slow),
+    Action(name="sync_probe", id="sync_probe",
+           description="同步测试动作，用于停止回执。",
+           input_schema=SCHEMA, invoke=_sync, requires_game=False),
+)
 
 
 class Port:
@@ -107,24 +97,14 @@ class DisconnectPort(Port):
 
 class ManagementToolTests(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="ra2yr-manage-")
-        self.addCleanup(self.temporary.cleanup)
-        self.home = AgentHome(Path(self.temporary.name) / "home")
-        sync_defaults(self.home)
-        directory = self.home.root / "learning" / "actions"
-        directory.mkdir(parents=True, exist_ok=True)
-        (directory / "bg.py").write_text(BACKGROUND, encoding="utf-8")
-        (directory / "slow.py").write_text(SLOW, encoding="utf-8")
-        (directory / "sync.py").write_text(SYNC, encoding="utf-8")
-        (self.home.root / "learning" / "actions.json").write_text(
-            '{"default": true, "modules": ["bg.py", "slow.py", "sync.py"], "tools": {}}\n',
-            encoding="utf-8")
-        self.environment = patch.dict(os.environ, {"RA2YR_AGENT_HOME": str(self.home.root)})
-        self.environment.start()
-        self.addCleanup(self.environment.stop)
-        os.environ.pop("RA2YR_ACTIONS_CONFIG", None)
         self.port = Port()
         self.output = StringIO()
+        # The packaged catalog plus probe Actions, without touching the home tree.
+        packaged = load_actions().actions
+        patcher = patch.object(catalog_module, "load_actions",
+                               return_value=LoadedActions(packaged + PROBES))
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.server = MCPServer(engine_port=self.port, output=self.output)
         self.addCleanup(self.server.close)
 
@@ -209,13 +189,6 @@ class ManagementToolTests(unittest.TestCase):
         self.assertEqual(reply["result"]["structuredContent"]["code"], "game_disconnected")
         self.assertEqual(server._runtimes, {})
 
-    def test_reload_keeps_the_running_instance(self):
-        instance = self.call("bg_probe")["result"]["structuredContent"]["instance"]
-        reloaded = self.call("reload_actions")
-        self.assertFalse(reloaded["result"]["isError"])
-        listed = self.listed("list_actions")
-        self.assertIn(instance, [item["instance"] for item in listed])
-        self.call("stop_action", {"instance": instance})
 
 
 if __name__ == "__main__":

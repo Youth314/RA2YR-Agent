@@ -27,6 +27,16 @@ class RingBuffer {
 
   std::size_t size() const { return q_.size(); }
 
+  template <typename PredT>
+  bool any(PredT pred) {
+    for (auto& item : q_) {
+      if (pred(item)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
  private:
   std::vector<T> q_;
   std::size_t max_size_;

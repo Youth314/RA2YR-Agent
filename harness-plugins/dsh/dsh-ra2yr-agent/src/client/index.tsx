@@ -18,6 +18,7 @@
 import { Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu } from '@deepseek-ai/dsh-client-ui-primitives'
 import { type ReactNode, useCallback, useEffect, useState } from 'react'
 import { MapSelector } from './map-selector'
+import { MatchPanel } from './match-panel'
 import { PrepareProgressView } from './prepare-progress'
 import type { PrepareProgress } from '../prepare-progress'
 import { fitSlotsToMap, slotsMatchMap } from '../slot-map'
@@ -1219,7 +1220,8 @@ function ConfigSection({ rpc }: ConfigSectionProps) {
 }
 
 /**
- * Register the settings card.
+ * Register the settings cards: the configuration editor, and the match panel
+ * that registers, starts and stops a match.
  * @param ctx - browser plugin context carrying slots and the RPC connection.
  */
 export function apply(ctx: {
@@ -1240,4 +1242,14 @@ export function apply(ctx: {
     label: () => 'RA2YR 配置',
     inject: () => ({ rpc: connection.rpc }),
   }, ConfigSection))
+  // A match outlives any one Session, so these controls belong to the global
+  // settings surface beside the configuration rather than to a per-Session
+  // panel.
+  ctx.slots.inject('settings.section', () => ctx.slots.register({
+    name: 'settings.section',
+    id: 'ra2yr-match',
+    order: 41,
+    label: () => 'RA2YR 对局',
+    inject: () => ({ rpc: connection.rpc }),
+  }, MatchPanel))
 }

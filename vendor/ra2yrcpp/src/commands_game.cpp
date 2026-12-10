@@ -16,6 +16,11 @@
 #include "types.h"
 
 #include <SessionClass.h>
+#include <BuildingClass.h>
+#include <DisplayClass.h>
+#include <CommandClass.h>
+#include <FactoryClass.h>
+#include <TechnoClass.h>
 
 #include <fmt/core.h>
 
@@ -28,12 +33,19 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include <atomic>
+#include <chrono>
+#include <deque>
+#include <functional>
+#include <mutex>
+#include <optional>
 #include <set>
 
 using namespace ra2yrcpp::commands_game;
 
 using ra2yrcpp::command::get_async_cmd;
 using ra2yrcpp::command::get_cmd;
+using ra2yrcpp::hooks_yr::GameCommandData;
 using ra2yrcpp::hooks_yr::get_gameloop_command;
 
 namespace r2p = ra2yrproto::ra2yr;
@@ -558,6 +570,16 @@ auto set_primary_factory() {
       if (ra2::abi::AbstractClass_WhatAmI::call(abi, live) !=
           AbstractType::Building) {
         throw std::runtime_error("primary factory must be a building");
+      }
+      // The network Primary event toggles; the UI capability only sets a
+      // non-primary factory. Toggling an already-primary building off leaves
+      // the line's factory pointer inconsistent and a later Suspend can crash
+      // the engine, so report the no-op instead of queueing the event.
+      if (object->is_primary_factory()) {
+        auto result = args;
+        result.set_submitted(true);
+        command->command_data()->M.PackFrom(result);
+        return;
       }
       // The engine's own click path derives the line from the building type and
       // decides whether this building can lead one at all.
@@ -1104,6 +1126,1051 @@ auto set_beacon_text() {
   });
 }
 
+
+
+namespace {
+
+class ScopedForceKeys {
+ public:
+  explicit ScopedForceKeys(unsigned modifiers) {
+    if (modifiers == 0) {
+      return;
+    }
+    auto* mode = reinterpret_cast<unsigned*>(0xAA0444);
+    if (*mode != 0) {
+      throw std::runtime_error(
+          "keyboard recording/replay mode blocks forced modifiers");
+    }
+    old_mode_ = *mode;
+    *mode = 1;
+    active_ = true;
+
+    // Ctrl = force fire, Alt = force move, Shift = force select.
+    const unsigned pairs[] = {0xA8EC00, 0xA8EBF8, 0xA8EC08};
+    const unsigned bits[] = {1u, 2u, 4u};
+    for (unsigned group = 0; group < 3; ++group) {
+      if ((modifiers & bits[group]) == 0) {
+        continue;
+      }
+      for (unsigned offset = 0; offset < 2; ++offset) {
+        const auto address = pairs[group] + offset * 4;
+        const unsigned vk = *reinterpret_cast<unsigned*>(address);
+        if (vk == 0 || vk > 255) {
+          continue;
+        }
+        auto* entry = reinterpret_cast<unsigned short*>(0xAA0168 + vk * 2);
+        saved_[saved_count_] = {entry, *entry};
+        ++saved_count_;
+        *entry = 0x8000;
+      }
+    }
+  }
+
+  ~ScopedForceKeys() {
+    for (unsigned i = 0; i < saved_count_; ++i) {
+      *saved_[i].entry = saved_[i].value;
+    }
+    if (active_) {
+      *reinterpret_cast<unsigned*>(0xAA0444) = old_mode_;
+    }
+  }
+
+  ScopedForceKeys(const ScopedForceKeys&) = delete;
+  ScopedForceKeys& operator=(const ScopedForceKeys&) = delete;
+
+ private:
+  struct Saved {
+    unsigned short* entry;
+    unsigned short value;
+  };
+  Saved saved_[6]{};
+  unsigned saved_count_ = 0;
+  unsigned old_mode_ = 0;
+  bool active_ = false;
+};
+
+}  // namespace
+
+namespace {
+
+ObjectClass* find_object(unsigned address) {
+  auto* array = TechnoClass::Array.get();
+  for (int i = 0; i < array->Count; ++i) {
+    auto* object = array->GetItem(i);
+    if (object != nullptr &&
+        reinterpret_cast<unsigned>(object) == address) {
+      return object;
+    }
+  }
+  return nullptr;
+}
+
+ObjectClass* find_object_by_unique_id(unsigned unique_id) {
+  if (unique_id == 0 || unique_id == 0xFFFFFFFFu) {
+    return nullptr;
+  }
+  auto* array = TechnoClass::Array.get();
+  for (int i = 0; i < array->Count; ++i) {
+    auto* object = array->GetItem(i);
+    if (object != nullptr && object->UniqueID == unique_id) {
+      return object;
+    }
+  }
+  return nullptr;
+}
+
+bool apply_selection(const std::set<unsigned>& wanted) {
+  using SelectFn = bool(__thiscall*)(void*);
+  using DeselectFn = void(__thiscall*)(void*);
+  auto select = reinterpret_cast<SelectFn>(0x5F4520);
+  auto deselect = reinterpret_cast<DeselectFn>(0x5F44A0);
+
+  bool changed = true;
+  auto* array = TechnoClass::Array.get();
+  for (int i = 0; i < array->Count; ++i) {
+    auto* object = array->GetItem(i);
+    if (object == nullptr) {
+      continue;
+    }
+    const unsigned address = reinterpret_cast<unsigned>(object);
+    const bool should_select = wanted.count(address) != 0;
+    if (should_select && !object->IsSelected) {
+      if (object->Owner == nullptr || !select(object)) {
+        changed = false;
+      }
+    } else if (!should_select && object->IsSelected) {
+      deselect(object);
+    }
+  }
+  return changed;
+}
+
+void apply_mode(void* display, int mode, bool on) {
+  const int value = on ? 1 : 0;
+  switch (mode) {
+    case ra2yrproto::commands::UI_MODE_REPAIR: {
+      using Fn = void(__thiscall*)(void*, int);
+      reinterpret_cast<Fn>(0x4AC8C0)(display, value);
+      break;
+    }
+    case ra2yrproto::commands::UI_MODE_SELL: {
+      using Fn = void(__thiscall*)(void*, int);
+      reinterpret_cast<Fn>(0x4AC660)(display, value);
+      break;
+    }
+    case ra2yrproto::commands::UI_MODE_WAYPOINT: {
+      using Fn = void(__stdcall*)(unsigned);
+      reinterpret_cast<Fn>(0x536750)(on ? 0x5Au : 0x85Au);
+      break;
+    }
+    case ra2yrproto::commands::UI_MODE_BEACON: {
+      using Fn = void(__thiscall*)(void*, int);
+      reinterpret_cast<Fn>(0x4AC960)(display, value);
+      break;
+    }
+    default:
+      throw std::runtime_error("unknown UI mode");
+  }
+}
+
+int dispatch_click(void* display, const CellStruct& cell, ObjectClass* target) {
+  auto* bytes = reinterpret_cast<unsigned char*>(display);
+  *reinterpret_cast<CellStruct*>(bytes + 0x1174) = cell;
+  const CoordStruct coord = CellClass::Cell2Coord(cell);
+  using DecideFn = int(__thiscall*)(void*, const CellStruct*, void*, unsigned);
+  const int action = reinterpret_cast<DecideFn>(0x692610)(
+      display, &cell, target, 0);
+  using LeftUpFn = void(__thiscall*)(
+      void*, const CoordStruct*, const CellStruct*, void*, int, unsigned);
+  reinterpret_cast<LeftUpFn>(0x4AB9B0)(
+      display, &coord, &cell, target, action, 0);
+  return action;
+}
+
+
+void* find_planning_node(const CellStruct& cell) {
+  auto* items = *reinterpret_cast<void***>(0xAC4B34);
+  const int count = *reinterpret_cast<int*>(0xAC4B40);
+  if (items == nullptr || count <= 0) {
+    return nullptr;
+  }
+  using CoordFn = void(__thiscall*)(void*, CoordStruct*);
+  for (int i = 0; i < count; ++i) {
+    void* node = items[i];
+    if (node == nullptr) {
+      continue;
+    }
+    CoordStruct coord{};
+    reinterpret_cast<CoordFn>(0x6343C0)(node, &coord);
+    if ((coord.X >> 8) == cell.X && (coord.Y >> 8) == cell.Y) {
+      return node;
+    }
+  }
+  return nullptr;
+}
+
+void loop_planning_path(const CellStruct& cell) {
+  void* node = find_planning_node(cell);
+  if (node == nullptr) {
+    throw std::runtime_error("no planning node at this cell");
+  }
+  *reinterpret_cast<void**>(0xAC4C38) = node;
+  reinterpret_cast<void(*)()>(0x63AD50)();
+}
+}  // namespace
+
+namespace {
+
+template <typename T>
+void get_ui_gameloop_command(ra2yrcpp::command::ISCommand<T>* Q,
+                             std::function<void(GameCommandData*)> fn);
+
+}  // namespace
+
+auto ui_click() {
+  return get_async_cmd<ra2yrproto::commands::UiClick>([](auto* Q) {
+    auto args = Q->command_data();
+    auto* command = Q->c;
+
+    get_ui_gameloop_command(Q, [args, command](auto* cb) {
+      auto* display = DisplayClass::Instance.get();
+      if (display == nullptr) {
+        throw std::runtime_error("no display instance");
+      }
+      if (args.cell_x() < 0 || args.cell_x() > 32767 ||
+          args.cell_y() < 0 || args.cell_y() > 32767) {
+        throw std::runtime_error("cell coordinates do not fit CellStruct");
+      }
+      CellStruct cell{};
+      cell.X = static_cast<short>(args.cell_x());
+      cell.Y = static_cast<short>(args.cell_y());
+      ObjectClass* target = nullptr;
+      if (args.object_unique_id() != 0) {
+        target = find_object_by_unique_id(args.object_unique_id());
+        if (target == nullptr) {
+          throw std::runtime_error("target object is no longer available");
+        }
+      } else if (args.has_object()) {
+        target = find_object(args.object_address());
+        if (target == nullptr) {
+          throw std::runtime_error("target object is not available");
+        }
+      }
+      (void)dispatch_click(display, cell, target);
+      auto result = args;
+      result.set_clicked(true);
+      result.set_submitted(true);
+      command->command_data()->M.PackFrom(result);
+    });
+  });
+}
+
+namespace {
+
+struct UiSequenceJob {
+  std::shared_ptr<ra2yrcpp::command::iservice_cmd> command;
+  ra2yrproto::commands::UiSequence args;
+  std::function<void(GameCommandData*)> once;
+  bool is_sequence = false;
+  bool started = false;
+  int index = 0;
+  unsigned modifiers = 0;
+  int wait_start = 0;
+  int wait_frames = 0;
+  int wait_index = 0;
+  int last_action = -1;
+  std::chrono::steady_clock::time_point deadline;
+  std::chrono::steady_clock::time_point wait_deadline;
+};
+
+std::deque<UiSequenceJob> ui_sequence_queue;
+std::optional<UiSequenceJob> ui_sequence_active;
+std::mutex ui_cancel_mutex;
+std::string ui_cancel_reason;
+std::atomic_bool ui_cancel_all_requested{false};
+std::vector<std::pair<std::uint64_t, std::string>> ui_cancel_queue_requests;
+
+constexpr int kMaxUiWaitFrames = 600;
+constexpr int kMaxUiJobsPerTick = 8;
+constexpr std::size_t kMaxUiQueue = 64;
+constexpr int kMaxUiOperationsPerSequence = 256;
+constexpr int kMaxUiWaitsPerSequence = 32;
+constexpr auto kMaxUiTotalWallTime = std::chrono::seconds(20);
+constexpr auto kMaxUiWaitWallTime = std::chrono::seconds(15);
+
+std::string current_ui_cancel_reason() {
+  std::lock_guard<std::mutex> guard(ui_cancel_mutex);
+  return ui_cancel_reason.empty() ? "UI sequence cancelled" : ui_cancel_reason;
+}
+
+void request_ui_cancel_all(const char* reason) {
+  {
+    std::lock_guard<std::mutex> guard(ui_cancel_mutex);
+    ui_cancel_reason = reason == nullptr ? "UI sequence cancelled" : reason;
+  }
+  ui_cancel_all_requested.store(true, std::memory_order_release);
+}
+
+void request_ui_cancel_queue(std::uint64_t queue_id, const char* reason) {
+  std::lock_guard<std::mutex> guard(ui_cancel_mutex);
+  ui_cancel_queue_requests.emplace_back(
+      queue_id, reason == nullptr ? "connection closed" : reason);
+}
+
+bool take_ui_cancel_all(std::string* reason) {
+  if (!ui_cancel_all_requested.exchange(false, std::memory_order_acquire)) {
+    return false;
+  }
+  *reason = current_ui_cancel_reason();
+  return true;
+}
+
+void finish_ui_sequence(UiSequenceJob& job, bool ok, const std::string& error,
+                        int failed_step, int completed_steps) {
+  auto result = job.args;
+  result.set_submitted(true);
+  result.set_failed_step(failed_step);
+  result.set_error(error);
+  result.set_outcome(ok ? "ok" : "failed");
+  result.set_completed_steps(completed_steps);
+  result.set_last_action(job.last_action);
+  job.command->command_data()->M.PackFrom(result);
+  const auto frame = static_cast<std::int64_t>(Unsorted::CurrentFrame);
+  // Domain failures are part of the typed result; keep the transport result OK
+  // so the caller can read failed_step/error/outcome.
+  job.command->finish_domain(ok, frame);
+  if (!ok) {
+    eprintf("ui sequence: {}", error);
+  }
+}
+
+bool ui_sequence_over_budget(const ra2yrproto::commands::UiSequence& args) {
+  if (args.operations_size() > kMaxUiOperationsPerSequence) {
+    return true;
+  }
+  int waits = 0;
+  for (int index = 0; index < args.operations_size(); ++index) {
+    if (args.operations(index).op_case() ==
+        ra2yrproto::commands::UiOperation::kWait) {
+      ++waits;
+      if (waits > kMaxUiWaitsPerSequence) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+void cancel_ui_job(UiSequenceJob& job, const std::string& reason) {
+  if (job.is_sequence) {
+    const int failed_step = job.started ? job.wait_index : -1;
+    const int completed_steps = job.started ? job.wait_index : 0;
+    finish_ui_sequence(job, false, reason, failed_step, completed_steps);
+    return;
+  }
+  job.command->cancel(reason.c_str());
+}
+
+void cancel_ui_jobs_for_queue(std::uint64_t queue_id, const std::string& reason) {
+  if (ui_sequence_active.has_value() &&
+      ui_sequence_active->command->queue_id() == queue_id) {
+    cancel_ui_job(*ui_sequence_active, reason);
+    ui_sequence_active.reset();
+  }
+  for (auto it = ui_sequence_queue.begin(); it != ui_sequence_queue.end();) {
+    if (it->command->queue_id() == queue_id) {
+      cancel_ui_job(*it, reason);
+      it = ui_sequence_queue.erase(it);
+    } else {
+      ++it;
+    }
+  }
+}
+
+void drain_ui_cancel_requests() {
+  std::vector<std::pair<std::uint64_t, std::string>> requests;
+  {
+    std::lock_guard<std::mutex> guard(ui_cancel_mutex);
+    requests.swap(ui_cancel_queue_requests);
+  }
+  for (auto& [queue_id, reason] : requests) {
+    cancel_ui_jobs_for_queue(queue_id, reason);
+  }
+}
+
+void enqueue_ui_job(UiSequenceJob job) {
+  job.command->suspend();
+  if (ui_cancel_all_requested.load(std::memory_order_acquire)) {
+    cancel_ui_job(job, current_ui_cancel_reason());
+    return;
+  }
+  if (job.is_sequence && ui_sequence_over_budget(job.args)) {
+    cancel_ui_job(job, "UI sequence exceeds the operation or wait limit");
+    return;
+  }
+  if (ui_sequence_queue.size() >= kMaxUiQueue) {
+    cancel_ui_job(job, "UI sequence queue is full");
+    return;
+  }
+  ui_sequence_queue.push_back(std::move(job));
+}
+
+bool run_ui_sequence(UiSequenceJob& job) {
+  auto* display = DisplayClass::Instance.get();
+  if (display == nullptr) {
+    finish_ui_sequence(job, false, "no display instance", job.index, job.index);
+    return true;
+  }
+  for (; job.index < job.args.operations_size(); ++job.index) {
+    const auto& op = job.args.operations(job.index);
+    try {
+      switch (op.op_case()) {
+        case ra2yrproto::commands::UiOperation::kSetSelection: {
+          std::set<unsigned> wanted;
+          if (op.set_selection().object_unique_ids_size() > 0) {
+            for (const auto unique_id : op.set_selection().object_unique_ids()) {
+              auto* object = find_object_by_unique_id(unique_id);
+              if (object == nullptr) {
+                throw std::runtime_error(
+                    "selected object is no longer available");
+              }
+              wanted.insert(reinterpret_cast<unsigned>(object));
+            }
+          } else {
+            for (const auto address : op.set_selection().object_addresses()) {
+              wanted.insert(address);
+            }
+          }
+          if (!apply_selection(wanted)) {
+            throw std::runtime_error("selection was not fully applied");
+          }
+          break;
+        }
+        case ra2yrproto::commands::UiOperation::kSetMode:
+          apply_mode(display, static_cast<int>(op.set_mode().mode()),
+                     op.set_mode().on());
+          break;
+        case ra2yrproto::commands::UiOperation::kSetModifiers:
+          job.modifiers = 0;
+          if (op.set_modifiers().ctrl()) job.modifiers |= 1u;
+          if (op.set_modifiers().alt()) job.modifiers |= 2u;
+          if (op.set_modifiers().shift()) job.modifiers |= 4u;
+          break;
+        case ra2yrproto::commands::UiOperation::kPathLoop: {
+          const auto& loop = op.path_loop();
+          if (loop.cell_x() < 0 || loop.cell_x() > 32767 ||
+              loop.cell_y() < 0 || loop.cell_y() > 32767) {
+            throw std::runtime_error("cell coordinates do not fit CellStruct");
+          }
+          CellStruct cell{};
+          cell.X = static_cast<short>(loop.cell_x());
+          cell.Y = static_cast<short>(loop.cell_y());
+          loop_planning_path(cell);
+          break;
+        }
+        case ra2yrproto::commands::UiOperation::kClick: {
+          const auto& click = op.click();
+          if (click.cell_x() < 0 || click.cell_x() > 32767 ||
+              click.cell_y() < 0 || click.cell_y() > 32767) {
+            throw std::runtime_error("cell coordinates do not fit CellStruct");
+          }
+          CellStruct cell{};
+          cell.X = static_cast<short>(click.cell_x());
+          cell.Y = static_cast<short>(click.cell_y());
+          ObjectClass* target = nullptr;
+          if (click.object_unique_id() != 0) {
+            target = find_object_by_unique_id(click.object_unique_id());
+            if (target == nullptr) {
+              throw std::runtime_error("target object is no longer available");
+            }
+          } else if (click.has_object()) {
+            target = find_object(click.object_address());
+            if (target == nullptr) {
+              throw std::runtime_error("target object is not available");
+            }
+          }
+          ScopedForceKeys force_keys(job.modifiers);
+          job.last_action = dispatch_click(display, cell, target);
+          break;
+        }
+        case ra2yrproto::commands::UiOperation::kWait: {
+          int frames = static_cast<int>(op.wait().frames());
+          if (frames < 1) {
+            frames = 1;
+          }
+          if (frames > kMaxUiWaitFrames) {
+            throw std::runtime_error("wait exceeds the frame limit");
+          }
+          job.wait_index = job.index;
+          job.wait_start = static_cast<int>(Unsorted::CurrentFrame);
+          job.wait_frames = frames;
+          job.wait_deadline =
+              std::chrono::steady_clock::now() + kMaxUiWaitWallTime;
+          ++job.index;
+          job.command->suspend();
+          return false;
+        }
+        case ra2yrproto::commands::UiOperation::OP_NOT_SET:
+        default:
+          throw std::runtime_error("unknown UI operation");
+      }
+    } catch (const std::exception& error) {
+      finish_ui_sequence(job, false, error.what(), job.index, job.index);
+      return true;
+    }
+  }
+  finish_ui_sequence(job, true, "", -1, job.args.operations_size());
+  return true;
+}
+
+bool run_ui_job(UiSequenceJob& job) {
+  if (!job.is_sequence) {
+    try {
+      if (!job.once) {
+        throw std::runtime_error("empty UI action");
+      }
+      job.once(GameCommandData::get());
+      job.command->finish(true);
+    } catch (const std::exception& error) {
+      job.command->cancel(error.what());
+    }
+    return true;
+  }
+  return run_ui_sequence(job);
+}
+
+void start_next_ui_jobs() {
+  int budget = kMaxUiJobsPerTick;
+  while (!ui_sequence_active.has_value() && !ui_sequence_queue.empty() &&
+         budget-- > 0) {
+    ui_sequence_active.emplace(std::move(ui_sequence_queue.front()));
+    ui_sequence_queue.pop_front();
+    auto& job = *ui_sequence_active;
+    if (std::chrono::steady_clock::now() >= job.deadline) {
+      cancel_ui_job(job, "UI queue deadline exceeded");
+      ui_sequence_active.reset();
+      continue;
+    }
+    job.started = true;
+    if (!run_ui_job(job)) {
+      return;
+    }
+    ui_sequence_active.reset();
+  }
+}
+
+void reset_ui_jobs(const std::string& reason) {
+  if (ui_sequence_active.has_value()) {
+    cancel_ui_job(*ui_sequence_active, reason);
+    ui_sequence_active.reset();
+  }
+  while (!ui_sequence_queue.empty()) {
+    cancel_ui_job(ui_sequence_queue.front(), reason);
+    ui_sequence_queue.pop_front();
+  }
+}
+
+template <typename T>
+void get_ui_gameloop_command(ra2yrcpp::command::ISCommand<T>* Q,
+                             std::function<void(GameCommandData*)> fn) {
+  auto* ctx = GameCommandData::get();
+  auto* cmd = Q->c;
+  try {
+    auto shared = cmd->shared_from_this();
+    auto cancelled = std::make_shared<bool>(false);
+    cmd->set_async_handler(
+        [shared, fn = std::move(fn), cancelled](auto*) {
+          if (*cancelled) {
+            throw std::runtime_error(
+                "scenario ended before command dispatch");
+          }
+          UiSequenceJob job;
+          job.command = shared;
+          job.once = fn;
+          job.is_sequence = false;
+          job.deadline =
+              std::chrono::steady_clock::now() + kMaxUiTotalWallTime;
+          enqueue_ui_job(std::move(job));
+        });
+    ctx->put_work([shared, cancelled](bool cancel) {
+      *cancelled = cancel;
+      const auto frame = static_cast<std::int64_t>(Unsorted::CurrentFrame);
+      if (cancel) {
+        shared->log(ra2yrcpp::native_log::Phase::Error,
+                    ra2yrcpp::native_log::Result::Cancelled,
+                    ra2yrcpp::native_log::Error::Cancelled, frame);
+      }
+      shared->run_async_handler(frame);
+    });
+  } catch (...) {
+    cmd->pending().store(false);
+    throw;
+  }
+}
+
+}  // namespace
+
+namespace ra2yrcpp {
+namespace commands_game {
+
+void ui_sequence_tick() {
+  try {
+    drain_ui_cancel_requests();
+    std::string cancel_reason;
+    if (take_ui_cancel_all(&cancel_reason)) {
+      reset_ui_jobs(cancel_reason);
+    }
+    if (!ui_sequence_active.has_value()) {
+      start_next_ui_jobs();
+      return;
+    }
+    auto& job = *ui_sequence_active;
+    const auto now = std::chrono::steady_clock::now();
+    if (now >= job.deadline) {
+      cancel_ui_job(job, "UI sequence deadline exceeded");
+      ui_sequence_active.reset();
+      start_next_ui_jobs();
+      return;
+    }
+    const int frame = static_cast<int>(Unsorted::CurrentFrame);
+    if (frame < job.wait_start) {
+      cancel_ui_job(job, "UI frame counter reset");
+      ui_sequence_active.reset();
+      start_next_ui_jobs();
+      return;
+    }
+    if (now >= job.wait_deadline ||
+        frame - job.wait_start > kMaxUiWaitFrames) {
+      cancel_ui_job(job, "UI wait timed out");
+      ui_sequence_active.reset();
+      start_next_ui_jobs();
+      return;
+    }
+    if (frame < job.wait_start + job.wait_frames) {
+      return;
+    }
+    if (run_ui_sequence(job)) {
+      ui_sequence_active.reset();
+      start_next_ui_jobs();
+    }
+  } catch (const std::exception& error) {
+    OutputDebugStringA("ra2yrcpp: ui_sequence_tick failed\n");
+    if (ui_sequence_active.has_value()) {
+      cancel_ui_job(*ui_sequence_active, error.what());
+      ui_sequence_active.reset();
+    }
+    start_next_ui_jobs();
+  }
+}
+
+void ui_sequence_reset(const char* reason) {
+  ui_cancel_all_requested.store(false, std::memory_order_release);
+  reset_ui_jobs(reason == nullptr ? "UI sequence reset" : reason);
+}
+
+void ui_sequence_cancel_all(const char* reason) {
+  request_ui_cancel_all(reason);
+}
+
+void ui_sequence_cancel_queue(std::uint64_t queue_id, const char* reason) {
+  request_ui_cancel_queue(queue_id, reason);
+}
+
+}  // namespace commands_game
+}  // namespace ra2yrcpp
+
+auto ui_sequence() {
+  return get_async_cmd<ra2yrproto::commands::UiSequence>([](auto* Q) {
+    auto args = Q->command_data();
+    auto* command = Q->c;
+    get_gameloop_command(Q, [args, command](auto* cb) {
+      auto shared = command->shared_from_this();
+      UiSequenceJob job;
+      job.command = std::move(shared);
+      job.args = args;
+      job.is_sequence = true;
+      job.deadline =
+          std::chrono::steady_clock::now() + kMaxUiTotalWallTime;
+      enqueue_ui_job(std::move(job));
+    });
+  });
+}
+
+auto ui_select() {
+  return get_async_cmd<ra2yrproto::commands::UiSelect>([](auto* Q) {
+    auto args = Q->command_data();
+    auto* command = Q->c;
+
+    get_ui_gameloop_command(Q, [args, command](auto* cb) {
+      using SelectFn = bool(__thiscall*)(void*);
+      using DeselectFn = void(__thiscall*)(void*);
+      auto select = reinterpret_cast<SelectFn>(0x5F4520);
+      auto deselect = reinterpret_cast<DeselectFn>(0x5F44A0);
+
+      std::set<unsigned> wanted;
+      for (const auto address : args.object_addresses()) {
+        wanted.insert(address);
+      }
+
+      bool changed = true;
+      auto* array = TechnoClass::Array.get();
+      for (int i = 0; i < array->Count; ++i) {
+        auto* object = array->GetItem(i);
+        if (object == nullptr) {
+          continue;
+        }
+        const unsigned address = reinterpret_cast<unsigned>(object);
+        const bool should_select = wanted.count(address) != 0;
+        if (should_select && !object->IsSelected) {
+          if (object->Owner == nullptr) {
+            changed = false;
+          } else if (!select(object)) {
+            changed = false;
+          }
+        } else if (!should_select && object->IsSelected) {
+          deselect(object);
+        }
+      }
+      auto result = args;
+      result.set_changed(changed);
+      result.set_submitted(true);
+      command->command_data()->M.PackFrom(result);
+    });
+  });
+}
+
+
+auto ui_command() {
+  return get_async_cmd<ra2yrproto::commands::UiCommand>([](auto* Q) {
+    auto args = Q->command_data();
+    auto* command = Q->c;
+
+    get_ui_gameloop_command(Q, [args, command](auto* cb) {
+      using GetNameFn = const char*(__thiscall*)(const void*);
+      using ExecuteFn = void(__thiscall*)(const void*, int);
+      auto* commands = CommandClass::Array.get();
+      CommandClass* match = nullptr;
+      auto result = args;
+      for (int i = 0; i < commands->Count; ++i) {
+        auto* candidate = commands->GetItem(i);
+        if (candidate == nullptr) {
+          continue;
+        }
+        const auto* vtable = *reinterpret_cast<void* const* const*>(candidate);
+        auto get_name = reinterpret_cast<GetNameFn>(vtable[1]);
+        const char* name = get_name(candidate);
+        if (name == nullptr) {
+          continue;
+        }
+        if (args.name().empty()) {
+          result.add_available(name);
+        } else if (args.name() == name) {
+          match = candidate;
+          break;
+        }
+      }
+      if (args.name().empty()) {
+        result.set_submitted(true);
+        command->command_data()->M.PackFrom(result);
+        return;
+      }
+      if (match == nullptr) {
+        throw std::runtime_error("unknown UI command");
+      }
+      const auto* vtable = *reinterpret_cast<void* const* const*>(match);
+      auto execute = reinterpret_cast<ExecuteFn>(vtable[8]);
+      execute(match, static_cast<int>(args.wwkey()));
+      result.set_executed(true);
+      result.set_submitted(true);
+      command->command_data()->M.PackFrom(result);
+    });
+  });
+}
+
+
+auto ui_right_click() {
+  return get_async_cmd<ra2yrproto::commands::UiRightClick>([](auto* Q) {
+    auto args = Q->command_data();
+    auto* command = Q->c;
+
+    get_ui_gameloop_command(Q, [args, command](auto* cb) {
+      auto* display = DisplayClass::Instance.get();
+      if (display == nullptr) {
+        throw std::runtime_error("no display instance");
+      }
+      using RightClickFn = void(__thiscall*)(void*, unsigned);
+      reinterpret_cast<RightClickFn>(0x693840)(display, 0);
+      auto result = args;
+      result.set_clicked(true);
+      result.set_submitted(true);
+      command->command_data()->M.PackFrom(result);
+    });
+  });
+}
+
+
+auto ui_sidebar_tab() {
+  return get_async_cmd<ra2yrproto::commands::UiSidebarTab>([](auto* Q) {
+    auto args = Q->command_data();
+    auto* command = Q->c;
+
+    get_ui_gameloop_command(Q, [args, command](auto* cb) {
+      if (args.tab() < 0 || args.tab() > 3) {
+        throw std::runtime_error("sidebar tab must be 0..3");
+      }
+      auto* display = DisplayClass::Instance.get();
+      if (display == nullptr) {
+        throw std::runtime_error("no display instance");
+      }
+      using SetTabFn = void(__thiscall*)(void*, int);
+      reinterpret_cast<SetTabFn>(0x6A7590)(display, args.tab());
+      auto result = args;
+      result.set_submitted(true);
+      command->command_data()->M.PackFrom(result);
+    });
+  });
+}
+
+
+auto ui_place_building() {
+  return get_async_cmd<ra2yrproto::commands::UiPlaceBuilding>([](auto* Q) {
+    auto args = Q->command_data();
+    auto* command = Q->c;
+
+    get_ui_gameloop_command(Q, [args, command](auto* cb) {
+      auto* display = DisplayClass::Instance.get();
+      if (display == nullptr) {
+        throw std::runtime_error("no display instance");
+      }
+      if (args.cell_x() < 0 || args.cell_x() > 32767 ||
+          args.cell_y() < 0 || args.cell_y() > 32767) {
+        throw std::runtime_error("cell coordinates do not fit CellStruct");
+      }
+      auto* ctx = cb->get_state_context();
+      const auto* player = ctx->current_player();
+      if (player == nullptr) {
+        throw std::runtime_error("no local player house");
+      }
+      const auto* factory = ctx->find_factory([&](const auto& v) {
+        return v.object() == args.object_address();
+      });
+      if (factory == nullptr) {
+        throw std::runtime_error("completed building has no factory");
+      }
+      // 0x4FB840 takes (player, FactoryClass*, BuildingClass*): the factory
+      // provides the build data and the building provides the type. Passing
+      // the building in the factory slot leaves CurrentBuildingType null and
+      // the next placement tick dereferences it.
+      auto* building = reinterpret_cast<BuildingClass*>(
+          static_cast<std::uintptr_t>(args.object_address()));
+      auto* house = reinterpret_cast<HouseClass*>(player->self());
+      // The engine keeps the placement type in 0x880990. A rejected click
+      // leaves it set so the player can try another cell; reuse that mode
+      // instead of failing the begin call.
+      auto* active_type = *reinterpret_cast<BuildingTypeClass**>(0x880990);
+      if (active_type != nullptr) {
+        if (active_type != building->Type) {
+          throw std::runtime_error(
+              "another building is already being placed; right-click to cancel it");
+        }
+      } else {
+        FactoryClass* native_factory = nullptr;
+        if (auto* factories = FactoryClass::Array.get()) {
+          for (auto* candidate : *factories) {
+            if (candidate != nullptr && candidate->Object == building &&
+                candidate->Owner == house) {
+              native_factory = candidate;
+              break;
+            }
+          }
+        }
+        if (native_factory == nullptr) {
+          throw std::runtime_error("completed building has no live factory");
+        }
+        using BeginPlaceFn = bool(__thiscall*)(void*, void*, void*);
+        const bool begun = reinterpret_cast<BeginPlaceFn>(0x4FB840)(
+            reinterpret_cast<void*>(house),
+            reinterpret_cast<void*>(native_factory),
+            reinterpret_cast<void*>(building));
+        if (!begun) {
+          throw std::runtime_error("cannot begin building placement");
+        }
+      }
+      CellStruct cell{};
+      cell.X = static_cast<short>(args.cell_x());
+      cell.Y = static_cast<short>(args.cell_y());
+      // Let the engine's own click decision validate the cell; an invalid
+      // cell keeps the placement mode so the caller can try another cell.
+      const int action = dispatch_click(display, cell, nullptr);
+      auto result = args;
+      result.set_placed(action != 0);
+      result.set_submitted(true);
+      command->command_data()->M.PackFrom(result);
+    });
+  });
+}
+
+
+auto ui_superweapon() {
+  return get_async_cmd<ra2yrproto::commands::UiSuperweapon>([](auto* Q) {
+    auto args = Q->command_data();
+    auto* command = Q->c;
+
+    get_ui_gameloop_command(Q, [args, command](auto* cb) {
+      auto* display = DisplayClass::Instance.get();
+      if (display == nullptr) {
+        throw std::runtime_error("no display instance");
+      }
+      auto* player = *reinterpret_cast<HouseClass**>(0xA83D4C);
+      if (player == nullptr) {
+        throw std::runtime_error("no local player house");
+      }
+      const int count = *reinterpret_cast<int*>(
+          reinterpret_cast<unsigned char*>(player) + 0x264);
+      if (args.index() < 0 || args.index() >= count) {
+        throw std::runtime_error("superweapon index is out of range");
+      }
+      if (args.cell_x() < 0 || args.cell_x() > 32767 ||
+          args.cell_y() < 0 || args.cell_y() > 32767) {
+        throw std::runtime_error("cell coordinates do not fit CellStruct");
+      }
+      ObjectClass* target = nullptr;
+      if (args.has_object()) {
+        auto* array = TechnoClass::Array.get();
+        for (int i = 0; i < array->Count; ++i) {
+          auto* object = array->GetItem(i);
+          if (object != nullptr &&
+              reinterpret_cast<unsigned>(object) == args.object_address()) {
+            target = object;
+            break;
+          }
+        }
+        if (target == nullptr) {
+          throw std::runtime_error("superweapon target is not available");
+        }
+      }
+      auto* bytes = reinterpret_cast<unsigned char*>(display);
+      // A residual sidebar mode (repair/sell/beacon/waypoint) can consume the
+      // click and make DecideAction look successful without launching.
+      apply_mode(display, ra2yrproto::commands::UI_MODE_REPAIR, false);
+      apply_mode(display, ra2yrproto::commands::UI_MODE_SELL, false);
+      apply_mode(display, ra2yrproto::commands::UI_MODE_BEACON, false);
+      apply_mode(display, ra2yrproto::commands::UI_MODE_WAYPOINT, false);
+      *reinterpret_cast<int*>(bytes + 0x11B8) = args.index();
+      bytes[0x11B0] = 0;
+      bytes[0x11B1] = 0;
+      bytes[0x11B2] = 0;
+      bytes[0x11B3] = 0;
+      bytes[0x11B4] = 0;
+
+      CellStruct cell{};
+      cell.X = static_cast<short>(args.cell_x());
+      cell.Y = static_cast<short>(args.cell_y());
+      const CoordStruct coord = CellClass::Cell2Coord(cell);
+      using DecideFn = int(__thiscall*)(void*, const CellStruct*, void*, unsigned);
+      const int action = reinterpret_cast<DecideFn>(0x692610)(
+          display, &cell, target, 0);
+      if (action == 0) {
+        throw std::runtime_error("superweapon has no action for this target");
+      }
+      using LeftUpFn = void(__thiscall*)(
+          void*, const CoordStruct*, const CellStruct*, void*, int, unsigned);
+      reinterpret_cast<LeftUpFn>(0x4AB9B0)(
+          display, &coord, &cell, target, action, 0);
+      *reinterpret_cast<int*>(bytes + 0x11B8) = -1;
+      auto result = args;
+      result.set_fired(true);
+      result.set_submitted(true);
+      command->command_data()->M.PackFrom(result);
+    });
+  });
+}
+
+
+auto ui_sidebar_cameo() {
+  return get_async_cmd<ra2yrproto::commands::UiSidebarCameo>([](auto* Q) {
+    auto args = Q->command_data();
+    auto* command = Q->c;
+
+    get_ui_gameloop_command(Q, [args, command](auto* cb) {
+      if (args.tab() < 0 || args.tab() > 3) {
+        throw std::runtime_error("sidebar tab must be 0..3");
+      }
+      auto* display = DisplayClass::Instance.get();
+      if (display == nullptr) {
+        throw std::runtime_error("no display instance");
+      }
+      // Enumeration must not change the active tab: switching through every
+      // tab leaves the empty last tab visible and makes the cameo icons vanish.
+      // Only a real click needs the tab active; the cameo objects exist for all
+      // tabs, so the scan itself is side-effect free.
+      if (args.item_type() >= 0) {
+        using SetTabFn = void(__thiscall*)(void*, int);
+        reinterpret_cast<SetTabFn>(0x6A7590)(display, args.tab());
+      }
+
+      auto* base = reinterpret_cast<unsigned char*>(0xB07E80);
+      auto* wanted_parent = reinterpret_cast<unsigned char*>(display) +
+                            0x1544 + args.tab() * 0xF94;
+      void* match = nullptr;
+      auto result = args;
+      for (int i = 0; i < 0xF0; ++i) {
+        auto* cameo = base + i * 0x38;
+        if (*reinterpret_cast<unsigned*>(cameo) != 0x7F2FCCu) {
+          continue;
+        }
+        auto* parent = *reinterpret_cast<unsigned char**>(cameo + 0x2C);
+        if (parent != wanted_parent) {
+          continue;
+        }
+        const int row = *reinterpret_cast<int*>(parent + 0x44);
+        const int pos = *reinterpret_cast<int*>(cameo + 0x30);
+        const int idx = pos + row * 2;
+        const int count = *reinterpret_cast<int*>(parent + 0x54);
+        if (idx < 0 || idx >= count) {
+          continue;
+        }
+        auto* build_type = parent + 0x58 + idx * 0x34;
+        const int item_index = *reinterpret_cast<int*>(build_type);
+        const int item_type = *reinterpret_cast<int*>(build_type + 4);
+        if (args.item_type() < 0) {
+          result.add_available(std::to_string(item_type) + ":" +
+                               std::to_string(item_index));
+        } else if (item_type == args.item_type() &&
+                   item_index == args.item_index()) {
+          match = cameo;
+          break;
+        }
+      }
+      if (args.item_type() < 0) {
+        result.set_submitted(true);
+        command->command_data()->M.PackFrom(result);
+        return;
+      }
+      if (match == nullptr) {
+        throw std::runtime_error("sidebar cameo is not available");
+      }
+      using ActionFn = bool(__thiscall*)(void*, unsigned, unsigned*, unsigned);
+      unsigned key = 0;
+      auto action = reinterpret_cast<ActionFn>(0x6AAD00);
+      const unsigned flags = args.right_click() ? 0x10u : 0x1u;
+      const unsigned modifier = args.shift() ? 1u : 0u;
+      const bool clicked = action(match, flags, &key, modifier);
+      if (!args.right_click()) {
+        // Real mouse input sends a matching left-up after left-press; without
+        // it the cameo can keep its pressed visual state until a redraw.
+        action(match, 0x8u, &key, 0u);
+      }
+      result.set_clicked(clicked);
+      result.set_submitted(true);
+      command->command_data()->M.PackFrom(result);
+    });
+  });
+}
+
+
+
+
 std::map<std::string, ra2yrcpp::command::iservice_cmd::handler_t>
 ra2yrcpp::commands_game::get_commands() {
   return {
@@ -1117,6 +2184,15 @@ ra2yrcpp::commands_game::get_commands() {
       launch_chronosphere(), //
       place_beacon(),        //
       remove_beacon(),       //
-      set_beacon_text()      //
+      set_beacon_text(),     //
+      ui_click(),            //
+      ui_sequence(),         //
+      ui_select(),           //
+      ui_command(),          //
+      ui_right_click(),      //
+      ui_sidebar_tab(),      //
+      ui_place_building(),   //
+      ui_superweapon(),      //
+      ui_sidebar_cameo(),    //
   };
 }

@@ -343,6 +343,15 @@ message Object {
   TargetClass target = 31;
   // Raw target pointer, used to map the target onto a pooled observation.
   uint32 pointer_target = 32;
+  // Whether the building type can lead a production line (factory or
+  // construction yard). A UI-set primary on anything else is a no-op.
+  bool can_be_primary_factory = 36;
+  // Engine AbstractClass::UniqueID. Internal identity only: it is global and
+  // not fog-filtered, so it must not become the public observation id.
+  uint32 unique_id = 37;
+  // 0 = not computed, 1 = visible, 2 = hidden. Computed by the engine-side
+  // projection so the client does not need its own shroud rule.
+  uint32 visibility = 38;
   // Reserved for a future safe native footprint check. The parser keeps it
   // false because MapClass/GetBuilding is unsafe during scenario loading; the
   // Python projection derives building visibility from the map cells instead.
@@ -699,6 +708,18 @@ message MatchScore {
   int32 score = 7;
 }
 
+// Diff of the local player's visible objects between snapshots.
+message ObjectDiff {
+  uint32 frame = 1;
+  uint32 revision = 2;
+  // True for the first snapshot after a reset or frame rollback.
+  bool full = 3;
+  repeated Object added = 4;
+  repeated Object updated = 5;
+  // Stable Engine UniqueIDs that left the visible set.
+  repeated uint32 removed = 6;
+}
+
 message StorageValue {
   GameState game_state = 1;
   MapData map_data = 2;
@@ -706,6 +727,9 @@ message StorageValue {
   EventListsSnapshot event_buffer = 4;
   MapDataSoA map_data_soa = 5;
   GameState load_state = 6;
+  // Lightweight current-frame read; does not project objects or the map.
+  uint32 current_frame = 7;
+  ObjectDiff object_diff = 8;
 }
 
 enum UnitAction {

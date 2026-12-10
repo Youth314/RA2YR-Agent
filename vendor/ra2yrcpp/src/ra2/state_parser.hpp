@@ -170,6 +170,16 @@ parse_AbstractTypeClasses(
     ra2::abi::ABIGameMD* abi);
 
 void parse_Objects(ra2yrproto::ra2yr::GameState* G, ra2::abi::ABIGameMD* abi);
+
+// Mark each object visible/hidden for the local player using the map snapshot.
+// Buildings count as visible when any footprint cell is visible.
+void mark_visible_objects(ra2yrproto::ra2yr::GameState* G,
+                          const ra2yrproto::ra2yr::MapData& map);
+
+// Build the visible-object diff for this snapshot. The cache is process-local;
+// a frame rollback or leaving IN_GAME makes the next diff full again.
+void update_object_diff(ra2yrproto::ra2yr::GameState* G,
+                        ra2yrproto::ra2yr::ObjectDiff* diff);
 void parse_HouseClasses(ra2yrproto::ra2yr::GameState* G);
 
 //: Fill the score screen totals; empty until the game has built them.

@@ -4,6 +4,7 @@
 #include "ra2yrproto/ra2yr.pb.h"
 
 #include "auto_thread.hpp"
+#include "commands_game.hpp"
 #include "constants.hpp"
 #include "hook.hpp"
 #include "instrumentation_service.hpp"
@@ -187,6 +188,9 @@ struct StateSave : public GameDataInterface {
                      gbuf->mutable_cells_difference());
       update_MapData(sval->mutable_map_data(), gbuf->cells_difference());
     }
+
+    ra2::mark_visible_objects(gbuf, sval->map_data());
+    ra2::update_object_diff(gbuf, sval->mutable_object_diff());
 
     if (initial_state == nullptr) {
       initial_state = data()->sv.mutable_initial_game_state();
@@ -589,6 +593,7 @@ void prepare_match(MainData* main) {
   // Cancel callbacks before invalidating their scenario data; never run them in
   // the next match and never truncate the existing recording streams.
   GameCommandData::get()->stop_work();
+  ra2yrcpp::commands_game::ui_sequence_reset("scenario changed");
   StateSave::get()->reset_scenario();
   SaveTrafficData::get()->start_recording();
   data->sv.Clear();
@@ -1123,6 +1128,7 @@ DEFINE_HOOK(0x72dfb0, ExitGameLoop, 0x6) {
   try {
     auto* data = M->data();
     GameCommandData::get()->stop_work();
+    ra2yrcpp::commands_game::ui_sequence_reset("match exited");
     const auto was_loading = data->match_events.stage == MatchEvents::Stage::loading;
     if (data->match_events.ended()) {
       const auto* player = HouseClass::CurrentPlayer.get();
@@ -1200,6 +1206,7 @@ DEFINE_HOOK(0x55de4f, GameLoopBegin, 0x7) {
   }
 
   GameCommandData::get()->consume_work();
+  ra2yrcpp::commands_game::ui_sequence_tick();
 
   return 0U;
 };

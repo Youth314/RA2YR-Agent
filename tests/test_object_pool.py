@@ -30,7 +30,7 @@ class ObjectPoolTests(unittest.TestCase):
         self.assertEqual(result["returned"], 1)
         self.assertEqual(result["frame"], 42)
         self.assertEqual(result["current_player_house_id"], 0)
-        self.assertEqual(reader.calls, ["game_state", "map_data"])
+        self.assertEqual(reader.calls, ["game_state", "map_data", "object_diff"])
         row = result["units"][0]
         self.assertEqual(set(row), {"id", "type_id", "type_name", "type_name_zh",
                                     "is_mine", "health", "position"})
@@ -78,7 +78,7 @@ class ObjectPoolTests(unittest.TestCase):
         self.assertEqual(result["units"][0]["health"]["current"], 10)
         self.assertEqual(result["units"][0]["id"], first["id"])
         self.assertEqual(result["units"][0]["observed_frame"], 43)
-        self.assertEqual(reader.calls, ["game_state", "map_data"] * 2)
+        self.assertEqual(reader.calls, ["game_state", "map_data", "object_diff"] * 2)
 
     def test_never_seen_hidden_objects_are_not_revealed(self):
         reader, engine = self.make_engine([
@@ -115,10 +115,8 @@ class ObjectPoolTests(unittest.TestCase):
         reader.state.current_frame = 44
         reader.map.cells[left] = NS(shrouded=True)
         self.assertEqual(engine.query_buildings()["returned"], 0)
-        hidden = engine.query_buildings(visible=False, fields=["*"])["buildings"][0]
-        self.assertEqual(hidden["id"], first["id"])
-        self.assertEqual(hidden["observed_frame"], 43)
-        with self.assertRaisesRegex(QueryValidationError, "not currently observed"):
+        self.assertEqual(engine.query_buildings(visible=False)["buildings"], [])
+        with self.assertRaisesRegex(QueryValidationError, "unknown or expired"):
             engine._pool.resolve_address(first["id"])
 
     def test_occluded_cell_drops_the_object_into_history(self):
@@ -127,11 +125,9 @@ class ObjectPoolTests(unittest.TestCase):
         reader.map.cells[5].shrouded = True
         reader.state.current_frame = 43
         self.assertEqual(engine.query_units()["units"], [])
-        hidden = engine.query_units(visible=False, fields=["*"])["units"][0]
-        self.assertEqual(hidden["id"], original["id"])
-        self.assertEqual(hidden["observed_frame"], 42)
+        self.assertEqual(engine.query_units(visible=False)["units"], [])
 
-    def test_hidden_attributes_are_frozen_and_reappearance_retains_identity(self):
+    def test_hidden_object_retires_id_and_reappearance_gets_a_new_id(self):
         reader, engine = self.make_engine()
         original = engine.query_units(fields=["*"])["units"][0]
         reader.map.cells[5].shrouded = True
@@ -143,14 +139,13 @@ class ObjectPoolTests(unittest.TestCase):
         obj.coordinates.z = 99
         self.assertEqual(engine.query_units()["units"], [])
         self.assertEqual(engine.query_units()["units"], [])
-        hidden = engine.query_units(visible=False, fields=["*"])["units"][0]
-        self.assertEqual(hidden, {**original, "visible": False})
-        self.assertEqual(engine.query_units(owner="self", visible=None)["returned"], 1)
+        self.assertEqual(engine.query_units(visible=False)["units"], [])
+        self.assertEqual(engine.query_units(owner="self", visible=None)["returned"], 0)
         self.assertEqual(engine.query_units(owner=1, visible=None)["returned"], 0)
         reader.map.cells[5].shrouded = False
         reader.state.current_frame = 44
         row = engine.query_units(fields=["*"])["units"][0]
-        self.assertEqual(row["id"], original["id"])
+        self.assertNotEqual(row["id"], original["id"])
         self.assertEqual(row["health"]["current"], 1)
         self.assertEqual(row["observed_frame"], 44)
         self.assertTrue(row["visible"])
@@ -162,10 +157,7 @@ class ObjectPoolTests(unittest.TestCase):
         reader.state.current_frame = 43
         engine.query_units()
         self.assertEqual(engine.query_units()["units"], [])
-        hidden = engine.query_units(visible=False, fields=["*"])["units"][0]
-        self.assertEqual(hidden, {**original, "visible": False})
-        self.assertNotIn("alive", hidden)
-        self.assertNotIn("dead", hidden)
+        self.assertEqual(engine.query_units(visible=False)["units"], [])
         reader.state.objects = [unit(pointer_self=901)]
         reader.state.current_frame += 1
         new_id = engine.query_units()["units"][0]["id"]
@@ -296,6 +288,13 @@ class ObjectPoolTests(unittest.TestCase):
                          [row["id"] for row in original["units"]])
         self.assertEqual(retried["units"][0]["health"]["current"], 1)
 
+    def test_pool_generation_changes_on_reset(self):
+        from ra2yr_agent.engine.object_pool import ObjectPool
+        pool = ObjectPool()
+        first = pool.generation
+        pool.reset()
+        self.assertGreater(pool.generation, first)
+
     def test_persistent_raw_address_keeps_id_even_if_attributes_change(self):
         reader, engine = self.make_engine()
         original_id = engine.query_units()["units"][0]["id"]
@@ -306,6 +305,14 @@ class ObjectPoolTests(unittest.TestCase):
         self.assertEqual(row["id"], original_id)
         self.assertEqual(row["owner_house_id"], 1)
         self.assertEqual(row["health"]["current"], 100)
+
+    def test_same_address_with_a_new_unique_id_gets_a_new_public_id(self):
+        reader, engine = self.make_engine()
+        original_id = engine.query_units()["units"][0]["id"]
+        reader.state.current_frame = 43
+        reader.state.objects[0].unique_id = 999
+        row = engine.query_units()["units"][0]
+        self.assertNotEqual(row["id"], original_id)
 
     def test_mcp_refreshes_once_per_query_and_serializes_readable_enums(self):
         reader, engine = self.make_engine()
@@ -322,8 +329,48 @@ class ObjectPoolTests(unittest.TestCase):
             self.assertEqual(data["returned"], 1)
             self.assertEqual(data["units"][0]["mission"], {"value": 2, "name": "MOVE"})
             self.assertEqual(response["result"]["structuredContent"], data)
-        self.assertEqual(reader.calls, ["game_state", "map_data"] * 2)
+        self.assertEqual(reader.calls, ["game_state", "map_data", "object_diff"] * 2)
 
+
+class ObjectDiffPoolTests(unittest.TestCase):
+    @staticmethod
+    def row(unique_id, health=75):
+        return {"unique_id": unique_id, "type_id": "GI", "type_name": "GI",
+                "type_name_zh": "美国大兵", "owner_house_id": 0, "is_mine": True,
+                "mission": 2, "veterancy": None,
+                "health": {"current": health, "maximum": 125},
+                "position": {"x": 257, "y": 257, "z": 0, "cell_x": 1, "cell_y": 1}}
+
+    def test_full_diff_allocates_and_reconciles_ids(self):
+        pool = ObjectPool(capacity=4)
+        pool.apply_diff([("units", self.row(11)), ("units", self.row(22))],
+                        [], full=True, frame=1, player_id=0)
+        ids = {uid: pool._slots[slot]["data"]["id"]
+               for uid, slot in pool._by_unique.items()}
+        self.assertEqual(set(ids), {11, 22})
+        pool.apply_diff([("units", self.row(11)), ("units", self.row(33))],
+                        [], full=True, frame=2, player_id=0)
+        rows = {uid: pool._slots[slot]["data"]["id"]
+                for uid, slot in pool._by_unique.items()}
+        self.assertEqual(rows[11], ids[11])
+        self.assertNotIn(33, ids)
+        self.assertNotEqual(rows[33], ids[11])
+
+    def test_updated_preserves_id_and_removed_then_added_changes_it(self):
+        pool = ObjectPool(capacity=4)
+        pool.apply_diff([("units", self.row(11))], [], full=True,
+                        frame=1, player_id=0)
+        old = pool.query_units()["units"][0]["id"]
+        pool.apply_diff([("units", self.row(11, health=50))], [], full=False,
+                        frame=2, player_id=0)
+        updated = pool.query_units()["units"][0]
+        self.assertEqual(updated["id"], old)
+        self.assertEqual(updated["health"]["current"], 50)
+        pool.apply_diff([], [11], full=False, frame=3, player_id=0)
+        self.assertEqual(pool.query_units()["units"], [])
+        pool.apply_diff([("units", self.row(11))], [], full=False,
+                        frame=4, player_id=0)
+        self.assertNotEqual(pool.query_units()["units"][0]["id"], old)
 
 class FixedPoolStorageTests(unittest.TestCase):
     @staticmethod
@@ -343,24 +390,24 @@ class FixedPoolStorageTests(unittest.TestCase):
         self.assertEqual(len(pool._slots), 65536)
         self.assertEqual(pool._by_address[900], 0)
 
-    def test_retirement_preserves_history_until_lowest_free_slot_is_reused(self):
+    def test_retirement_clears_rows_and_reuses_lowest_slot(self):
         pool = ObjectPool(capacity=3)
         pool.update({900, 901, 902},
                     [(p, "units", self.row()) for p in (900, 901, 902)],
                     frame=42, player_id=0)
         ids = [row["id"] for row in pool.query_units()["units"]]
         pool.update({901}, [], frame=43, player_id=0)
-        self.assertFalse(pool._slots[0]["alive"])
-        self.assertFalse(pool._slots[2]["alive"])
-        self.assertTrue(pool._slots[1]["alive"])
-        self.assertEqual(pool.query_units(visible=False)["returned"], 3)
+        self.assertIsNone(pool._slots[0])
+        self.assertIsNone(pool._slots[2])
+        self.assertIsNone(pool._slots[1])
+        self.assertEqual(pool.query_units(visible=False)["returned"], 0)
         pool.update({901, 903}, [(903, "units", self.row())], frame=44, player_id=0)
         self.assertEqual(pool._by_address[903], 0)
         self.assertEqual(len(pool._slots), 3)
         self.assertEqual(pool.query_units(id=ids[0], visible=None)["units"], [])
-        self.assertEqual(pool.query_units(id=ids[2], visible=False)["returned"], 1)
+        self.assertEqual(pool.query_units(id=ids[2], visible=False)["returned"], 0)
         new_id = pool.query_units()["units"][0]["id"]
-        self.assertGreater(new_id, max(ids))
+        self.assertNotIn(new_id, ids)
 
     def test_capacity_failure_is_atomic_even_with_retirements(self):
         from copy import deepcopy
@@ -389,7 +436,7 @@ class FixedPoolStorageTests(unittest.TestCase):
         pool.reset()
         self.assertEqual(pool.query_units(visible=None)["units"], [])
         pool.update({900}, [(900, "units", self.row())], frame=43, player_id=0)
-        self.assertGreater(pool.query_units()["units"][0]["id"], old_id)
+        self.assertNotEqual(pool.query_units()["units"][0]["id"], old_id)
 
 
 if __name__ == "__main__":

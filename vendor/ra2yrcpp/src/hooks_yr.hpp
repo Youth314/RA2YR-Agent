@@ -142,22 +142,24 @@ void get_gameloop_command(const ra2yrcpp::command::ISCommand<T>* Q,
                           std::function<void(GameCommandData*)> fn) {
   auto* ctx = GameCommandData::get();
   auto* cmd = Q->c;
-  auto cancelled = std::make_shared<bool>(false);
-  cmd->set_async_handler([ctx, fn, cancelled](auto*) {
-    if (*cancelled) {
-      throw std::runtime_error("scenario ended before command dispatch");
-    }
-    fn(ctx);
-  });
   try {
-    ctx->put_work([cmd, cancelled](bool cancel) {
+    auto shared = cmd->shared_from_this();
+    auto cancelled = std::make_shared<bool>(false);
+    cmd->set_async_handler([ctx, fn, cancelled](auto*) {
+      if (*cancelled) {
+        throw std::runtime_error("scenario ended before command dispatch");
+      }
+      fn(ctx);
+    });
+    ctx->put_work([shared, cancelled](bool cancel) {
       *cancelled = cancel;
       const auto frame = static_cast<std::int64_t>(Unsorted::CurrentFrame);
       if (cancel) {
-        cmd->log(native_log::Phase::Error, native_log::Result::Cancelled,
-                 native_log::Error::Cancelled, frame);
+        shared->log(native_log::Phase::Error,
+                    native_log::Result::Cancelled,
+                    native_log::Error::Cancelled, frame);
       }
-      cmd->run_async_handler(frame);
+      shared->run_async_handler(frame);
     });
   } catch (...) {
     // Initial dispatch will publish its error; no async callback was accepted.

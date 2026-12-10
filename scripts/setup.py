@@ -15,7 +15,6 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from ra2yr_agent.actions.loader import seed_defaults  # noqa: E402
 from ra2yr_agent.paths import AREAS, AgentHome, HOME_ENV  # noqa: E402
 
 if __package__:
@@ -64,10 +63,8 @@ def initialize(home: AgentHome, *, import_config: Path | None = None,
                 prepare_game.read_config(source)
             else:
                 from ra2yr_agent.actions import ACTION_NAMES
-                from ra2yr_agent.actions.loader import action_id, load_actions
                 from ra2yr_agent.mcp.config import load_settings
-                loaded = load_actions(home)
-                load_settings(source, known=ACTION_NAMES | {action_id(action) for action in loaded.actions})
+                load_settings(source, known=ACTION_NAMES)
         else:
             document = {"default": True, "tools": {}}
             if name.startswith("game-"):
@@ -186,7 +183,6 @@ def parser() -> argparse.ArgumentParser:
     init.add_argument("--confirm-import", action="store_true")
     doctor = commands.add_parser("check", help="read-only prerequisite checks; not a full runtime acceptance")
     doctor.add_argument("--stage", dest="check_stage", choices=("build", "prepare", "dsh"), default="build")
-    commands.add_parser("init-learning", help="initialize the independent learning Git repository and development links")
     commands.add_parser("env", help="print POSIX shell exports; evaluate explicitly in your shell")
     execute = commands.add_parser("run", help="run a command with this HOME and pinned config paths")
     execute.add_argument("command", nargs=argparse.REMAINDER)
@@ -221,15 +217,6 @@ def main(argv: list[str] | None = None) -> int:
             print("Checks are preliminary; prepare validates hashes, ownership and Windows interop again.")
             return 0 if all(ok for ok, _ in checks) else 1
         require_initialized(home)
-        if args.stage == "init-learning":
-            from ra2yr_agent.learning.workspace import initialize_learning
-            messages = initialize_learning(home)
-            seeded = seed_defaults(home)
-            if seeded is not None:
-                messages.append(f"created {seeded}")
-            for message in messages:
-                print(message)
-            return 0
         if args.stage == "env":
             env = environment(home)
             for key in (HOME_ENV, "RA2YR_GAME_CONFIG", "RA2YR_ACTIONS_CONFIG", "RA2YR_AGENT_ROOT", "RA2YR_PYTHON"):

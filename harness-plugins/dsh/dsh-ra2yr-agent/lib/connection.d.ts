@@ -68,6 +68,8 @@ export declare class Ra2yrConnection extends Service {
     get startupFailure(): unknown;
     /** Call one tool on behalf of a session. */
     call(tool: string, args: unknown, agent: Agent | undefined, signal: AbortSignal | undefined): Promise<CallToolResult>;
+    /** Call one tool as a fixed caller identity, for profile-global host surfaces. */
+    callAs(caller: string, tool: string, args: unknown): Promise<CallToolResult>;
 }
 /**
  * Publish the connection for the profile.

@@ -33,6 +33,15 @@ ASYNC_COMMAND_TYPES = frozenset(
         "ra2yrproto.commands.SetBeaconText",
         "ra2yrproto.commands.SetPrimaryFactory",
         "ra2yrproto.commands.SetRallyPoint",
+        "ra2yrproto.commands.UiClick",
+        "ra2yrproto.commands.UiSequence",
+        "ra2yrproto.commands.UiSelect",
+        "ra2yrproto.commands.UiCommand",
+        "ra2yrproto.commands.UiRightClick",
+        "ra2yrproto.commands.UiSidebarTab",
+        "ra2yrproto.commands.UiPlaceBuilding",
+        "ra2yrproto.commands.UiSuperweapon",
+        "ra2yrproto.commands.UiSidebarCameo",
         "ra2yrproto.commands.UnitOrder",
     }
 )

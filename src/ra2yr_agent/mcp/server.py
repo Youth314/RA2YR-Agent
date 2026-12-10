@@ -5,10 +5,8 @@ from __future__ import annotations
 import concurrent.futures
 import json
 import logging
-import shutil
 import sys
 import time
-import uuid
 
 from ra2yr_agent.observability import record, trace_context
 from pathlib import Path
@@ -20,10 +18,12 @@ from ra2yr_agent.actions.runtime import ActionRuntime, Trigger
 from ra2yr_agent.engine.ra2yrcpp.client import RA2YRCppError
 from ra2yr_agent.engine_port.errors import ActionError
 from ra2yr_agent.mcp.catalog import ToolCatalog, build_catalog
+from ra2yr_agent.mcp.events import EventHub
 from ra2yr_agent.mcp.errors import (ToolError, game_disconnected, match_ended,
                                    seat_key_invalid, seat_not_bound, seat_taken_over,
                                    seat_unknown)
 from ra2yr_agent.mcp.matches import MatchError
+from ra2yr_agent.mcp.router import SessionRouter
 from ra2yr_agent.mcp.presentation import readable_value
 from ra2yr_agent.prompts import mcp_instructions
 from ra2yr_agent.runtime import GameProcessError
@@ -37,6 +37,9 @@ MAX_LINE_LENGTH = 1_048_576
 
 #: Request metadata key carrying the calling session, set by the client plugin.
 CLIENT_META = "ra2yr/client"
+
+#: Request metadata key naming the session workspace `game_python` may use.
+WORKSPACE_META = "ra2yr/workspace"
 
 
 class MCPServer:
@@ -55,6 +58,14 @@ class MCPServer:
         self._output_lock = RLock()
         self._runtimes: dict[int, ActionRuntime] = {}
         self._runtime_lock = RLock()
+        self._seat_locks: dict[str, RLock] = {}
+        self._seat_locks_guard = RLock()
+        self._game_runners: dict[str, Any] = {}
+        self._game_runners_guard = RLock()
+        self._events = EventHub(self._notify_client)
+        self._event_ports: set[int] = set()
+        self._event_clients: dict[int, str] = {}
+        self._router = SessionRouter(name="ra2yr")
         self.action_timeout = 300.0
 
     @staticmethod
@@ -65,6 +76,25 @@ class MCPServer:
             return None
         value = meta.get(CLIENT_META)
         return value if isinstance(value, str) and value else None
+
+    def _notify_client(self, client: str, envelope: dict[str, Any]) -> None:
+        self._notify({**envelope, "target": client})
+
+    def _bind_events(self, port: Any, client: str | None) -> None:
+        if not client or not hasattr(port, "subscribe_events"):
+            return
+        key = id(port)
+        self._event_clients[key] = client
+        if key in self._event_ports:
+            return
+
+        def handle(envelope: dict[str, Any], key: int = key) -> None:
+            target = self._event_clients.get(key)
+            if target:
+                self._events.handle(target, envelope)
+
+        port.subscribe_events(handle)
+        self._event_ports.add(key)
 
     def _notify_seat(self, seat: Any, envelope: dict[str, Any]) -> None:
         """Deliver one seat's notice to its current holder before lifecycle cleanup."""
@@ -152,6 +182,7 @@ class MCPServer:
             raise seat_unknown(
                 "当前 MCP 还没有对局；先调用 register_match 注册配置，再用 connect_seat 接管")
         port = self._registry.engine(seat)
+        self._bind_events(port, client)
         port.set_notice_sink(lambda envelope, seat=seat: self._notify_seat(seat, envelope))
         self._runtime_for(port)
         start = getattr(port, "start_events", None)
@@ -301,9 +332,11 @@ class MCPServer:
         name = params.get("name")
         action = self._catalog.action(name) if isinstance(name, str) else None
         lifecycle = isinstance(name, str) and name in self._catalog.lifecycle
+        system = (isinstance(name, str) and
+                  name in getattr(self._catalog, "system", frozenset()))
         if action is not None and not action.exposes_tool:
             return self._tool_error("unknown tool")
-        if action is None and not lifecycle:
+        if action is None and not lifecycle and not system:
             if name in self._catalog.disabled:
                 return self._tool_error(f'tool "{name}" is disabled by configuration')
             return self._tool_error("unknown tool")
@@ -326,9 +359,12 @@ class MCPServer:
                 "invalid_arguments", "missing argument(s): " + ", ".join(sorted(missing)),
                 retryable=False, action="fix_arguments"))
         client = self._client(params)
+        meta = params.get("_meta", {})
+        workspace = meta.get(WORKSPACE_META) if isinstance(meta, Mapping) else None
         if action is None:
             try:
-                value = self._lifecycle(name, arguments, client)
+                value = (self._game_python(arguments, client, workspace)
+                         if system else self._lifecycle(name, arguments, client))
             except ToolError as exc:
                 return self._tool_error(exc)
             except MatchError as exc:
@@ -404,9 +440,10 @@ class MCPServer:
                     action="fix_arguments", **self._seat_context(client)))
             except Exception:
                 return self._tool_error("game operation failed")
+        failed = isinstance(value, Mapping) and value.get("status") in {"error", "timeout"}
         result = {
             "content": [{"type": "text", "text": json.dumps(value, ensure_ascii=False, separators=(",", ":"))}],
-            "isError": False,
+            "isError": failed,
         }
         # structuredContent is a record in the MCP schema; a list or scalar would
         # make strict clients reject the whole result.
@@ -475,61 +512,98 @@ class MCPServer:
 
     def close(self) -> None:
         """Stop action loops and event subscriptions; safe to call twice."""
+        try:
+            self._router.close()
+        except Exception:
+            pass
+        with self._game_runners_guard:
+            runners, self._game_runners = list(self._game_runners.values()), {}
+        for _port, _workspace, runner in runners:
+            runner.close()
         self._close_runtimes()
         self._catalog.close()
 
-    def _reload_actions(self) -> dict[str, Any]:
-        """Rebuild the catalog; running instances keep their old code."""
-        catalog = build_catalog()
-        with self._runtime_lock:
-            runtimes = list(self._runtimes.values())
-        for runtime in runtimes:
-            runtime.replace_actions(catalog.actions.values())
-        self._catalog = catalog
-        self._write({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
-        return {"reloaded": True, "source": catalog.source,
-                "tools": [tool["name"] for tool in catalog.tools],
-                "disabled": sorted(catalog.disabled)}
+    def _drop_game_python(self, client: str | None) -> None:
+        key = client or "<anonymous>"
+        with self._game_runners_guard:
+            entry = self._game_runners.pop(key, None)
+        if entry is not None:
+            entry[2].close()
+        if hasattr(self, "_events"):
+            self._events.clear(key)
 
-    def _sync_actions(self) -> dict[str, Any]:
-        """Replace the learning tree's default Actions with the packaged ones."""
-        from ra2yr_agent.actions.loader import (ACTIONS_DIR, DEFAULT_DIR, LEARNING_DIR,
-                                                sync_defaults)
+    def _seat_lock(self, client: str | None) -> RLock:
+        key = client or "<anonymous>"
+        with self._seat_locks_guard:
+            return self._seat_locks.setdefault(key, RLock())
+
+    def _game_python(self, arguments: Mapping[str, Any],
+                     client: str | None = None,
+                     workspace: str | None = None) -> dict[str, Any]:
+        """Execute model code in an isolated worker with read-only game access."""
+        from ra2yr_agent.mcp.game_python import (GamePythonError,
+                                                 GamePythonRunner,
+                                                 workspace_for)
         from ra2yr_agent.paths import AgentHome
 
-        home = AgentHome.from_env(required=False)
-        if home is None:
-            raise GameProcessError(
-                "sync_actions needs RA2YR_AGENT_HOME; without a home the packaged "
-                "defaults are used directly and there is nothing to sync")
-        default = home.root / LEARNING_DIR / ACTIONS_DIR / DEFAULT_DIR
-        seeded = not default.exists()
-        backup = default.with_name(f".default-backup-{uuid.uuid4().hex}")
-        if default.exists():
-            default.rename(backup)
-        try:
-            path = sync_defaults(home)
-            # The synced files are only visible after a catalog rebuild; do both so
-            # a single host call makes the packaged defaults usable. If the new
-            # default cannot be loaded, put the previous tree back.
-            reloaded = self._reload_actions()
-        except Exception:
-            if default.exists():
-                shutil.rmtree(default, ignore_errors=True)
-            if backup.exists():
-                backup.rename(default)
-            raise
-        if backup.exists():
-            shutil.rmtree(backup, ignore_errors=True)
-        return {"synced": str(path), "seeded": seeded, "reloaded": True,
-                "tools": reloaded["tools"], "disabled": reloaded["disabled"]}
-
+        code = arguments.get("code")
+        file = arguments.get("file")
+        if (code is None) == (file is None):
+            raise ToolError("invalid_arguments",
+                            "exactly one of code or file is required",
+                            retryable=False, action="fix_arguments")
+        if code is not None and not isinstance(code, str):
+            raise ToolError("invalid_arguments", "code must be a string",
+                            retryable=False, action="fix_arguments")
+        if file is not None and not isinstance(file, str):
+            raise ToolError("invalid_arguments", "file must be a string",
+                            retryable=False, action="fix_arguments")
+        session_workspace: Path | None = None
+        if workspace is not None:
+            if not isinstance(workspace, str) or workspace == "":
+                raise ToolError("invalid_arguments",
+                                "session workspace must be a non-empty path",
+                                retryable=False, action="fix_arguments")
+            candidate = Path(workspace)
+            if not candidate.is_absolute() or not candidate.is_dir():
+                raise ToolError(
+                    "invalid_arguments",
+                    "session workspace must be an existing absolute directory",
+                    retryable=False, action="fix_arguments")
+            session_workspace = candidate
+        with self._seat_lock(client):
+            port = self._port(client)
+            home = AgentHome.from_env(required=False)
+            root = home.root if home is not None else Path.home() / ".ra2yr-agent"
+            seat = self._registry.seat_of(client) if self._registry is not None else None
+            key = f"seat-{seat.index}" if seat is not None else "default"
+            runner_workspace = session_workspace or workspace_for(root, key)
+            timeout = arguments.get("timeout_s", 30)
+            runner_key = client or "<anonymous>"
+            with self._game_runners_guard:
+                entry = self._game_runners.get(runner_key)
+                if (entry is None or entry[0] is not port
+                        or entry[1] != runner_workspace):
+                    if entry is not None:
+                        entry[2].close()
+                    entry = (port, runner_workspace, GamePythonRunner(
+                        port, runner_workspace,
+                        events=self._events, client=client,
+                        prepare_layout=session_workspace is None))
+                    self._game_runners[runner_key] = entry
+                runner = entry[2]
+            try:
+                return runner.run(
+                    code=code, file=file, timeout_s=float(timeout),
+                    reset=bool(arguments.get("reset", False)))
+            except TimeoutError as error:
+                raise ToolError("timeout", str(error), retryable=False,
+                                action="stop", **self._seat_context(client)) from error
+            except (ValueError, GamePythonError) as error:
+                raise ToolError("invalid_arguments", str(error), retryable=False,
+                                action="fix_arguments", **self._seat_context(client)) from error
     def _lifecycle(self, name: str, arguments: Mapping[str, Any],
                    client: str | None = None) -> dict[str, Any]:
-        if name == "reload_actions":
-            return self._reload_actions()
-        if name == "sync_actions":
-            return self._sync_actions()
         if name == "connect_seat":
             return self._connect_seat(arguments, client)
         return self._match_lifecycle(name, arguments, client)
@@ -747,7 +821,10 @@ class MCPServer:
             raise GameProcessError("the caller identity is missing; connect_seat needs it")
         seat, _fresh, previous = self._registry.claim(arguments["key"], client)
         if previous is not None:
+            self._drop_game_python(previous)
             self._close_runtime_for(seat)
+        # Reclaiming a seat must not reuse the old seat's interpreter state.
+        self._drop_game_python(client)
         identity = self._start_seat_stream(seat)
         return {"match_id": self._registry.match_of(seat),
                 "seat_id": getattr(seat.manager, "seat_id", None),
@@ -785,6 +862,15 @@ class MCPServer:
             return None
         return {"house_id": player.get("house_id"), "country": player.get("country_id")}
 
+    def _dispatch_message(self, message: Mapping[str, Any]) -> None:
+        try:
+            response = self.handle(message)
+        except Exception:  # noqa: BLE001 - one request must not close the stream
+            logging.getLogger(__name__).exception("unhandled request error")
+            response = self._error(None, -32603, "internal error")
+        if response is not None:
+            self._write(response)
+
     def _answer(self, line: str) -> dict[str, Any] | None:
         """Decode and dispatch one input line."""
         if len(line) > MAX_LINE_LENGTH:
@@ -802,16 +888,28 @@ class MCPServer:
             self._output = sink
         try:
             for line in source:
-                # A protocol server outlives any single request: one bad line
-                # must not take the whole session, and therefore every tool,
-                # down with it.
+                # Long tools run off the read loop; seats keep independent
+                # workers and only same-seat calls share a lock.
                 try:
-                    response = self._answer(line)
-                except Exception:  # noqa: BLE001 - the stream stays open
-                    logging.getLogger(__name__).exception("unhandled request error")
-                    response = self._error(None, -32603, "internal error")
-                if response is not None:
-                    self._write(response)
+                    message = json.loads(line)
+                except (json.JSONDecodeError, UnicodeDecodeError):
+                    self._write(self._answer(line))
+                    continue
+                params = message.get("params") if isinstance(message, Mapping) else None
+                is_tool_call = (isinstance(message, Mapping)
+                                and message.get("method") == "tools/call"
+                                and isinstance(params, Mapping))
+                if is_tool_call:
+                    name = params.get("name")
+                    if isinstance(name, str) and name in self._catalog.lifecycle:
+                        self._router.submit_global(self._dispatch_message, message)
+                    else:
+                        self._router.submit(self._client(params),
+                                            self._dispatch_message, message)
+                else:
+                    answer = self._answer(line)
+                    if answer is not None:
+                        self._write(answer)
         finally:
             close = getattr(self._engine_port, "close", None)
             try:

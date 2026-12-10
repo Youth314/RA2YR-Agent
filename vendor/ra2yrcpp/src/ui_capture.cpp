@@ -1,0 +1,220 @@
+// L2 decision capture for the UI action layer. Disabled unless
+// RA2YRCPP_UI_CAPTURE=1 or a `ui-capture.on` marker exists.
+#include "hook.hpp"
+#include "types.h"
+
+#include <FootClass.h>
+#include <CellClass.h>
+#include <Fundamentals.h>
+#include <TechnoClass.h>
+#include <HouseClass.h>
+#include <ObjectTypeClass.h>
+
+#include <atomic>
+#include <cstddef>
+#include <cstdio>
+#include <cstdlib>
+#include <mutex>
+#include <string>
+
+#include <windows.h>
+
+using hook::HookEntry;
+
+namespace {
+
+std::mutex& capture_mutex() {
+  static std::mutex value;
+  return value;
+}
+
+bool capture_enabled() {
+  static const bool value = [] {
+    const char* env = std::getenv("RA2YRCPP_UI_CAPTURE");
+    if (env != nullptr && std::string(env) == "1") {
+      return true;
+    }
+    auto* marker = std::fopen("ui-capture.on", "rb");
+    if (marker != nullptr) {
+      std::fclose(marker);
+      return true;
+    }
+    return false;
+  }();
+  return value;
+}
+
+std::FILE* capture_file() {
+  static std::FILE* value = [] {
+    const char* path = std::getenv("RA2YRCPP_UI_CAPTURE_PATH");
+    return std::fopen(path != nullptr ? path : "ui-capture.jsonl", "a");
+  }();
+  return value;
+}
+
+u32 stack_arg(X86Regs* regs, std::size_t offset) {
+  return *reinterpret_cast<u32*>(regs->esp + offset);
+}
+
+bool key_down(int key) {
+  return (GetAsyncKeyState(key) & 0x8000) != 0;
+}
+
+void append_mods(std::string& out) {
+  out += "\"ctrl\":";
+  out += key_down(VK_CONTROL) ? "true" : "false";
+  out += ",\"alt\":";
+  out += key_down(VK_MENU) ? "true" : "false";
+  out += ",\"shift\":";
+  out += key_down(VK_SHIFT) ? "true" : "false";
+}
+
+using IsKeyPressedFn = bool(__thiscall*)(void*, int);
+
+bool force_key(int address) {
+  auto* input = *reinterpret_cast<void**>(0x87F770);
+  auto is_pressed = reinterpret_cast<IsKeyPressedFn>(0x54F5C0);
+  const u32 key = *reinterpret_cast<u32*>(address);
+  if (key == 0 || key > 255) {
+    return false;
+  }
+  return input != nullptr && is_pressed(input, static_cast<int>(key));
+}
+
+TechnoClass* find_object(u32 pointer) {
+  if (pointer == 0) {
+    return nullptr;
+  }
+  auto* array = TechnoClass::Array.get();
+  for (int i = 0; i < array->Count; ++i) {
+    auto* object = array->GetItem(i);
+    if (reinterpret_cast<u32>(object) == pointer) {
+      return object;
+    }
+  }
+  return nullptr;
+}
+
+void append_object(std::string& out, u32 pointer) {
+  if (pointer == 0) {
+    out += "null";
+    return;
+  }
+  auto* object = find_object(pointer);
+  if (object == nullptr) {
+    out += "{\"ptr\":";
+    out += std::to_string(pointer);
+    out += ",\"valid\":false,\"error\":\"not_found\"}";
+    return;
+  }
+  const bool valid = !object->InLimbo && object->UniqueID != 0;
+  out += "{\"ptr\":";
+  out += std::to_string(pointer);
+  out += ",\"valid\":";
+  out += valid ? "true" : "false";
+  out += ",\"error\":";
+  out += valid ? "null" : (object->InLimbo ? "\"limbo\"" : "\"no_id\"");
+  out += ",\"unique_id\":";
+  out += std::to_string(static_cast<unsigned>(object->UniqueID));
+  out += ",\"health\":";
+  out += std::to_string(object->Health);
+  out += ",\"in_limbo\":";
+  out += object->InLimbo ? "true" : "false";
+  out += "}";
+}
+
+
+void append_selection(std::string& out) {
+  out += "[";
+  auto* array = TechnoClass::Array.get();
+  bool first = true;
+  for (int i = 0; i < array->Count; ++i) {
+    auto* object = array->GetItem(i);
+    if (object == nullptr || !object->IsSelected) {
+      continue;
+    }
+    if (!first) {
+      out += ",";
+    }
+    out += std::to_string(static_cast<unsigned>(object->UniqueID));
+    first = false;
+  }
+  out += "]";
+}
+
+void emit(const std::string& body) {
+  if (!capture_enabled()) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(capture_mutex());
+  auto* out = capture_file();
+  if (out == nullptr) {
+    return;
+  }
+  std::fprintf(out, "{\"t\":%lu,\"frame\":%d,",
+               static_cast<unsigned long>(GetTickCount()),
+               static_cast<int>(Unsorted::CurrentFrame));
+  std::fwrite(body.data(), 1, body.size(), out);
+  std::fputc('}', out);
+  std::fputc('\n', out);
+  std::fflush(out);
+}
+
+}  // namespace
+
+DEFINE_HOOK(0x4AE750, UiClickCapture, 0x8) {
+  if (!capture_enabled()) {
+    return 0;
+  }
+  auto* regs = reinterpret_cast<X86Regs*>(R);
+  static std::atomic<unsigned> sequence{0};
+  const unsigned seq = ++sequence;
+
+  const u32 caller = stack_arg(regs, 0x10);
+  const u32 target_pointer = stack_arg(regs, 0x14);
+  const u32 packed_cell = stack_arg(regs, 0x18);
+  const short cell_x = static_cast<short>(packed_cell & 0xFFFFu);
+  const short cell_y = static_cast<short>((packed_cell >> 16) & 0xFFFFu);
+
+  auto* player = *reinterpret_cast<HouseClass**>(0xA83D4C);
+  auto* display = reinterpret_cast<unsigned char*>(0x87F7E8);
+  const int super_index = *reinterpret_cast<int*>(display + 0x11B8);
+  const u32 unknown_11bc = *reinterpret_cast<u32*>(display + 0x11BC);
+
+  char buffer[256];
+  std::snprintf(buffer, sizeof(buffer),
+                "\"kind\":\"click\",\"seq\":%u,\"caller\":%u,\"cell\":"
+                "{\"x\":%d,\"y\":%d},\"target\":",
+                seq, caller, static_cast<int>(cell_x),
+                static_cast<int>(cell_y));
+  std::string body(buffer);
+  append_object(body, target_pointer);
+  body += ",\"player\":";
+  body += player != nullptr ? std::to_string(player->ArrayIndex) : "-1";
+  body += ",\"modes\":{\"repair\":";
+  body += display[0x11B0] ? "true" : "false";
+  body += ",\"sell\":";
+  body += display[0x11B1] ? "true" : "false";
+  body += ",\"power\":";
+  body += display[0x11B2] ? "true" : "false";
+  body += ",\"planning\":";
+  body += display[0x11B3] ? "true" : "false";
+  body += ",\"beacon\":";
+  body += display[0x11B4] ? "true" : "false";
+  body += ",\"super_index\":";
+  body += std::to_string(super_index);
+  body += ",\"unknown_11bc\":";
+  body += std::to_string(unknown_11bc);
+  body += "},\"keys\":{";
+  append_mods(body);
+  body += ",\"force_fire\":";
+  body += force_key(0xA8EC00) || force_key(0xA8EC04) ? "true" : "false";
+  body += ",\"force_move\":";
+  body += force_key(0xA8EBF8) || force_key(0xA8EBFC) ? "true" : "false";
+  body += ",\"force_select\":";
+  body += force_key(0xA8EC08) || force_key(0xA8EC0C) ? "true" : "false";
+  body += "},\"selection\":";
+  append_selection(body);
+  emit(body);
+  return 0;
+}

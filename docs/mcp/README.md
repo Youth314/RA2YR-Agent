@@ -49,3 +49,7 @@ Action 工具清单以 [catalog.md](../actions/catalog.md) 为准；完整工具
 ## 事件通知
 
 服务发出的事件走 MCP 的 `notifications/message`，`logger` 为 `ra2yr.notices`。事件的产生、字段与覆盖范围见[事件推送](../engine/events.md)。
+
+## 端到端测试
+
+真实 MCP 进程、对局生命周期与 `game_python` 的联调见[端到端测试](e2e-testing.md)。

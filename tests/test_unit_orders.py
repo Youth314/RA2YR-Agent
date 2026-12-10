@@ -296,12 +296,23 @@ class UnitOrderTests(unittest.TestCase):
     def test_primary_factory_targets_one_owned_building(self):
         mine = self._own_building()
         self.assertEqual(self.port.set_primary_factory(building_id=mine),
-                         {"building_id": mine, "submitted": True})
+                         {"building_id": mine, "submitted": True, "changed": True})
         self.assertEqual(self.commands.primaries, [dict(pointer=905)])
         for bad in ([], True, -1, 1.5, self.own, self.building, 999999):
             with self.subTest(building_id=bad), self.assertRaises((ValueError, TypeError)):
                 self.port.set_primary_factory(building_id=bad)
         self.assertEqual(len(self.commands.primaries), 1)
+
+    def test_an_already_primary_factory_is_not_toggled_off(self):
+        self.reader.state.objects.append(
+            unit(pointer_self=906, object_type=6, is_primary_factory=True))
+        self.port.refresh_state(force=True)
+        rows = self.port.query_buildings(owner="self",
+                                         fields=["id", "is_primary_factory"])["buildings"]
+        mine = next(b["id"] for b in rows if b.get("is_primary_factory"))
+        self.assertEqual(self.port.set_primary_factory(building_id=mine),
+                         {"building_id": mine, "submitted": True, "changed": False})
+        self.assertEqual(self.commands.primaries, [])
 
     def test_mcp_exposes_primary_factory(self):
         mine = self._own_building()
@@ -361,7 +372,7 @@ class UnitOrderTests(unittest.TestCase):
         # Common receipt cautions defer to each tool's declared result semantics.
         instruction = server.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize",
                                      "params": {"protocolVersion": "2025-06-18"}})
-        self.assertIn("按具体工具声明理解结果", instruction["result"]["instructions"])
+        self.assertIn("观测是快照", instruction["result"]["instructions"])
         self.assertIn("派发回执不代表效果已经发生", instruction["result"]["instructions"])
         for name in ("order_units", "order_units_to_target", "order_units_to_cell"):
             tool = next(t for t in build_catalog().tools if t["name"] == name)

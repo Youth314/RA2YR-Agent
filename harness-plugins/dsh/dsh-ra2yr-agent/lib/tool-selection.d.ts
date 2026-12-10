@@ -1,5 +1,4 @@
-/** Preserve static role lists while admitting only explicitly tagged extensions. */
+/** Preserve static tool lists while an empty list publishes everything. */
 export declare function selectTools<T extends {
     name: string;
-    _meta?: Record<string, unknown> | undefined;
-}>(available: readonly T[], names: readonly string[], includeExtensions: boolean): T[];
+}>(available: readonly T[], names: readonly string[]): T[];

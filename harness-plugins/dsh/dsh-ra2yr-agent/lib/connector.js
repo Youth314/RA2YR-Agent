@@ -16,6 +16,8 @@ import { runtimeLocationEnv } from "./config-surface.js";
 import { hostLogger, newTraceId } from "./host-log.js";
 /** Metadata key the server reads the calling session from. */
 export const CLIENT_META = 'ra2yr/client';
+/** Metadata key naming the session workspace `game_python` may use. */
+export const WORKSPACE_META = 'ra2yr/workspace';
 /**
  * Readable message for an aborted MCP call.
  *
@@ -75,6 +77,17 @@ function createStderrTail() {
  * @param onSeatBound - receiver for the session that bound a seat.
  * @returns the live connection handle.
  */
+/** The session's working directory, when the profile provides one. */
+function workspaceOf(ctx, agent) {
+    try {
+        const service = ctx.get('workingDirectory');
+        const path = service?.get(agent.session);
+        return typeof path === 'string' && path !== '' ? path : undefined;
+    }
+    catch {
+        return undefined;
+    }
+}
 export async function open(ctx, config, onEvent, onSeatBound = () => { }, onClose = () => { }, logger = hostLogger()) {
     const connectionTrace = newTraceId();
     const instanceId = `mcp-${newTraceId()}`;
@@ -152,7 +165,7 @@ export async function open(ctx, config, onEvent, onSeatBound = () => { }, onClos
         if (notification.method === 'notifications/tools/list_changed')
             await refreshTools();
     };
-    const invoke = async (caller, agent, name, args, signal) => {
+    const invoke = async (caller, agent, name, args, signal, workspace) => {
         const traceId = newTraceId();
         const started = performance.now();
         const query = /^(?:get_|list_|query_|read_|inspect_|describe_)/.test(name);
@@ -164,7 +177,8 @@ export async function open(ctx, config, onEvent, onSeatBound = () => { }, onClos
         try {
             const tool = tools.find(candidate => candidate.name === name);
             const result = await client.callTool({ name, arguments: args,
-                _meta: { [CLIENT_META]: caller, ra2yr_trace_id: traceId } }, {
+                _meta: { [CLIENT_META]: caller, ra2yr_trace_id: traceId,
+                    ...(workspace === undefined ? {} : { [WORKSPACE_META]: workspace }) } }, {
                 ...(signal === undefined ? {} : { signal }),
                 ...(tool === undefined ? {} : { toolDefinition: tool }),
                 timeout: config.toolCallTimeoutMs,
@@ -206,11 +220,11 @@ export async function open(ctx, config, onEvent, onSeatBound = () => { }, onClos
         async call(name, args, agent, signal) {
             // The server routes by caller, so the session identity travels out of
             // band in `_meta`; it must never be a model-settable argument.
-            return invoke(agent === undefined ? '' : String(agent.session.id), agent, name, args, signal);
+            return invoke(agent === undefined ? '' : String(agent.session.id), agent, name, args, signal, agent === undefined ? undefined : workspaceOf(ctx, agent));
         },
         async callAs(caller, name, args) {
             // Released sessions have no Agent left, so only their identity remains.
-            return invoke(caller, undefined, name, args, undefined);
+            return invoke(caller, undefined, name, args, undefined, undefined);
         },
         async dispose() {
             if (closed)

@@ -7,7 +7,7 @@ import logging
 import math
 import os
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
 from typing import Any
 from threading import Condition, Lock, RLock, Thread
@@ -16,6 +16,8 @@ from ..engine.buildable import (KINDS, LINE_NAMES, LINES, project_buildable,
                                 readable_entries)
 from ..engine.map import (project_map_cells, validate_map_area,
                           validate_map_fields)
+from ..engine.observations import _cell_coordinates, UNIT_TYPES
+from ..engine.state import project_object_row
 from ..engine.object_pool import ObjectPool, normalize_owner, validate_query
 from ..engine.observations import UNIT_TYPES, QueryValidationError
 from ..engine.production import (BUILDING_LINES, MAX_PLACE_CELLS,
@@ -99,6 +101,34 @@ class FrameWaitCancelled(RuntimeError):
     """The caller cancelled a frame wait before the target frame arrived."""
 
 
+#: Sidebar production tabs, in the order shown by the game. The manual uses
+#: Buildings / Armory / Infantry / Vehicles; the internal line names are
+#: structures / defense / infantry / vehicles.
+SIDEBAR_TABS = ("buildings", "armory", "infantry", "vehicles")
+_SIDEBAR_TAB_ALIASES = {
+    "building": "buildings", "buildings": "buildings", "structure": "buildings",
+    "structures": "buildings", "defense": "armory", "defenses": "armory",
+    "armory": "armory", "infantry": "infantry", "units": "vehicles",
+    "unit": "vehicles", "vehicle": "vehicles", "vehicles": "vehicles",
+}
+
+
+def _tab_index(tab: Any) -> int:
+    """Accept a manual-facing tab name or the legacy 0..3 index."""
+    if isinstance(tab, bool):
+        raise ValueError("tab must be a tab name or an integer index 0..3")
+    if isinstance(tab, int):
+        if 0 <= tab <= 3:
+            return tab
+        raise ValueError("tab index must be 0..3")
+    if isinstance(tab, str):
+        name = _SIDEBAR_TAB_ALIASES.get(tab.strip().lower())
+        if name is not None:
+            return SIDEBAR_TABS.index(name)
+    raise ValueError(
+        "tab must be one of " + ", ".join(SIDEBAR_TABS) + " or an index 0..3")
+
+
 class EnginePort:
     """Expose readable observations and player commands; raw protocol stays below."""
 
@@ -123,6 +153,7 @@ class EnginePort:
         self._pool_ready = False
         self._pool_signature: tuple | None = None
         self._cache_key: tuple | None = None
+        self._last_diff_revision: int | None = None
         self._game_info: dict[str, Any] = {}
         self._player_state: dict[str, Any] = {}
         self._frame = 0
@@ -130,6 +161,8 @@ class EnginePort:
         self._house_index = -1
         self._objects: dict[int, Any] = {}
         self._catalog: dict[int, dict[str, Any]] = {}
+        self._type_infos: dict[int, Any] = {}
+        self._houses: dict[int, int] = {}
         self._overlay_types: dict[int, Any] = {}
         self._factories: Any = ()
         self._map_data: Any = None
@@ -177,6 +210,14 @@ class EnginePort:
                 raise ValueError(f"action host is missing: {', '.join(missing)}")
         self._action_host = host
 
+    def current_frame(self) -> dict[str, Any]:
+        """Read the live frame without projecting objects or the map."""
+        with self._reader_lock:
+            value = self._reader.read_value("current_frame").data.current_frame
+        frame = int(value)
+        self._set_frame(frame)
+        return {"frame": frame}
+
     def wait_frames(self, count: int, *, timeout: float | None = None,
                     cancel: Any | None = None) -> int:
         """Block until the game frame reaches ``当前帧 + count``; return that frame.
@@ -205,12 +246,12 @@ class EnginePort:
                         raise RuntimeError("frame clock is closed")
                     if generation != self._frame_generation:
                         raise FrameWaitCancelled("frame clock reset for a new match")
+                    if self._frame >= target:
+                        return self._frame
                     if self._frame_probe_error is not None:
                         raise RuntimeError(self._frame_probe_error)
                     if cancel is not None and cancel.is_set():
                         raise FrameWaitCancelled("frame wait cancelled")
-                    if self._frame >= target:
-                        return self._frame
                     if deadline is not None:
                         remaining = deadline - time.monotonic()
                         if remaining <= 0:
@@ -299,10 +340,13 @@ class EnginePort:
         self._pool_ready = False
         self._pool_signature = None
         self._cache_key = None
+        self._last_diff_revision = None
         self._game_info = {}
         self._player_state = {}
         self._objects = {}
         self._factories = ()
+        self._type_infos = {}
+        self._houses = {}
         self._overlay_types = {}
         self._house_pointer = 0
         self._house_index = -1
@@ -319,11 +363,19 @@ class EnginePort:
                        if house.current_player), None)
         self._house_pointer = int(player.self) if player is not None else 0
         self._house_index = int(player.array_index) if player is not None else -1
-        if type_catalog:
+        self._type_infos = {
+            item.pointer_self: item
+            for catalog in (getattr(state, "object_types", ()), type_catalog)
+            for item in catalog or () if item.pointer_self
+        }
+        self._houses = {int(house.self): int(house.array_index)
+                        for house in getattr(state, "houses", ())
+                        if getattr(house, "self", 0)}
+        if self._type_infos:
             self._catalog = {
-                item.pointer_self: {"type_id": getattr(item, "id", ""),
-                                    "type_name": item.name}
-                for item in type_catalog if item.pointer_self
+                pointer: {"type_id": getattr(item, "id", ""),
+                          "type_name": item.name}
+                for pointer, item in self._type_infos.items()
             }
         overlay_types: dict[int, Any] = {}
         for catalog in (getattr(state, "object_types", ()), type_catalog):
@@ -341,6 +393,9 @@ class EnginePort:
         with self._reader_lock:
             result = self._refresh_state(force=force)
         with self._frame_lock:
+            # A successful state read proves the frame source is alive; a
+            # previous pump error must not wedge every later wait.
+            self._frame_probe_error = None
             self._frame_lock.notify_all()
         return result
 
@@ -355,12 +410,21 @@ class EnginePort:
             raise ValueError("force must be a boolean")
         was_ready = self._pool_ready
         self._pool_ready = False
+        if not force and self._last_diff_revision is not None and was_ready:
+            applied = self._try_apply_object_diff()
+            if applied is not None:
+                self._pool_ready = True
+                return applied
         try:
             state = self._reader.read_value("game_state").data.game_state
         except RA2YRCppError:
             self._connection = "disconnected"
             raise
         self._connection = "connected"
+        # Any successful state read is also a clock read. Without this, a
+        # stalled pump leaves wait_frames on an old frame even though observe
+        # already sees a newer one.
+        self._set_frame(int(state.current_frame))
         signature = tuple(sorted((house.self, house.array_index, house.current_player)
                                  for house in state.houses if house.self))
         key = (int(state.stage), state.current_frame, signature)
@@ -398,8 +462,14 @@ class EnginePort:
         else:
             live_addresses = {obj.pointer_self for obj in state.objects
                               if obj.pointer_self and (obj.object_type in UNIT_TYPES or obj.object_type == 6)}
+            preserve = {obj.pointer_self for obj in state.objects
+                        if obj.pointer_self and
+                        (getattr(obj, "in_transport", False) or
+                         getattr(obj, "in_limbo", False) or
+                         not getattr(obj, "on_map", True))}
             self._pool.update(live_addresses, observed, frame=state.current_frame,
-                              player_id=player_state["player"]["house_id"])
+                              player_id=player_state["player"]["house_id"],
+                              preserve_addresses=preserve)
             self._pool_signature = signature
         self._game_info = game_info
         self._player_state = player_state
@@ -409,16 +479,87 @@ class EnginePort:
         self._map_data = map_data
         self._map_size = ((int(map_data.width), int(map_data.height))
                           if map_data is not None else (0, 0))
+        # Establish the diff baseline; the next incremental read must be
+        # revision+1 from this snapshot.
+        self._last_diff_revision = None
+        if state.stage == GameStage.IN_GAME:
+            try:
+                baseline = self._reader.read_value("object_diff").data.object_diff
+                if int(baseline.frame) >= int(state.current_frame):
+                    self._last_diff_revision = int(baseline.revision)
+            except Exception:  # noqa: BLE001 - diff is an optimization only
+                pass
         return {"stage": game_info["stage"], "frame": self._pool.frame, "refreshed": True}
+
+    def _try_apply_object_diff(self) -> dict[str, Any] | None:
+        """Apply one contiguous ObjectDiff; None means fall back to full."""
+        try:
+            diff = self._reader.read_value("object_diff").data.object_diff
+        except Exception:  # noqa: BLE001 - fall back to full state
+            return None
+        frame = int(diff.frame)
+        revision = int(diff.revision)
+        if revision == self._last_diff_revision:
+            if frame < self._frame:
+                return None
+            # Same snapshot was already applied; avoid a needless full refresh
+            # when several queries happen within one frame.
+            return {"stage": self._game_info.get("stage"), "frame": frame,
+                    "refreshed": False}
+        if (diff.full or self._last_diff_revision is None or
+                revision != self._last_diff_revision + 1 or
+                frame < self._frame or self._map_data is None or
+                not self._house_index >= 0):
+            return None
+        if not self._game_info or self._game_info.get("frame") is None:
+            return None
+        player_id = int(self._house_index)
+        rows: list[tuple[str, dict[str, Any]]] = []
+        for item in list(diff.added) + list(diff.updated):
+            camera = "units"
+            if int(item.object_type) == 6:
+                camera = "buildings"
+            elif int(item.object_type) not in UNIT_TYPES:
+                continue
+            cell = _cell_coordinates(self._map_data,
+                                     int(item.coordinates.x),
+                                     int(item.coordinates.y))
+            if cell is None:
+                continue
+            owner = self._houses.get(int(item.pointer_house))
+            type_info = self._type_infos.get(int(item.pointer_technotypeclass))
+            rows.append((camera, project_object_row(
+                item, camera, type_info, owner, player_id, cell)))
+        preserve_uids = {
+            int(getattr(obj, "unique_id", 0))
+            for obj in self._objects.values()
+            if int(getattr(obj, "unique_id", 0)) and
+            (getattr(obj, "in_transport", False) or
+             getattr(obj, "in_limbo", False) or
+             not getattr(obj, "on_map", True))
+        }
+        try:
+            self._pool.apply_diff(rows, [int(value) for value in diff.removed],
+                                  full=False, frame=frame, player_id=player_id,
+                                  preserve_unique_ids=preserve_uids)
+        except Exception:  # noqa: BLE001 - pool state must remain consistent
+            return None
+        self._set_frame(frame)
+        self._game_info["frame"] = frame
+        if self._player_state:
+            self._player_state["frame"] = frame
+        self._last_diff_revision = revision
+        return {"stage": self._game_info.get("stage"), "frame": frame,
+                "refreshed": True}
 
     def get_game_info(self) -> dict[str, Any]:
         """Return phase/frame and public House roster, without private economy."""
-        self.refresh_state()
+        self.refresh_state(force=True)
         return deepcopy(self._game_info)
 
     def get_player_state(self) -> dict[str, Any]:
         """Return the current player's own economy and identity, or player=None."""
-        self.refresh_state()
+        self.refresh_state(force=True)
         return deepcopy(self._player_state)
 
     def list_buildable(
@@ -442,7 +583,7 @@ class EnginePort:
 
     def get_production_state(self) -> dict[str, Any]:
         """Report the six production lines of the current player."""
-        self.refresh_state()
+        self.refresh_state(force=True)
         return {"frame": self._frame, "lines": self._production_rows()}
 
     def _production_rows(self) -> list[dict[str, Any]]:
@@ -484,6 +625,68 @@ class EnginePort:
 
     def _line_row(self, line: str) -> dict[str, Any]:
         return next(row for row in self._production_rows() if row["line"] == line)
+
+    def production_status(self, *, type: str) -> dict[str, Any]:
+        """Report one type's real production state across owned factories.
+
+        ``get_production_state`` attributes a factory to a line only through
+        the house's primary-factory pointers, so it can hide an active line.
+        This scan uses the factories' current/queued types directly.
+        """
+        item = self._resolve_type(type)
+        self.refresh_state(force=True)
+        matches = []
+        for factory in self._factories:
+            if int(getattr(factory, "owner", 0)) != self._house_pointer:
+                continue
+            current_entry = None
+            pointer = int(getattr(factory, "object", 0) or 0)
+            entry = self._objects.get(pointer)
+            if entry is not None:
+                current_entry = self._catalog.get(int(entry.pointer_technotypeclass))
+            target_current = (current_entry if current_entry is not None and
+                              self._same_type(current_entry, item) else None)
+            queued = 0
+            for queued_pointer in getattr(factory, "queued_objects", ()):
+                candidate = self._catalog.get(int(queued_pointer))
+                if candidate and self._same_type(candidate, item):
+                    queued += 1
+            if target_current is not None or queued:
+                matches.append((factory, current_entry, target_current, queued))
+        if not matches:
+            return {"type_id": item["type_id"], "line": item["line"],
+                    "has_factory": False, "current": None,
+                    "factory_current": None, "is_current": False,
+                    "queued": 0, "total": 0, "paused": False,
+                    "on_hold": False, "ready_to_place": False}
+        factory, current_entry, current, queued = next(
+            (match for match in matches if match[2] is not None), matches[0])
+        total = sum((1 if match[2] is not None else 0) + match[3]
+                    for match in matches)
+        completed = bool(getattr(factory, "completed", False))
+        ready = bool(completed and current is not None and item["kind"] == "building")
+        return {
+            "type_id": item["type_id"],
+            "line": LINE_NAMES.get(int(getattr(factory, "line", 0)), item["line"]),
+            "has_factory": True,
+            "current": (None if current is None else
+                        {"type_id": current["type_id"],
+                         "type_name": current.get("type_name")}),
+            "factory_current": (None if current_entry is None else
+                                {"type_id": current_entry["type_id"],
+                                 "type_name": current_entry.get("type_name")}),
+            "is_current": current is not None,
+            "queued": int(queued),
+            "total": int(total),
+            "paused": bool(getattr(factory, "is_suspended", False) and not ready),
+            "on_hold": bool(getattr(factory, "on_hold", False)),
+            "ready_to_place": ready,
+        }
+
+    @staticmethod
+    def _same_type(entry: Mapping[str, Any], item: Mapping[str, Any]) -> bool:
+        return (entry.get("type_id") in (item.get("type_id"), item.get("type_name"))
+                or entry.get("type_name") in (item.get("type_id"), item.get("type_name")))
 
     def produce(self, *, type: str, count: int = 1) -> dict[str, Any]:
         """Queue one type; units queue up behind the current item, buildings do not."""
@@ -545,15 +748,37 @@ class EnginePort:
         item = self._resolve_type(type)
         if item["kind"] != "building":
             raise ValueError(f'"{item["type_id"]}" is not a building and cannot be placed')
+        width, height = self._map_size
+        if width > 0 and height > 0:
+            inside = [cell for cell in checked
+                      if cell[0] < width and cell[1] < height]
+            outside = [cell for cell in checked
+                       if cell[0] >= width or cell[1] >= height]
+        else:
+            inside, outside = checked, []
         answer = self._game_commands().place_query(
             house_pointer=self._house_pointer,
-            type_pointer=item["pointer_self"], cells=checked)
+            type_pointer=item["pointer_self"], cells=inside) if inside else {
+                "legal": [], "verdicts": []}
+        by_cell = {(int(row["cell"]["x"]), int(row["cell"]["y"])): row
+                   for row in answer["verdicts"]}
+        verdicts = []
+        for cell in checked:
+            if cell in outside:
+                verdicts.append({"cell": {"x": cell[0], "y": cell[1]},
+                                 "proximity": False, "proximity_extra": False,
+                                 "can_place": False})
+            else:
+                verdicts.append(by_cell.get(cell, {
+                    "cell": {"x": cell[0], "y": cell[1]},
+                    "proximity": False, "proximity_extra": False,
+                    "can_place": False}))
         return {
             "frame": self._frame,
             "type_id": item["type_id"],
             "type_name": item["type_name"],
             "legal": [{"x": x, "y": y} for x, y in answer["legal"]],
-            "verdicts": answer["verdicts"],
+            "verdicts": verdicts,
         }
 
     def place_building(self, *, type: str, x: int, y: int) -> dict[str, Any]:
@@ -603,8 +828,6 @@ class EnginePort:
     def _ready_factory(self, item: dict[str, Any]) -> Any:
         for factory in self._factories:
             if factory.owner != self._house_pointer or not factory.completed:
-                continue
-            if LINE_NAMES.get(int(factory.line)) not in BUILDING_LINES:
                 continue
             entry = self._objects.get(factory.object)
             if entry is None:
@@ -677,6 +900,205 @@ class EnginePort:
             if action in ("suspend", "resume"):
                 changed = bool(row["paused"]) == desired
             return {**row, "changed": changed}
+
+    def ui_click_cell(self, *, x: int, y: int) -> dict[str, Any]:
+        """Dispatch a ground click through the game UI handler at a map cell."""
+        for value, name in ((x, "x"), (y, "y")):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{name} must be a nonnegative integer cell index")
+        self.refresh_state(force=True)
+        if self._game_info["stage"] is not GameStage.IN_GAME:
+            raise ActionError("not_in_game", "no active match", retryable=True)
+        self._require_in_game()
+        if x > 32767 or y > 32767:
+            raise ValueError("cell coordinates must fit a signed 16-bit CellStruct")
+        return self._game_commands().ui_click_cell(x=x, y=y)
+
+    def ui_sequence(self, operations: Sequence[dict[str, Any]]) -> dict[str, Any]:
+        """Apply explicit state operations and clicks in one game-loop turn."""
+        if not isinstance(operations, (list, tuple)):
+            raise ValueError("operations must be a list")
+        self.refresh_state(force=True)
+        if self._game_info["stage"] is not GameStage.IN_GAME:
+            raise ActionError("not_in_game", "no active match", retryable=True)
+        self._require_in_game()
+        return self._game_commands().ui_sequence(operations=list(operations))
+
+    def ui_set_mode(self, *, mode: str, on: bool) -> dict[str, Any]:
+        """Apply one explicit UI mode through the game's own setter."""
+        return self.ui_sequence([{"op": "set_mode", "mode": mode, "on": on}])
+
+    def ui_beacon_place(self, cell: tuple[int, int]) -> dict[str, Any]:
+        """Place one beacon through the game's own placement mode and click."""
+        if (not isinstance(cell, tuple) or len(cell) != 2 or
+                any(isinstance(v, bool) or not isinstance(v, int) or v < 0
+                    for v in cell)):
+            raise ValueError("cell must be a nonnegative (x, y) tuple")
+        self.refresh_state(force=True)
+        self._require_in_game()
+        for row in self._player_state.get("beacons") or ():
+            if (row.get("cell_x"), row.get("cell_y")) == cell:
+                raise ActionError(
+                    "beacon_occupied",
+                    f"a beacon already occupies cell {cell}; choose another cell",
+                    retryable=True)
+        return self.ui_sequence([
+            {"op": "set_mode", "mode": "beacon", "on": True},
+            {"op": "click", "cell": cell},
+            {"op": "set_mode", "mode": "beacon", "on": False},
+        ])
+
+    def ui_beacon_select(self, cell: tuple[int, int]) -> dict[str, Any]:
+        """Select a beacon by clicking it with no unit selection."""
+        if (not isinstance(cell, tuple) or len(cell) != 2 or
+                any(isinstance(v, bool) or not isinstance(v, int) or v < 0
+                    for v in cell)):
+            raise ValueError("cell must be a nonnegative (x, y) tuple")
+        self.ui_select()
+        return self.ui_sequence([{"op": "click", "cell": cell}])
+
+    def ui_beacon_delete(self) -> dict[str, Any]:
+        """Delete the currently selected beacon through the game command."""
+        return self.ui_command(name="Delete")
+
+    def ui_path_loop(self, cell: tuple[int, int]) -> dict[str, Any]:
+        """Close the planning path at an existing node cell."""
+        if (not isinstance(cell, tuple) or len(cell) != 2 or
+                any(isinstance(v, bool) or not isinstance(v, int) or v < 0
+                    for v in cell)):
+            raise ValueError("cell must be a nonnegative (x, y) tuple")
+        return self.ui_sequence([{"op": "path_loop", "cell": cell}])
+
+    def ui_commands(self) -> list[str]:
+        """List the game command names available to UiCommand."""
+        self.refresh_state(force=True)
+        if self._game_info["stage"] is not GameStage.IN_GAME:
+            raise ActionError("not_in_game", "no active match", retryable=True)
+        self._require_in_game()
+        return self._game_commands().ui_command(name="").get("available", [])
+
+    def ui_area_guard(self, *, cell: tuple[int, int]) -> dict[str, Any]:
+        """Issue an area-guard click with Ctrl+Alt set for the click."""
+        return self.ui_sequence([
+            {"op": "set_modifiers", "ctrl": True, "alt": True},
+            {"op": "click", "cell": cell},
+        ])
+
+    def ui_sidebar_cameos(self, *, tab: int | str) -> list[str]:
+        """List the cameos on a sidebar tab as "type:index"."""
+        tab = _tab_index(tab)
+        self.refresh_state(force=True)
+        self._require_in_game()
+        return self._game_commands().ui_sidebar_cameo(
+            tab=tab, item_type=-1, item_index=-1).get("available", [])
+
+    def ui_sidebar_cameo(self, *, tab: int | str, item_type: int,
+                         item_index: int, right_click: bool = False,
+                         shift: bool = False) -> dict[str, Any]:
+        """Click one sidebar cameo selected by AbstractType/ItemIndex."""
+        tab = _tab_index(tab)
+        for value, name in ((item_type, "item_type"), (item_index, "item_index")):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{name} must be a nonnegative integer")
+        self.refresh_state(force=True)
+        self._require_in_game()
+        return self._game_commands().ui_sidebar_cameo(
+            tab=tab, item_type=item_type, item_index=item_index,
+            right_click=right_click, shift=shift)
+
+    def ui_superweapon(self, *, index: int, cell: tuple[int, int],
+                       target_id: int | None = None) -> dict[str, Any]:
+        """Click a SuperWeaponType target; index is the 0..11 type enum."""
+        if isinstance(index, bool) or not isinstance(index, int) or index < 0:
+            raise ValueError("index must be a nonnegative integer")
+        if (not isinstance(cell, tuple) or len(cell) != 2 or
+                any(isinstance(v, bool) or not isinstance(v, int) or v < 0
+                    for v in cell)):
+            raise ValueError("cell must be a nonnegative (x, y) tuple")
+        self.refresh_state(force=True)
+        if self._game_info["stage"] is not GameStage.IN_GAME:
+            raise ActionError("not_in_game", "no active match", retryable=True)
+        self._require_in_game()
+        address = None if target_id is None else self._pool.resolve_address(target_id)
+        return self._game_commands().ui_superweapon(
+            index=index, cell=cell, object_address=address)
+
+    def ui_place_building(self, *, type: str,
+                          cell: tuple[int, int]) -> dict[str, Any]:
+        """Start placement for a completed building and click its cell."""
+        if (not isinstance(cell, tuple) or len(cell) != 2 or
+                any(isinstance(v, bool) or not isinstance(v, int) or v < 0
+                    for v in cell)):
+            raise ValueError("cell must be a nonnegative (x, y) tuple")
+        self.refresh_state(force=True)
+        if self._game_info["stage"] is not GameStage.IN_GAME:
+            raise ActionError("not_in_game", "no active match", retryable=True)
+        self._require_in_game()
+        item = self._resolve_type(type)
+        if item["kind"] != "building":
+            raise ValueError(f'"{item["type_id"]}" is not a building')
+        factory = self._ready_factory(item)
+        if factory is None:
+            raise ActionError(
+                "command_failed",
+                f'no completed "{item["type_id"]}" is waiting to be placed',
+                retryable=True)
+        return self._game_commands().ui_place_building(
+            object_address=factory.object, cell=cell)
+
+    def ui_sidebar_tab(self, *, tab: int | str) -> dict[str, Any]:
+        """Switch the sidebar's active tab through the game UI."""
+        tab = _tab_index(tab)
+        self.refresh_state(force=True)
+        if self._game_info["stage"] is not GameStage.IN_GAME:
+            raise ActionError("not_in_game", "no active match", retryable=True)
+        self._require_in_game()
+        return self._game_commands().ui_sidebar_tab(tab=tab)
+
+    def ui_right_click(self) -> dict[str, Any]:
+        """Dispatch a right-click through the game UI handler."""
+        self.refresh_state(force=True)
+        if self._game_info["stage"] is not GameStage.IN_GAME:
+            raise ActionError("not_in_game", "no active match", retryable=True)
+        self._require_in_game()
+        return self._game_commands().ui_right_click()
+
+    def ui_command(self, *, name: str, wwkey: int = 0) -> dict[str, Any]:
+        """Execute a named game command through its normal UI path."""
+        if not isinstance(name, str) or not name:
+            raise ValueError("name must be a nonempty string")
+        self.refresh_state(force=True)
+        if self._game_info["stage"] is not GameStage.IN_GAME:
+            raise ActionError("not_in_game", "no active match", retryable=True)
+        self._require_in_game()
+        return self._game_commands().ui_command(name=name, wwkey=wwkey)
+
+    def ui_select(self, *object_ids: int) -> dict[str, Any]:
+        """Apply an exact selection set through the game UI primitives."""
+        self.refresh_state(force=True)
+        if self._game_info["stage"] is not GameStage.IN_GAME:
+            raise ActionError("not_in_game", "no active match", retryable=True)
+        self._require_in_game()
+        addresses = [self._pool.resolve_address(object_id)
+                     for object_id in object_ids]
+        return self._game_commands().ui_select(object_addresses=addresses)
+
+    def ui_click_object(self, *, object_id: int,
+                        cell: tuple[int, int]) -> dict[str, Any]:
+        """Dispatch a left-click on an observed object with an explicit cell."""
+        if isinstance(object_id, bool) or not isinstance(object_id, int) or object_id < 0:
+            raise ValueError("object_id must be a nonnegative integer")
+        if (not isinstance(cell, tuple) or len(cell) != 2 or
+                any(isinstance(v, bool) or not isinstance(v, int) or v < 0
+                    for v in cell)):
+            raise ValueError("cell must be a nonnegative (x, y) tuple")
+        self.refresh_state(force=True)
+        if self._game_info["stage"] is not GameStage.IN_GAME:
+            raise ActionError("not_in_game", "no active match", retryable=True)
+        self._require_in_game()
+        address = self._pool.resolve_address(object_id)
+        return self._game_commands().ui_click_object(
+            object_address=address, cell=cell)
 
     def order_units_to_cell(self, *, unit_ids: Sequence[int] | None = None,
                             group: object = None, action: str,
@@ -919,12 +1341,19 @@ class EnginePort:
             raise ActionError("not_in_game", "no active match", retryable=True)
         self._require_in_game()
         pointer = self._pool.resolve_address(building_id, kind="buildings", owned=True)
+        # The engine's primary-factory event toggles. The UI capability only
+        # applies to a non-primary factory, so an already-primary building must
+        # not be toggled off: that leaves the line's factory pointer inconsistent
+        # and a later Suspend/Resume can crash the engine.
+        observed = self._objects.get(pointer)
+        if observed is not None and bool(getattr(observed, "is_primary_factory", False)):
+            return {"building_id": building_id, "submitted": True, "changed": False}
         try:
             self._game_commands().set_primary_factory(pointer=pointer)
         finally:
             # Dispatch may change state even when its acknowledgement is lost.
             self._pool_ready = False
-        return {"building_id": building_id, "submitted": True}
+        return {"building_id": building_id, "submitted": True, "changed": True}
 
     def set_rally_point(self, *, building_id: int, x: int, y: int) -> dict[str, Any]:
         """Move one factory's rally point; query_buildings exposes the applied cell as rally_point."""
@@ -1095,6 +1524,13 @@ class EnginePort:
         # the object stays local and nobody else can ever see it.
         self._require_beacon_session()
         self._require_beacon_house()
+        for row in self._player_state.get("beacons") or ():
+            if (row.get("cell_x"), row.get("cell_y")) == (cell_x, cell_y):
+                raise ActionError(
+                    "beacon_occupied",
+                    f"a beacon already occupies cell ({cell_x}, {cell_y}); "
+                    "choose another cell",
+                    retryable=True)
         # Three slots per house; the native call refuses silently when full.
         if len(self._own_beacons()) >= BEACON_SLOTS:
             raise ActionError(

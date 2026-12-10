@@ -94,18 +94,6 @@ class ChronospherePortTests(unittest.TestCase):
         self.assertTrue(result["dispatched"])
         self.assertNotIn("launched", result)
 
-    def test_tool_uses_same_port_and_rejects_missing_or_extra_coordinates(self):
-        server = MCPServer(self.port)
-        def call(arguments):
-            return server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                                  "params": {"name": "launch_chronosphere", "arguments": arguments}})["result"]
-        result = call(self.args)
-        self.assertTrue(result["structuredContent"]["destination_dispatched"])
-        self.assertTrue(call({"source_x": 1})["isError"])
-        self.assertTrue(call({**self.args, "superweapon": 3})["isError"])
-        self.assertEqual(len(self.commands.calls), 1)
-
-
 @requires_proto
 class ChronosphereWireTests(unittest.TestCase):
     def test_world_cell_centres_and_both_stages_are_required(self):

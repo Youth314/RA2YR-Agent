@@ -9,7 +9,6 @@
 ## 子系统
 
 - [actions/](actions/README.md)：内置 Action 清单（由代码生成）、可调用的接口、返回与错误约定、配置开关。
-- [learning/](learning/README.md)：独立学习仓库、扩展 Action、知识读写、开发入口与预设权限。
 - [engine/](engine/README.md)：EnginePort 接入边界、连接与刷新语义、事件接收。
 - [mcp/](mcp/README.md)：工具参考、传输约定与错误语义。
 - [plugin/](plugin/README.md)：DSH 插件与接入方式。

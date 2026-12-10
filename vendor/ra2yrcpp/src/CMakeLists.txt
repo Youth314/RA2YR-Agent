@@ -83,7 +83,7 @@ if(RA2YRCPP_BUILD_MAIN_DLL)
     target_link_libraries(yrclient PUBLIC ${LIB_WSOCK32} ${LIB_WS2_32})
   endif()
 
-  add_library(ra2yrcpp_dll SHARED yrclient_dll.cpp)
+  add_library(ra2yrcpp_dll SHARED yrclient_dll.cpp ui_capture.cpp)
   target_sources(ra2yrcpp_dll PRIVATE version.rc)
 
   if(MINGW)
