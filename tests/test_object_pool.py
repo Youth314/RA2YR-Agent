@@ -375,7 +375,7 @@ class FixedPoolStorageTests(unittest.TestCase):
         self.assertEqual(pool.query_units(id=ids[0], visible=None)["units"], [])
         self.assertEqual(pool.query_units(id=ids[2], visible=False)["returned"], 1)
         new_id = pool.query_units()["units"][0]["id"]
-        self.assertGreater(new_id, max(ids))
+        self.assertNotIn(new_id, ids)
 
     def test_capacity_failure_is_atomic_even_with_retirements(self):
         from copy import deepcopy
@@ -404,7 +404,7 @@ class FixedPoolStorageTests(unittest.TestCase):
         pool.reset()
         self.assertEqual(pool.query_units(visible=None)["units"], [])
         pool.update({900}, [(900, "units", self.row())], frame=43, player_id=0)
-        self.assertGreater(pool.query_units()["units"][0]["id"], old_id)
+        self.assertNotEqual(pool.query_units()["units"][0]["id"], old_id)
 
 
 if __name__ == "__main__":

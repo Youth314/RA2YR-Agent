@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from copy import deepcopy
 import heapq
+import secrets
 from typing import Any
 
 from .observations import QueryValidationError
@@ -82,7 +83,6 @@ class ObjectPool:
         if isinstance(capacity, bool) or not isinstance(capacity, int) or capacity <= 0:
             raise ValueError("capacity must be a positive integer")
         self.capacity = capacity
-        self._next_id = 0
         self._generation = 0
         self.reset()
 
@@ -92,6 +92,7 @@ class ObjectPool:
         self._free = list(range(self.capacity))
         self._by_address: dict[int, int] = {}
         self._by_id: dict[int, int] = {}
+        self._public_by_unique: dict[int, int] = {}
         self.frame: int | None = None
         self.player_id: int | None = None
 
@@ -112,11 +113,13 @@ class ObjectPool:
         rows = []
         for address, kind, row in observed:
             row = deepcopy(row)
-            unique_id = int(row.pop("unique_id", 0) or 0)
+            unique_id = int(row.pop("unique_id", 0) or address)
             rows.append((address, kind, row, unique_id))
         for address in retired:
             slot = self._by_address.pop(address)
-            self._slots[slot]["alive"] = False
+            old = self._slots[slot]
+            old["alive"] = False
+            self._public_by_unique.pop(old.get("unique_id"), None)
             heapq.heappush(self._free, slot)
         for slot in self._by_id.values():
             self._slots[slot]["data"]["visible"] = False
@@ -136,6 +139,7 @@ class ObjectPool:
                     # silently rebinding it to the new object.
                     old["alive"] = False
                     old_row["visible"] = False
+                    self._public_by_unique.pop(old.get("unique_id"), None)
                     self._by_address.pop(address, None)
                     heapq.heappush(self._free, slot)
                     slot = None
@@ -144,8 +148,10 @@ class ObjectPool:
                 old = self._slots[slot]
                 if old is not None:
                     del self._by_id[old["data"]["id"]]
-                record_id = self._next_id
-                self._next_id += 1
+                record_id = self._public_by_unique.get(unique_id)
+                if record_id is None or record_id not in self._by_id:
+                    record_id = self._new_public_id()
+                    self._public_by_unique[unique_id] = record_id
                 self._by_address[address] = slot
                 self._by_id[record_id] = slot
             else:
@@ -155,6 +161,12 @@ class ObjectPool:
                                  "alive": True, "kind": kind, "data": row}
         self.frame = frame
         self.player_id = player_id
+
+    def _new_public_id(self) -> int:
+        while True:
+            value = secrets.randbits(63)
+            if value and value not in self._by_id:
+                return value
 
     @property
     def generation(self) -> int:
