@@ -15,6 +15,8 @@ READ_VALUE_FIELDS = (
     "event_buffer",
     "map_data_soa",
     "load_state",
+    "current_frame",
+    "object_diff",
 )
 
 
