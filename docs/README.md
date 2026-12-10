@@ -4,6 +4,9 @@
 
 ## 先读这个
 
+- [快速开始](runtime/quickstart.md)：当前 WSL＋Windows 源码部署的完整步骤与验收。
+- [兼容性与支持范围](compatibility.md)：当前支持的平台、游戏、Python、地图和发布状态。
+- [故障排查](runtime/troubleshooting.md)：首次部署的高频失败与证据收集。
 - [整体架构](architecture.md)：仓库职责划分、子系统目录与运行时数据流。
 
 ## 子系统

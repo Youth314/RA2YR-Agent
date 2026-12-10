@@ -26,6 +26,11 @@ PLUGIN = ROOT / "harness-plugins/dsh/dsh-ra2yr-agent"
 BUILD_TOOLS = ("git", "cmake", "make", "protoc", "i686-w64-mingw32-g++",
                "i686-w64-mingw32-gcc", "i686-w64-mingw32-ar",
                "i686-w64-mingw32-objdump", "i686-w64-mingw32-windres")
+ENV_KEYS = (HOME_ENV, "RA2YR_GAME_CONFIG", "RA2YR_ACTIONS_CONFIG", "RA2YR_AGENT_ROOT",
+            "RA2YR_PYTHON")
+PATH_SETTINGS = ("source_dir", "target_dir", "instances_root", "spawner_archive",
+                 "map_file", "artifacts_dir")
+INIT_SETTINGS = (*PATH_SETTINGS, "windows_python")
 
 
 def environment(home: AgentHome) -> dict[str, str]:
@@ -36,9 +41,33 @@ def environment(home: AgentHome) -> dict[str, str]:
             "RA2YR_AGENT_ROOT": str(ROOT), "RA2YR_PYTHON": sys.executable}
 
 
+def _apply_settings(document: dict, settings: dict[str, str | None]) -> dict:
+    """Apply explicit CLI settings without letting the two directory shapes coexist."""
+    result = dict(document)
+    if settings.get("target_dir") is not None or settings.get("instances_root") is not None:
+        result.pop("target_dir", None)
+        result.pop("instances_root", None)
+    for key in INIT_SETTINGS:
+        value = settings.get(key)
+        if value is None:
+            continue
+        if not isinstance(value, str) or not value:
+            raise ValueError(f"{key} must be a nonempty string")
+        if key in PATH_SETTINGS and not Path(value).is_absolute():
+            raise ValueError(f"Use an absolute path for {key}")
+        result[key] = value
+    if "target_dir" in result and "instances_root" in result:
+        raise ValueError("Use only one of target_dir and instances_root")
+    return result
+
+
 def initialize(home: AgentHome, *, import_config: Path | None = None,
-               import_actions: Path | None = None, confirm_import: bool = False) -> list[str]:
+               import_actions: Path | None = None, confirm_import: bool = False,
+               settings: dict[str, str | None] | None = None) -> list[tuple[str, Path]]:
     """Create missing files exclusively; never overwrite or silently migrate."""
+    settings = settings or {}
+    if import_config is not None and any(value is not None for value in settings.values()):
+        raise ValueError("--import-config cannot be combined with path settings")
     imports = {"game-runtime.local.json": import_config, "actions.local.json": import_actions}
     if any(imports.values()) and not confirm_import:
         raise ValueError("migration requires --confirm-import; source files are never changed")
@@ -73,6 +102,7 @@ def initialize(home: AgentHome, *, import_config: Path | None = None,
                 document["instances_root"] = ""
                 document["artifacts_dir"] = str(ROOT / "build/game-runtime/artifacts")
                 document["windows_python"] = "python.exe"
+                document = _apply_settings(document, settings)
             data = (json.dumps(document, ensure_ascii=False, indent=2) + "\n").encode()
         payloads[name] = data
     for area in sorted(AREAS):
@@ -84,15 +114,25 @@ def initialize(home: AgentHome, *, import_config: Path | None = None,
             # Exclusive creation also prevents a concurrent initializer overwriting a file.
             with path.open("xb") as stream:
                 stream.write(payloads[name])
-            messages.append(f"created {path}")
+            messages.append(("created", path))
         else:
-            messages.append(f"preserved {path}")
+            messages.append(("preserved", path))
     return messages
 
 
 def run(command: list[str], home: AgentHome) -> int:
     """Execute argv directly; use the checkout as cwd for existing script contracts."""
     return subprocess.run(command, cwd=ROOT, env=environment(home), check=False).returncode
+
+
+def run_capture(command: list[str], home: AgentHome,
+                extra_env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+    """Run a diagnostic child without mixing its output into this command's stdout."""
+    env = environment(home)
+    if extra_env:
+        env.update(extra_env)
+    return subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", check=False)
 
 
 def require_initialized(home: AgentHome) -> None:
@@ -165,12 +205,67 @@ def check(home: AgentHome, stage: str) -> list[tuple[bool, str]]:
             for name in ("ddraw.dll", "ddraw-manifest.json"):
                 checks.append(((artifacts / name).is_file(), f"display artifact: {name}"))
         checks.append((windows_python_exists(config["windows_python"]),
-                       "Windows Python executable (existence only; execution is checked during prepare)"))
+                       "Windows Python executable (existence only; execution and iced_x86 are checked during prepare)"))
     elif stage == "dsh":
         checks.extend((shutil.which(tool) is not None, f"DSH command: {tool}")
                       for tool in ("node", "pnpm", "dsh"))
         checks.append(((PLUGIN / "lib/index.js").is_file(), "plugin build output"))
     return checks
+
+
+def render_checks(checks: list[tuple[bool, str]], stage: str, as_json: bool) -> str:
+    """Render a check result in a form an agent can parse or a human can read."""
+    ok = all(item[0] for item in checks)
+    if as_json:
+        return json.dumps({"ok": ok, "stage": stage,
+                           "checks": [{"ok": passed, "message": message}
+                                      for passed, message in checks]},
+                          ensure_ascii=False, indent=2)
+    lines = [f"{'PASS' if passed else 'MISSING'}: {message}" for passed, message in checks]
+    lines.append("Checks are preliminary; prepare validates hashes, ownership and Windows interop again.")
+    return "\n".join(lines)
+
+
+def render_environment(home: AgentHome, fmt: str) -> str:
+    """Export the pinned paths in a shell or machine-readable form."""
+    env = environment(home)
+    values = {key: env[key] for key in ENV_KEYS}
+    if fmt == "json":
+        return json.dumps(values, ensure_ascii=False, indent=2)
+    if fmt == "powershell":
+        return "\n".join(f"$env:{key} = '{value.replace(chr(39), chr(39) * 2)}'"
+                         for key, value in values.items())
+    return "\n".join(f"export {key}={shlex.quote(value)}" for key, value in values.items())
+
+
+def verify(home: AgentHome, *, game: bool = False, port: int | None = None) -> list[dict]:
+    """Run the offline MCP handshake and, optionally, one read-only game query."""
+    if port is not None and not 1 <= port <= 65535:
+        raise ValueError("--port must be an integer from 1 to 65535")
+    commands = [("mcp-dry-run", [sys.executable, str(ROOT / "scripts/e2e_match.py"), "--dry-run"], {})]
+    if game:
+        extra = {"RA2YR_PORT": str(port)} if port is not None else {}
+        commands.append(("game-read", [sys.executable, str(ROOT / "scripts/smoke_observation.py")], extra))
+    results = []
+    for name, command, extra in commands:
+        result = run_capture(command, home, extra)
+        results.append({"name": name, "ok": result.returncode == 0,
+                        "returncode": result.returncode,
+                        "stdout": (result.stdout or "")[-4000:],
+                        "stderr": (result.stderr or "")[-4000:]})
+    return results
+
+
+def render_verification(results: list[dict], as_json: bool) -> str:
+    ok = all(item["ok"] for item in results)
+    if as_json:
+        return json.dumps({"ok": ok, "checks": results}, ensure_ascii=False, indent=2)
+    lines = []
+    for item in results:
+        lines.append(f"{'PASS' if item['ok'] else 'FAIL'}: {item['name']} (exit {item['returncode']})")
+        if not item["ok"] and item["stderr"]:
+            lines.append(item["stderr"].rstrip())
+    return "\n".join(lines)
 
 
 def parser() -> argparse.ArgumentParser:
@@ -181,9 +276,27 @@ def parser() -> argparse.ArgumentParser:
     init.add_argument("--import-config", type=Path)
     init.add_argument("--import-actions", type=Path)
     init.add_argument("--confirm-import", action="store_true")
-    doctor = commands.add_parser("check", help="read-only prerequisite checks; not a full runtime acceptance")
-    doctor.add_argument("--stage", dest="check_stage", choices=("build", "prepare", "dsh"), default="build")
-    commands.add_parser("env", help="print POSIX shell exports; evaluate explicitly in your shell")
+    init.add_argument("--source-dir", help="Steam game directory (absolute WSL path)")
+    shape = init.add_mutually_exclusive_group()
+    shape.add_argument("--target-dir", help="single prepared game directory (absolute WSL path)")
+    shape.add_argument("--instances-root", help="directory pool root (absolute WSL path)")
+    init.add_argument("--spawner-archive", help="yr-patches.zip path (absolute WSL path)")
+    init.add_argument("--map-file", help="extracted plain INI map path (absolute WSL path)")
+    init.add_argument("--artifacts-dir", help="build artifacts directory (absolute WSL path)")
+    init.add_argument("--windows-python", help="Windows Python executable or command")
+    init.add_argument("--json", action="store_true", help="print a machine-readable result")
+    doctor = commands.add_parser("doctor", help="read-only prerequisite checks with actionable output")
+    doctor.add_argument("--stage", dest="check_stage", choices=("build", "prepare", "dsh"), default="prepare")
+    doctor.add_argument("--json", action="store_true")
+    check_command = commands.add_parser("check", help="read-only prerequisite checks; doctor is the preferred name")
+    check_command.add_argument("--stage", dest="check_stage", choices=("build", "prepare", "dsh"), default="build")
+    check_command.add_argument("--json", action="store_true")
+    env = commands.add_parser("env", help="print pinned environment exports or JSON")
+    env.add_argument("--format", choices=("posix", "powershell", "json"), default="posix")
+    verify_command = commands.add_parser("verify", help="run the offline MCP handshake and optional read-only game query")
+    verify_command.add_argument("--json", action="store_true")
+    verify_command.add_argument("--game", action="store_true", help="also query a running game read-only")
+    verify_command.add_argument("--port", type=int, help="game service port for --game")
     execute = commands.add_parser("run", help="run a command with this HOME and pinned config paths")
     execute.add_argument("command", nargs=argparse.REMAINDER)
     build = commands.add_parser("build", help="explicitly invoke an existing build script (may download/build)")
@@ -205,23 +318,35 @@ def main(argv: list[str] | None = None) -> int:
     try:
         home = AgentHome(args.home) if args.home is not None else AgentHome.from_env()
         if args.stage == "init":
-            for message in initialize(home, import_config=args.import_config,
-                                      import_actions=args.import_actions, confirm_import=args.confirm_import):
-                print(message)
-            print("Fill source_dir, instances_root, spawner_archive and map_file before prepare; see docs/runtime/setup.md")
+            settings = {key: getattr(args, key) for key in INIT_SETTINGS}
+            messages = initialize(home, import_config=args.import_config,
+                                  import_actions=args.import_actions,
+                                  confirm_import=args.confirm_import, settings=settings)
+            if args.json:
+                print(json.dumps({"ok": True,
+                                  "messages": [{"action": action, "path": str(path)}
+                                               for action, path in messages]},
+                                 ensure_ascii=False, indent=2))
+            else:
+                for action, path in messages:
+                    print(f"{action} {path}")
+                try:
+                    prepare_game.read_config(home.file("config", "game-runtime.local.json"))
+                except (OSError, ValueError):
+                    print("Fill source_dir, instances_root, spawner_archive and map_file before prepare; see docs/runtime/quickstart.md")
             return 0
-        if args.stage == "check":
+        if args.stage in ("check", "doctor"):
             checks = check(home, args.check_stage)
-            for ok, message in checks:
-                print(f"{'PASS' if ok else 'MISSING'}: {message}")
-            print("Checks are preliminary; prepare validates hashes, ownership and Windows interop again.")
+            print(render_checks(checks, args.check_stage, args.json))
             return 0 if all(ok for ok, _ in checks) else 1
         require_initialized(home)
         if args.stage == "env":
-            env = environment(home)
-            for key in (HOME_ENV, "RA2YR_GAME_CONFIG", "RA2YR_ACTIONS_CONFIG", "RA2YR_AGENT_ROOT", "RA2YR_PYTHON"):
-                print(f"export {key}={shlex.quote(env[key])}")
+            print(render_environment(home, args.format))
             return 0
+        if args.stage == "verify":
+            results = verify(home, game=args.game, port=args.port)
+            print(render_verification(results, args.json))
+            return 0 if all(item["ok"] for item in results) else 1
         if args.stage == "run":
             command = args.command[1:] if args.command[:1] == ["--"] else args.command
             if not command:
