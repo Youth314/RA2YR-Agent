@@ -19,8 +19,9 @@ from ra2yr_agent.paths import AREAS, AgentHome, HOME_ENV  # noqa: E402
 from ra2yr_agent.runtime import platform as runtime_platform  # noqa: E402
 
 if __package__:
-    from . import prepare_game, release
+    from . import new_workspace, prepare_game, release
 else:
+    import new_workspace
     import prepare_game
     import release
 
@@ -442,6 +443,41 @@ def configured_artifacts(path: Path) -> Path:
     return Path(value)
 
 
+def workspace_command(args) -> int:
+    """Initialize one long-lived agent workspace without requiring an app HOME."""
+    try:
+        root = Path(args.root)
+        if not runtime_platform.is_absolute_path(root):
+            raise ValueError("--root must be an absolute path")
+        name = args.name
+        if (not isinstance(name, str) or not name or name in {".", ".."}
+                or any(character in name for character in ("/", "\\", "\x00"))):
+            raise ValueError("--name must be a single directory name")
+        if root.is_symlink():
+            raise ValueError(f"--root must not be a symlink: {root}")
+        target = root / name
+        if target.is_symlink():
+            raise ValueError(f"workspace must not be a symlink: {target}")
+        existed = target.exists()
+        path = new_workspace.initialize(target, update=args.update)
+        result = {
+            "ok": True,
+            "action": "updated" if existed else "created",
+            "workspace": str(path.resolve()),
+            "template": new_workspace.TEMPLATE_VERSION,
+        }
+    except (OSError, ValueError) as error:
+        if args.json:
+            print(json.dumps({"ok": False, "error": str(error)}, ensure_ascii=False))
+            return 1
+        raise
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        print(f"{'Updated' if existed else 'Initialized'}: {result['workspace']}")
+    return 0
+
+
 def artifacts_command(home: AgentHome, args) -> int:
     """Install or verify a release; JSON errors stay machine-readable."""
     try:
@@ -512,6 +548,15 @@ def parser() -> argparse.ArgumentParser:
     artifact_verify = artifact_commands.add_parser("verify", help="verify an installed release directory")
     artifact_verify.add_argument("--dir", type=Path, help="release directory; defaults to configured artifacts_dir")
     artifact_verify.add_argument("--json", action="store_true")
+    workspace = commands.add_parser("workspace", help="initialize a long-lived agent workspace")
+    workspace_commands = workspace.add_subparsers(dest="workspace_action", required=True)
+    workspace_init = workspace_commands.add_parser("init", help="create or update one workspace")
+    workspace_init.add_argument("--root", type=Path, required=True,
+                                help="absolute parent directory for agent workspaces")
+    workspace_init.add_argument("--name", required=True, help="single directory name, for example player-a")
+    workspace_init.add_argument("--update", action="store_true",
+                                help="refresh the marker without touching AGENTS.md")
+    workspace_init.add_argument("--json", action="store_true")
     env = commands.add_parser("env", help="print pinned environment exports or JSON")
     env.add_argument("--format", choices=("posix", "powershell", "json"), default="posix")
     verify_command = commands.add_parser("verify", help="run the offline MCP handshake and optional read-only game query")
@@ -537,6 +582,8 @@ def parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
+        if args.stage == "workspace":
+            return workspace_command(args)
         home = AgentHome(args.home) if args.home is not None else AgentHome.from_env()
         if args.stage == "init":
             settings = {key: getattr(args, key) for key in INIT_SETTINGS}

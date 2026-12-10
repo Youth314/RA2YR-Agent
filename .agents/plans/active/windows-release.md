@@ -14,6 +14,7 @@ Windows 用户不装 WSL 构建工具也能部署：CI 交叉构建 Windows 产�
 4. 安装集成：`setup.py artifacts install|verify`、`doctor --stage artifacts`；安装更新 `artifacts_dir`。
 5. CI 发布：tag 触发，ubuntu-24.04 构建 engine/ddraw、测试、打包、来源证明、draft release。
 6. 原生运行时：`runtime/platform.py` 统一 PowerShell、路径与子进程环境；Windows 跳过 POSIX 权限假设，更新文档并实机验收。
+7. 工作区整合：`setup.py workspace init --root ... --name ...`，统一 `agents/` 布局并补充 DSH 会话 cwd 说明。
 
 ## 检查点
 
@@ -22,14 +23,15 @@ Windows 用户不装 WSL 构建工具也能部署：CI 交叉构建 Windows 产�
 - [ ] tag 干跑产出 zip、清单与来源证明，draft release 可复核
 - [ ] Windows runner 离线测试通过，平台路径单测覆盖
 - [ ] 文档、兼容性与链接检查通过，Windows 实机部署归档结果
+- [x] `workspace init` 的创建、更新与拒绝非法路径测试通过，统一布局文档完成
 
 ## 预计改动范围
 
 - 运行时：`runtime/platform.py`、`process.py`、`paths.py`、`prepare_game.py`
 - 发布：`release.py`、`setup.py`、`check_build_current.py`
 - CI：`.github/workflows/release.yml`、`ci.yml`
-- 测试：`test_release.py`、`test_platform.py` 及受影响测试
-- 文档：`README.md`、`docs/compatibility.md`、`docs/runtime/inputs.md`、`storage.md` 及相关部署页面
+- 测试：`test_release.py`、`test_platform.py`、`test_setup.py` 及受影响测试
+- 文档：`README.md`、`docs/compatibility.md`、`docs/runtime/inputs.md`、`storage.md`、`workspace.md` 及相关部署页面
 
 ## 验收
 

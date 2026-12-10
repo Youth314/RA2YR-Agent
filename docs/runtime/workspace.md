@@ -4,11 +4,33 @@
 
 ## 初始化
 
+在仓库 checkout 中执行；`--root` 使用绝对路径，工作区会创建为 `<root>/<name>`：
+
 ```bash
-python3 scripts/new_workspace.py ~/ra2yr-agents/player-a
+python3 scripts/setup.py workspace init \
+  --root "/mnt/d/RA2YR/agents" --name player-a --json
 ```
 
-脚本只接受空目录（或已初始化的目录），创建 `AGENTS.md`、`notes/`、`helpers/` 和 `.ra2yr-workspace.json`。`--update` 只刷新标记中的模板版本，不覆盖 Agent 自己改过的 `AGENTS.md`。
+原生 Windows 使用 `python scripts\setup.py workspace init --root 'D:\RA2YR\agents' --name player-a --json`。脚本只接受空目录（或已初始化的目录），创建 `AGENTS.md`、`notes/`、`helpers/` 和 `.ra2yr-workspace.json`。`--update` 只刷新标记中的模板版本，不覆盖 Agent 自己改过的 `AGENTS.md`。
+
+也可以直接使用[工作区初始化脚本](../../scripts/new_workspace.py)；`setup.py workspace init` 是统一的部署入口，行为相同。
+
+## 推荐位置
+
+把工作区放在统一部署根目录的 `agents/` 下，与 `data/`、`artifacts/`、`instances/`、`inputs/` 同级：
+
+```text
+D:\RA2YR\
+  data\
+  artifacts\
+  instances\
+  inputs\
+  agents\
+    player-a\
+    player-b\
+```
+
+工作区不要放进仓库、游戏安装目录或 `instances` 的游戏副本；它是 DSH 会话的独立工作目录。
 
 ## 结构与用途
 
@@ -19,6 +41,8 @@ python3 scripts/new_workspace.py ~/ra2yr-agents/player-a
 
 ## 与 DSH、game_python 的关系
 
-把工作区作为 DSH 会话的工作目录后，`AGENTS.md` 由 `agent-instructions` 读取；`game_python` 通过请求元数据中的会话工作目录使用同一目录，因此 `file` 路径和 `helpers/` 都相对它解析。API 文档通过 `game.docs.read("game-python-api")` 只读查询，不需要也不应该复制到工作区。
+创建玩家会话时，把该会话的工作目录设为对应工作区，例如 `D:\RA2YR\agents\player-a`。`AGENTS.md` 由 `agent-instructions` 读取；`game_python` 通过请求元数据中的会话工作目录使用同一目录，因此 `file` 路径和 `helpers/` 都相对它解析。API 文档通过 `game.docs.read("game-python-api")` 只读查询，不需要也不应该复制到工作区。
 
-工作区内的文件由 Agent 自己维护；仓库、游戏安装目录和其他会话的工作区不在可写范围内。席位密钥只通过对话交接，不写入文件。
+如果没有给 `game_python` 提供会话工作目录，它会退回到应用 HOME 下的 `state/game_python/seats/seat-N`；那是内部临时目录，不是这里的长期工作区。
+
+工作区内的文件由 Agent 自己维护；仓库、游戏安装目录、应用 HOME 和 `instances/` 游戏副本不在可写范围内。席位密钥只通过对话交接，不写入文件。

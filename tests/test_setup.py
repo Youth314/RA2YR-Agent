@@ -430,6 +430,45 @@ class SetupTests(unittest.TestCase):
                                           self.home, source, artifacts)
         self.assertTrue(any(not ok and "filesystem" in message for ok, message in checks))
 
+    def test_workspace_init_creates_updates_and_preserves_agent_files(self):
+        root = self.base / "agents"
+        self.assertEqual(self.main("workspace", "init", "--root", str(root),
+                                   "--name", "player-a", "--json"), 0)
+        target = root / "player-a"
+        self.assertTrue((target / "AGENTS.md").is_file())
+        self.assertTrue((target / "notes").is_dir())
+        self.assertTrue((target / "helpers").is_dir())
+        payload = json.loads(self.stdout.getvalue())
+        self.assertEqual(payload["action"], "created")
+        self.assertEqual(payload["workspace"], str(target.resolve()))
+        (target / "AGENTS.md").write_text("# 我自己的约定\n", encoding="utf-8")
+        self.assertEqual(self.main("workspace", "init", "--root", str(root),
+                                   "--name", "player-a", "--update", "--json"), 0)
+        self.assertEqual((target / "AGENTS.md").read_text(encoding="utf-8"),
+                         "# 我自己的约定\n")
+        self.assertEqual(json.loads(self.stdout.getvalue())["action"], "updated")
+
+    def test_workspace_rejects_unsafe_paths_and_nonempty_directories(self):
+        self.assertNotEqual(self.main("workspace", "init", "--root", "relative",
+                                      "--name", "player-a", "--json"), 0)
+        self.assertIn("absolute", self.stdout.getvalue())
+        self.assertNotEqual(self.main("workspace", "init", "--root", str(self.base),
+                                      "--name", "../evil", "--json"), 0)
+        self.assertIn("single directory", self.stdout.getvalue())
+        target = self.base / "unmanaged"
+        target.mkdir()
+        (target / "notes.md").write_text("mine")
+        self.assertNotEqual(self.main("workspace", "init", "--root", str(self.base),
+                                      "--name", "unmanaged", "--json"), 0)
+        self.assertIn("not empty", self.stdout.getvalue())
+        self.assertEqual((target / "notes.md").read_text(), "mine")
+
+    def test_workspace_does_not_require_agent_home(self):
+        with patch.dict(os.environ, {HOME_ENV: ""}):
+            self.assertEqual(self.main("workspace", "init", "--root", str(self.base / "agents"),
+                                       "--name", "player-a", "--json"), 0)
+        self.assertTrue((self.base / "agents" / "player-a" / "AGENTS.md").is_file())
+
     def test_relative_plugin_root_rejected_before_changing_cwd(self):
         self.assertEqual(self.main("init"), 0)
         with patch.object(setup, "run") as run:

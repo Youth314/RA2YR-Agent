@@ -26,7 +26,7 @@
 | `target_dir` / `instances_root` | 实验游戏副本 | 可写；与 `source_dir` 位于同一文件系统/卷；不得与源、artifacts、HOME、仓库重叠；每个 agent 席位一个目录。`target_dir` 是一个精确目录；`instances_root` 是父目录，席位 `i` 固定使用 `<root>/inst-<i+1>` |
 | `artifacts_dir` | release 安装目录或本地构建产物 | 含 `manifest.json` 和引擎文件；不得位于游戏源或目标内 |
 | 仓库 checkout | 脚本、vendor、patch 工具 | 运行时只读；构建输出写入 `build/` |
-| Agent 工作区 | 每个 Agent 的长期笔记与 helper | 由人创建，不属于应用 HOME；见[对战工作区](workspace.md) |
+| Agent 工作区 | 每个 Agent 的长期笔记与 helper | 由人创建，不属于应用 HOME；推荐放在部署根目录的 `agents/<name>`，见[对战工作区](workspace.md) |
 
 `target_dir` 与 MIX 硬链接必须同卷：WSL 下通常意味着同一 `/mnt/<盘符>`，原生 Windows 下意味着同一盘符。跨卷时准备会在建立硬链接时失败，`doctor` 会提前报告。
 
@@ -44,6 +44,9 @@ D:\RA2YR\
     yr-patches.zip
     maps\
       example.map
+  agents\
+    player-a\    # DSH 会话工作目录
+    player-b\
 ```
 
 前提是部署根目录与游戏源位于同一盘符；如果游戏在 `C:`，把根目录放到 `C:`。仓库可以放在根目录内，但 `instances`、`data`、`artifacts` 必须与仓库、游戏源和彼此保持非嵌套关系。

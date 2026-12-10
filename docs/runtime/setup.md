@@ -118,6 +118,15 @@ python3 scripts/setup.py plugin --dsh-root "$DSH_ROOT"
 
 请将 `DSH_ROOT` 设置为所选 DSH checkout 的绝对路径，setup 不推断本机其他 checkout 为兼容基线。插件构建入口同时支持类型检查和测试，具体命令见[插件开发说明](../../harness-plugins/dsh/dsh-ra2yr-agent/README.md)。
 
+为每个 Agent 初始化长期工作区；DSH 玩家会话的工作目录选对应目录：
+
+```bash
+python3 scripts/setup.py workspace init \
+  --root "$HOME/ra2yr-agents" --name player-a --json
+```
+
+工作区不要放在仓库、游戏安装目录或实例目录内；完整约定见[对战工作区](workspace.md)。
+
 安装 bundle 必须显式指定实际 profile：
 
 ```bash
