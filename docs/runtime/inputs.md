@@ -13,6 +13,8 @@
 | release 产物 | 下载本仓库 release，或本地构建 | `release-manifest.json`、`manifest.json` 与逐文件 SHA-256 |
 | DSH（可选） | 单独安装 DSH checkout | 版本与 Host 兼容性按[部署指引](setup.md#5-可选-dsh-接入)核对 |
 
+`map_file` 是本次部署实际使用的单个地图文件；可选的 `maps_dir` 只供设置页浏览和选择，`prepare` 不会从中自动挑地图。只填 `maps_dir` 而不填 `map_file` 会在 `doctor` 中失败。
+
 仓库不包含上述游戏资源、spawner 归档、地图或 Windows Python。需要联网获取的工具和资源由使用者自行安装；`setup.py` 不执行 `sudo`，也不写 shell 启动文件。
 
 ## 目录角色
@@ -21,7 +23,7 @@
 | --- | --- | --- |
 | `RA2YR_AGENT_HOME` | 应用配置、状态、日志、缓存与诊断 | 绝对路径，无符号链接；由 `init` 创建；不默认使用用户主目录 |
 | `source_dir` | Steam 游戏安装 | 只读输入；准备脚本只读取和建立硬链接，不写入 |
-| `target_dir` / `instances_root` | 实验游戏副本 | 可写；与 `source_dir` 位于同一文件系统/卷；不得与源、artifacts、HOME、仓库重叠；每个 agent 席位一个目录 |
+| `target_dir` / `instances_root` | 实验游戏副本 | 可写；与 `source_dir` 位于同一文件系统/卷；不得与源、artifacts、HOME、仓库重叠；每个 agent 席位一个目录。`target_dir` 是一个精确目录；`instances_root` 是父目录，席位 `i` 固定使用 `<root>/inst-<i+1>` |
 | `artifacts_dir` | release 安装目录或本地构建产物 | 含 `manifest.json` 和引擎文件；不得位于游戏源或目标内 |
 | 仓库 checkout | 脚本、vendor、patch 工具 | 运行时只读；构建输出写入 `build/` |
 | Agent 工作区 | 每个 Agent 的长期笔记与 helper | 由人创建，不属于应用 HOME；见[对战工作区](workspace.md) |
