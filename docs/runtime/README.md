@@ -5,6 +5,8 @@
 ## 文档导航
 
 - [快速开始](quickstart.md)：从空 HOME 走通初始化、构建、准备与验收。
+- [免构建 release 部署](release.md)：使用预构建 Windows 产物，跳过本机构建。
+- [外部输入与目录契约](inputs.md)：游戏、地图、spawner、Python 的提供方式与目录边界。
 - [故障排查](troubleshooting.md)：部署、构建、连接和 DSH 接入的高频问题。
 - [首次部署与初始化](setup.md)：外部依赖、HOME 初始化、分阶段构建准备与可选 DSH 接入。
 - [对战工作区](workspace.md)：每个 Agent 的长期工作区、初始化脚本、`AGENTS.md` 与 `helpers/` 约定。

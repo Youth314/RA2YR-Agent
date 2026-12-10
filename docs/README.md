@@ -5,6 +5,8 @@
 ## 先读这个
 
 - [快速开始](runtime/quickstart.md)：当前 WSL＋Windows 源码部署的完整步骤与验收。
+- [免构建 release 部署](runtime/release.md)：下载预构建产物后安装、校验与准备。
+- [外部输入与目录契约](runtime/inputs.md)：游戏、地图、spawner、Python 与目录要求。
 - [兼容性与支持范围](compatibility.md)：当前支持的平台、游戏、Python、地图和发布状态。
 - [故障排查](runtime/troubleshooting.md)：首次部署的高频失败与证据收集。
 - [整体架构](architecture.md)：仓库职责划分、子系统目录与运行时数据流。

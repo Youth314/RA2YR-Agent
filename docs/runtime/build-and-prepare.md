@@ -2,7 +2,7 @@
 
 ## 组成与来源
 
-使用 Steam 游戏资源、独立 CnCNet spawner、启动时加载的 ra2yrcpp DLL，以及由 vendored 源码构建的 cnc-ddraw 显示 DLL。实验程序与可变文件位于独立目录，Steam 安装作为资源输入。
+使用 Steam 游戏资源、独立 CnCNet spawner、启动时加载的 ra2yrcpp DLL，以及由 vendored 源码构建的 cnc-ddraw 显示 DLL。实验程序与可变文件位于独立目录，Steam 安装作为资源输入。输入获取、校验与目录边界见[外部输入与目录契约](inputs.md)。
 
 [ra2yrcpp 源码快照](../../vendor/ra2yrcpp/) 包含官方基线 `ee215f5a01f709c52b1fe4dd333d16cbe5d5f146` 及 10 个递归依赖，共 5337 个上游文件，约 62.6 MiB。普通 clone 即包含这些源码，无需递归初始化 submodule。快照保留原文件字节和执行位；上游 `.gitignore`、`.gitmodules` 添加 `.upstream` 后缀，仅供参考。
 
@@ -15,6 +15,8 @@ ra2yrcpp 主库按 GPL 管理，依赖分别遵循其自身许可；根 MIT 仅�
 ra2yrcpp 的 DLL、官方 CLI 和 addscn 从同一源码构建。spawner 使用经 SHA-256 校验的外部归档，文件取自 `release/cncnet/`；归档版本识别依赖哈希，而非可漂移的 latest 标签。
 
 ## 构建
+
+使用预构建产物时不需要本节工具链，按[免构建 release 部署](release.md)安装即可。
 
 在 WSL 中运行，使用 CMake、make、MinGW i686、protoc 3.21.12 及对应 Windows 32 位 protobuf/zlib 库。Windows 运行程序通过现有 PowerShell 和 Python 调用。
 
@@ -56,12 +58,12 @@ python3 scripts/build_engine.py --build-dir build/game-runtime --reuse --jobs 4
 
 | 字段 | 含义 |
 |---|---|
-| `source_dir` | Steam 游戏安装目录，使用绝对 WSL 路径 |
-| `target_dir` | 实验目录，使用绝对 WSL 路径 |
-| `spawner_archive` | 已核验的 yr-patches.zip，使用绝对 WSL 路径 |
-| `map_file` | 已解包的纯 INI 地图，使用绝对 WSL 路径 |
-| `maps_dir` | 可选地图选择目录，绝对 WSL 路径；省略或留空不启用列表，详见[设置页地图选择](../../harness-plugins/dsh/dsh-ra2yr-agent/README.md#地图选择) |
-| `artifacts_dir` | 含构建清单和程序的产物目录，使用绝对 WSL 路径 |
+| `source_dir` | Steam 游戏安装目录，使用当前平台的绝对路径 |
+| `target_dir` | 实验目录，使用当前平台的绝对路径 |
+| `spawner_archive` | 已核验的 yr-patches.zip，使用当前平台的绝对路径 |
+| `map_file` | 已解包的纯 INI 地图，使用当前平台的绝对路径 |
+| `maps_dir` | 可选地图选择目录，当前平台的绝对路径；省略或留空不启用列表，详见[设置页地图选择](../../harness-plugins/dsh/dsh-ra2yr-agent/README.md#地图选择) |
+| `artifacts_dir` | 含构建清单和程序的产物目录，使用当前平台的绝对路径 |
 | `windows_python` | 运行上游 patch 工具的 Windows Python 程序路径 |
 | `port` | 可选；单目录形态是本实例服务端口，目录池形态是**基址**（席位 `i` 用 `port + i`），显式 `instances` 可为每项单独指定。省略为 14521 |
 | `seat` | 可选，**仅单目录形态**：本目录扮演 `spawn.players` 里的第几个 agent 槽位（从 0 起）。目录池与显式列表按位置推导，顶层 `seat` 被忽略 |
@@ -70,7 +72,7 @@ python3 scripts/build_engine.py --build-dir build/game-runtime --reuse --jobs 4
 | `display` | 可选显示配置，省略时沿用安装目录显示方案；窗口化见[显示配置](display.md#窗口化与回退) |
 | `cpu_affinity` | 可选，进程按席位绑核的开关与核列表：`{"enabled": false}` 关闭，`{"cores": [0, 2]}` 显式指定逻辑核；省略时按席位与物理核拓扑自动分配，见[CPU 亲和性](game-process.md#cpu-亲和性) |
 
-`source_dir`、`spawner_archive`、`map_file`、`artifacts_dir` 和 `windows_python` 必须是非空字符串；其中四项须为绝对 WSL 路径。`target_dir`、`instances`、`instances_root` 三选一：单目录形态必须写 `target_dir`，后两者描述整场对局。`display`、`spawn`、`cpu_affinity` 可省略；`display` 沿用安装目录显示方案，`spawn` 使用下表中的默认值生成 `spawn.ini`。`maps_dir` 只用于设置页浏览，不参与游戏文件生成；实际地图始终由 `map_file` 决定。
+`source_dir`、`spawner_archive`、`map_file`、`artifacts_dir` 和 `windows_python` 必须是非空字符串；其中四项须为当前平台的绝对路径（WSL 下通常是 `/mnt/<盘符>/...`）。`target_dir`、`instances`、`instances_root` 三选一：单目录形态必须写 `target_dir`，后两者描述整场对局。`display`、`spawn`、`cpu_affinity` 可省略；`display` 沿用安装目录显示方案，`spawn` 使用下表中的默认值生成 `spawn.ini`。`maps_dir` 只用于设置页浏览，不参与游戏文件生成；实际地图始终由 `map_file` 决定。
 
 单目录形态下，`port` 与 `seat` 让同一份对局描述可以准备出多个目录：每个目录用 `seat` 选择自己扮演的真人槽位，准备脚本据此写出自己的 `[Settings]` 与指向其他席位的 `[OtherN]` 段。同机多实例时每个目录的 `port` 与各席位的 UDP 端口都必须互不重复。目录池与显式列表则由位置和基址推导这两项。
 
