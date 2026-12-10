@@ -30,6 +30,36 @@
 
 `target_dir` 与 MIX 硬链接必须同卷：WSL 下通常意味着同一 `/mnt/<盘符>`，原生 Windows 下意味着同一盘符。跨卷时准备会在建立硬链接时失败，`doctor` 会提前报告。
 
+## 推荐布局
+
+把应用数据、release 产物、实例目录和外部输入放在同一个部署根目录下，路径更集中，也便于整体迁移或清理：
+
+```text
+D:\RA2YR\
+  repo\          # 仓库 checkout，可选位置
+  data\          # RA2YR_AGENT_HOME
+  artifacts\     # release 安装目录
+  instances\     # instances_root，prepare 创建 inst-1、inst-2……
+  inputs\
+    yr-patches.zip
+    maps\
+      example.map
+```
+
+前提是部署根目录与游戏源位于同一盘符；如果游戏在 `C:`，把根目录放到 `C:`。仓库可以放在根目录内，但 `instances`、`data`、`artifacts` 必须与仓库、游戏源和彼此保持非嵌套关系。
+
+对应配置：
+
+```json
+"instances_root": "D:/RA2YR/instances",
+"spawner_archive": "D:/RA2YR/inputs/yr-patches.zip",
+"map_file": "D:/RA2YR/inputs/maps/example.map",
+"maps_dir": "D:/RA2YR/inputs/maps",
+"artifacts_dir": "D:/RA2YR/artifacts"
+```
+
+HOME 使用 `D:/RA2YR/data`，安装 release 时指定 `--dest D:/RA2YR/artifacts`。`maps_dir` 只服务设置页浏览，`map_file` 仍是 `prepare` 的实际输入。
+
 ## 推荐顺序
 
 ```bash
