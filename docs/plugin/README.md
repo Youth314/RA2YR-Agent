@@ -25,7 +25,7 @@
 | `maxPending: 32` | 事件队列上限，达到即立即投递；无目标会话时丢弃最旧并告警 |
 | `targetSession` | 事件投递目标；空值投给成功调用 `connect_seat` 的会话 |
 
-补丁按当前 checkout 写死路径；把仓库移到别处或改用虚拟环境解释器时，需要同步修改 profile 中这条配置。`command`、`args` 不是 shell 命令行，不执行 `source`、变量展开或 shell 管道。
+连接的 `cwd` 优先使用 `RA2YR_AGENT_ROOT`；未设置时使用 Host 的当前工作目录，可能不是仓库根目录，建议显式设置。`command`、`args` 不是 shell 命令行，不执行 `source`、变量展开或 shell 管道。
 
 游戏连接默认使用 `127.0.0.1:14521`；可在启动 DSH 前设置 `RA2YR_HOST`、`RA2YR_PORT`、`RA2YR_TIMEOUT`，或在配置项的 `env` 中显式指定字符串值。绑定路径等细节见 [EnginePort 运行前提](../engine/README.md#运行前提)。本服务不需要 GitHub token 或模型 API key，配置中不要复制其他 MCP 的凭据。
 
@@ -34,7 +34,7 @@
 以下步骤用于有意新启动 Host，**不会更新已运行的 GUI**；已有 GUI 的原地接入见下一节。先把插件装进目标 profile：
 
 ```bash
-dsh plugin add /home/youthz/ra2yr-agent/harness-plugins/dsh/dsh-ra2yr-agent --profile web
+dsh plugin add "$PWD/harness-plugins/dsh/dsh-ra2yr-agent" --profile web
 ```
 
 `dsh plugin` 把参数原样转发给该 profile 目录下的 pnpm，本地目录会以 `link:` 依赖记录；上面的路径按当前 checkout 填写。安装后按平时方式启动该 profile 的 Host。运行前确保不会与另一个 Host 的监听端口冲突；不要为了给现有 GUI 加工具而重复启动 Web 服务。
