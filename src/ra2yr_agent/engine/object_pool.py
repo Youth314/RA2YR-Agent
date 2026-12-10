@@ -169,11 +169,12 @@ class ObjectPool:
             raise QueryValidationError(f"unknown or expired object id: {id}")
         record = self._slots[slot]
         row = record["data"]
-        # Commands may keep using an object that entered shroud after it was
-        # acquired, matching normal player behavior. Only death/removal retires
-        # the identity; the public observation row still carries visible=false.
-        if not record["alive"]:
-            raise QueryValidationError(f"object {id} is no longer on the map")
+        # The public id remains available for history, but a command must be
+        # planned while the object is currently observed. A call that races the
+        # shroud transition may still pass; after the next refresh it cannot.
+        if not record["alive"] or not row["visible"]:
+            raise QueryValidationError(
+                f"object {id} is not currently observed on the map")
         if kind is not None and record["kind"] != kind:
             raise QueryValidationError(f"object {id} is not a {kind} object")
         if owned and (self.player_id is None or row["owner_house_id"] != self.player_id):
