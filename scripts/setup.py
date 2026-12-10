@@ -31,7 +31,7 @@ BUILD_TOOLS = ("git", "cmake", "make", "protoc", "i686-w64-mingw32-g++",
 ENV_KEYS = (HOME_ENV, "RA2YR_GAME_CONFIG", "RA2YR_ACTIONS_CONFIG", "RA2YR_AGENT_ROOT",
             "RA2YR_PYTHON")
 PATH_SETTINGS = ("source_dir", "target_dir", "instances_root", "spawner_archive",
-                 "map_file", "artifacts_dir")
+                 "map_file", "maps_dir", "artifacts_dir")
 INIT_SETTINGS = (*PATH_SETTINGS, "windows_python")
 
 
@@ -491,6 +491,7 @@ def parser() -> argparse.ArgumentParser:
     shape.add_argument("--instances-root", help="directory pool root (absolute path)")
     init.add_argument("--spawner-archive", help="yr-patches.zip path (absolute path)")
     init.add_argument("--map-file", help="extracted plain INI map path (absolute path)")
+    init.add_argument("--maps-dir", help="optional map directory for the settings page (absolute path)")
     init.add_argument("--artifacts-dir", help="build artifacts directory (absolute path)")
     init.add_argument("--windows-python", help="Windows Python executable or command")
     init.add_argument("--json", action="store_true", help="print a machine-readable result")

@@ -33,7 +33,7 @@ python3 scripts/setup.py --home "$HOME/ra2yr-agent-data" init
 
 该命令创建 `config/`、`state/`、`logs/`、`cache/`、`tmp/`、`diagnostics/`，以及两个部署配置文件。游戏配置采用目录池形态，产物目录指向当前 checkout，Windows Python 默认填写 `python.exe`；`source_dir`、`instances_root`、`spawner_archive` 和 `map_file` 留空，必须填写后才能准备游戏。Action 配置默认启用全部内置 Action，只能继续收窄。配置字段见[准备游戏目录](build-and-prepare.md#准备游戏目录)。
 
-也可以在 `init` 时直接传 `--source-dir`、`--target-dir` 或 `--instances-root`、`--spawner-archive`、`--map-file`、`--artifacts-dir`、`--windows-python`，避免手工编辑 JSON；两种目录形态互斥。`--json` 输出 created/preserved 列表，便于 agent 读取。
+也可以在 `init` 时直接传 `--source-dir`、`--target-dir` 或 `--instances-root`、`--spawner-archive`、`--map-file`、`--maps-dir`、`--artifacts-dir`、`--windows-python`，避免手工编辑 JSON；两种目录形态互斥。`--json` 输出 created/preserved 列表，便于 agent 读取。
 
 初始化可以重复执行，已有配置原样保留，既不自动升级也不覆盖；更改 checkout 后需要自行核对产物路径。目录解析不创建数据，`init` 才执行创建；磁盘故障等失败可能留下已创建内容，修复原因后重试即可，脚本不会自动删除已有目录。目录与写入约束见[应用目录说明](storage.md)。
 

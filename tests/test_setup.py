@@ -467,9 +467,11 @@ class SetupTests(unittest.TestCase):
         target = self.base / "target"
         archive = self.base / "spawner.zip"
         map_file = self.base / "map.map"
+        maps_dir = self.base / "maps"
         artifacts = self.base / "artifacts"
         self.assertEqual(self.main("init", "--source-dir", str(source), "--target-dir", str(target),
                                    "--spawner-archive", str(archive), "--map-file", str(map_file),
+                                   "--maps-dir", str(maps_dir),
                                    "--artifacts-dir", str(artifacts), "--windows-python", "python.exe",
                                    "--json"), 0)
         document = json.loads(self.config("game-runtime.local.json").read_text())
@@ -477,6 +479,7 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(document["target_dir"], str(target))
         self.assertEqual(document["spawner_archive"], str(archive))
         self.assertEqual(document["map_file"], str(map_file))
+        self.assertEqual(document["maps_dir"], str(maps_dir))
         self.assertEqual(document["artifacts_dir"], str(artifacts))
         self.assertEqual(document["windows_python"], "python.exe")
         self.assertNotIn("instances_root", document)
