@@ -481,7 +481,8 @@ class GamePythonRunner:
             self._port.refresh_state(force=True)
             width, height = self._port._map_size
             for label, cell in (("source", source), ("target", target)):
-                if cell[0] >= width or cell[1] >= height:
+                if (cell[0] < 0 or cell[1] < 0 or
+                        cell[0] >= width or cell[1] >= height):
                     raise GamePythonError(f"{label} cell is outside the map")
             info = self._port.get_game_info()
             player = next((row for row in info.get("players", ())
@@ -511,7 +512,7 @@ class GamePythonRunner:
                 return {"submitted": False, "fired": False,
                         "outcome": "rejected", "changed": False,
                         "warning": "Chronosphere cameo was not clicked"}
-            self._port.ui_click_cell(source)
+            self._port.ui_click_cell(x=source[0], y=source[1])
             self._port.wait_frames(1, timeout=2)
             self._port.refresh_state(force=True)
             info = self._port.get_game_info()
@@ -527,7 +528,7 @@ class GamePythonRunner:
                         "warning": "source click did not leave a charged "
                                    "Chronosphere source"}
             try:
-                second = self._port.ui_click_cell(target)
+                second = self._port.ui_click_cell(x=target[0], y=target[1])
             except Exception as error:  # noqa: BLE001 - source stage already armed
                 try:
                     self._port.ui_right_click()
