@@ -81,10 +81,6 @@
               tools:
                 - connect_seat
                 - game_python
-                # The chronosphere is the only retired Action still exposed:
-                # its two-stage UI flow is not migrated yet, so commands.fire
-                # rejects it. Remove after the UI version lands.
-                - launch_chronosphere
                 # Action lifecycle, not gameplay: the event Action host still
                 # runs in the server and needs inspection/stop controls.
                 - list_actions

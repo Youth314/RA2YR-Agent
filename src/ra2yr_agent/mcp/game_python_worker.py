@@ -357,10 +357,9 @@ class UI:
     def right_click(self):
         return self._rpc.call("ui.right_click")
 
-    def superweapon_click(self, index, cell, target_id=None, keep_mode=False):
+    def superweapon_click(self, index, cell, target_id=None):
         return self._rpc.call("ui.superweapon", {
-            "index": int(index), "cell": list(cell), "target_id": target_id,
-            "keep_mode": bool(keep_mode)})
+            "index": int(index), "cell": list(cell), "target_id": target_id})
 
     def chronosphere(self, source, target):
         return self._rpc.call("commands.chronosphere", {

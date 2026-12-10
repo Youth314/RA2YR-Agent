@@ -751,8 +751,7 @@ class GamePythonRunner:
             return self._port.ui_superweapon(
                 index=int(params["index"]),
                 cell=tuple(int(v) for v in params["cell"]),
-                target_id=params.get("target_id"),
-                keep_mode=bool(params.get("keep_mode", False)))
+                target_id=params.get("target_id"))
         if method == "ui.beacon_place":
             return self._port.ui_beacon_place(
                 tuple(int(v) for v in params["cell"]))

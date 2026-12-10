@@ -2077,13 +2077,10 @@ auto ui_superweapon() {
           void*, const CoordStruct*, const CellStruct*, void*, int, unsigned);
       reinterpret_cast<LeftUpFn>(0x4AB9B0)(
           display, &coord, &cell, target, action, 0);
-      if (!args.keep_mode()) {
-        *reinterpret_cast<int*>(bytes + 0x11B8) = -1;
-      }
+      *reinterpret_cast<int*>(bytes + 0x11B8) = -1;
       auto result = args;
       result.set_fired(true);
       result.set_submitted(true);
-      result.set_sw_index(*reinterpret_cast<int*>(bytes + 0x11B8));
       command->command_data()->M.PackFrom(result);
     });
   });
