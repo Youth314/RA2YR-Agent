@@ -478,7 +478,7 @@ class GamePythonRunner:
             self._port.refresh_state(force=True)
             width, height = self._port._map_size
             for label, cell in (("source", source), ("target", target)):
-                if (cell[0] >= width or cell[1] >= height):
+                if cell[0] >= width or cell[1] >= height:
                     raise GamePythonError(f"{label} cell is outside the map")
             info = self._port.get_game_info()
             player = next((row for row in info.get("players", ())
@@ -488,18 +488,28 @@ class GamePythonRunner:
                                  if int(row.get("type", -1)) == 3), None)
             if source_power is None or not source_power.get("charged"):
                 raise GamePythonError("Chronosphere is not charged")
-            first = self._port.ui_superweapon(
-                index=3, cell=source, keep_mode=True)
-            if not first.get("fired"):
-                self._port.ui_right_click()
-                return {"submitted": True, "fired": False,
+            # Use the real player gesture: tab -> cameo -> source -> target.
+            # ui_superweapon alone sets 0x11B8 but does not run the cameo's
+            # full arming path, so the engine never enters stage 2.
+            tab = None
+            for candidate in ("armory", "buildings", "infantry", "vehicles"):
+                cameos = self._port.ui_sidebar_cameos(tab=candidate)
+                if "31:3" in cameos:
+                    tab = candidate
+                    break
+            if tab is None:
+                # Standard rules put superweapons on the armory tab; let the
+                # cameo click fail visibly if this mod moved it.
+                tab = "armory"
+            self._port.ui_sidebar_tab(tab=tab)
+            first = self._port.ui_sidebar_cameo(
+                tab=tab, item_type=31, item_index=3)
+            if not first.get("clicked"):
+                return {"submitted": False, "fired": False,
                         "outcome": "rejected", "changed": False,
-                        "warning": "source click did not dispatch"}
+                        "warning": "Chronosphere cameo was not clicked"}
+            self._port.ui_click_cell(source)
             self._port.wait_frames(1, timeout=2)
-            # The engine stores the source cell in the source SuperClass and
-            # keeps its charge after stage 1. Do not require sw_index==4 here:
-            # an older DLL or a mode reset can clear 0x11B8, while the stored
-            # source cell still lets the explicit stage-2 click work.
             self._port.refresh_state(force=True)
             info = self._port.get_game_info()
             player = next((row for row in info.get("players", ())
@@ -511,12 +521,11 @@ class GamePythonRunner:
                 self._port.ui_right_click()
                 return {"submitted": True, "fired": False,
                         "outcome": "rejected", "changed": False,
-                        "warning": "source charge changed before the destination "
-                                   "click; stage 1 did not leave a usable source"}
+                        "warning": "source click did not leave a charged "
+                                   "Chronosphere source"}
             try:
-                second = self._port.ui_superweapon(
-                    index=4, cell=target, keep_mode=False)
-            except Exception as error:  # noqa: BLE001 - first stage already armed
+                second = self._port.ui_click_cell(target)
+            except Exception as error:  # noqa: BLE001 - source stage already armed
                 try:
                     self._port.ui_right_click()
                 except Exception:  # noqa: BLE001 - best effort cancel
