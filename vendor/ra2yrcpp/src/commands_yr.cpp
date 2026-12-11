@@ -254,8 +254,8 @@ auto place_query() {
           v->set_can_place(can_place);
           // Per foundation cell, mirror the preview overlay: a cell stays
           // green when the footprint passed, the cell is not hidden and no
-          // object occupies it. The reason names the first failed check
-          // (occupied, shrouded, or out_of_range for the whole footprint).
+          // object occupies it. The reason names the first failed check:
+          // out_of_range for the whole footprint, then occupied, then shrouded.
           // This is the visual check only; the click additionally requires
           // can_place (see the legal gate below).
           for (auto* f = fnd; !(f->X == 0x7FFF && f->Y == 0x7FFF); ++f) {
@@ -274,12 +274,12 @@ auto place_query() {
             fc->mutable_cell()->set_y(coord.Y);
             fc->set_shrouded(shrouded);
             fc->set_green(proximity && !shrouded && !occupied);
-            if (occupied) {
+            if (!proximity) {
+              fc->set_reason("out_of_range");
+            } else if (occupied) {
               fc->set_reason("occupied");
             } else if (shrouded) {
               fc->set_reason("shrouded");
-            } else if (!proximity) {
-              fc->set_reason("out_of_range");
             }
           }
           if (proximity && proximity_extra && can_place) {

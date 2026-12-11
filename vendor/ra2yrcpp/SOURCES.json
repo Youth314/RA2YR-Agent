@@ -37652,7 +37652,7 @@
       "reason": "Declare the score screen parser, the cell visibility and shroud counter fields, and the map parse cache reset, and declare the beacon projection. Compute engine-side object visibility including building footprints. Add the visible-object ObjectDiff cache and StorageValue field"
     },
     "src/commands_yr.cpp": {
-      "sha256": "3e30d12b3eb7a9f14d240a4f159ce129c67f121e538c7cb2c9e976bbf2333570",
+      "sha256": "ef8b373f8f85a00a810d548aa1c79a222a5dccb24797027ca7ba044ea5faf0a5",
       "reason": "expose the engine placement query. Include the per-foundation-cell preview overlay, the native three-flag legal gate, and the per-cell occupancy plus out_of_range reason"
     },
     "src/native_log.cpp": {
