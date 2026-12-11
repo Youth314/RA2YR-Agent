@@ -8,6 +8,7 @@ from unittest import TestCase, main
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from test_current_state import Reader
+from ra2yr_agent.engine.map import footprint_cells
 from ra2yr_agent.engine_port import EnginePort
 from ra2yr_agent.mcp.server import MCPServer
 
@@ -71,6 +72,16 @@ class MapCellTests(TestCase):
         self.reader.map.cells[2 * 8 + 2] = cell(level=0, shrouded=False)
         row = self.call(x=4, y=4, fields=["visible"])["cells"][0]
         self.assertFalse(row["visible"])
+
+    def test_footprint_cells_follow_the_cell_object_lists(self):
+        cells = [cell() for _ in range(12)]
+        cells[1 * 4 + 1].objects = [NS(pointer_self=0xABC)]
+        cells[1 * 4 + 2].objects = [NS(pointer_self=0xABC)]
+        cells[2 * 4 + 1].objects = [NS(pointer_self=0xDEF)]
+        map_data = NS(width=4, height=3, cells=cells)
+        self.assertEqual(footprint_cells(map_data, 0xABC),
+                         [{"x": 1, "y": 1}, {"x": 2, "y": 1}])
+        self.assertEqual(footprint_cells(map_data, 0x999), [])
 
     def test_the_rectangle_keeps_row_major_order(self):
         rows = self.call(x=1, y=1, width=2, height=2)["cells"]

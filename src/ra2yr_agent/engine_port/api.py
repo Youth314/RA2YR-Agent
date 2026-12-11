@@ -14,8 +14,8 @@ from threading import Condition, Lock, RLock, Thread
 
 from ..engine.buildable import (KINDS, LINE_NAMES, LINES, project_buildable,
                                 readable_entries)
-from ..engine.map import (project_map_cells, validate_map_area,
-                          validate_map_fields)
+from ..engine.map import (footprint_cells, project_map_cells,
+                          validate_map_area, validate_map_fields)
 from ..engine.observations import _cell_coordinates, UNIT_TYPES
 from ..engine.state import project_object_row
 from ..engine.object_pool import ObjectPool, normalize_owner, validate_query
@@ -1618,6 +1618,23 @@ class EnginePort:
                 **project_map_cells(self._map_data, x=x, y=y, width=width,
                                     height=height, fields=names,
                                     overlay_types=self._overlay_types)}
+
+    def building_footprint(self, *, id: int) -> dict[str, Any]:
+        """Cells the building occupies, from the engine's per-cell object lists."""
+        self.refresh_state()
+        self._require_in_game()
+        address = self._pool.resolve_address(int(id), kind="buildings")
+        if self._map_data is None:
+            raise QueryValidationError("map snapshot is not available yet")
+        row = next((item for item in self._pool.rows("buildings", visible=None)
+                    if int(item.get("id", -1)) == int(id)), None)
+        cells = footprint_cells(self._map_data, address)
+        return {"frame": self._frame,
+                "id": int(id),
+                "type_id": (row or {}).get("type_id"),
+                "type_name": (row or {}).get("type_name"),
+                "cells": cells,
+                "returned": len(cells)}
 
     def query_units(
         self, *, id: int | None = None, type_name: str | None = None,

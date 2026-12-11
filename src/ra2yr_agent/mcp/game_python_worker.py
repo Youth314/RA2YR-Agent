@@ -68,6 +68,10 @@ class Observe:
             "x": x, "y": y, "width": width, "height": height,
             "fields": fields})
 
+    def building_footprint(self, object_id):
+        return self._rpc.call("observe.building_footprint",
+                              {"id": int(object_id)})
+
 
 class Clock:
     def __init__(self, rpc: Rpc) -> None:

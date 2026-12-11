@@ -647,6 +647,8 @@ class GamePythonRunner:
             return self._port.get_production_state()
         if method == "observe.production_status":
             return self._port.production_status(type=str(params["type"]))
+        if method == "observe.building_footprint":
+            return self._port.building_footprint(id=int(params["id"]))
         if method == "observe.place_query":
             return self._port.place_query(
                 type=str(params["type"]), cells=list(params["cells"]))
