@@ -22,13 +22,13 @@ test('only one game preset remains', () => {
   assert.equal(patch.includes("- id: sandbox-policy\n  disabled: true"), false)
 })
 
-test('the preset mounts the workspace tools it may use', () => {
+test('the preset mounts the tools it may use', () => {
   const ids = pluginIds('preset-ra2yr')
   for (const name of ['persona', 'agent-instructions', 'tool-fs', 'tool-fs-search',
-    'tool-bash', 'tool-jobs', 'ra2yr-tools']) {
+    'tool-bash', 'tool-jobs', 'tool-web', 'ra2yr-tools']) {
     assert.ok(ids.includes(name), `preset mounts ${name}`)
   }
-  for (const name of ['tool-subagent-control', 'tool-skill', 'tool-web', 'spawn_player']) {
+  for (const name of ['tool-subagent-control', 'tool-skill', 'spawn_player']) {
     assert.equal(ids.includes(name), false, `preset must not mount ${name}`)
   }
 })

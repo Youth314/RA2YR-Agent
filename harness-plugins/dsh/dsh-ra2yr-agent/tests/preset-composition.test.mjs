@@ -37,9 +37,13 @@ test('the bundle patch composes with the real include loader',
   for (const name of ['register_match', 'start_match', 'stop_match', 'get_seat_keys']) {
     assert.equal(tools.tools.includes(name), false, `agent list must exclude ${name}`)
   }
-  for (const name of ['agent-instructions', 'tool-fs', 'tool-fs-search', 'tool-bash', 'tool-jobs']) {
+  for (const name of ['agent-instructions', 'tool-fs', 'tool-fs-search', 'tool-bash', 'tool-jobs',
+    'tool-web']) {
     assert.ok(plugins.find(row => row.id === name), `preset mounts ${name}`)
   }
+  const web = plugins.find(row => row.id === 'tool-web').config
+  assert.equal(web.search, true)
+  assert.equal(web.fetch, true)
   assert.equal(plugins.find(row => row.id === 'tool-subagent-control'), undefined)
 
   // The root row narrows exactly this preset; keepSections and dropSources

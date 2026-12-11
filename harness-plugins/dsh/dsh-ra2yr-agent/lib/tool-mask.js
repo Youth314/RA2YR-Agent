@@ -2,9 +2,9 @@
  * Which tools the single game preset may keep from its inherited surface.
  *
  * The preset mounts its own tool rows, but an agent also inherits every tool
- * registered at the profile root (CodeGraph, web, skills, subagent control,
- * image generation...). Restrictions filter that inherited surface by exact
- * name, so this list names the preset's own tools and its MCP namespace.
+ * registered at the profile root (CodeGraph, skills, subagent control, image
+ * generation...). Restrictions filter that inherited surface by exact name, so
+ * this list names the preset's own tools and its MCP namespace.
  *
  * @module dsh-ra2yr-agent/tool-mask
  */
@@ -22,6 +22,8 @@ export const PRESET_TOOL_NAMES = [
     'job_output',
     'job_list',
     'job_kill',
+    'web_search',
+    'web_fetch',
 ];
 /**
  * Keep the preset's own tools and this server's namespace, drop the rest.

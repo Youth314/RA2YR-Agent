@@ -27,7 +27,7 @@
 
 连接的 `cwd` 优先使用显式配置，其次 `RA2YR_AGENT_ROOT`，最后是链接包所在仓库；不再依赖 Host 的当前工作目录。找不到 `scripts/run_mcp.py` 时启动会明确失败，初次握手默认 15 秒超时。`command`、`args` 不是 shell 命令行，不执行 `source`、变量展开或 shell 管道。
 
-游戏连接默认使用 `127.0.0.1:14521`；可在启动 DSH 前设置 `RA2YR_HOST`、`RA2YR_PORT`、`RA2YR_TIMEOUT`，或在配置项的 `env` 中显式指定字符串值。绑定路径等细节见 [EnginePort 运行前提](../engine/README.md#运行前提)。本服务不需要 GitHub token 或模型 API key，配置中不要复制其他 MCP 的凭据。
+游戏连接默认使用 `127.0.0.1:14521`；可在启动 DSH 前设置 `RA2YR_HOST`、`RA2YR_PORT`、`RA2YR_TIMEOUT`，或在配置项的 `env` 中显式指定字符串值。绑定路径等细节见 [EnginePort 运行前提](../engine/README.md#运行前提)。本服务不需要 GitHub token 或模型 API key，配置中不要复制其他 MCP 的凭据。预设内的 `web_search`/`web_fetch` 使用 profile 已有的 Web 搜索 provider 与凭据，不经过本 MCP。
 
 ## 新启动一个 DSH Host
 
@@ -47,7 +47,7 @@ dsh plugin add "$PWD/harness-plugins/dsh/dsh-ra2yr-agent" --profile web
 
 启用配置 HMR 时，profile 补丁可原地加载；HMR 未启用时需要有意重启 Host。不要把“保存成功”或浏览器刷新当作激活证据；必须检查配置项实际激活，并确认模型能看到 `mcp__ra2yr__...` 工具。修改插件源码后要重新构建 `lib/` 并在 Host 中重载该配置项，Host 不监视仓库源码。
 
-补丁分层：`dsh-ra2yr-agent/connection` 只在 **profile 根**挂一次；预设挂本包 `tools` 行，只发布该预设可见的游戏工具。预设不继承根作用域的插件行，所以 `agent-instructions`、文件、检索和 bash 工具都挂在预设自己的组合里；但根作用域注册的工具会被 Agent 继承，因此根行还要按名称遮罩（CodeGraph、web、skill、子代理控制等），只保留预设自己的工具和 `mcp__ra2yr__` 命名空间。没有挂工具行的会话完全看不到游戏工具。
+补丁分层：`dsh-ra2yr-agent/connection` 只在 **profile 根**挂一次；预设挂本包 `tools` 行，只发布该预设可见的游戏工具。预设不继承根作用域的插件行，所以 `agent-instructions`、文件、文件检索、bash 与联网检索工具都挂在预设自己的组合里；但根作用域注册的工具会被 Agent 继承，因此根行还要按名称遮罩（CodeGraph、skill、子代理控制等），只保留预设自己的工具和 `mcp__ra2yr__` 命名空间。没有挂工具行的会话完全看不到游戏工具。
 
 多个会话可以分别控制同一场对局的不同席位：插件在每次工具调用时把发起会话的标识放进协议侧元数据，服务端据此把调用路由到该会话控制的席位，并在事件上标注目标会话和对局 ID；`connect_seat` 成功后插件清空该会话的旧队列。被接管的会话不会收到广播，下一次工具调用返回 `seat_taken_over`。
 
@@ -66,14 +66,15 @@ dsh plugin add "$PWD/harness-plugins/dsh/dsh-ra2yr-agent" --profile web
 
 ## 单预设
 
-「RA2YR 对战」（`id: ra2yr`）是唯一的游戏预设。它挂载 persona、compaction、`agent-instructions`、`tool-fs`、`tool-fs-search`、`tool-bash`、`tool-jobs` 和本包 `tools` 行：
+「RA2YR 对战」（`id: ra2yr`）是唯一的游戏预设。它挂载 persona、compaction、`agent-instructions`、`tool-fs`、`tool-fs-search`、`tool-bash`、`tool-jobs`、`tool-web` 和本包 `tools` 行：
 
 - `tools` 只发布 `connect_seat`、`game_python`，以及迁移期仍保留的旧 Action 工具；注册、启动、停止、列对局与读钥匙这些对局管理工具不发布。
+- 联网检索由预设自己挂载的 `tool-web` 提供，发布 `web_search` 与 `web_fetch`；它们复用 profile 的 `web` 服务与搜索 provider，不经过本 MCP，也不受游戏 Action 开关控制。
 - 会话拥有自己的长期工作区（DSH 会话工作目录）。工作区里的 `AGENTS.md` 作为基线上下文进入请求，`notes/` 与 `helpers/` 分别保存长期经验和可复用 Python。
 - 文件沙箱保持启用：`sandbox-policy` 按会话 cwd 解析 `workspace-write` 根，bash 与文件工具被限制在该工作区内；需要超出工作区的写操作由 DSH 审批策略处理。
 - 不再有主持预设、`spawn_player`、`send_message`/子代理控制工具，也不再有共享学习仓库；学习与维护由人在 DSH 里完成。
 
-系统提示词由预设的 persona、本服务 `mcp:ra2yr` instructions 和各工具自己的段落组成，根行的 `keepSections` 决定哪些段落可以进入请求。默认保留 `harness:identity`、persona 两段、`mcp:ra2yr`，以及 `tool:read`、`tool:write`、`tool:edit`、`tool:glob`、`tool:grep`、`tool:bash`、`tool:jobs`。CodeGraph、GitHub MCP、MCP resources、deliverable 与运行时说明都不进入该会话；段落按名字精确匹配，新增工具段落时要把它加进 `keepSections`（或更新 [sections.ts](../../harness-plugins/dsh/dsh-ra2yr-agent/src/sections.ts) 的默认列表）。
+系统提示词由预设的 persona、本服务 `mcp:ra2yr` instructions 和各工具自己的段落组成，根行的 `keepSections` 决定哪些段落可以进入请求。默认保留 `harness:identity`、persona 两段、`mcp:ra2yr`，以及 `tool:read`、`tool:write`、`tool:edit`、`tool:glob`、`tool:grep`、`tool:bash`、`tool:jobs`、`tool:web_search`、`tool:web_fetch`。CodeGraph、GitHub MCP、MCP resources、deliverable 与运行时说明都不进入该会话；段落按名字精确匹配，新增工具段落时要把它加进 `keepSections`（或更新 [sections.ts](../../harness-plugins/dsh/dsh-ra2yr-agent/src/sections.ts) 的默认列表）。
 
 persona 行不再关闭运行时上下文：agent 需要看到自己的工作目录、文件策略和审批策略。预设的插件列表是声明时的快照，DSH 给内置预设新增子插件时不会自动跟随。
 
@@ -113,8 +114,8 @@ python3 -m unittest discover -s tests -p 'test_ra2yr_observation_smoke.py' -v
 
 重启 Host 后新建两个会话，一个选「RA2YR 对战」，一个保持默认预设，分别核对：
 
-1. 对战会话只包含 `connect_seat`、`game_python`、迁移期 Action 工具，以及工作区文件、检索、bash 与后台任务工具；默认预设会话不包含游戏工具。
-2. 对战会话保留 identity、persona、游戏说明和工作区的 `AGENTS.md`，不包含 CodeGraph、GitHub MCP 或 MCP resources 段落；默认预设保持原样。
+1. 对战会话只包含 `connect_seat`、`game_python`、迁移期 Action 工具，以及工作区文件、文件检索、bash、后台任务与联网检索工具；默认预设会话不包含游戏工具。
+2. 对战会话保留 identity、persona、游戏说明、工作区的 `AGENTS.md` 与 web 工具说明，不包含 CodeGraph、GitHub MCP 或 MCP resources 段落；默认预设保持原样。
 3. 在对战会话开始对话后，会话日志里最新一条 `request/header` 记录的工具集与第 1 条一致；工具可见性以实际请求为准，不以界面上出现的配置为准。
 
 ## 生命周期与排错

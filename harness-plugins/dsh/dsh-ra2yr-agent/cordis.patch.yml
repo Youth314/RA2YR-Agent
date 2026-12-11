@@ -5,10 +5,10 @@
 # preset's own composition), so a row mounted inside the preset would open its
 # own child process. The connection therefore lives at the profile root and is
 # published as a service; the preset mounts a `tools` row that publishes the
-# subset it may see. Tools registered at the profile root (CodeGraph, web,
-# skills, subagent control) are still inherited, so the root row masks them
-# down to the preset's own set; a session without a `tools` row sees no game
-# tools at all.
+# subset it may see. Tools registered at the profile root (CodeGraph, skills,
+# subagent control) are still inherited, so the root row masks them down to the
+# preset's own set; a session without a `tools` row sees no game tools at all.
+# The preset mounts its own web tools because the Web app disables the root row.
 #
 # Match lifecycle (register/start/stop/keys) is driven by the settings page on
 # that same connection, so the agent-facing list carries no lifecycle tools.
@@ -33,7 +33,7 @@
       config:
         id: ra2yr
         name: RA2YR 对战
-        description: 红警 2 对局：game_python 操作与工作区文件工具。
+        description: 红警 2 对局：game_python 操作、联网检索与工作区文件工具。
         order: 5
         plugins:
           - id: persona
@@ -72,6 +72,15 @@
             name: '@deepseek-ai/dsh-tool-bash'
           - id: tool-jobs
             name: '@deepseek-ai/dsh-tool-jobs'
+          # The Web app disables the profile-root web row, so the preset mounts
+          # its own tools over the root `web` service and search provider.
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+            config:
+              search: true
+              fetch: true
+              # DeepSeek Messages search is one full model turn.
+              searchTimeoutMs: 60000
 
           - id: ra2yr-tools
             name: 'dsh-ra2yr-agent/tools'

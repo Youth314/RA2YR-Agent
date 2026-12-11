@@ -13,11 +13,14 @@ test('only the named sections survive, in assembly order', () => {
     section('mcp:github'),
     section('mcp:resource-servers'),
     section('mcp:ra2yr'),
+    section('tool:web_search'),
+    section('tool:web_fetch'),
   ]
   const kept = [...DEFAULT_KEPT_SECTIONS]
   assert.deepEqual(
     selectSections(assembled, kept).map(entry => entry.name),
-    ['harness:identity', 'deployment:persona-prefix', 'mcp:ra2yr'],
+    ['harness:identity', 'deployment:persona-prefix', 'mcp:ra2yr',
+      'tool:web_search', 'tool:web_fetch'],
   )
 })
 
