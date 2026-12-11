@@ -78,6 +78,9 @@ message CellVerdict {
   bool proximity_extra = 3;
   bool can_place = 4;
   repeated FoundationCell foundation = 5;
+  // Whole-footprint reason; "out_of_range" when proximity failed and the
+  // foundation cells were not evaluated.
+  string reason = 6;
 }
 
 // Return coordinates where the input building can be placed

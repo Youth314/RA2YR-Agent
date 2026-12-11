@@ -253,11 +253,14 @@ auto place_query() {
           v->set_proximity_extra(proximity_extra);
           v->set_can_place(can_place);
           // The native proximity check marks the whole footprint red when it
-          // fails, so there is no per-cell overlay to evaluate in that case.
+          // fails, so there is no per-cell overlay to evaluate in that case;
+          // report it once on the verdict and skip the foundation loop.
           // Otherwise mirror the preview: a cell stays green when it is not
           // hidden and no object occupies it. This is the visual check only;
           // the click additionally requires can_place (see the legal gate).
-          if (proximity) {
+          if (!proximity) {
+            v->set_reason("out_of_range");
+          } else {
             for (auto* f = fnd; !(f->X == 0x7FFF && f->Y == 0x7FFF); ++f) {
               CellStruct map_cell{};
               map_cell.X = static_cast<short>(top_left.X + f->X);

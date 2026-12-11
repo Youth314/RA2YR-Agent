@@ -37518,7 +37518,7 @@
       "reason": "Add unit attack target, passenger details, weapon data, extra unit actions, match score rows, and building footprint visibility; reserve the object footprint flag for a future safe native implementation, and add the building rally point fields, and add the beacon rows and session game mode to the snapshot. Carry engine UniqueID internally and allow UI operations to reference it. Add a lightweight current-frame read. Compute engine-side object visibility including building footprints. Add the visible-object ObjectDiff cache and StorageValue field"
     },
     "src/protocol/ra2yrproto/ra2yrproto/commands_yr.proto": {
-      "sha256": "c0894c2136a65854208bb51ff22937d6ea96e7299cddc293f91b8dc04f889ff9",
+      "sha256": "a954d4d960270ebc8ecc0067f17ae8a4fe0b5ae453caa5e9971c35e09fb091c4",
       "reason": "Report per-cell and per-foundation-cell placement verdicts with each place query; Report per-cell and per-foundation-cell placement verdicts; legal keeps the three click checks"
     },
     "src/ra2/state_parser.cpp": {
@@ -37652,7 +37652,7 @@
       "reason": "Declare the score screen parser, the cell visibility and shroud counter fields, and the map parse cache reset, and declare the beacon projection. Compute engine-side object visibility including building footprints. Add the visible-object ObjectDiff cache and StorageValue field"
     },
     "src/commands_yr.cpp": {
-      "sha256": "0e75ece2c6d09b0f7efa32a444158b3a88d1ab1577e0e5e8a9341662dff0df12",
+      "sha256": "df59c55e97d766e02e108bd8e9ebcaa0d052532096cbe6fc1c3413a9bad1395e",
       "reason": "expose the engine placement query. Include the per-foundation-cell preview overlay, the native three-flag legal gate, and the per-cell occupancy plus out_of_range reason"
     },
     "src/native_log.cpp": {

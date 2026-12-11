@@ -403,6 +403,7 @@ class RA2YRCppGameCommands:
             "proximity": bool(v.proximity),
             "proximity_extra": bool(v.proximity_extra),
             "can_place": bool(v.can_place),
+            "reason": str(v.reason),
             "cells": [{
                 "cell": {"x": int(f.cell.x) // CELL_SIZE,
                          "y": int(f.cell.y) // CELL_SIZE},
