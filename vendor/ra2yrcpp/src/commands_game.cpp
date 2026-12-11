@@ -2050,6 +2050,14 @@ auto ui_superweapon() {
         }
       }
       auto* bytes = reinterpret_cast<unsigned char*>(display);
+      // Keep the superweapon slot armed only for this dispatch. Any early exit
+      // (including DecideAction returning 0) must restore the idle -1 state.
+      struct SuperIndexReset {
+        unsigned char* bytes;
+        ~SuperIndexReset() {
+          *reinterpret_cast<int*>(bytes + 0x11B8) = -1;
+        }
+      } super_index_reset{bytes};
       // A residual sidebar mode (repair/sell/beacon/waypoint) can consume the
       // click and make DecideAction look successful without launching.
       apply_mode(display, ra2yrproto::commands::UI_MODE_REPAIR, false);
@@ -2077,7 +2085,6 @@ auto ui_superweapon() {
           void*, const CoordStruct*, const CellStruct*, void*, int, unsigned);
       reinterpret_cast<LeftUpFn>(0x4AB9B0)(
           display, &coord, &cell, target, action, 0);
-      *reinterpret_cast<int*>(bytes + 0x11B8) = -1;
       auto result = args;
       result.set_fired(true);
       result.set_submitted(true);
