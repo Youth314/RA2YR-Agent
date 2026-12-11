@@ -98,7 +98,7 @@ ACTIONS = (
     ),
     Action(
         name="place_query",
-        description='只读查询：让引擎判断这些格能否放下指定建筑，不实际放置。返回合法格 legal、每格的 proximity、proximity_extra、can_place 判定，以及整块占地的逐格 cells（每格 green、shrouded、reason）；附 frame（查询前最近一次观测帧）。legal 要求三项全真；cells 只表示预览色块，不包含 can_place，不能单凭 green 判断可放。',
+        description='只读查询：让引擎判断这些格能否放下指定建筑，不实际放置。返回合法格 legal、每格的 proximity、proximity_extra、can_place 判定，以及整块占地的逐格 cells（每格 green、shrouded、reason）；附 frame（查询前最近一次观测帧）。legal 要求三项全真；cells 只表示预览色块，不包含 can_place，不能单凭 green 判断可放；proximity=false（超出建造范围）时不返回 cells。',
         input_schema=_described({
             "type": "object",
             "required": ["type", "cells"],

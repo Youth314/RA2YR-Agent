@@ -252,34 +252,33 @@ auto place_query() {
           v->set_proximity(proximity);
           v->set_proximity_extra(proximity_extra);
           v->set_can_place(can_place);
-          // Per foundation cell, mirror the preview overlay: a cell stays
-          // green when the footprint passed, the cell is not hidden and no
-          // object occupies it. The reason names the first failed check:
-          // out_of_range for the whole footprint, then occupied, then shrouded.
-          // This is the visual check only; the click additionally requires
-          // can_place (see the legal gate below).
-          for (auto* f = fnd; !(f->X == 0x7FFF && f->Y == 0x7FFF); ++f) {
-            CellStruct map_cell{};
-            map_cell.X = static_cast<short>(top_left.X + f->X);
-            map_cell.Y = static_cast<short>(top_left.Y + f->Y);
-            CoordStruct coord = CellClass::Cell2Coord(map_cell);
-            const bool shrouded = cb->abi()->DisplayClass_IsCellShrouded(
-                p_DisplayClass, &coord);
-            auto* cell = cb->abi()->DisplayClass_GetCellClass(
-                p_DisplayClass, &map_cell);
-            const bool occupied = cell != nullptr &&
-                (cell->FirstObject != nullptr || cell->AltObject != nullptr);
-            auto* fc = v->add_foundation();
-            fc->mutable_cell()->set_x(coord.X);
-            fc->mutable_cell()->set_y(coord.Y);
-            fc->set_shrouded(shrouded);
-            fc->set_green(proximity && !shrouded && !occupied);
-            if (!proximity) {
-              fc->set_reason("out_of_range");
-            } else if (occupied) {
-              fc->set_reason("occupied");
-            } else if (shrouded) {
-              fc->set_reason("shrouded");
+          // The native proximity check marks the whole footprint red when it
+          // fails, so there is no per-cell overlay to evaluate in that case.
+          // Otherwise mirror the preview: a cell stays green when it is not
+          // hidden and no object occupies it. This is the visual check only;
+          // the click additionally requires can_place (see the legal gate).
+          if (proximity) {
+            for (auto* f = fnd; !(f->X == 0x7FFF && f->Y == 0x7FFF); ++f) {
+              CellStruct map_cell{};
+              map_cell.X = static_cast<short>(top_left.X + f->X);
+              map_cell.Y = static_cast<short>(top_left.Y + f->Y);
+              CoordStruct coord = CellClass::Cell2Coord(map_cell);
+              const bool shrouded = cb->abi()->DisplayClass_IsCellShrouded(
+                  p_DisplayClass, &coord);
+              auto* cell = cb->abi()->DisplayClass_GetCellClass(
+                  p_DisplayClass, &map_cell);
+              const bool occupied = cell != nullptr &&
+                  (cell->FirstObject != nullptr || cell->AltObject != nullptr);
+              auto* fc = v->add_foundation();
+              fc->mutable_cell()->set_x(coord.X);
+              fc->mutable_cell()->set_y(coord.Y);
+              fc->set_shrouded(shrouded);
+              fc->set_green(!shrouded && !occupied);
+              if (occupied) {
+                fc->set_reason("occupied");
+              } else if (shrouded) {
+                fc->set_reason("shrouded");
+              }
             }
           }
           if (proximity && proximity_extra && can_place) {

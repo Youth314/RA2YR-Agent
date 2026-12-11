@@ -79,7 +79,7 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 
 ### `place_query(*, type, cells)`
 
-只读查询：让引擎判断 `cells`（每项 `[x, y]` 地图格索引，一次最多 1024 格）能否放下该建筑，不实际放置。返回 `legal`（合法的格）和 `verdicts`（逐格的 `proximity`、`proximity_extra`、`can_place` 与整块占地的 `cells`），并附 `frame`（本次查询前最近一次观测帧）。`legal` 要求 `proximity`、`proximity_extra` 与 `can_place` 三项全真；`cells` 每项给出该格在预览中的 `green`、`shrouded` 与 `reason`，只表示预览色块，不包含 `can_place`。查询在引擎当前帧执行，`frame` 只是观测基准。
+只读查询：让引擎判断 `cells`（每项 `[x, y]` 地图格索引，一次最多 1024 格）能否放下该建筑，不实际放置。返回 `legal`（合法的格）和 `verdicts`（逐格的 `proximity`、`proximity_extra`、`can_place` 与整块占地的 `cells`），并附 `frame`（本次查询前最近一次观测帧）。`legal` 要求 `proximity`、`proximity_extra` 与 `can_place` 三项全真；`cells` 每项给出该格在预览中的 `green`、`shrouded` 与 `reason`，只表示预览色块，不包含 `can_place`；`proximity=false`（超出建造范围）时整块 footprint 已判红，`cells` 为空。查询在引擎当前帧执行，`frame` 只是观测基准。
 
 ### `place_building(*, type, x, y)`
 
