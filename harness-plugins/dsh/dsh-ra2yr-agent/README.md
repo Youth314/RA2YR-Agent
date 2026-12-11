@@ -12,9 +12,11 @@ DSH bundle that connects the RA2YR MCP server and delivers its events to the gam
 | --- | --- | --- |
 | `serverName` | 必填 | 工具命名空间，也是事件过滤依据 |
 | `transport` | `stdio` | `stdio` 或 `streamable-http` |
-| `command` / `args` / `env` / `cwd` | — | stdio 传输的子进程参数 |
+| `command` / `args` / `env` | — | stdio 传输的子进程参数 |
+| `cwd` | 自动解析 | MCP 子进程工作目录；显式设置时优先，否则用 `RA2YR_AGENT_ROOT` 或链接包所在仓库 |
 | `url` / `headers` | — | Streamable HTTP 传输 |
 | `toolCallTimeoutMs` | 180000 | 单次工具调用超时 |
+| `startupTimeoutMs` | 15000 | 初次 MCP 握手超时；超时后不再无限重试 |
 | `maxPending` | 32 | 队列上限，达到即立即投递 |
 | `targetSession` | `''` | 投递目标；空则回退到成功调用 `connect_seat` 的会话，多会话时建议显式指定 |
 

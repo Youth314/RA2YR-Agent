@@ -18,6 +18,9 @@ const DEFAULT_MAX_PENDING = 32
 // multi-seat launch legitimately takes longer than a minute.
 const DEFAULT_TOOL_CALL_TIMEOUT_MS = 180_000
 
+/** Bound the initial MCP handshake so a dead child cannot stall the Host. */
+const DEFAULT_STARTUP_TIMEOUT_MS = 15_000
+
 /** Resolved plugin config. */
 export interface Config {
   /** Transport used to reach the MCP server. */
@@ -38,6 +41,8 @@ export interface Config {
   headers: Record<string, string>
   /** Timeout for one tool call in milliseconds. */
   toolCallTimeoutMs: number
+  /** Timeout for the initial MCP handshake, including child startup. */
+  startupTimeoutMs: number
   /** Reject plugin activation when the initial connection fails. */
   failOnStartupError: boolean
   /** Queued events tolerated before the bridge delivers immediately. */
@@ -65,6 +70,7 @@ export const Config = z.object({
   url: z.string().default(''),
   headers: z.dict(String).default({}),
   toolCallTimeoutMs: z.number().default(DEFAULT_TOOL_CALL_TIMEOUT_MS),
+  startupTimeoutMs: z.number().default(DEFAULT_STARTUP_TIMEOUT_MS),
   failOnStartupError: z.boolean().default(false),
   maxPending: z.number().step(1).min(1).default(DEFAULT_MAX_PENDING),
   targetSession: z.string().default(''),

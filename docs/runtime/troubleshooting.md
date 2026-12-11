@@ -2,6 +2,15 @@
 
 先运行 `python3 scripts/setup.py --home "$DATA_HOME" doctor --stage <build|prepare|artifacts> --json`（下文用 `DATA_HOME` 表示实际应用目录），保留完整输出；它只读检查，不会启动游戏或修改目录。需要提交问题时，再附上 `python3 scripts/diagnose_game.py --collect` 生成的诊断包，并先检查其中的本机路径。
 
+## DSH 启动卡在 `ra2yr-connection`
+
+- 现象：`dsh` 打印 host 日志提示和 inspector 后不再出现 `dsh web: http://127.0.0.1:3080/...`，3080 已监听但进程不占 CPU。
+- 检查 MCP 子进程是否真正启动：`pgrep -af run_mcp.py`。手动在仓库根目录执行 `python3 scripts/run_mcp.py`，应等待 stdin 而不是报找不到文件。
+- 当前插件会从链接包所在仓库解析 `cwd`，也可以用 `RA2YR_AGENT_ROOT` 覆盖。若仍看到找不到 `scripts/run_mcp.py`，确认插件是本地 `link:` 安装，或显式设置该变量。
+- 初次握手默认 15 秒超时；超时后 Host 应启动并记录无法连接，而不是永久挂起。旧版本没有该超时，需要更新插件并重建 bundle。
+- `ra2yr host logging unavailable` 可能来自 `~/.ra2yr-agent/logs/.quota-lock` 崩溃残留。确认没有 DSH 进程在写日志后，删除该空目录；不要在 Host 运行期间删除。
+- 日志总量有 512 MiB 上限；历史 run 占满时手工归档或清理 `~/.ra2yr-agent/logs/`，不要删除正在使用的当前 run。
+
 ## WSL 连不上 Windows 游戏
 
 - 现象：`verify --game` 或 MCP 状态查询报连接被拒绝，但 Windows 上游戏进程仍在。
