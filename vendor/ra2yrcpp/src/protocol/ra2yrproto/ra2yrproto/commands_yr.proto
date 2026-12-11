@@ -58,8 +58,8 @@ message AddEvent {
 }
 
 // Per foundation cell of a candidate placement. `green` mirrors the engine
-// preview: the cell is drawable when the footprint check passed and the cell
-// itself is not hidden.
+// preview: the cell is drawable when the footprint check passed, the cell is
+// not hidden and no object occupies it.
 message FoundationCell {
   ra2yrproto.ra2yr.Coordinates cell = 1;
   bool shrouded = 2;

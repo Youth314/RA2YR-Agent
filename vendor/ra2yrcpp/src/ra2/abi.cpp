@@ -74,6 +74,11 @@ bool ABIGameMD::DisplayClass_IsCellShrouded(std::uintptr_t p_this,
   return ra2::abi::DisplayClass_IsCellShrouded::call(this, p_this, coord);
 }
 
+CellClass* ABIGameMD::DisplayClass_GetCellClass(std::uintptr_t p_this,
+                                                CellStruct* cell) {
+  return ra2::abi::DisplayClass_GetCellClass::call(this, p_this, cell);
+}
+
 void ABIGameMD::AddMessage(int id, std::string message, i32 color, i32 style,
                            u32 duration_frames, bool single_player) {
   static constexpr std::uintptr_t MessageListClass = 0xA8BC60U;
