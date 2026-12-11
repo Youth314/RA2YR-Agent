@@ -236,7 +236,7 @@ class SplitStateTests(unittest.TestCase):
         reader.state.current_frame += 1
         self.assertEqual(engine.get_game_info()["players"][0]["superweapons"], [])
 
-    def test_own_superweapon_charge_updates_without_exposing_other_houses_timers(self):
+    def test_superweapon_charge_updates_for_own_and_global_types(self):
         reader = Reader()
         power = SimpleNamespace(
             type=3, id="ChronoSphereSpecial", granted=True, charged=False,
@@ -249,7 +249,9 @@ class SplitStateTests(unittest.TestCase):
         self.assertEqual(own["charge_remaining_frames"], 6101)
         self.assertFalse(own["charged"])
         self.assertEqual(initial["players"][1]["superweapons"],
-                         [{"type": 3, "id": "ChronoSphereSpecial"}])
+                         [{"type": 3, "id": "ChronoSphereSpecial", "charged": False,
+                           "on_hold": False, "charge_remaining_frames": 6101,
+                           "recharge_frames": 6300}])
         for remaining, held, charged in ((5975, False, False), (5975, True, False),
                                          (0, False, True), (6299, False, False)):
             with self.subTest(remaining=remaining, on_hold=held, charged=charged):
@@ -263,6 +265,39 @@ class SplitStateTests(unittest.TestCase):
                 self.assertIs(current["charged"], charged)
                 self.assertEqual(current["recharge_frames"], 6300)
         self.assertEqual(own["charge_remaining_frames"], 6101)
+
+    def test_non_local_support_skills_are_hidden(self):
+        reader = Reader()
+        power = SimpleNamespace(
+            type=10, id="ForceShieldSpecial", granted=True, charged=True,
+            on_hold=False, charge_remaining_frames=0, recharge_frames=4500)
+        reader.state.houses[0].superweapons = [power]
+        reader.state.houses[1].superweapons = [power]
+        info = EnginePort(reader).get_game_info()
+        self.assertEqual(len(info["players"][0]["superweapons"]), 1)
+        self.assertEqual(info["players"][1]["superweapons"], [])
+
+    def test_global_superweapons_are_visible_to_every_house(self):
+        reader = Reader()
+        power = SimpleNamespace(
+            type=0, id="NukeSpecial", granted=True, charged=True,
+            on_hold=True, charge_remaining_frames=0, recharge_frames=6000)
+        reader.state.houses[1].superweapons = [power]
+        info = EnginePort(reader).get_game_info()
+        self.assertEqual(info["players"][1]["superweapons"],
+                         [{"type": 0, "id": "NukeSpecial", "charged": True,
+                           "on_hold": True, "charge_remaining_frames": 0,
+                           "recharge_frames": 6000}])
+
+    def test_house_color_and_scheme_are_projected(self):
+        reader = Reader()
+        reader.state.houses[0].color = SimpleNamespace(r=12, g=34, b=56)
+        reader.state.houses[0].color_scheme = 3
+        info = EnginePort(reader).get_game_info()
+        self.assertEqual(info["players"][0]["color"], {"r": 12, "g": 34, "b": 56})
+        self.assertEqual(info["players"][0]["color_scheme"], 3)
+        self.assertIsNone(info["players"][1]["color"])
+        self.assertIsNone(info["players"][1]["color_scheme"])
 
     def test_match_scores_appear_only_once_the_game_builds_them(self):
         reader = Reader()
@@ -293,7 +328,7 @@ class SplitStateTests(unittest.TestCase):
         self.assertIs(info["stage"], GameStage.IN_GAME)
         keys = {"house_id", "name", "country_id", "alive", "defeated", "current_player",
                 "start_credits", "is_human_player", "start_position", "start_cell",
-                "color", "team", "superweapons"}
+                "color", "color_scheme", "team", "superweapons"}
         self.assertEqual(len(info["players"]), 2)
         for index, player in enumerate(info["players"]):
             self.assertEqual(set(player), keys)
@@ -303,6 +338,7 @@ class SplitStateTests(unittest.TestCase):
             for field in ("start_position", "start_cell", "color", "team"):
                 self.assertIsNone(player[field])
         self.assertFalse(info["players"][1]["alive"])
+        self.assertNotIn("players.color", info["unavailable_fields"])
         self.assertNotIn("987654", json.dumps(info, default=str))
         player = engine.get_player_state()
         self.assertEqual(set(player), {"stage", "frame", "player", "beacons"})

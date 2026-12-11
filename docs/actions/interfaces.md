@@ -8,11 +8,11 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 
 ### `get_game_info()`
 
-返回对局阶段、帧号、会话模式和公开玩家名单。玩家项含 `house_id`、`name`、`country_id`、`alive`、`defeated`、`current_player`、`start_credits`、`is_human_player`、`superweapons`；出生位置、颜色、队伍当前恒为 `null` 并列入 `unavailable_fields`。名单包含中立与特殊 House，不能据此统计参赛人数。
+返回对局阶段、帧号、会话模式和公开玩家名单。玩家项含 `house_id`、`name`、`country_id`、`alive`、`defeated`、`current_player`、`start_credits`、`is_human_player`、`color`、`color_scheme`、`superweapons`；`color` 是 `{"r","g","b"}`，`color_scheme` 是引擎配色索引；出生位置、起始格、队伍当前恒为 `null` 并列入 `unavailable_fields`。名单包含中立与特殊 House，不能据此统计参赛人数。
 
 `game_mode` 是引擎的会话模式名：`campaign`、`lan`、`internet`、`skirmish`，未知值或尚未选择模式时为 `null`。它决定引擎是否广播信标等联机专属状态，不是观战或席位信息。
 
-`superweapons` 是每个玩家持有的超级武器与支援技能列表，每项含 `type`（0–11）和 `id`。本机玩家还返回 `charged`、`on_hold`、`charge_remaining_frames`、`recharge_frames`；其他玩家暂不返回充能详情，避免暴露敌方支援技能的隐藏冷却。引擎在 `SuperWeaponType` 里把「超级武器」和「支援技能」当作同一类东西，伞兵、侦察机、电力护盾都在其中。
+`superweapons` 是每个玩家持有的超级武器与支援技能列表，每项含 `type`（0–11）、`id` 与充能字段 `charged`、`on_hold`、`charge_remaining_frames`、`recharge_frames`。六类超武（0 核弹、1 铁幕、2 闪电风暴、3/4 超时空、7 心灵控制器、9 基因突变器）对所有玩家可见；支援技能（5/6 伞兵、8 间谍机、10 电力护盾、11 心灵探测）只在本机行返回。引擎在 `SuperWeaponType` 里把「超级武器」和「支援技能」当作同一类东西。
 
 每次快照替换各玩家的超武列表，只投影当前已授予的类型，不保留历史条目。剩余时间以模拟帧计，不是固定的墙钟秒数；`on_hold=true` 时可能因低电暂停充能。`charged` 与 `on_hold` 独立，例如已就绪的超时空可以在断电时同时为真。查询描述观测帧的状态，实际能否发射仍由引擎在执行命令时判定。
 
@@ -161,7 +161,7 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 
 对一格地图目标派发当前玩家的超级武器或支援技能，返回 `superweapon`、`cell`、`submitted`、`dispatched`。类型 3、4 的超时空两阶段不能通过此方法单独派发，必须用下面的 `launch_chronosphere`。
 
-`superweapon` 是类型序号 0–11，取自 `get_game_info` 的 `superweapons`。Python 层核对玩家持有该类型；引擎层还会验证当前玩家是本机存活人类、已授予、未挂起，并通过原生 `CanFire` 判定。单人对局直接调用原生发射入口；联机对局把 `SPECIAL_PLACE` 网络事件交给引擎，各席位在调度帧执行同一技能，派发时不立即生效。拒绝时命令报错；`submitted` 表示游戏循环已完成命令处理，`dispatched` 在单人表示已调用原生派发入口，在联机表示事件已进入发送队列。原生 `Fire_SW` 的布尔返回值固定为真，不能据此确认就绪、命中或效果成功，因此回执不提供 `launched` 成功标志。
+`superweapon` 是类型序号 0–11，取自 `get_game_info` 的当前玩家 `players[].superweapons`。Python 层核对玩家持有该类型；引擎层还会验证当前玩家是本机存活人类、已授予、未挂起，并通过原生 `CanFire` 判定。单人对局直接调用原生发射入口；联机对局把 `SPECIAL_PLACE` 网络事件交给引擎，各席位在调度帧执行同一技能，派发时不立即生效。拒绝时命令报错；`submitted` 表示游戏循环已完成命令处理，`dispatched` 在单人表示已调用原生派发入口，在联机表示事件已进入发送队列。原生 `Fire_SW` 的布尔返回值固定为真，不能据此确认就绪、命中或效果成功，因此回执不提供 `launched` 成功标志。
 
 **只能指定格子，不能指定目标物体**：引擎的发射入口只接收格子和技能序号。目标格是否有效、效果是否生效，都要靠后续观察确认。
 

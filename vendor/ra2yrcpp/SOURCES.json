@@ -37514,17 +37514,17 @@
       "reason": "Declarations for the read-only query commands"
     },
     "src/protocol/ra2yrproto/ra2yrproto/ra2yr.proto": {
-      "sha256": "f56a8da1793daa9ef324d138e61d8f86558be17e59833d50126acbd74e107fb1",
-      "reason": "Add unit attack target, passenger details, weapon data, extra unit actions, match score rows, and building footprint visibility; reserve the object footprint flag for a future safe native implementation, and add the building rally point fields, and add the beacon rows and session game mode to the snapshot. Carry engine UniqueID internally and allow UI operations to reference it. Add a lightweight current-frame read. Compute engine-side object visibility including building footprints. Add the visible-object ObjectDiff cache and StorageValue field"
+      "sha256": "64c5b36ab2280ba4645ab2791335a396d6ca22d101db7c0da6e4c2fcc2c9b941",
+      "reason": "Add unit attack target, passenger details, weapon data, extra unit actions, match score rows, and building footprint visibility; reserve the object footprint flag for a future safe native implementation, and add the building rally point fields, and add the beacon rows and session game mode to the snapshot. Carry engine UniqueID internally and allow UI operations to reference it. Add a lightweight current-frame read. Compute engine-side object visibility including building footprints. Add the visible-object ObjectDiff cache and StorageValue field; expose house RGB and color scheme"
     },
     "src/protocol/ra2yrproto/ra2yrproto/commands_yr.proto": {
       "sha256": "c2bda665718d577a511ae2db730fbccedb37b3a88a837b2a7720e66e6ee14909",
-      "reason": "Report per-cell and per-foundation-cell placement verdicts with each place query; Report per-cell and per-foundation-cell placement verdicts; legal keeps the three click checks; add the per-cell can_exist field"
+      "reason": "Report per-cell and per-foundation-cell placement verdicts with each place query; Report per-cell and per-foundation-cell placement verdicts; legal keeps the three click checks; add the per-cell can_exist field; expose house RGB and color scheme"
     },
     "src/ra2/state_parser.cpp": {
-      "sha256": "849087d06e8a446a2539c45ca33149d67210f49367bfd38220ff030378a5cd9e",
+      "sha256": "972b036beb6a4ff8f1ba417eb613e83a86266a7ce71f4f196ac6f138593593ab",
       "mode": "100644",
-      "reason": "Parse the local player unit attack target, passenger composition, weapon slot index, and the score screen totals; clear reused messages every frame; derive the explored bit from CopyFlags and export the current visibility and shroud counter; reset the map parse cache when a scenario changes; keep the native building footprint flag off because MapClass/GetBuilding is unsafe during scenario loading, and project TechnoClass::Focus as a building rally point, and project the beacon rows from the global manager. Carry engine UniqueID internally and allow UI operations to reference it. Compute engine-side object visibility including building footprints. Add the visible-object ObjectDiff cache and StorageValue field"
+      "reason": "Parse the local player unit attack target, passenger composition, weapon slot index, and the score screen totals; clear reused messages every frame; derive the explored bit from CopyFlags and export the current visibility and shroud counter; reset the map parse cache when a scenario changes; keep the native building footprint flag off because MapClass/GetBuilding is unsafe during scenario loading, and project TechnoClass::Focus as a building rally point, and project the beacon rows from the global manager. Carry engine UniqueID internally and allow UI operations to reference it. Compute engine-side object visibility including building footprints. Add the visible-object ObjectDiff cache and StorageValue field; expose house RGB and color scheme"
     },
     "src/protocol/ra2yrproto/ra2yrproto/production.proto": {
       "sha256": "e3c8711dd07b957a7a2bdb0ef0b533e8f26ca1c6b405d3e9952a44666289579a",
