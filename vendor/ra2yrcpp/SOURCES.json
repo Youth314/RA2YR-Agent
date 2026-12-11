@@ -37652,8 +37652,8 @@
       "reason": "Declare the score screen parser, the cell visibility and shroud counter fields, and the map parse cache reset, and declare the beacon projection. Compute engine-side object visibility including building footprints. Add the visible-object ObjectDiff cache and StorageValue field"
     },
     "src/commands_yr.cpp": {
-      "sha256": "6200319a50949c2f34db7ad531acfa260bb6bffd9114547001656e7ea5b2173e",
-      "reason": "parse the score screen totals when the state is requested, and report both display checks for every place-query cell. Convert the clicked cell to the foundation top-left before the native placement checks, matching the real click path. Add a lightweight current-frame read; Report the per-foundation-cell preview verdicts (shrouded/green) with place queries and gate legal on the two display checks.; the legal gate now keeps the click-time can_place check; foundation cells are reported as the preview overlay only; report the per-foundation-cell overlay including object occupancy"
+      "sha256": "3e30d12b3eb7a9f14d240a4f159ce129c67f121e538c7cb2c9e976bbf2333570",
+      "reason": "expose the engine placement query. Include the per-foundation-cell preview overlay, the native three-flag legal gate, and the per-cell occupancy plus out_of_range reason"
     },
     "src/native_log.cpp": {
       "sha256": "41ef4e41992c3e1333c4139c4355ff2f11824e10c342763976ec762942a3c782",
