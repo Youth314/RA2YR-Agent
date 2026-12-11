@@ -19,6 +19,7 @@
 - [x] 探针完成，确认 `0x1180/0x1181` 与逐格判定的实际来源
 - [x] 实机确认：`can_place=false` 时点击拒绝、三项全真时落点成功；逐格 `green` 不含 `can_place`
 - [x] 建筑 footprint 查询接入（引擎逐格对象表，Python 侧）
+- [x] `cells.can_exist` 接入引擎 `CanThisExistHere`（0x47C620；社区名 `IsClearToBuild`）
 - [ ] 判定与绘制分离，查询不产生视觉副作用
 - [x] proto/native 返回逐格 verdict 与整体原因
 - [x] Python 面接入，旧接口兼容
