@@ -22,7 +22,7 @@ CODES = frozenset({
 
 NEXT_ACTION = {
     "invalid_arguments": "fix_arguments",
-    "not_in_game": "start_match",
+    "not_in_game": "wait_for_start",
     "not_multiplayer": "stop",
     "beacon_limit": "remove_beacon",
     "beacon_occupied": "choose_cell",

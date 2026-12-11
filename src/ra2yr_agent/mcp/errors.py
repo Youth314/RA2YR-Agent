@@ -39,7 +39,7 @@ def seat_taken_over(message: str, *, match_id: str | None = None,
                     seat_id: str | None = None,
                     seat_index: int | None = None) -> ToolError:
     return ToolError("seat_taken_over", message, retryable=False,
-                     action="stop_and_notify_host", match_id=match_id,
+                     action="stop_and_notify_user", match_id=match_id,
                      seat_id=seat_id, seat_index=seat_index)
 
 
@@ -50,7 +50,7 @@ def seat_not_bound(message: str, *, match_id: str | None = None) -> ToolError:
 
 def seat_unknown(message: str, *, match_id: str | None = None) -> ToolError:
     return ToolError("seat_unknown", message, retryable=False,
-                     action="request_assignment", match_id=match_id)
+                     action="request_registration", match_id=match_id)
 
 
 def seat_key_invalid(message: str) -> ToolError:

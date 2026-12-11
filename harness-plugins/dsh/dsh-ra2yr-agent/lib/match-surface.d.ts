@@ -16,7 +16,7 @@ export type { MatchConfigView, MatchJobView, MatchKeysView, MatchPanelStatus, Ma
 /** RPC channel this surface owns. */
 export declare const MATCH_CHANNEL = "/api/ra2yr-match";
 /** Every endpoint this surface owns. */
-export declare const MATCH_METHODS: readonly ["ra2yr-match/status", "ra2yr-match/register", "ra2yr-match/start", "ra2yr-match/stop", "ra2yr-match/keys"];
+export declare const MATCH_METHODS: readonly ["ra2yr-match/status", "ra2yr-match/register", "ra2yr-match/start", "ra2yr-match/stop", "ra2yr-match/reset", "ra2yr-match/keys"];
 /** Endpoint name carried in the client envelope. */
 export type MatchMethod = (typeof MATCH_METHODS)[number];
 /** One item of an MCP CallToolResult's content array. */

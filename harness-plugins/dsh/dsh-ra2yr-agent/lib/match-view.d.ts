@@ -31,7 +31,7 @@ export interface MatchView {
 }
 /** The one lifecycle action currently running, if any. */
 export interface MatchJobView {
-    kind: 'register' | 'start' | 'stop';
+    kind: 'register' | 'start' | 'stop' | 'reset';
     state: 'running' | 'done' | 'failed';
     message?: string;
     startedAt: number;

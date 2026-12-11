@@ -3,8 +3,8 @@
  *
  * Every preset mounts this row and shares the profile's single connection. The
  * row decides the tool face: `tools` empty publishes everything, a list
- * publishes only those names, which is how a host preset offers lifecycle
- * operations without offering unit orders.
+ * publishes only those names, which keeps a preset's game surface to what it
+ * needs.
  *
  * @module dsh-ra2yr-agent/tools
  */
