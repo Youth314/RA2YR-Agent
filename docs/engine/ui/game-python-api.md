@@ -15,7 +15,7 @@
 - 坐标一律是地图格 `[x, y]`，不是引擎坐标；`cell` 参数接受二元组或列表。
 - `unit_ids`、`building_ids`、`target_id` 使用 `observe.*` 返回的观测 `id`；不要自行构造，也不要跨服务实例或跨对局沿用。
 - `commands.*` 与 `ui.*` 返回回执，只表示已派发，效果需要再观测；`submitted=true` 不等于效果已发生。
-- `commands.*` 的字段随操作而异：移动/攻击等返回 `submitted/outcome/failed_step/completed_steps/error/as_of_frame/generation/last_action`；`stop/deploy/scatter/primary/redeploy/produce/pause/resume/cancel/place/fire/beacon_*` 至少返回 `submitted`，并带 `changed`；`produce` 额外带 `details.requested/observed/line` 和可能的 `warning`。
+- `commands.*` 的字段随操作而异：移动/攻击等返回 `submitted/outcome/failed_step/completed_steps/error/as_of_frame/generation/last_action`，成员缺失时带 `dropped`；`stop/deploy/scatter/primary/redeploy/produce/pause/resume/cancel/place/fire/beacon_*` 至少返回 `submitted`，并带 `changed`；`produce` 额外带 `details.requested/observed/line` 和可能的 `warning`。
 - `commands.*` 通常在内部设置选中集，不依赖调用前选了什么；`repair/sell` 会切换显示模式，结束后清空选中集。
 - 地图点击类 `commands.*` 在命令入口统一右键并等待 5 帧，清掉选中、维修/变卖/信标/路径和待放置建筑；`produce/pause/resume/cancel`、`beacon_text` 与所有 `ui.*` 不重置。
 - 写命令只提交，不等待效果。绝大多数操作至少需要 1 帧才能在 `observe` 中看到变化；生产、放置、信标、资金等通常要等 15–30 帧。同帧读到的仍是旧值，先 `clock.wait_frames(...)` 再查询。
@@ -62,6 +62,7 @@
 - `commands.attack(objects, target_id) -> dict`：攻击目标对象；防御建筑同样适用
 - `commands.force_attack(objects, cell=None, target_id=None) -> dict`：强制攻击（Ctrl）；`cell` 与 `target_id` 二选一
 - `commands.attack_move(unit_ids, cell) -> dict`：攻击移动（Ctrl+Shift）
+- 组命令（`move/attack/attack_move/guard/force_*`）在派发前剔除已消失成员；执行时成员消失会刷新后对幸存者重试一次，返回 `dropped` 且 `outcome:"partial"`；全部消失返回 `outcome:"rejected"`。
 - `commands.guard(unit_ids, cell=None, target_id=None) -> dict`：守卫区域（`cell`）或目标（`target_id`）
 - `commands.stop(objects) -> dict`：S 命令，停止并恢复自动索敌
 - `commands.deploy(objects) -> dict`：D 命令；单位部署/收起、运输卸载、建筑撤驻军。载具卸载只有在载具静止时才生效，移动中执行会无效（游戏机制）

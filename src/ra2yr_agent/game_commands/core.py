@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol, Sequence
 
 from ra2yr_agent.game_api import (
@@ -14,6 +14,7 @@ from ra2yr_agent.game_api import (
     SetMode,
     SetModifiers,
     SetSelection,
+    StepFailed,
     Wait,
 )
 
@@ -104,15 +105,23 @@ class GameCommands:
             raise ValueError(f"object {object_id} has no usable cell")
         return int(cell[0]), int(cell[1])
 
-    def _order(self, unit_ids: Sequence[int], *, cell: Cell | None = None,
-               target_id: int | None = None,
-               modifiers: tuple[str, ...] = (),
-               kind: str | None = "units") -> SequenceReceipt:
-        units = _ids(unit_ids, "unit_ids")
-        if (cell is None) == (target_id is None):
-            raise ValueError("exactly one of cell or target_id is required")
-        self._refresh()
-        self._validate(units, kind=kind, owned=True)
+    def _survivors(self, ids: Sequence[int], *, kind: str | None,
+                   owned: bool) -> tuple[tuple[int, ...], tuple[int, ...]]:
+        """Split ids into still-visible members and members to drop."""
+        kept: list[int] = []
+        dropped: list[int] = []
+        for object_id in ids:
+            try:
+                self._validate((object_id,), kind=kind, owned=owned)
+            except (ValueError, RuntimeError):
+                dropped.append(object_id)
+            else:
+                kept.append(object_id)
+        return tuple(kept), tuple(dropped)
+
+    def _order_ops(self, units: tuple[int, ...], *, cell: Cell | None,
+                   target_id: int | None,
+                   modifiers: tuple[str, ...]) -> list:
         ops: list = [SetSelection(units)]
         if modifiers:
             ops.append(SetModifiers(
@@ -123,7 +132,46 @@ class GameCommands:
             ops.append(Click(self._cell_of(target_id), object_id=target_id))
         else:
             ops.append(Click(cell))
-        return self._api.sequence(*ops)
+        return ops
+
+    def _order(self, unit_ids: Sequence[int], *, cell: Cell | None = None,
+               target_id: int | None = None,
+               modifiers: tuple[str, ...] = (),
+               kind: str | None = "units") -> SequenceReceipt:
+        units = _ids(unit_ids, "unit_ids")
+        if (cell is None) == (target_id is None):
+            raise ValueError("exactly one of cell or target_id is required")
+        self._refresh()
+        units, dropped = self._survivors(units, kind=kind, owned=True)
+        if not units:
+            return SequenceReceipt(
+                False, "rejected", -1, 0,
+                "all selected objects are no longer available", dropped=dropped)
+        ops = self._order_ops(units, cell=cell, target_id=target_id,
+                              modifiers=modifiers)
+        try:
+            receipt = self._api.sequence(*ops)
+        except StepFailed as error:
+            if error.step != 0:
+                raise
+            # A member disappeared between the observation and the game-loop
+            # execution. Refresh once and retry with the survivors.
+            self._refresh()
+            units, more = self._survivors(units, kind=kind, owned=True)
+            if not units:
+                return SequenceReceipt(
+                    False, "rejected", -1, 0,
+                    "all selected objects are no longer available",
+                    dropped=dropped + more)
+            if not more:
+                raise
+            dropped += more
+            ops = self._order_ops(units, cell=cell, target_id=target_id,
+                                  modifiers=modifiers)
+            receipt = self._api.sequence(*ops)
+        if dropped:
+            receipt = replace(receipt, outcome="partial", dropped=dropped)
+        return receipt
 
     def move(self, unit_ids: Sequence[int], cell: Cell) -> SequenceReceipt:
         return self._order(unit_ids, cell=cell)
