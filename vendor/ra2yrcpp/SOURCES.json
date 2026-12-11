@@ -37518,8 +37518,8 @@
       "reason": "Add unit attack target, passenger details, weapon data, extra unit actions, match score rows, and building footprint visibility; reserve the object footprint flag for a future safe native implementation, and add the building rally point fields, and add the beacon rows and session game mode to the snapshot. Carry engine UniqueID internally and allow UI operations to reference it. Add a lightweight current-frame read. Compute engine-side object visibility including building footprints. Add the visible-object ObjectDiff cache and StorageValue field"
     },
     "src/protocol/ra2yrproto/ra2yrproto/commands_yr.proto": {
-      "sha256": "57a3143ef424da6edd239d6ca8d7636023594aad72148e5b8599bfbcad158e9e",
-      "reason": "Report per-cell and per-foundation-cell placement verdicts with each place query"
+      "sha256": "f9fb5424104fcf86e9290c466d0d27615e127618495e4c97f862668fa3bc5453",
+      "reason": "Report per-cell and per-foundation-cell placement verdicts with each place query; Report per-cell and per-foundation-cell placement verdicts; legal keeps the three click checks"
     },
     "src/ra2/state_parser.cpp": {
       "sha256": "849087d06e8a446a2539c45ca33149d67210f49367bfd38220ff030378a5cd9e",
@@ -37652,8 +37652,8 @@
       "reason": "Declare the score screen parser, the cell visibility and shroud counter fields, and the map parse cache reset, and declare the beacon projection. Compute engine-side object visibility including building footprints. Add the visible-object ObjectDiff cache and StorageValue field"
     },
     "src/commands_yr.cpp": {
-      "sha256": "dfe5b528dac3953ec917511f610ad6fdff54e2fa84461dd1edfc4b6611a554d5",
-      "reason": "parse the score screen totals when the state is requested, and report both display checks for every place-query cell. Convert the clicked cell to the foundation top-left before the native placement checks, matching the real click path. Add a lightweight current-frame read; Report the per-foundation-cell preview verdicts (shrouded/green) with place queries and gate legal on the two display checks."
+      "sha256": "ae279ff2d18091769f8c7712736f5ee117ec96214613887d8238921476dbf34d",
+      "reason": "parse the score screen totals when the state is requested, and report both display checks for every place-query cell. Convert the clicked cell to the foundation top-left before the native placement checks, matching the real click path. Add a lightweight current-frame read; Report the per-foundation-cell preview verdicts (shrouded/green) with place queries and gate legal on the two display checks.; the legal gate now keeps the click-time can_place check; foundation cells are reported as the preview overlay only"
     },
     "src/native_log.cpp": {
       "sha256": "41ef4e41992c3e1333c4139c4355ff2f11824e10c342763976ec762942a3c782",

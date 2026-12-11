@@ -68,9 +68,9 @@ message FoundationCell {
 }
 
 // One placement check per candidate cell. `proximity` and `proximity_extra`
-// are the two native display checks; the candidate is legal only when both
-// are true. `can_place` is reported for diagnostics only; the engine's
-// placement click does not consult it.
+// are the two native display checks; `can_place` is the click gate. A
+// candidate is legal only when all three are true. `foundation` is the
+// preview overlay only (green/red) and does not include `can_place`.
 message CellVerdict {
   ra2yrproto.ra2yr.Coordinates cell = 1;
   bool proximity = 2;

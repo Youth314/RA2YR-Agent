@@ -311,6 +311,7 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(result["status"], "ok")
             self.assertIn("'placed': False", result["stdout"])
             self.assertIn("'outcome': 'rejected'", result["stdout"])
+            self.assertIn("can_place=False", result["stdout"])
 
     def test_commands_stop_uses_the_ui_command(self):
         port = FakePort()
