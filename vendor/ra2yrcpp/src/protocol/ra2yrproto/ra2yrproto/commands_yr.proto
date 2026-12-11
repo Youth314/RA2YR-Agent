@@ -65,6 +65,9 @@ message FoundationCell {
   bool shrouded = 2;
   bool green = 3;
   string reason = 4;
+  // CellClass::CanThisExistHere for this foundation cell: the engine's own
+  // building-placement check (objects, overlay/wall, slope, land build).
+  bool can_exist = 5;
 }
 
 // One placement check per candidate cell. `proximity` and `proximity_extra`

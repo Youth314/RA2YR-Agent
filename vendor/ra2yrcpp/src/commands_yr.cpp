@@ -272,15 +272,24 @@ auto place_query() {
                   p_DisplayClass, &map_cell);
               const bool occupied = cell != nullptr &&
                   (cell->FirstObject != nullptr || cell->AltObject != nullptr);
+              const bool can_exist = cell != nullptr &&
+                  cb->abi()->CellClass_CanThisExistHere(
+                      reinterpret_cast<std::uintptr_t>(cell),
+                      static_cast<int>(P->SpeedType),
+                      reinterpret_cast<std::uintptr_t>(P),
+                      house->self());
               auto* fc = v->add_foundation();
               fc->mutable_cell()->set_x(coord.X);
               fc->mutable_cell()->set_y(coord.Y);
               fc->set_shrouded(shrouded);
               fc->set_green(!shrouded && !occupied);
+              fc->set_can_exist(can_exist);
               if (occupied) {
                 fc->set_reason("occupied");
               } else if (shrouded) {
                 fc->set_reason("shrouded");
+              } else if (!can_exist) {
+                fc->set_reason("blocked");
               }
             }
           }

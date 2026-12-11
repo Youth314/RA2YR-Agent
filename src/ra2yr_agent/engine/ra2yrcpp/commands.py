@@ -409,6 +409,7 @@ class RA2YRCppGameCommands:
                          "y": int(f.cell.y) // CELL_SIZE},
                 "shrouded": bool(f.shrouded),
                 "green": bool(f.green),
+                "can_exist": bool(f.can_exist),
                 "reason": str(f.reason),
             } for f in v.foundation],
         } for v in response.verdicts]
