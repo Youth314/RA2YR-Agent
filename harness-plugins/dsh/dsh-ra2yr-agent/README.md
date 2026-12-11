@@ -30,9 +30,9 @@ bundle 补丁声明一个 `ra2yr` 对战预设：MCP 连接在 profile 根挂一
 | `keepSections` | identity、persona 两段、`mcp:ra2yr` 与预设工具说明 | 该预设请求允许保留的系统提示词段落名 |
 | `dropSources` | `plugin:dsh-codegraph` | 进入游戏会话前丢弃的注入消息来源 |
 
-预设自己挂载 `agent-instructions`、`tool-fs`、`tool-fs-search`、`tool-bash`、`tool-jobs` 和 `ra2yr-tools`。预设不继承 profile 根的插件行，但 Agent 会继承根作用域注册的工具（CodeGraph、web、skill、子代理控制等），所以根入口在 `agent/created`、`agent-preset/selected` 和 `tools/change` 时用 `ctx.tools.restrict({allow})` 把继承工具收敛到预设自己的 10 个工具加 `mcp__ra2yr__` 命名空间。`restrict()` 会同步触发 `tools/change`，遮罩实现带重入护栏，避免监听器自我递归。
+预设自己挂载 `agent-instructions`、`tool-fs`、`tool-fs-search`、`tool-bash`、`tool-jobs`、`tool-web` 和 `ra2yr-tools`。预设不继承 profile 根的插件行，但 Agent 会继承根作用域注册的工具（CodeGraph、skill、子代理控制等），所以根入口在 `agent/created`、`agent-preset/selected` 和 `tools/change` 时用 `ctx.tools.restrict({allow})` 把继承工具收敛到预设自己的 12 个工具加 `mcp__ra2yr__` 命名空间。`restrict()` 会同步触发 `tools/change`，遮罩实现带重入护栏，避免监听器自我递归。
 
-系统提示词由预设的 persona、服务端 `mcp:ra2yr` 和各工具自己的段落组成；根入口在 `system-prompt/assemble` 里按 `keepSections` 精确过滤，CodeGraph、GitHub MCP、MCP resources、交付与运行时说明都不进入游戏会话。persona 保持运行时上下文开启，Agent 因此能看到自己的工作目录与文件策略。
+系统提示词由预设的 persona、服务端 `mcp:ra2yr` 和各工具自己的段落组成；根入口在 `system-prompt/assemble` 里按 `keepSections` 精确过滤，CodeGraph、GitHub MCP、MCP resources、交付与运行时说明都不进入游戏会话。web 工具说明随 `tool-web` 保留。persona 保持运行时上下文开启，Agent 因此能看到自己的工作目录与文件策略。
 
 ## 工作区与沙箱
 

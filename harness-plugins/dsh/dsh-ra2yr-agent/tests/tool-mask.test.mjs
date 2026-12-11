@@ -14,7 +14,10 @@ test('the mask keeps the preset tools and the game namespace only', () => {
   for (const name of PRESET_TOOL_NAMES) assert.ok(allow.includes(name), `missing ${name}`)
   assert.ok(allow.includes('mcp__ra2yr__connect_seat'))
   assert.ok(allow.includes('mcp__ra2yr__game_python'))
-  for (const name of ['codegraph_explore', 'web_search', 'web_fetch', 'skill', 'subagent',
+  for (const name of ['web_search', 'web_fetch']) {
+    assert.ok(allow.includes(name), `missing ${name}`)
+  }
+  for (const name of ['codegraph_explore', 'skill', 'subagent',
     'present', 'mcp__github__search']) {
     assert.equal(allow.includes(name), false, `leaked ${name}`)
   }

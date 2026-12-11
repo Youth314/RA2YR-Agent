@@ -25,6 +25,8 @@ export const TOOL_SECTIONS = [
     'tool:grep',
     'tool:bash',
     'tool:jobs',
+    'tool:web_search',
+    'tool:web_fetch',
 ];
 /** Sections a game Agent keeps. */
 export const DEFAULT_KEPT_SECTIONS = [
