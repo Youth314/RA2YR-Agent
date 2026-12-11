@@ -69,6 +69,11 @@ bool ABIGameMD::DisplayClass_Passes_Proximity_Check(std::uintptr_t p_this,
                                                 house_index, fnd, cell);
 }
 
+bool ABIGameMD::DisplayClass_IsCellShrouded(std::uintptr_t p_this,
+                                            CoordStruct* coord) {
+  return ra2::abi::DisplayClass_IsCellShrouded::call(this, p_this, coord);
+}
+
 void ABIGameMD::AddMessage(int id, std::string message, i32 color, i32 style,
                            u32 duration_frames, bool single_player) {
   static constexpr std::uintptr_t MessageListClass = 0xA8BC60U;

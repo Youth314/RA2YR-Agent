@@ -767,12 +767,12 @@ class EnginePort:
             if cell in outside:
                 verdicts.append({"cell": {"x": cell[0], "y": cell[1]},
                                  "proximity": False, "proximity_extra": False,
-                                 "can_place": False})
+                                 "can_place": False, "cells": []})
             else:
                 verdicts.append(by_cell.get(cell, {
                     "cell": {"x": cell[0], "y": cell[1]},
                     "proximity": False, "proximity_extra": False,
-                    "can_place": False}))
+                    "can_place": False, "cells": []}))
         return {
             "frame": self._frame,
             "type_id": item["type_id"],

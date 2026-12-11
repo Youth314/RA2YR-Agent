@@ -79,11 +79,11 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 
 ### `place_query(*, type, cells)`
 
-只读查询：让引擎判断 `cells`（每项 `[x, y]` 地图格索引，一次最多 1024 格）能否放下该建筑，不实际放置。返回 `legal`（合法的格）和 `verdicts`（逐格的 `proximity`、`proximity_extra`、`can_place`），并附 `frame`（本次查询前最近一次观测帧）。三项全部为真才是合法格，`legal` 就是它们的交集；查询在引擎当前帧执行，`frame` 只是观测基准。
+只读查询：让引擎判断 `cells`（每项 `[x, y]` 地图格索引，一次最多 1024 格）能否放下该建筑，不实际放置。返回 `legal`（合法的格）和 `verdicts`（逐格的 `proximity`、`proximity_extra`、`can_place` 与整块占地的 `cells`），并附 `frame`（本次查询前最近一次观测帧）。`legal` 由 `proximity` 与 `proximity_extra` 决定，`can_place` 仅作诊断；`cells` 每项给出该格在预览中的 `green`、`shrouded` 与 `reason`，用于定位整块占地里哪一格不可放。查询在引擎当前帧执行，`frame` 只是观测基准。
 
 ### `place_building(*, type, x, y)`
 
-在指定地图格放置已完工的建筑，返回 `type_id`、`type_name`、`cell`、`position`、`placed`。坐标必填，不做自动选址；整块占地由引擎判定。该格不可放时直接报错，并给出三项逐格判定。
+在指定地图格放置已完工的建筑，返回 `type_id`、`type_name`、`cell`、`position`、`placed`。坐标必填，不做自动选址；整块占地由引擎判定。该格不可放时直接报错，并给出 `proximity`、`proximity_extra`、`can_place` 与逐格 `cells`。
 
 ### `control_production(*, action, line)`
 

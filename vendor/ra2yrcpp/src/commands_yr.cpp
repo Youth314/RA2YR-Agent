@@ -252,7 +252,27 @@ auto place_query() {
           v->set_proximity(proximity);
           v->set_proximity_extra(proximity_extra);
           v->set_can_place(can_place);
-          if (proximity && proximity_extra && can_place) {
+          // Per foundation cell, mirror the preview: a cell stays green only
+          // when the footprint passed and the cell itself is not hidden. This
+          // answers which cells are red instead of only whether the anchor is
+          // legal; the draw itself is left to the engine.
+          for (auto* f = fnd; !(f->X == 0x7FFF && f->Y == 0x7FFF); ++f) {
+            CellStruct map_cell{};
+            map_cell.X = static_cast<short>(top_left.X + f->X);
+            map_cell.Y = static_cast<short>(top_left.Y + f->Y);
+            CoordStruct coord = CellClass::Cell2Coord(map_cell);
+            const bool shrouded = cb->abi()->DisplayClass_IsCellShrouded(
+                p_DisplayClass, &coord);
+            auto* fc = v->add_foundation();
+            fc->mutable_cell()->set_x(coord.X);
+            fc->mutable_cell()->set_y(coord.Y);
+            fc->set_shrouded(shrouded);
+            fc->set_green(proximity && !shrouded);
+            if (shrouded) {
+              fc->set_reason("shrouded");
+            }
+          }
+          if (proximity && proximity_extra) {
             auto* cnew = r.add_coordinates();
             cnew->CopyFrom(c);
           }

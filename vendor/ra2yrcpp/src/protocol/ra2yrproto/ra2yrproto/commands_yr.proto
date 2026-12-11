@@ -57,14 +57,26 @@ message AddEvent {
   bool spoof = 3;
 }
 
+// Per foundation cell of a candidate placement. `green` mirrors the engine
+// preview: the cell is drawable when the footprint check passed and the cell
+// itself is not hidden.
+message FoundationCell {
+  ra2yrproto.ra2yr.Coordinates cell = 1;
+  bool shrouded = 2;
+  bool green = 3;
+  string reason = 4;
+}
+
 // One placement check per candidate cell. `proximity` and `proximity_extra`
-// are the two native display checks; the cell is legal only when both and
-// `can_place` are true.
+// are the two native display checks; the candidate is legal only when both
+// are true. `can_place` is reported for diagnostics only; the engine's
+// placement click does not consult it.
 message CellVerdict {
   ra2yrproto.ra2yr.Coordinates cell = 1;
   bool proximity = 2;
   bool proximity_extra = 3;
   bool can_place = 4;
+  repeated FoundationCell foundation = 5;
 }
 
 // Return coordinates where the input building can be placed

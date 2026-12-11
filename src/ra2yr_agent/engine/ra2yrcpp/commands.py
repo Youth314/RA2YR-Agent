@@ -403,6 +403,13 @@ class RA2YRCppGameCommands:
             "proximity": bool(v.proximity),
             "proximity_extra": bool(v.proximity_extra),
             "can_place": bool(v.can_place),
+            "cells": [{
+                "cell": {"x": int(f.cell.x) // CELL_SIZE,
+                         "y": int(f.cell.y) // CELL_SIZE},
+                "shrouded": bool(f.shrouded),
+                "green": bool(f.green),
+                "reason": str(f.reason),
+            } for f in v.foundation],
         } for v in response.verdicts]
         legal = [(int(c.x) // CELL_SIZE, int(c.y) // CELL_SIZE)
                  for c in response.coordinates]
