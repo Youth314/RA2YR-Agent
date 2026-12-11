@@ -69,6 +69,23 @@ bool ABIGameMD::DisplayClass_Passes_Proximity_Check(std::uintptr_t p_this,
                                                 house_index, fnd, cell);
 }
 
+bool ABIGameMD::DisplayClass_IsCellShrouded(std::uintptr_t p_this,
+                                            CoordStruct* coord) {
+  return ra2::abi::DisplayClass_IsCellShrouded::call(this, p_this, coord);
+}
+
+CellClass* ABIGameMD::DisplayClass_GetCellClass(std::uintptr_t p_this,
+                                                CellStruct* cell) {
+  return ra2::abi::DisplayClass_GetCellClass::call(this, p_this, cell);
+}
+
+bool ABIGameMD::CellClass_CanThisExistHere(std::uintptr_t cell, int speed_type,
+                                           std::uintptr_t type,
+                                           std::uintptr_t house) {
+  return ra2::abi::CellClass_CanThisExistHere::call(this, cell, speed_type,
+                                                    type, house);
+}
+
 void ABIGameMD::AddMessage(int id, std::string message, i32 color, i32 style,
                            u32 duration_frames, bool single_player) {
   static constexpr std::uintptr_t MessageListClass = 0xA8BC60U;

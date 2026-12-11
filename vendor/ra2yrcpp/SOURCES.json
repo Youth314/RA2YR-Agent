@@ -37518,8 +37518,8 @@
       "reason": "Add unit attack target, passenger details, weapon data, extra unit actions, match score rows, and building footprint visibility; reserve the object footprint flag for a future safe native implementation, and add the building rally point fields, and add the beacon rows and session game mode to the snapshot. Carry engine UniqueID internally and allow UI operations to reference it. Add a lightweight current-frame read. Compute engine-side object visibility including building footprints. Add the visible-object ObjectDiff cache and StorageValue field"
     },
     "src/protocol/ra2yrproto/ra2yrproto/commands_yr.proto": {
-      "sha256": "822a6bbf6334358dca5ea88d9e874ee9ca3ea48ed63816cfef62f6048bff5680",
-      "reason": "Report a per-cell placement verdict with each place query"
+      "sha256": "c2bda665718d577a511ae2db730fbccedb37b3a88a837b2a7720e66e6ee14909",
+      "reason": "Report per-cell and per-foundation-cell placement verdicts with each place query; Report per-cell and per-foundation-cell placement verdicts; legal keeps the three click checks; add the per-cell can_exist field"
     },
     "src/ra2/state_parser.cpp": {
       "sha256": "849087d06e8a446a2539c45ca33149d67210f49367bfd38220ff030378a5cd9e",
@@ -37532,9 +37532,9 @@
       "reason": "Add the production control command"
     },
     "src/ra2/abi.hpp": {
-      "sha256": "e2f086768a737923abd8ac0e5a9fee0e509d11bc40844773e3df9620e4dfc151",
+      "sha256": "79af6205f08baa14fa8b2ed00138552910db01be0e1b2d8106be59086ce9b4dd",
       "mode": "100644",
-      "reason": "Add the building cell-click slot used to repack deployed buildings, and declare the beacon manager calls"
+      "reason": "Add the building cell-click slot used to repack deployed buildings, and declare the beacon manager calls; add the cell shrouded check used by the place preview query; declare the cell lookup used by the per-cell placement overlay; declare the per-cell CanThisExistHere placement check"
     },
     "src/ra2/production.cpp": {
       "sha256": "57f07903e37110a2b0ce9862aa52ef304f44a340f3a5ea83d0ecad597475721a",
@@ -37640,8 +37640,8 @@
       "reason": "Publish guarded local unit-loss, public defeat and scenario lifecycle events with per-match state reset"
     },
     "src/ra2/abi.cpp": {
-      "sha256": "3e9110d717c98fb0a2fb6fad1d8cf07206a8a88744c230f77929e11d18d203c1",
-      "reason": "Forward the native repair and rally calls"
+      "sha256": "34e78142dec4b15cc5638bf8698fe1b789d6802c4be97cc7a2c95ad668cf8425",
+      "reason": "Forward the native repair and rally calls; add the cell shrouded check wrapper; add the cell lookup wrapper for the placement overlay; wrap the per-cell CanThisExistHere placement check"
     },
     "src/chronosphere.hpp": {
       "sha256": "43d0217c360574427b7994b6c2ca95486d07f333538960473f01606fbd7a1568",
@@ -37652,8 +37652,8 @@
       "reason": "Declare the score screen parser, the cell visibility and shroud counter fields, and the map parse cache reset, and declare the beacon projection. Compute engine-side object visibility including building footprints. Add the visible-object ObjectDiff cache and StorageValue field"
     },
     "src/commands_yr.cpp": {
-      "sha256": "e209398a286e6140f265aac46165652f1e4466e2a554c4c34304c7662e50f79b",
-      "reason": "parse the score screen totals when the state is requested, and report both display checks for every place-query cell. Convert the clicked cell to the foundation top-left before the native placement checks, matching the real click path. Add a lightweight current-frame read"
+      "sha256": "eb8cf6fd68cae025c77fa9908c1a85cabbcf2d0a4fdaf3b75d7f4aec5e067949",
+      "reason": "expose the engine placement query. Include the per-foundation-cell preview overlay, the native three-flag legal gate, and the per-cell occupancy plus out_of_range reason; expose the per-cell engine placement check and the out_of_range verdict reason"
     },
     "src/native_log.cpp": {
       "sha256": "41ef4e41992c3e1333c4139c4355ff2f11824e10c342763976ec762942a3c782",

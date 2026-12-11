@@ -90,6 +90,23 @@ def _overlay_type(cell: Any, overlay_types: Any) -> dict[str, Any] | None:
     return {"id": getattr(item, "id", None), "name": getattr(item, "name", None)}
 
 
+def footprint_cells(map_data: Any, address: int) -> list[dict[str, int]]:
+    """Cells whose engine object list names this object.
+
+    The snapshot exports the first object of every cell; the engine attaches a
+    building to each cell it occupies, so this is the building's footprint as
+    the engine knows it, including the rotated/asymmetric cases.
+    """
+    width = int(map_data.width)
+    cells: list[dict[str, int]] = []
+    for index, cell in enumerate(map_data.cells):
+        for item in getattr(cell, "objects", ()):
+            if int(getattr(item, "pointer_self", 0)) == int(address):
+                cells.append({"x": index % width, "y": index // width})
+                break
+    return cells
+
+
 def project_map_cells(map_data: Any, *, x: int, y: int, width: int, height: int,
                       fields: tuple[str, ...],
                       overlay_types: Any = None) -> dict[str, Any]:

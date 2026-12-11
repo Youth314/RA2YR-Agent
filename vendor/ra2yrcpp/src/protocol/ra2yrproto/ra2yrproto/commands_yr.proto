@@ -57,14 +57,33 @@ message AddEvent {
   bool spoof = 3;
 }
 
+// Per foundation cell of a candidate placement. `green` mirrors the engine
+// preview: the cell is drawable when the footprint check passed, the cell is
+// not hidden and no object occupies it.
+message FoundationCell {
+  ra2yrproto.ra2yr.Coordinates cell = 1;
+  bool shrouded = 2;
+  bool green = 3;
+  string reason = 4;
+  // CellClass::CanThisExistHere for this foundation cell: the engine's own
+  // building-placement check (objects, overlay/wall, slope, land build).
+  bool can_exist = 5;
+}
+
 // One placement check per candidate cell. `proximity` and `proximity_extra`
-// are the two native display checks; the cell is legal only when both and
-// `can_place` are true.
+// are the two native display checks; `can_place` is the click gate. A
+// candidate is legal only when all three are true. `foundation` is the
+// preview overlay only (green/red) and does not include `can_place`; it is
+// empty when `proximity` fails, because the whole footprint is out of range.
 message CellVerdict {
   ra2yrproto.ra2yr.Coordinates cell = 1;
   bool proximity = 2;
   bool proximity_extra = 3;
   bool can_place = 4;
+  repeated FoundationCell foundation = 5;
+  // Whole-footprint reason; "out_of_range" when proximity failed and the
+  // foundation cells were not evaluated.
+  string reason = 6;
 }
 
 // Return coordinates where the input building can be placed

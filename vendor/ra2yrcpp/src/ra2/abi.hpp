@@ -53,6 +53,14 @@ class ABIGameMD {
                                            BuildingTypeClass* p_object,
                                            u32 house_index, CellStruct* cell);
 
+  bool DisplayClass_IsCellShrouded(std::uintptr_t p_this, CoordStruct* coord);
+
+  CellClass* DisplayClass_GetCellClass(std::uintptr_t p_this,
+                                       CellStruct* cell);
+
+  bool CellClass_CanThisExistHere(std::uintptr_t cell, int speed_type,
+                                  std::uintptr_t type, std::uintptr_t house);
+
   Xbyak::CodeGenerator* add_entry(std::uintptr_t address,
                                   std::unique_ptr<Xbyak::CodeGenerator> c) {
     return code_generators_.insert_or_assign(address, std::move(c))
@@ -238,6 +246,20 @@ using DisplayClass_SomeCheck =
            bool __cdecl (*)(  // NOLINT
                std::uintptr_t p_this, BuildingTypeClass* p_object,
                u32 house_index, CellStruct* foundation, CellStruct* cell)>;
+
+using DisplayClass_IsCellShrouded =
+    Caller<0x586360U,
+           bool __cdecl (*)(std::uintptr_t p_this, CoordStruct* coord)>;
+
+using DisplayClass_GetCellClass =
+    Caller<0x5657A0U,
+           CellClass* __cdecl (*)(std::uintptr_t p_this, CellStruct* cell)>;
+
+using CellClass_CanThisExistHere =
+    Caller<0x47C620U,
+           bool __cdecl (*)(  // NOLINT
+               std::uintptr_t cell, int speed_type, std::uintptr_t type,
+               std::uintptr_t house)>;
 
 // TODO: dynamic dispatch
 using BuildingTypeClass_GetFoundationData =
