@@ -814,7 +814,8 @@ class GamePythonRunner:
             return self._events.subscribe(
                 self._client, name=str(params["name"]),
                 types=params.get("types"), where=params.get("where"),
-                cooldown_frames=int(params.get("cooldown_frames", 0)))
+                cooldown_frames=int(params.get("cooldown_frames", 0)),
+                wake=bool(params.get("wake", True)))
         if method == "events.unsubscribe":
             if self._events is None:
                 raise GamePythonError("event subscriptions are unavailable")
@@ -823,6 +824,13 @@ class GamePythonRunner:
             if self._events is None:
                 raise GamePythonError("event subscriptions are unavailable")
             return self._events.list(self._client)
+        if method == "events.poll":
+            if self._events is None:
+                raise GamePythonError("event history is unavailable")
+            return self._events.poll(
+                self._client, after_id=int(params.get("after_id", 0)),
+                limit=int(params.get("limit", 100)),
+                types=params.get("types"), where=params.get("where"))
         if method == "notify":
             if self._events is None:
                 raise GamePythonError("event notifications are unavailable")

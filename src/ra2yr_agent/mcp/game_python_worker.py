@@ -89,10 +89,16 @@ class Events:
     def __init__(self, rpc: Rpc) -> None:
         self._rpc = rpc
 
-    def subscribe(self, name, types=None, where=None, cooldown_frames=0):
+    def subscribe(self, name, types=None, where=None, cooldown_frames=0,
+                  wake=True):
         return self._rpc.call("events.subscribe", {
             "name": name, "types": types, "where": where,
-            "cooldown_frames": cooldown_frames})
+            "cooldown_frames": cooldown_frames, "wake": wake})
+
+    def poll(self, after_id=0, limit=100, types=None, where=None):
+        return self._rpc.call("events.poll", {
+            "after_id": after_id, "limit": limit,
+            "types": types, "where": where})
 
     def unsubscribe(self, name):
         return self._rpc.call("events.unsubscribe", {"name": name})

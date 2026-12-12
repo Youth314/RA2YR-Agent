@@ -281,6 +281,23 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(result["status"], "ok")
             self.assertEqual(sent[0][1]["message"], "hello")
 
+    def test_event_poll_reads_the_ledger_without_waking(self):
+        from ra2yr_agent.mcp.events import EventHub
+        sent = []
+        with tempfile.TemporaryDirectory() as home:
+            hub = EventHub(lambda c, e: sent.append((c, e)))
+            hub.handle("x", {"event": "unit_seen", "frame": 3,
+                             "data": {"owner": 1}})
+            runner = GamePythonRunner(
+                FakePort(), Path(home), events=hub, client="x")
+            self.addCleanup(runner.close)
+            result = runner.run(
+                code="print(game.events.poll(after_id=0, limit=10))",
+                file=None, timeout_s=10)
+            self.assertEqual(result["status"], "ok")
+            self.assertIn("unit_seen", result["stdout"])
+            self.assertEqual(sent, [])
+
     def test_ui_facade(self):
         port = FakePort()
         with tempfile.TemporaryDirectory() as home:
