@@ -194,3 +194,26 @@ Python 验证 hello 版本、流身份、事件序号和帧大小。握手/首�
 这两类不是游戏事实，`frame=0`、`interrupt=false`。默认**只写 warning 日志，不通知模型**——它们说明信息可能不完整，正确反应是重新查询状态。需要提示模型时，可以另写一个 Action 订阅这两个名字。重连不能恢复已经丢失的短暂事实，也不会伪造完成通知。
 
 MCP 不在初始化时启动接收：席位在 `connect_seat` 时启动（首次使用该席位工具时启动），stdin 结束时停止并回收；独立 Python 使用者需显式 `close()`。需要重新构建 DLL 和 Python 绑定才能使用新协议，旧游戏副本不会因仓库源码修改而自动更新；构建、部署边界见[游戏侧运行环境](../runtime/README.md)。
+
+## P0 EVA 源事件
+
+EVA 来源与 canonical 映射见 [EVA 来源](eva-sources.md)。P0 新增事件只描述上游事实，EVA 作为 `perception` 元数据，不 hook `VoxClass`。
+
+| 事件 | 触发 | `data` |
+| --- | --- | --- |
+| `unit_delivered` | 本地单位真正离厂，原生 `EVA_UnitReady` 门控点 | `type_id,type_name,house_id,cell_x,cell_y` |
+| `match_outcome` | 本机首次确定胜负，早于退出场景 | `house_id,result` |
+| `funds_low` | 可用资金 <100 且本机有产线，状态进入低资金 | `house_id,money,factory_count` |
+| `building_captured` | 工程车占领，旧/新主之一是本地 | `old_house_id,new_house_id,type_id,cell_x,cell_y,role,tech_building` |
+| `building_infiltrated` | 渗透入口，owner 或渗透者是本地 | `owner_house_id,infiltrator_house_id,type_id,cell_x,cell_y,role,effect` |
+| `superweapon_detected` | 敌方超武建筑完工/被本地发现 | `owner_house_id,type_id,cell_x,cell_y,sw_type,list_index` |
+| `building_sold` | 本地建筑完成出售 | `type_id,cell_x,cell_y` |
+| `unit_promoted` | 本地单位晋升老兵/精英 | `type_id,cell_x,cell_y,rank` |
+| `production_started` | 本机侧栏开始/恢复生产 | `line,type_id,type_name,resumed` |
+| `production_held` | 本机侧栏转入 OnHold | `line,type_id,type_name` |
+| `production_canceled` | 本机侧栏取消生产 | `line,type_id,type_name,all` |
+| `production_refused` | 本机侧栏拒绝生产 | `line,type_id,reason` |
+
+`superweapon_launched` 对超时空只发布 Type 4（目标/确认阶段）；Type 3 只是源点选择，可取消，不再作为发射事件。需要准备动作时另设 `superweapon_targeting`，不默认通知。
+
+`radar_event` 仍保留全部原始雷达记录；上述语义事件不替代雷达流，消费方按 canonical 源选择，避免同一事实重复通知。

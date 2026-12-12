@@ -18,6 +18,7 @@ from ra2yr_agent.actions.runtime import ActionRuntime, Trigger
 from ra2yr_agent.engine.ra2yrcpp.client import RA2YRCppError
 from ra2yr_agent.engine_port.errors import ActionError
 from ra2yr_agent.mcp.catalog import ToolCatalog, build_catalog
+from ra2yr_agent.mcp.event_catalog import event_perception
 from ra2yr_agent.mcp.events import EventHub
 from ra2yr_agent.mcp.errors import (ToolError, game_disconnected, match_ended,
                                    seat_key_invalid, seat_not_bound, seat_taken_over,
@@ -66,7 +67,8 @@ class MCPServer:
         self._seat_locks_guard = RLock()
         self._game_runners: dict[str, Any] = {}
         self._game_runners_guard = RLock()
-        self._events = EventHub(self._notify_client)
+        self._events = EventHub(self._notify_client,
+                                perception=event_perception)
         self._event_ports: set[int] = set()
         self._event_clients: dict[int, str] = {}
         self._router = SessionRouter(name="ra2yr")

@@ -42,6 +42,13 @@ u32 __cdecl building_destroyed(X86Regs* regs) noexcept;
 u32 __cdecl superweapon_ready(X86Regs* regs) noexcept;
 u32 __cdecl superweapon_launched(X86Regs* regs) noexcept;
 u32 __cdecl radar_event_created(X86Regs* regs) noexcept;
+u32 __cdecl unit_delivered(X86Regs* regs) noexcept;
+u32 __cdecl building_captured(X86Regs* regs) noexcept;
+u32 __cdecl building_infiltrated(X86Regs* regs) noexcept;
+u32 __cdecl superweapon_detected(X86Regs* regs) noexcept;
+u32 __cdecl building_sold(X86Regs* regs) noexcept;
+u32 __cdecl unit_promoted_veteran(X86Regs* regs) noexcept;
+u32 __cdecl unit_promoted_elite(X86Regs* regs) noexcept;
 
 // Service-lifetime resources; scenario-specific state is reset at boundaries.
 class ServiceData {
@@ -73,6 +80,9 @@ struct GameDataYR {
   bool low_power{false};
   // Factory address -> production held for lack of funds, as last published.
   std::map<int, bool> production_on_hold;
+  // Funds transition baseline and latest state.
+  bool funds_known{false};
+  bool funds_low{false};
   // Object address -> last frame an attack event was published for it. Attack
   // notifications repeat every hit, so each object gets a quiet window.
   std::map<int, int> building_attacked_at;

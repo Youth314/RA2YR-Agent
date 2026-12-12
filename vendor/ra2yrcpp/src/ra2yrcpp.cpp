@@ -148,6 +148,43 @@ static void install_attack_hooks(Main* main) {
   constexpr unsigned char launch_bytes[]{0x81, 0xEC, 0xD4, 0x01, 0x00, 0x00};
   install({0x6CC390, sizeof(launch_bytes), "SuperWeaponLaunched"},
           hooks_yr::superweapon_launched, launch_bytes);
+
+  // 0x4FB63A: local unit delivery path before EVA_UnitReady. The ten copied
+  // bytes cover push/or/mov and leave the call at 0x4FB644 intact.
+  constexpr unsigned char delivered_bytes[]{
+      0x6A, 0xFF, 0x83, 0xCA, 0xFF, 0xB9, 0xA0, 0x49, 0x82, 0x00};
+  install({0x4FB63A, sizeof(delivered_bytes), "UnitDelivered"},
+          hooks_yr::unit_delivered, delivered_bytes);
+
+  // 0x4571E0: BuildingClass::Infiltrate entry; ECX building, [esp+4] infiltrator.
+  constexpr unsigned char infiltrated_bytes[]{
+      0x51, 0x55, 0x8B, 0xE9, 0x57, 0x8B, 0x7C, 0x24, 0x10};
+  install({0x4571E0, sizeof(infiltrated_bytes), "BuildingInfiltrated"},
+          hooks_yr::building_infiltrated, infiltrated_bytes);
+
+  // 0x4483FB: ChangeOwner after the announce and human-player gates.
+  constexpr unsigned char captured_bytes[]{0x8B, 0x86, 0x20, 0x05, 0x00, 0x00};
+  install({0x4483FB, sizeof(captured_bytes), "BuildingCaptured"},
+          hooks_yr::building_captured, captured_bytes);
+
+  // 0x4468AD: start of the superweapon-detected block.
+  constexpr unsigned char detected_bytes[]{0x8B, 0x8D, 0x1C, 0x02, 0x00, 0x00};
+  install({0x4468AD, sizeof(detected_bytes), "SuperWeaponDetected"},
+          hooks_yr::superweapon_detected, detected_bytes);
+
+  // 0x449CDB: local completed sale before EVA_StructureSold.
+  constexpr unsigned char sold_bytes[]{
+      0x6A, 0xFF, 0x83, 0xCA, 0xFF, 0xB9, 0x30, 0x90, 0x81, 0x00};
+  install({0x449CDB, sizeof(sold_bytes), "BuildingSold"},
+          hooks_yr::building_sold, sold_bytes);
+
+  // 0x6FA0C1 / 0x6FA12F: veteran / elite promotion EVA points. ESI is Techno.
+  constexpr unsigned char promoted_bytes[]{
+      0x6A, 0xFF, 0x83, 0xCA, 0xFF, 0xB9, 0x38, 0x31, 0x84, 0x00};
+  install({0x6FA0C1, sizeof(promoted_bytes), "UnitPromotedVeteran"},
+          hooks_yr::unit_promoted_veteran, promoted_bytes);
+  install({0x6FA12F, sizeof(promoted_bytes), "UnitPromotedElite"},
+          hooks_yr::unit_promoted_elite, promoted_bytes);
 }
 
 static void install_radar_event_hook(Main* main) {

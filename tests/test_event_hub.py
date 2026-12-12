@@ -72,6 +72,21 @@ class EventHubTests(unittest.TestCase):
         page = self.hub.poll("a", after_id=0, where={"owner": 1})
         self.assertEqual(len(page["events"]), 2)
 
+    def test_perception_is_attached_to_records_and_notifications(self):
+        from ra2yr_agent.mcp.event_catalog import event_perception
+        hub = EventHub(lambda client, envelope: self.sent.append((client, envelope)),
+                       perception=event_perception)
+        hub.subscribe("a", name="push", types=["superweapon_launched"])
+        hub.handle("a", {"event": "superweapon_launched", "frame": 5,
+                         "data": {"type": 4}})
+        record = hub.poll("a")["events"][0]
+        self.assertEqual(record["perception"][0]["key"], "EVA_ChronosphereActivated")
+        self.assertEqual(self.sent[0][1]["perception"][0]["key"],
+                         "EVA_ChronosphereActivated")
+        hub.handle("a", {"event": "superweapon_launched", "frame": 6,
+                         "data": {"type": 3}})
+        self.assertNotIn("perception", hub.poll("a")["events"][1])
+
     def test_mute_suppresses_notifications_but_keeps_the_ledger(self):
         self.hub.subscribe("a", name="push", types=["unit_seen"])
         self.hub.mute("a", "unit_seen")

@@ -24,16 +24,22 @@ class EventRecord:
     frame: int | None
     data: Mapping[str, Any]
     interrupt: bool = False
+    perception: tuple[Mapping[str, Any], ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
-        return {"id": self.id, "event": self.event, "frame": self.frame,
-                "data": deepcopy(dict(self.data)),
-                "interrupt": self.interrupt}
+        result = {"id": self.id, "event": self.event, "frame": self.frame,
+                  "data": deepcopy(dict(self.data)),
+                  "interrupt": self.interrupt}
+        if self.perception:
+            result["perception"] = [deepcopy(dict(item))
+                                    for item in self.perception]
+        return result
 
 
 class EventHub:
     def __init__(self, notify: Callable[[str, dict[str, Any]], None],
-                 *, ledger_size: int = EVENT_LEDGER_SIZE) -> None:
+                 *, ledger_size: int = EVENT_LEDGER_SIZE,
+                 perception: Callable[[str, Mapping[str, Any]], tuple[Mapping[str, Any], ...]] | None = None) -> None:
         if isinstance(ledger_size, bool) or not isinstance(ledger_size, int) \
                 or ledger_size < 1:
             raise ValueError("ledger_size must be a positive integer")
@@ -43,6 +49,7 @@ class EventHub:
         self._ledgers: dict[str, deque[EventRecord]] = {}
         self._next_ids: dict[str, int] = {}
         self._ledger_size = ledger_size
+        self._perception = perception
         self._dropped: dict[str, int] = {}
         self._muted: dict[str, set[str]] = {}
 
@@ -160,6 +167,9 @@ class EventHub:
                 "interrupt": bool(event.get("interrupt")),
                 "id": record.id,
             }
+            if record.perception:
+                envelope["perception"] = [deepcopy(dict(item))
+                                          for item in record.perception]
             self._notify(client, envelope)
 
     def poll(self, client: str, *, after_id: int = 0,
@@ -211,8 +221,14 @@ class EventHub:
                 self._dropped[client] = 0
             record_id = self._next_ids[client]
             self._next_ids[client] = record_id + 1
+            hints = ()
+            if self._perception is not None:
+                try:
+                    hints = tuple(self._perception(event, data))
+                except Exception:
+                    hints = ()
             record = EventRecord(record_id, event, frame, deepcopy(dict(data)),
-                                 interrupt)
+                                 interrupt, hints)
             if len(ledger) == ledger.maxlen:
                 self._dropped[client] += 1
             ledger.append(record)

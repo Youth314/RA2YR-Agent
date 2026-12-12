@@ -1730,7 +1730,8 @@ class EnginePort:
                 close_host()
 
     def notify_agent(self, *, notice: str, data: dict[str, Any] | None = None,
-                     urgent: bool = False, frame: int | None = None) -> dict[str, Any]:
+                     urgent: bool = False, frame: int | None = None,
+                     perception: list[dict[str, Any]] | None = None) -> dict[str, Any]:
         """Ask the host to make the model aware of something an Action observed.
 
         This is a transport primitive, not a match watcher: it keeps no history,
@@ -1751,9 +1752,15 @@ class EnginePort:
         if frame is not None and (isinstance(frame, bool) or not isinstance(frame, int)
                                   or not 0 <= frame <= (1 << 64) - 1):
             raise ValueError("frame must be an unsigned 64-bit integer")
+        if perception is not None and (
+                not isinstance(perception, list) or
+                any(not isinstance(item, dict) for item in perception)):
+            raise ValueError("perception must be a list of objects")
         envelope = {"notice": name, "frame": int(self._frame) if frame is None else frame,
                     "data": deepcopy(data) if data is not None else None,
                     "urgent": urgent}
+        if perception:
+            envelope["perception"] = deepcopy(perception)
         try:
             json.dumps(envelope, ensure_ascii=False)
         except (TypeError, ValueError) as exc:

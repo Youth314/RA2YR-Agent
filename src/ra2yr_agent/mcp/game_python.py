@@ -133,6 +133,17 @@ class GamePythonRunner:
     def _result(value):
         return dataclasses.asdict(value) if dataclasses.is_dataclass(value) else value
 
+    def _emit_event(self, event: str, data: dict) -> None:
+        """Record a local UI-source event for this seat without waking by itself."""
+        if self._events is None or self._client is None:
+            return
+        try:
+            frame = int(self._port.current_frame()["frame"])
+            self._events.handle(self._client, {
+                "event": event, "frame": frame, "data": data})
+        except Exception:
+            pass
+
     def _api_layer(self) -> GameAPI:
         if self._api is None:
             self._api = GameAPI(self._port._game_commands(), self._port._pool)
@@ -275,6 +286,10 @@ class GamePythonRunner:
                         "warning": f"submitted but the queue could not be observed: {error}"}
             observed = int(after["total"]) if after is not None else before
             delta = max(0, observed - before)
+            if delta:
+                self._emit_event("production_started", {
+                    "type_id": type_name, "type_name": type_name,
+                    "line": item.get("line", ""), "resumed": False})
             return {"submitted": True, "outcome": "ok", "changed": delta > 0,
                     "details": {"requested": count, "observed": delta,
                                 "line": item["line"], "total": observed,
@@ -312,6 +327,9 @@ class GamePythonRunner:
                     if int(after.get("total") or 0) < before_total:
                         break
                 changed = int(after.get("total") or 0) < before_total
+                if changed:
+                    self._emit_event("production_canceled", {
+                        "type_id": type_name, "line": "", "all": True})
                 return {"submitted": True, "outcome": "ok" if changed else "unknown",
                         "changed": changed if changed else None,
                         "paused": bool(after.get("paused")),
@@ -327,6 +345,9 @@ class GamePythonRunner:
                 self._port.wait_frames(2, timeout=2)
                 after = self._port.production_status(type=type_name)
                 changed = int(after.get("total") or 0) < before_total
+                if changed:
+                    self._emit_event("production_canceled", {
+                        "type_id": type_name, "line": "", "all": True})
                 return {"submitted": True, "outcome": "ok" if changed else "unknown",
                         "changed": changed if changed else None,
                         "paused": bool(after.get("paused")),
@@ -348,6 +369,9 @@ class GamePythonRunner:
                     if after.get("paused"):
                         break
                 changed = bool(after and after.get("paused"))
+                if changed:
+                    self._emit_event("production_held", {
+                        "type_id": type_name, "line": ""})
                 return {"submitted": True,
                         "outcome": "ok" if changed else "unknown",
                         "changed": changed if changed else None,
@@ -369,6 +393,10 @@ class GamePythonRunner:
                     if not after.get("paused"):
                         break
                 changed = bool(after is not None and not after.get("paused"))
+                if changed:
+                    self._emit_event("production_started", {
+                        "type_id": type_name, "type_name": type_name,
+                        "line": item.get("line", ""), "resumed": True})
                 return {"submitted": True,
                         "outcome": "ok" if changed else "unknown",
                         "changed": changed if changed else None,
