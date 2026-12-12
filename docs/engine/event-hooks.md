@@ -40,6 +40,25 @@ hook 在原指令执行后从 `ESI` 取工厂，筛选当前玩家、非空且�
 
 `superweapon_launched` hook 位于 `0x6CC390`（`SuperClass::Launch`），签名字节为 `81 EC D4 01 00 00`（6 字节，`sub esp,0x1d4`）。`ECX` 是 `SuperClass`；该入口位于具体类型的效果分发之前。
 
+
+## P0 EVA 源事件 hook
+
+以下安装点已接入 P0；地址和签名字节来自受检反汇编，安装器仍会在运行时逐点读取比对。安装失败时只跳过对应事件源。
+
+| 事件 | 入口 | 签名字节 | 回调使用的寄存器 |
+| --- | --- | --- | --- |
+| `unit_delivered` | `0x4FB63A` | `6A FF 83 CA FF B9 A0 49 82 00`（10 字节） | `EBP` 为 House、`EDI` 为交付的 Techno；入口在原生 `EVA_UnitReady` 调用前 |
+| `building_infiltrated` | `0x457234` | `84 C0 74 04 88 5C 24 13`（8 字节） | `EBP` 为建筑、`EDI` 为渗透者 House；入口在 `CreateRadarEvent(9)` 接受之后 |
+| `building_captured` | `0x4483FB` | `8B 86 20 05 00 00`（6 字节） | `ESI` 为建筑、`EBX` 为新主；`[ESI+0x21c]` 为旧主 |
+| `superweapon_detected` | `0x4468AD` | `8B 8D 1C 02 00 00`（6 字节） | `EBP` 为建筑；按 `BuildingTypeClass::SuperWeapon` 列表序号 |
+| `building_sold` | `0x449CDB` | `6A FF 83 CA FF B9 30 90 81 00`（10 字节） | `EBP` 为建筑；位于本地完成出售分支 |
+| `unit_promoted_veteran` | `0x6FA0C1` | `6A FF 83 CA FF B9 38 31 84 00`（10 字节） | `ESI` 为 Techno |
+| `unit_promoted_elite` | `0x6FA12F` | 同上（10 字节） | `ESI` 为 Techno |
+
+`match_outcome` 和 `funds_low` 复用 `GameLoopBegin` 的每帧状态采样，不新增安装点。`superweapon_launched` 在 `0x6CC390` 入口过滤 `SuperWeaponType::ChronoSphere`（3）；Type 4 `ChronoWarp` 仍发布。
+
+`building_infiltrated` 的 `effect` 按建筑类型推导：电厂 `power`、矿厂/精炼厂 `cash`、雷达 `radar`、兵营/工厂/实验室 `tech`、带 `SuperWeapon=` 的建筑 `superweapon`；未知类型保持 `unknown`。该事件在雷达接受之后发布，不记录失败尝试。
+
 ## 单位损失
 
 `unit_lost` hook 位于 `0x4D98F8`，签名字节为 `51 B9 07 00 00 00`（6 字节，`push ecx; mov ecx,7`），回调从 `ESI` 读取单位。后续 `0x4D98FE` 调用 `RadarEventClass::Create`，成功分支引用 `EVA_UnitLost`。类型判定复用 ABI 的 `WhatAmI` 槽 11，再读取相应具体类的 Type；类型名称有界复制。损失仍走专用 hook，不依赖全局雷达入口；全局雷达入口另行发布 `radar_event`，两者不互相替代。
