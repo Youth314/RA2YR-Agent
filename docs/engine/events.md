@@ -4,7 +4,7 @@
 
 RA2YRCpp 通过同一监听端口的独立 WebSocket 路径 `/events` 主动推送事件；原命令连接与 HTTP 请求协议不变。此路径只接收服务端推送，不创建命令结果队列，客户端发送应用消息会被关闭，普通 HTTP 请求返回 426。Python 使用独立接收线程，不轮询状态、不与命令 socket 竞争读取；EnginePort 和 MCP 的使用方式见[事件发送](../actions/interfaces.md#事件与通知)。
 
-游戏侧事件进入 EnginePort 的事件流；可信 Python 使用者可通过 `EnginePort.subscribe_events` 接收原始事件。MCP 服务只把登记在 `actions/` 中的事件处理 Action 接入通知路径，是否通知模型由该 Action 决定。当前游戏侧事件包括[工厂产物完成](#工厂产物完成)、[低电力与资金暂停](#低电力与资金暂停)、[己方遭袭与建筑损失](#己方遭袭与建筑损失)、[技能就绪](#技能就绪)、[技能发射](#技能发射)、[雷达事件](#雷达事件)、[己方单位损失](#己方单位损失)、[玩家失败](#玩家失败)和[对局生命周期](#对局生命周期)。C++ hook 调用 `InstrumentationService::publish_event(const ra2yrproto::GameEvent&)`；发布者负责正确的帧号、所属玩家过滤、业务去重和可 JSON 表达的有限数据。不得把内部全图情报不加过滤地公开给模型。`publish_event` 返回 `true` 只表示进入本地队列，不表示任何订阅者已经收到。各事件 hook 的二进制位置、签名和安装约束见[实现边界](event-hooks.md)。
+游戏侧事件进入 EnginePort 的事件流；可信 Python 使用者可通过 `EnginePort.subscribe_events` 接收原始事件。MCP 服务只把登记在 `actions/` 中的事件处理 Action 接入通知路径，是否通知模型由该 Action 决定。当前游戏侧事件包括[工厂产物完成](#工厂产物完成)、[低电力与资金暂停](#低电力与资金暂停)、[己方遭袭与建筑损失](#己方遭袭与建筑损失)、[技能就绪](#技能就绪)、[技能发射](#技能发射)、[雷达事件](#雷达事件)、[己方单位损失](#己方单位损失)、[玩家失败](#玩家失败)、[对局生命周期](#对局生命周期)和 [P0 EVA 源事件](#p0-eva-源事件)。C++ hook 调用 `InstrumentationService::publish_event(const ra2yrproto::GameEvent&)`；发布者负责正确的帧号、所属玩家过滤、业务去重和可 JSON 表达的有限数据。不得把内部全图情报不加过滤地公开给模型。`publish_event` 返回 `true` 只表示进入本地队列，不表示任何订阅者已经收到。各事件 hook 的二进制位置、签名和安装约束见[实现边界](event-hooks.md)。
 
 ```cpp
 ra2yrproto::GameEvent event;
