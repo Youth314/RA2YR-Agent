@@ -44,6 +44,7 @@ class EventHub:
         self._next_ids: dict[str, int] = {}
         self._ledger_size = ledger_size
         self._dropped: dict[str, int] = {}
+        self._muted: dict[str, set[str]] = {}
 
     def subscribe(self, client: str, *, name: str,
                   types: list[str] | None = None,
@@ -83,6 +84,29 @@ class EventHub:
             self._ledgers.pop(client, None)
             self._next_ids.pop(client, None)
             self._dropped.pop(client, None)
+            self._muted.pop(client, None)
+
+    def mute(self, client: str, name: str, *, on: bool = True) -> dict[str, Any]:
+        """Mute or unmute one event/notice name for a session."""
+        if not isinstance(name, str) or not name:
+            raise ValueError("mute name must be a nonempty string")
+        if not isinstance(on, bool):
+            raise ValueError("on must be a boolean")
+        with self._lock:
+            names = self._muted.setdefault(client, set())
+            if on:
+                names.add(name)
+            else:
+                names.discard(name)
+        return {"name": name, "muted": on}
+
+    def list_mutes(self, client: str) -> list[str]:
+        with self._lock:
+            return sorted(self._muted.get(client, ()))
+
+    def is_muted(self, client: str, name: str) -> bool:
+        with self._lock:
+            return name in self._muted.get(client, ())
 
     def notify(self, client: str, message: str,
                data: Mapping[str, Any] | None = None) -> dict[str, Any]:
@@ -124,7 +148,7 @@ class EventHub:
                     frame - spec["last_frame"] < spec["cooldown_frames"]):
                 continue
             spec["last_frame"] = frame
-            if not spec["wake"]:
+            if not spec["wake"] or self.is_muted(client, event_name):
                 continue
             envelope = {
                 "notice": "game_event",

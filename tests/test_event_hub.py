@@ -72,6 +72,19 @@ class EventHubTests(unittest.TestCase):
         page = self.hub.poll("a", after_id=0, where={"owner": 1})
         self.assertEqual(len(page["events"]), 2)
 
+    def test_mute_suppresses_notifications_but_keeps_the_ledger(self):
+        self.hub.subscribe("a", name="push", types=["unit_seen"])
+        self.hub.mute("a", "unit_seen")
+        self.assertEqual(self.hub.list_mutes("a"), ["unit_seen"])
+        self.hub.handle("a", {"event": "unit_seen", "frame": 8,
+                              "data": {"owner": 1}})
+        self.assertEqual(self.sent, [])
+        self.assertEqual(self.hub.poll("a")["events"][0]["event"], "unit_seen")
+        self.hub.mute("a", "unit_seen", on=False)
+        self.hub.handle("a", {"event": "unit_seen", "frame": 9,
+                              "data": {"owner": 1}})
+        self.assertEqual(len(self.sent), 1)
+
     def test_wake_false_still_records_but_does_not_notify(self):
         self.hub.subscribe("a", name="silent", types=["unit_seen"], wake=False)
         self.hub.handle("a", {"event": "unit_seen", "frame": 8,
@@ -95,6 +108,22 @@ class EventHubTests(unittest.TestCase):
         self.assertIsNone(self.hub.poll("a")["first_id"])
         self.hub.handle("a", {"event": "unit_seen"})
         self.assertEqual(self.hub.poll("a")["latest_id"], 1)
+
+    def test_server_mutes_default_action_notices(self):
+        import io
+        from types import SimpleNamespace
+        from ra2yr_agent.mcp.server import MCPServer
+
+        server = MCPServer()
+        server._registry = None
+        server._output = io.StringIO()
+        seat = SimpleNamespace(binding=SimpleNamespace(holder="s1"))
+        server._events.mute("s1", "unit_lost")
+        server._notify_seat(seat, {"notice": "unit_lost", "data": {}})
+        self.assertEqual(server._output.getvalue(), "")
+        server._events.mute("s1", "unit_lost", on=False)
+        server._notify_seat(seat, {"notice": "unit_lost", "data": {}})
+        self.assertIn('"target":"s1"', server._output.getvalue())
 
     def test_notify(self):
         self.hub.notify("a", "hello", {"x": 1})

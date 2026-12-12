@@ -106,6 +106,12 @@ class Events:
     def list(self):
         return self._rpc.call("events.list")
 
+    def mute(self, name, on=True):
+        return self._rpc.call("events.mute", {"name": name, "on": on})
+
+    def list_mutes(self):
+        return self._rpc.call("events.mutes")
+
 
 class Commands:
     def __init__(self, rpc: Rpc) -> None:

@@ -104,7 +104,9 @@ class MCPServer:
         """Deliver one seat's notice to its current holder before lifecycle cleanup."""
         match_id = self._registry.match_of(seat) if self._registry is not None else ""
         holder = seat.binding.holder
-        if holder is not None:
+        notice = envelope.get("notice")
+        if holder is not None and not (
+                isinstance(notice, str) and self._events.is_muted(holder, notice)):
             self._notify({**envelope, "target": holder, "match": match_id})
         if envelope.get("notice") == "match_ended" and self._registry is not None:
             self._registry.mark_ended(seat)

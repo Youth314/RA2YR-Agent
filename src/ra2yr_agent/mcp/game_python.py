@@ -831,6 +831,16 @@ class GamePythonRunner:
                 self._client, after_id=int(params.get("after_id", 0)),
                 limit=int(params.get("limit", 100)),
                 types=params.get("types"), where=params.get("where"))
+        if method == "events.mute":
+            if self._events is None:
+                raise GamePythonError("event mutes are unavailable")
+            return self._events.mute(
+                self._client, str(params["name"]),
+                on=bool(params.get("on", True)))
+        if method == "events.mutes":
+            if self._events is None:
+                raise GamePythonError("event mutes are unavailable")
+            return self._events.list_mutes(self._client)
         if method == "notify":
             if self._events is None:
                 raise GamePythonError("event notifications are unavailable")

@@ -298,6 +298,20 @@ class RunnerTests(unittest.TestCase):
             self.assertIn("unit_seen", result["stdout"])
             self.assertEqual(sent, [])
 
+    def test_event_mute_through_worker(self):
+        from ra2yr_agent.mcp.events import EventHub
+        with tempfile.TemporaryDirectory() as home:
+            hub = EventHub(lambda client, envelope: None)
+            runner = GamePythonRunner(
+                FakePort(), Path(home), events=hub, client="x")
+            self.addCleanup(runner.close)
+            result = runner.run(
+                code=("print(game.events.mute('unit_seen'))\n"
+                      "print(game.events.list_mutes())"),
+                file=None, timeout_s=10)
+            self.assertEqual(result["status"], "ok")
+            self.assertIn("unit_seen", result["stdout"])
+
     def test_ui_facade(self):
         port = FakePort()
         with tempfile.TemporaryDirectory() as home:
