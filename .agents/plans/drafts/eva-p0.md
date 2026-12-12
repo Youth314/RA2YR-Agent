@@ -13,12 +13,12 @@
 6. 计划收尾，向用户说明实机未验证项。
 
 ## 检查点
-- [ ] P0 事件目录和 perception 测试通过
-- [ ] 既有事件保留原语义，EVA 只附加 perception
-- [ ] 超时空 type 3 不再发布 launch，type 4 发布
-- [ ] 新 C++ hook 有签名校验，构建通过
-- [ ] Python/C++ 测试与 CI 通过
-- [ ] 文档与计划同步
+- [x] P0 事件目录和 perception 测试通过
+- [x] 既有事件保留原语义，EVA 只附加 perception
+- [x] 超时空 type 3 不再发布 launch，type 4 发布
+- [x] 新 C++ hook 有签名校验，构建通过
+- [x] Python/C++ 测试与 CI 通过
+- [x] 文档与计划同步
 
 ## 预计改动范围
 - `src/ra2yr_agent/mcp/events.py`、`engine/ra2yrcpp/events.py`、`actions/default/events.py`
@@ -31,3 +31,4 @@ P0 源事件按源触发，EVA 仅作为 perception；type 3 不产生 launch；
 
 ## 其他
 P1/P2 事件、触发器 EVA、语音 hook 不在本计划。
+`building_infiltrated` P0 只记录 effect=unknown；效果分支、真人侧栏点击和实机验证留待后续。

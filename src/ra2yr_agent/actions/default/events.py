@@ -272,7 +272,7 @@ ACTIONS = (
     ),
     Action(
         name="building_infiltrated",
-        description="Notify the model when an infiltration succeeds and its effect is known.",
+        description="Notify the model when an infiltration succeeds; effect may still be unknown.",
         events=("building_infiltrated",),
         on_event=on_building_infiltrated,
     ),

@@ -303,6 +303,9 @@ class GamePythonRunner:
             item, tab = sidebar.resolve(type_name)
             status = self._port.production_status(type=type_name)
             if status["total"] == 0:
+                self._emit_event("production_refused", {
+                    "type_id": type_name, "line": item.get("line", ""),
+                    "reason": "not_in_production"})
                 raise GamePythonError(
                     f'"{type_name}" is not in production; the cameo would only queue a new item')
             current = status.get("factory_current") or {}

@@ -74,6 +74,10 @@ RA2/YR 的 EVA 是本地音频表现，不是可靠事实源。它受队列、�
 | `mission_script_eva` | trigger | 任意 DialogList key | `dialog_index,eva_key` | P2 |
 | `incoming_transmission` | trigger/presentation | `EVA_IncomingTransmission` | 无 | P2 |
 
+`building_infiltrated` 的 P0 实现先记录 owner/infiltrator/type/cell 与 `effect="unknown"`；效果分支（电力/现金/雷达/科技）在 P1 补齐，不能把 unknown 当成已知效果。
+
+`production_started/held/canceled/refused` 的 P0 接线来自 agent 的 Python UI 命令入口，尚未覆盖真人侧栏点击；C++ `SelectClass::Action` 分支留待后续。
+
 `EVA_LightningStormCreated` 有两个实际播放点：发射时和风暴 Process 再次播放。默认 canonical 源是 `superweapon_launched(type=2)`；`lightning_storm_started` 只作为可选记录源，不重复默认通知。
 
 ## 4. 低层观测与触发器

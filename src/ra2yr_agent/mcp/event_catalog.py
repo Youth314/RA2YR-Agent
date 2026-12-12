@@ -21,7 +21,7 @@ EVENT_FIELDS: dict[str, tuple[str, ...]] = {
     "superweapon_launched": ("house_id", "type", "id"),
     "match_ended": ("match_id", "stage", "result"),
     "unit_delivered": ("type_id", "type_name", "line", "house_id", "cell_x", "cell_y"),
-    "match_outcome": ("house_id", "result"),
+    "match_outcome": ("house_id", "result", "campaign"),
     "funds_low": ("house_id", "money", "factory_count"),
     "building_captured": ("old_house_id", "new_house_id", "type_id", "cell_x", "cell_y", "role", "tech_building", "capture_eva"),
     "building_infiltrated": ("owner_house_id", "infiltrator_house_id", "type_id", "cell_x", "cell_y", "role", "effect"),
@@ -114,9 +114,8 @@ def event_perception(event: str, data: Mapping[str, Any]) -> tuple[dict[str, Any
                                 else "EVA_MissionFailed"),)
         if result == "won":
             return (_perception("EVA_YouAreVictorious"),)
-        if result == "lost":
-            # Local defeat is normally emitted by player_defeated.
-            return (_perception("EVA_YouHaveLost"),)
+        # Non-campaign local loss already has a canonical EVA mapping on
+        # player_defeated; do not emit the same EVA again from match_outcome.
         return ()
     if event == "funds_low":
         return (_perception("EVA_InsufficientFunds"),)

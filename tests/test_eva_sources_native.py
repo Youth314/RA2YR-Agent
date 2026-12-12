@@ -1,0 +1,48 @@
+"""Static contract checks for the P0 EVA source hooks."""
+
+from pathlib import Path
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+HOOKS = (ROOT / "vendor/ra2yrcpp/src/hooks_yr.cpp").read_text(
+    encoding="utf-8", errors="replace")
+HEADER = (ROOT / "vendor/ra2yrcpp/src/hooks_yr.hpp").read_text(
+    encoding="utf-8", errors="replace")
+INSTALLER = (ROOT / "vendor/ra2yrcpp/src/ra2yrcpp.cpp").read_text(
+    encoding="utf-8", errors="replace")
+
+
+class EvaSourceContractTests(unittest.TestCase):
+    def test_callbacks_are_declared(self):
+        for name in ("unit_delivered", "building_captured",
+                     "building_infiltrated", "superweapon_detected",
+                     "building_sold", "unit_promoted_veteran",
+                     "unit_promoted_elite"):
+            self.assertIn(f"{name}(X86Regs* regs)", HEADER)
+            self.assertIn(f"hooks_yr::{name}", HOOKS + INSTALLER)
+
+    def test_hooks_are_installed_with_signature_sizes(self):
+        entries = {
+            "UnitDelivered": ("0x4FB63A", 10),
+            "BuildingInfiltrated": ("0x4571E0", 9),
+            "BuildingCaptured": ("0x4483FB", 6),
+            "SuperWeaponDetected": ("0x4468AD", 6),
+            "BuildingSold": ("0x449CDB", 10),
+            "UnitPromotedVeteran": ("0x6FA0C1", 10),
+            "UnitPromotedElite": ("0x6FA12F", 10),
+        }
+        for name, (address, size) in entries.items():
+            self.assertIn(name, INSTALLER)
+            self.assertIn(address, INSTALLER)
+            self.assertIn(str(size), INSTALLER)
+        self.assertIn("constexpr unsigned char delivered_bytes", INSTALLER)
+        self.assertIn("0x6A, 0xFF, 0x83, 0xCA, 0xFF", INSTALLER)
+
+    def test_chronosphere_source_phase_is_suppressed(self):
+        self.assertIn("if (type_index == 3)", HOOKS)
+        self.assertIn("Type 3 is only source-cell selection", HOOKS)
+
+    def test_no_voice_hook_is_introduced(self):
+        self.assertNotIn("VoxClass", HOOKS)
+        self.assertNotIn("PlayEVA", HOOKS)
+        self.assertNotIn("752700", HOOKS)

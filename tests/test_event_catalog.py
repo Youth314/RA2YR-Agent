@@ -28,6 +28,13 @@ class EventPerceptionTests(unittest.TestCase):
         self.assertEqual(event_perception("superweapon_launched", {
             "type": 3}), ())
 
+    def test_noncampaign_loss_does_not_duplicate_player_defeated(self):
+        self.assertEqual(event_perception("match_outcome", {
+            "result": "lost", "campaign": False}), ())
+        self.assertEqual(event_perception("match_outcome", {
+            "result": "lost", "campaign": True})[0]["key"],
+            "EVA_MissionFailed")
+
     def test_ready_type_four_has_no_voice(self):
         self.assertEqual(event_perception("superweapon_ready", {"type": 4}), ())
 

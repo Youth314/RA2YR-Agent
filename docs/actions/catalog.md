@@ -61,7 +61,7 @@
 | `match_outcome` | Notify the model when a win/loss is decided, before scene exit. | `match_outcome` |
 | `funds_low` | Notify the model when available funds fall below 100 with a production line. | `funds_low` |
 | `building_captured` | Notify the model when a building changes owner via engineer capture. | `building_captured` |
-| `building_infiltrated` | Notify the model when an infiltration succeeds and its effect is known. | `building_infiltrated` |
+| `building_infiltrated` | Notify the model when an infiltration succeeds; effect may still be unknown. | `building_infiltrated` |
 | `superweapon_detected` | Notify the model when an enemy superweapon building is detected. | `superweapon_detected` |
 | `building_sold` | Notify the model when one of its buildings is sold. | `building_sold` |
 | `unit_promoted` | Notify the model when one of its units gains a rank. | `unit_promoted` |
