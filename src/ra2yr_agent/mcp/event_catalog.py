@@ -109,9 +109,6 @@ def event_perception(event: str, data: Mapping[str, Any]) -> tuple[dict[str, Any
         return (_perception("EVA_UnitReady"),)
     if event == "match_outcome":
         result = data.get("result")
-        if data.get("campaign") is True:
-            return (_perception("EVA_MissionAccomplished" if result == "won"
-                                else "EVA_MissionFailed"),)
         if result == "won":
             return (_perception("EVA_YouAreVictorious"),)
         # Non-campaign local loss already has a canonical EVA mapping on

@@ -156,10 +156,11 @@ static void install_attack_hooks(Main* main) {
   install({0x4FB63A, sizeof(delivered_bytes), "UnitDelivered"},
           hooks_yr::unit_delivered, delivered_bytes);
 
-  // 0x4571E0: BuildingClass::Infiltrate entry; ECX building, [esp+4] infiltrator.
+  // 0x457234: after RadarEventClass::Create(9) accepted the notification.
+  // EBP is the building and EDI is the infiltrator HouseClass*.
   constexpr unsigned char infiltrated_bytes[]{
-      0x51, 0x55, 0x8B, 0xE9, 0x57, 0x8B, 0x7C, 0x24, 0x10};
-  install({0x4571E0, sizeof(infiltrated_bytes), "BuildingInfiltrated"},
+      0x84, 0xC0, 0x74, 0x04, 0x88, 0x5C, 0x24, 0x13};
+  install({0x457234, sizeof(infiltrated_bytes), "BuildingInfiltrated"},
           hooks_yr::building_infiltrated, infiltrated_bytes);
 
   // 0x4483FB: ChangeOwner after the announce and human-player gates.

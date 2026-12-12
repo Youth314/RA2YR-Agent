@@ -332,7 +332,8 @@ class GamePythonRunner:
                 changed = int(after.get("total") or 0) < before_total
                 if changed:
                     self._emit_event("production_canceled", {
-                        "type_id": type_name, "line": "", "all": True})
+                        "type_id": type_name, "line": item.get("line", ""),
+                        "all": True})
                 return {"submitted": True, "outcome": "ok" if changed else "unknown",
                         "changed": changed if changed else None,
                         "paused": bool(after.get("paused")),
@@ -350,7 +351,8 @@ class GamePythonRunner:
                 changed = int(after.get("total") or 0) < before_total
                 if changed:
                     self._emit_event("production_canceled", {
-                        "type_id": type_name, "line": "", "all": True})
+                        "type_id": type_name, "line": item.get("line", ""),
+                        "all": False})
                 return {"submitted": True, "outcome": "ok" if changed else "unknown",
                         "changed": changed if changed else None,
                         "paused": bool(after.get("paused")),

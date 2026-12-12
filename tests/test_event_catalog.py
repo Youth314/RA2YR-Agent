@@ -32,8 +32,7 @@ class EventPerceptionTests(unittest.TestCase):
         self.assertEqual(event_perception("match_outcome", {
             "result": "lost", "campaign": False}), ())
         self.assertEqual(event_perception("match_outcome", {
-            "result": "lost", "campaign": True})[0]["key"],
-            "EVA_MissionFailed")
+            "result": "lost", "campaign": True}), ())
 
     def test_ready_type_four_has_no_voice(self):
         self.assertEqual(event_perception("superweapon_ready", {"type": 4}), ())

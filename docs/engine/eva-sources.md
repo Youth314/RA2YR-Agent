@@ -67,7 +67,7 @@ RA2/YR 的 EVA 是本地音频表现，不是可靠事实源。它受队列、�
 | `bridge_repaired` | engine_hook | `EVA_BridgeRepaired` | `house_id,cell_x,cell_y` | P1 |
 | `beacon_placed` | engine_hook | `EVA_BeaconPlaced` | `house_id,slot,cell_x,cell_y` | P1 |
 | `beacon_detected` | engine_hook | `EVA_BeaconDetected` | `owner_house_id,cell_x,cell_y` | P1 |
-| `match_outcome` | state/latch | `EVA_YouAreVictorious`、`EVA_MissionAccomplished`、`EVA_MissionFailed`；`EVA_YouHaveLost` 仅无先前本地败北时 | `house_id,result,campaign` | P0 |
+| `match_outcome` | state/latch | `EVA_YouAreVictorious`；`EVA_YouHaveLost` 仅无先前本地败北时 | `house_id,result` | P0 |
 | `alliance_changed` | state_diff | 5 个结盟/请求/解盟 key | `other_house_id,role` | P1 |
 | `building_online` / `building_offline` | engine_hook | `EVA_BuildingOnLine` / `EVA_BuildingOffLine` | `type_id,cell_x,cell_y` | P2 |
 | `robot_tanks_state` | engine/diff | `EVA_RobotTanksOffline` / `EVA_RobotTanksBackOnline` | `house_id,count,unit_type` | P2 |
@@ -218,8 +218,8 @@ Detected（`superweapon_detected`，按 `[SuperWeaponTypes]` 列表序号）：
 | `EVA_YouHaveLost` | `player_defeated`（本地） | 本地败北；`match_outcome` 不重复默认映射 |
 | `EVA_PlayerDefeated` | `player_defeated`（远端） | 远端败北 |
 | `EVA_YouAreVictorious` | `match_outcome` | 非战役胜利 |
-| `EVA_MissionAccomplished` | `match_outcome` | 战役胜利 |
-| `EVA_MissionFailed` | `match_outcome` | 战役失败 |
+| `EVA_MissionAccomplished` | P1 | P0 的 `match_outcome` 未提供 campaign 标记 |
+| `EVA_MissionFailed` | P1 | P0 的 `match_outcome` 未提供 campaign 标记 |
 | `EVA_BattleControlTerminated` | `match_ended` | 退出表现；与 match_outcome 不同 |
 | `EVA_AllianceFormed` | `alliance_changed` | 双方/本地结盟 |
 | `EVA_EnemyAllianceFormed` | `alliance_changed` | 本地局外 |

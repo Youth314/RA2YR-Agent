@@ -964,27 +964,22 @@ u32 __cdecl ra2yrcpp::hooks_yr::building_captured(X86Regs* regs) noexcept {
 
 
 u32 __cdecl ra2yrcpp::hooks_yr::building_infiltrated(X86Regs* regs) noexcept {
-  // 0x4571E0 is BuildingClass::Infiltrate. ECX is the building and the
-  // infiltrator is the first stack argument. Effect details live in later
-  // branches; this base event records the fact and role.
+  // 0x457234 is after RadarEventClass::Create(9) accepted the local
+  // notification. EBP is the building; EDI is the infiltrator HouseClass*.
   try {
-    if (regs == nullptr) {
+    if (regs == nullptr || (regs->eax & 0xFF) == 0) {
       return 0U;
     }
     auto* data = MainData::get().data();
-    const auto* building = reinterpret_cast<const BuildingClass*>(regs->ecx);
-    if (building == nullptr || regs->esp == 0) {
-      return 0U;
-    }
-    auto* infiltrator = *reinterpret_cast<TechnoClass**>(
-        static_cast<uintptr_t>(regs->esp) + 4);
-    if (infiltrator == nullptr || !valid_house(building->Owner) ||
-        !valid_house(infiltrator->Owner)) {
+    const auto* building = reinterpret_cast<const BuildingClass*>(regs->ebp);
+    auto* infiltrator = reinterpret_cast<HouseClass*>(regs->edi);
+    if (building == nullptr || !valid_house(building->Owner) ||
+        !valid_house(infiltrator)) {
       return 0U;
     }
     const auto* current = HouseClass::CurrentPlayer.get();
     if (!valid_house(current) ||
-        (building->Owner != current && infiltrator->Owner != current)) {
+        (building->Owner != current && infiltrator != current)) {
       return 0U;
     }
     const auto* type = building->Type;
@@ -996,8 +991,7 @@ u32 __cdecl ra2yrcpp::hooks_yr::building_infiltrated(X86Regs* regs) noexcept {
     event.set_frame(Unsorted::CurrentFrame);
     auto* fields = event.mutable_data()->mutable_fields();
     (*fields)["owner_house_id"].set_number_value(building->Owner->ArrayIndex);
-    (*fields)["infiltrator_house_id"].set_number_value(
-        infiltrator->Owner->ArrayIndex);
+    (*fields)["infiltrator_house_id"].set_number_value(infiltrator->ArrayIndex);
     (*fields)["type_id"].set_string_value(
         std::string(type->ID, strnlen(type->ID, sizeof(type->ID))));
     (*fields)["type_name"].set_string_value(
@@ -1032,7 +1026,7 @@ u32 __cdecl ra2yrcpp::hooks_yr::superweapon_detected(X86Regs* regs) noexcept {
       return 0U;
     }
     const auto* type = building->Type;
-    if (type == nullptr || type->SuperWeapon < 0 || type->SuperWeapon > 9) {
+    if (type == nullptr || type->SuperWeapon < 0 || type->SuperWeapon > 11) {
       return 0U;
     }
     ra2yrproto::GameEvent event;
