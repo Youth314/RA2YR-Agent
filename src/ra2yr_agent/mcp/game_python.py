@@ -94,6 +94,21 @@ class GamePythonRunner:
     namespace survives until a reset, timeout, crash, TTL expiry, or close.
     """
 
+    #: Frames to let the engine settle after clearing stale UI state.
+    RESET_SETTLE_FRAMES = 5
+    #: Commands that click the map or depend on cursor/mode state. Sidebar
+    #: operations and ui.* primitives must not be reset implicitly.
+    _RESET_BEFORE = frozenset({
+        "commands.move", "commands.force_move", "commands.attack",
+        "commands.force_attack", "commands.attack_move", "commands.guard",
+        "commands.stop", "commands.deploy", "commands.scatter",
+        "commands.enter", "commands.path", "commands.repair",
+        "commands.sell", "commands.redeploy", "commands.set_rally",
+        "commands.primary", "commands.place", "commands.fire",
+        "commands.chronosphere", "commands.beacon_place",
+        "commands.beacon_remove",
+    })
+
     def __init__(self, port: Any, workspace: Path, *,
                  idle_ttl_s: float = 600.0, events: Any | None = None,
                  client: str | None = None, prepare_layout: bool = True) -> None:
@@ -140,7 +155,14 @@ class GamePythonRunner:
     def _sidebar(self) -> _Sidebar:
         return _Sidebar(self._port)
 
+    def _reset_ui(self) -> None:
+        """Right-click once and let the engine clear modes before a command."""
+        self._port.ui_right_click()
+        self._port.wait_frames(self.RESET_SETTLE_FRAMES, timeout=2)
+
     def _rpc(self, method: str, params: Mapping[str, Any]) -> Any:
+        if method in self._RESET_BEFORE:
+            self._reset_ui()
         if method == "commands.move":
             return self._result(self._command_layer().move(
                 params["unit_ids"], tuple(params["cell"])))
@@ -383,10 +405,9 @@ class GamePythonRunner:
             precheck_legal = bool(query["legal"])
             sidebar = self._sidebar()
             item, tab = sidebar.resolve(type_name)
-            # Match the player's click: right-click exits any stale placement,
-            # the READY cameo picks the building up, then the cell click places.
+            # The shared command reset has already right-clicked; the READY
+            # cameo picks the building up, then the cell click places.
             before = status
-            self._port.ui_right_click()
             sidebar.click(item, tab)
             self._api_layer().click(cell)
             after = None

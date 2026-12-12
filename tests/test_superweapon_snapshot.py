@@ -39,6 +39,8 @@ struct HouseClass {
   bool Side0TechInfiltrated = false, Side1TechInfiltrated = false, Side2TechInfiltrated = false;
   const char* PlainName = "Agent";
   HouseType* Type;
+  struct ColorStruct { std::uint8_t R = 0, G = 0, B = 0; } Color;
+  int ColorSchemeIndex = 0;
   DynamicVectorClass<SuperClass*> Supers;
 };
 namespace ra2yrproto::ra2yr {
@@ -55,7 +57,16 @@ struct Power {
   void set_recharge_frames(int v) { recharge = v; }
 };
 struct House {
+  struct Color {
+    int r = -1, g = -1, b = -1;
+    void set_r(int v) { r = v; }
+    void set_g(int v) { g = v; }
+    void set_b(int v) { b = v; }
+  } color;
+  int color_scheme = -1;
   std::vector<Power> powers;
+  Color* mutable_color() { return &color; }
+  void set_color_scheme(int v) { color_scheme = v; }
   void clear_superweapons() { powers.clear(); }
   Power* add_superweapons() { powers.emplace_back(); return &powers.back(); }
 #define IGNORE(name) template<class T> void set_##name(T) {}
@@ -81,6 +92,8 @@ int main() {
   SuperClass power{&power_type};
   HouseClass live;
   live.Type = &house_type;
+  live.Color = {12, 34, 56};
+  live.ColorSchemeIndex = 3;
   live.Supers.items = {&power, nullptr};
   ra2yrproto::ra2yr::House snapshot;
   for (int frame = 0; frame < 1000; ++frame) {
@@ -88,6 +101,10 @@ int main() {
     power.IsOnHold = frame % 2;
     ra2::parse_HouseClass(&snapshot, &live);
     assert(snapshot.powers.size() == 1);
+    assert(snapshot.color.r == 12);
+    assert(snapshot.color.g == 34);
+    assert(snapshot.color.b == 56);
+    assert(snapshot.color_scheme == 3);
     assert(snapshot.powers[0].remaining == 4500 - frame);
     assert(snapshot.powers[0].on_hold == bool(frame % 2));
   }

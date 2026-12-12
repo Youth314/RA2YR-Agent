@@ -845,6 +845,11 @@ void ra2::parse_HouseClass(ra2yrproto::ra2yr::House* dst,
   dst->set_soviet_infiltrated(src->Side1TechInfiltrated);
   dst->set_third_infiltrated(src->Side2TechInfiltrated);
   dst->set_is_human_player(src->IsHumanPlayer);
+  auto* color = dst->mutable_color();
+  color->set_r(src->Color.R);
+  color->set_g(src->Color.G);
+  color->set_b(src->Color.B);
+  dst->set_color_scheme(src->ColorSchemeIndex);
   // House protobuf rows are reused between frames. Replace the repeated field
   // so removed powers and previous charge states cannot survive a refresh.
   dst->clear_superweapons();

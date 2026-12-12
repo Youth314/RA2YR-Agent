@@ -30,7 +30,16 @@ class FakePort:
         return {"player": {"house_id": 1}}
 
     def wait_frames(self, count, timeout=None):
+        waits = getattr(self, "wait_calls", None)
+        if waits is None:
+            waits = self.wait_calls = []
+        waits.append(count)
         return {"waited": count}
+
+    def ui_right_click(self):
+        self.right_clicks = getattr(self, "right_clicks", 0) + 1
+        self.last_ui = ("right_click",)
+        return {"submitted": True}
 
     def list_buildable(self, **filters):
         return {"items": []}
@@ -177,7 +186,7 @@ class SidebarPort(FakePort):
                 "ready_to_place": self.ready}
 
     def ui_right_click(self):
-        return {"submitted": True}
+        return super().ui_right_click()
 
     def place_query(self, *, type, cells):
         cell = {"x": int(cells[0][0]), "y": int(cells[0][1])}
@@ -303,6 +312,7 @@ class RunnerTests(unittest.TestCase):
                 file=None, timeout_s=10)
             self.assertEqual(result["status"], "ok")
             self.assertIn("'placed': True", result["stdout"])
+            self.assertEqual(port.right_clicks, 1)
             port.place_ok = False
             port.ready = True
             result = GamePythonRunner(port, Path(home)).run(
@@ -312,6 +322,43 @@ class RunnerTests(unittest.TestCase):
             self.assertIn("'placed': False", result["stdout"])
             self.assertIn("'outcome': 'rejected'", result["stdout"])
             self.assertIn("can_place=False", result["stdout"])
+
+    def test_commands_reset_before_dispatch(self):
+        port = FakePort()
+        with tempfile.TemporaryDirectory() as home:
+            result = GamePythonRunner(port, Path(home)).run(
+                code="print(game.commands.move([1], (10, 20)))",
+                file=None, timeout_s=10)
+            self.assertEqual(result["status"], "ok")
+            self.assertEqual(port.right_clicks, 1)
+            self.assertEqual(port.wait_calls, [5])
+            self.assertEqual(port.last_ui[0], "sequence")
+
+    def test_produce_does_not_reset(self):
+        port = SidebarPort()
+        with tempfile.TemporaryDirectory() as home:
+            result = GamePythonRunner(port, Path(home)).run(
+                code="print(game.commands.produce('MTNK', 1))",
+                file=None, timeout_s=10)
+            self.assertEqual(result["status"], "ok")
+            self.assertEqual(getattr(port, "right_clicks", 0), 0)
+
+    def test_beacon_text_does_not_reset(self):
+        port = FakePort()
+        with tempfile.TemporaryDirectory() as home:
+            result = GamePythonRunner(port, Path(home)).run(
+                code="print(game.commands.beacon_text('hello', slot=0))",
+                file=None, timeout_s=10)
+            self.assertEqual(result["status"], "ok")
+            self.assertEqual(getattr(port, "right_clicks", 0), 0)
+
+    def test_reset_scope_excludes_sidebar_and_primitives(self):
+        self.assertIn("commands.fire", GamePythonRunner._RESET_BEFORE)
+        self.assertIn("commands.chronosphere", GamePythonRunner._RESET_BEFORE)
+        self.assertIn("commands.primary", GamePythonRunner._RESET_BEFORE)
+        self.assertNotIn("commands.produce", GamePythonRunner._RESET_BEFORE)
+        self.assertNotIn("commands.beacon_text", GamePythonRunner._RESET_BEFORE)
+        self.assertNotIn("ui.click", GamePythonRunner._RESET_BEFORE)
 
     def test_commands_stop_uses_the_ui_command(self):
         port = FakePort()

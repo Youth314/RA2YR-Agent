@@ -57,6 +57,8 @@ class SequenceReceipt:
     generation: int | None = None
     #: Action the decision point chose for the last click; None when no click ran.
     last_action: int | None = None
+    #: Object ids removed before dispatch because they were no longer available.
+    dropped: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)

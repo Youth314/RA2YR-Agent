@@ -51,7 +51,7 @@ python3 scripts/debug_game.py --port 14521 call set_group --confirm --args '{"na
 python3 scripts/debug_game.py --port 14521 query query_groups
 ```
 
-超级武器与超时空同样只需 `--args`，不需要目标选择；类型序号取自 `get_game_info` 返回的 `superweapons`，其中 3、4 必须改用超时空。
+超级武器与超时空同样只需 `--args`，不需要目标选择；类型序号取自 `get_game_info` 返回的当前玩家 `players[].superweapons`，其中 3、4 必须改用超时空。
 
 ```bash
 python3 scripts/debug_game.py --port 14521 call launch_superweapon --confirm --args '{"superweapon":0,"x":40,"y":60}'

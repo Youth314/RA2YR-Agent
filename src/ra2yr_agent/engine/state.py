@@ -29,6 +29,10 @@ class Veterancy(IntEnum):
 #: SessionClass::GameMode; unknown values stay null rather than guessing.
 GAME_MODES = {0: "campaign", 3: "lan", 4: "internet", 5: "skirmish"}
 
+#: SuperWeaponType values the game shows to every player in the HUD. The engine
+#: stores support skills as the same type; those remain visible only to the owner.
+GLOBAL_SUPERWEAPON_TYPES = frozenset({0, 1, 2, 3, 4, 7, 9})
+
 
 class Mission(IntEnum):
     NONE = -1
@@ -99,20 +103,42 @@ def _beacons(state: Any) -> list[dict[str, Any]]:
     return rows
 
 
+def _house_color(house) -> dict[str, int] | None:
+    color = getattr(house, "color", None)
+    if color is None:
+        return None
+    try:
+        return {"r": int(color.r), "g": int(color.g), "b": int(color.b)}
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
+def _house_color_scheme(house) -> int | None:
+    value = getattr(house, "color_scheme", None)
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
 def _superweapons(house) -> list[dict[str, Any]]:
-    """Project held powers, with charge details only for the local player."""
+    """Project powers the local seat may see.
+
+    The six HUD superweapons are public, including their charge state; support
+    skills are only shown to their owner.
+    """
+    local = bool(getattr(house, "current_player", False))
     rows = []
     for item in getattr(house, "superweapons", ()):
         if not item.granted:
             continue
-        row = {"type": item.type, "id": item.id or None}
-        if house.current_player:
-            row.update(
-                charged=item.charged, on_hold=item.on_hold,
-                charge_remaining_frames=item.charge_remaining_frames,
-                recharge_frames=item.recharge_frames,
-            )
-        rows.append(row)
+        if not local and item.type not in GLOBAL_SUPERWEAPON_TYPES:
+            continue
+        rows.append({
+            "type": item.type,
+            "id": item.id or None,
+            "charged": item.charged,
+            "on_hold": item.on_hold,
+            "charge_remaining_frames": item.charge_remaining_frames,
+            "recharge_frames": item.recharge_frames,
+        })
     return rows
 
 
@@ -194,7 +220,7 @@ def project_state(
     game_info: dict[str, Any] = {
         "stage": stage, "frame": state.current_frame, "players": [],
         "game_mode": GAME_MODES.get(getattr(state, "game_mode", 0)),
-        "unavailable_fields": ["players.start_position", "players.start_cell", "players.color", "players.team"],
+        "unavailable_fields": ["players.start_position", "players.start_cell", "players.team"],
     }
     player_state: dict[str, Any] = {"stage": stage, "frame": state.current_frame,
                                     "player": None, "beacons": []}
@@ -212,9 +238,11 @@ def project_state(
         "start_credits": (getattr(house, "start_credits", -1)
                           if getattr(house, "start_credits", -1) >= 0 else None),
         "is_human_player": bool(getattr(house, "is_human_player", False)),
-        # Public: the game shows every house's superweapon charge.
+        "color": _house_color(house),
+        "color_scheme": _house_color_scheme(house),
+        # The six HUD superweapons are public; support skills are local-only.
         "superweapons": _superweapons(house),
-        "start_position": None, "start_cell": None, "color": None, "team": None,
+        "start_position": None, "start_cell": None, "team": None,
     } for house in state.houses]
     players = [house for house in state.houses if house.current_player]
     if len(players) != 1 or not players[0].self:
