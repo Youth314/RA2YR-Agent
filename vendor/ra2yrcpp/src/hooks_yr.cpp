@@ -963,6 +963,36 @@ u32 __cdecl ra2yrcpp::hooks_yr::building_captured(X86Regs* regs) noexcept {
 }
 
 
+namespace {
+
+const char* infiltration_effect(const BuildingTypeClass* type) {
+  if (type == nullptr || type->ID == nullptr) {
+    return "unknown";
+  }
+  if (type->SuperWeapon >= 0) {
+    return "superweapon";
+  }
+  const std::string id(type->ID, strnlen(type->ID, sizeof(type->ID)));
+  if (id == "GAPOWR" || id == "NAPOWR" || id == "NANRCT" ||
+      id == "YAPOWR" || id == "CAPOWR") {
+    return "power";
+  }
+  if (id == "GAREFN" || id == "NAREFN" || id == "YAREFN") {
+    return "cash";
+  }
+  if (id == "GARADR" || id == "NARADR" || id == "YARADR") {
+    return "radar";
+  }
+  if (id == "GAPILE" || id == "NAHAND" || id == "YABRCK" ||
+      id == "GAWEAP" || id == "NAWEAP" || id == "YAWEAP" ||
+      id == "GATECH" || id == "NATECH" || id == "YATECH") {
+    return "tech";
+  }
+  return "unknown";
+}
+
+}  // namespace
+
 u32 __cdecl ra2yrcpp::hooks_yr::building_infiltrated(X86Regs* regs) noexcept {
   // 0x457234 is after RadarEventClass::Create(9) accepted the local
   // notification. EBP is the building; EDI is the infiltrator HouseClass*.
@@ -1000,7 +1030,7 @@ u32 __cdecl ra2yrcpp::hooks_yr::building_infiltrated(X86Regs* regs) noexcept {
     (*fields)["cell_y"].set_number_value(to_cell(building->Location.Y));
     (*fields)["role"].set_string_value(
         building->Owner == current ? "owner" : "infiltrator");
-    (*fields)["effect"].set_string_value("unknown");
+    (*fields)["effect"].set_string_value(infiltration_effect(type));
     publish_game_event(event);
   } catch (...) {
     OutputDebugStringA("ra2yrcpp: building_infiltrated callback failed\n");

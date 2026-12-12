@@ -41,6 +41,12 @@ class EvaSourceContractTests(unittest.TestCase):
         self.assertIn("if (type_index == 3)", HOOKS)
         self.assertIn("Type 3 is only source-cell selection", HOOKS)
 
+    def test_infiltration_effect_mapping_covers_power_variants(self):
+        for building_id in ("GAPOWR", "NAPOWR", "NANRCT", "YAPOWR", "CAPOWR"):
+            self.assertIn(f'id == "{building_id}"', HOOKS)
+        for effect in ("power", "cash", "radar", "tech", "superweapon"):
+            self.assertIn(f'return "{effect}"', HOOKS)
+
     def test_no_voice_hook_is_introduced(self):
         self.assertNotIn("VoxClass", HOOKS)
         self.assertNotIn("PlayEVA", HOOKS)
