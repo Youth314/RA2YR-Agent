@@ -397,7 +397,11 @@ EVA 只作为感知元数据：
 7. `EVA_YouHaveLost` 去重：建议 `player_defeated` 本地为 canonical，`match_outcome` 不重复；
 8. `superweapon_targeting` 是否保留 type 3 准备事件：建议单独 record，不默认通知。
 
-## 12. 参考
+## 12. 测试
+
+P0 实机验收清单见 [EVA P0 源事件测试用例](eva-p0-tests.md)。
+
+## 13. 参考
 
 - [当前事件语义](events.md)
 - [事件 Hook 边界](event-hooks.md)

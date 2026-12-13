@@ -216,4 +216,4 @@ EVA 来源与 canonical 映射见 [EVA 来源](eva-sources.md)。P0 新增事件
 
 `superweapon_launched` 对超时空只发布 Type 4（目标/确认阶段）；Type 3 只是源点选择，可取消，不再作为发射事件。需要准备动作时另设 `superweapon_targeting`，不默认通知。
 
-`radar_event` 仍保留全部原始雷达记录；上述语义事件不替代雷达流，消费方按 canonical 源选择，避免同一事实重复通知。
+`radar_event` 仍保留全部原始雷达记录；上述语义事件不替代雷达流，消费方按 canonical 源选择，避免同一事实重复通知。P0 实机验收步骤见 [EVA P0 源事件测试用例](eva-p0-tests.md)。

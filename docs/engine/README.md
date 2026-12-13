@@ -4,7 +4,7 @@
 
 UI 动作层的入口见 [UI 动作层](ui/README.md)：执行约定、能力清单与边界记录都在其中。
 
-本页只描述接入边界与运行前提。各能力怎么调用见 [Action 可调用的接口](../actions/interfaces.md)，返回与错误约定见[约定](../actions/conventions.md)。事件语义与覆盖范围见[通用事件推送](events.md)，hook 安装细节见[游戏事件 Hook 实现边界](event-hooks.md)；EVA 来源与事件映射草案见 [EVA 来源](eva-sources.md)；地图信标的原生对象与同步方式见[地图信标](beacons.md)。
+本页只描述接入边界与运行前提。各能力怎么调用见 [Action 可调用的接口](../actions/interfaces.md)，返回与错误约定见[约定](../actions/conventions.md)。事件语义与覆盖范围见[通用事件推送](events.md)，hook 安装细节见[游戏事件 Hook 实现边界](event-hooks.md)；EVA 来源与事件映射见 [EVA 来源](eva-sources.md)，P0 实机验收见 [EVA P0 测试](eva-p0-tests.md)；地图信标的原生对象与同步方式见[地图信标](beacons.md)。
 
 ## 运行前提
 
