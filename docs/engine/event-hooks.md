@@ -10,7 +10,7 @@
 
 ## 经济条件事件
 
-低电力与资金不足使用 `HouseClass::AI` 的原生 EVA 条件分支；`insufficient_funds` 在低资金期间只发一次边沿，资金恢复或工厂数归零后重新武装。两个 hook 都不调用 `PlayEVA`/`VoxClass`。
+低电力与资金不足位于 `HouseClass::AI` 的原生 EVA 条件附近；`insufficient_funds` 在原生 `Available_Money`/工厂检查前重算条件，并在低资金期间只发一次边沿，资金恢复或工厂数归零后重新武装。两个 hook 都不调用 `PlayEVA`/`VoxClass`。
 
 ## 工厂产物完成
 

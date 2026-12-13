@@ -17,7 +17,7 @@
 - [x] 回执、超时、结构化错误完成
 - [x] 隐藏轮询/自动兜底清理完成
 - [x] 文档、测试、构建与 CI 通过
-- [ ] subagent 复审并修复
+- [x] subagent 复审并修复
 
 ## 预计改动范围
 `vendor/ra2yrcpp/src/hooks_yr.*`、`vendor/ra2yrcpp/src/ra2yrcpp.cpp`、`src/ra2yr_agent/mcp/*`、`src/ra2yr_agent/actions/default/events.py`、`src/ra2yr_agent/engine/*`、`src/ra2yr_agent/game_api/*`、`tests/*`、`docs/*`、`vendor/ra2yrcpp/SOURCES.json`。

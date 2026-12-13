@@ -139,6 +139,7 @@ class GamePythonRunner:
         self._dead = False
         self._commands: GameCommands | None = None
         self._api: GameAPI | None = None
+        self._rpc_thread: threading.Thread | None = None
 
     @staticmethod
     def _result(value):
@@ -181,6 +182,8 @@ class GamePythonRunner:
         raw_submitted = value.get("submitted")
         if isinstance(raw_submitted, bool):
             submitted = "all" if raw_submitted else "none"
+        elif raw_submitted in {"all", "none", "partial", "unknown"}:
+            submitted = raw_submitted
         elif "submitted" in value:
             submitted = "unknown"
         else:
@@ -189,6 +192,10 @@ class GamePythonRunner:
         raw_executed = value.get("executed")
         if isinstance(raw_executed, bool):
             executed = "all" if raw_executed else "none"
+        elif "clicked" in value:
+            executed = "all" if value.get("clicked") else "none"
+        elif "fired" in value:
+            executed = "all" if value.get("fired") else "none"
         else:
             executed = {"ok": "all", "partial": "partial", "rejected": "none",
                         "unknown": "unknown"}.get(
@@ -265,14 +272,22 @@ class GamePythonRunner:
                      "commands.scatter": "ScatterObject"}
             self._select([int(i) for i in params["object_ids"]])
             ui = self._port.ui_command(name=names[method])
-            return {"submitted": bool(ui.get("submitted", True)),
-                    "changed": None, "command": names[method], "ui": ui}
+            result = self._result(ui)
+            submitted = "all" if result.get("submitted", True) else "none"
+            executed = ("all" if result.get("executed", result.get("clicked", True))
+                        else "none")
+            return {"submitted": submitted, "executed": executed,
+                    "changed": None, "command": names[method], "ui": result}
         if method == "commands.enter":
             units = [int(i) for i in params["unit_ids"]]
             target = int(params["target_id"])
             self._select(units)
-            return self._port.ui_click_object(
-                object_id=target, cell=self._cells().cell_of(target))
+            ui = self._result(self._port.ui_click_object(
+                object_id=target, cell=self._cells().cell_of(target)))
+            clicked = bool(ui.get("clicked", ui.get("submitted", True)))
+            return {"submitted": "all" if ui.get("submitted", True) else "none",
+                    "executed": "all" if clicked else "none",
+                    "changed": None, "ui": ui}
         if method == "commands.redeploy":
             return self._result(self._command_layer().redeploy(
                 int(params["building_id"]), tuple(params["cell"])))
@@ -344,7 +359,8 @@ class GamePythonRunner:
                     ui = sidebar.click(active_item, active_tab, right_click=True)
                 result = self._result(ui)
                 submitted = "all" if result.get("submitted", True) else "none"
-                return receipt(submitted=submitted, executed=submitted,
+                executed = "all" if result.get("clicked", submitted == "all") else "none"
+                return receipt(submitted=submitted, executed=executed,
                                changed=None, type=type_name,
                                all=bool(params.get("all")), ui=result)
             if method == "commands.pause":
@@ -354,7 +370,8 @@ class GamePythonRunner:
                 ui = sidebar.click(active_item, active_tab, right_click=True)
                 result = self._result(ui)
                 submitted = "all" if result.get("submitted", True) else "none"
-                return receipt(submitted=submitted, executed=submitted,
+                executed = "all" if result.get("clicked", submitted == "all") else "none"
+                return receipt(submitted=submitted, executed=executed,
                                changed=None, type=type_name, ui=result)
             if not status.get("paused"):
                 raise ActionError(
@@ -363,7 +380,8 @@ class GamePythonRunner:
             ui = sidebar.click(active_item, active_tab)
             result = self._result(ui)
             submitted = "all" if result.get("submitted", True) else "none"
-            return receipt(submitted=submitted, executed=submitted,
+            executed = "all" if result.get("clicked", submitted == "all") else "none"
+            return receipt(submitted=submitted, executed=executed,
                            changed=None, type=type_name, resumed=True, ui=result)
         if method == "commands.place":
             cell = tuple(int(v) for v in params["cell"])
@@ -443,88 +461,47 @@ class GamePythonRunner:
                                  if int(row.get("type", -1)) == 3), None)
             if source_power is None or not source_power.get("charged"):
                 raise ActionError("not_charged", "Chronosphere is not charged")
-            # Use the real player gesture: tab -> cameo -> source -> target.
-            # ui_superweapon alone sets 0x11B8 but does not run the cameo's
-            # full arming path, so the engine never enters stage 2.
             tab = None
             for candidate in ("armory", "buildings", "infantry", "vehicles"):
-                cameos = self._port.ui_sidebar_cameos(tab=candidate)
-                if "31:3" in cameos:
+                if "31:3" in self._port.ui_sidebar_cameos(tab=candidate):
                     tab = candidate
                     break
             if tab is None:
-                # Standard rules put superweapons on the armory tab; let the
-                # cameo click fail visibly if this mod moved it.
-                tab = "armory"
+                raise GamePythonError("Chronosphere cameo is not visible")
             self._port.ui_sidebar_tab(tab=tab)
-            first = self._port.ui_sidebar_cameo(
-                tab=tab, item_type=31, item_index=3)
-            if not first.get("clicked"):
-                return {"submitted": False, "fired": False,
-                        "outcome": "rejected", "changed": False,
-                        "warning": "Chronosphere cameo was not clicked"}
+            first = self._result(self._port.ui_sidebar_cameo(
+                tab=tab, item_type=31, item_index=3))
+            if not first.get("clicked", first.get("submitted", True)):
+                return receipt(submitted="none", executed="none", changed=False,
+                               reason="not_sent", source={"x": source[0], "y": source[1]},
+                               target={"x": target[0], "y": target[1]}, first=first)
             self._port.ui_click_cell(x=source[0], y=source[1])
             self._port.wait_frames(1, timeout=2)
-            self._port.refresh_state(force=True)
-            info = self._port.get_game_info()
-            player = next((row for row in info.get("players", ())
-                           if row.get("current_player")), None)
-            source_after_first = next((row for row in
-                                       ((player or {}).get("superweapons") or ())
-                                       if int(row.get("type", -1)) == 3), None)
-            if source_after_first is None or not source_after_first.get("charged"):
-                self._port.ui_right_click()
-                return {"submitted": True, "fired": False,
-                        "outcome": "rejected", "changed": False,
-                        "warning": "source click did not leave a charged "
-                                   "Chronosphere source"}
             try:
-                second = self._port.ui_click_cell(x=target[0], y=target[1])
-            except Exception as error:  # noqa: BLE001 - source stage already armed
-                try:
-                    self._port.ui_right_click()
-                except Exception:  # noqa: BLE001 - best effort cancel
-                    pass
-                return {"submitted": True, "fired": None,
-                        "outcome": "unknown", "changed": None,
-                        "warning": f"destination click failed after source "
-                                   f"activation; no automatic retry: {error}"}
-            after = None
-            try:
-                for _ in range(15):
-                    self._port.wait_frames(2, timeout=3)
-                    self._port.refresh_state(force=True)
-                    info = self._port.get_game_info()
-                    player = next((row for row in info.get("players", ())
-                                   if row.get("current_player")), None)
-                    after = next((row for row in
-                                  ((player or {}).get("superweapons") or ())
-                                  if int(row.get("type", -1)) == 3), None)
-                    if after is not None and not after.get("charged"):
-                        break
-            except Exception as error:  # noqa: BLE001 - submitted, unknown
-                return {"submitted": True, "fired": None,
-                        "outcome": "unknown", "changed": None,
-                        "warning": f"warp submitted but the charge could not "
-                                   f"be observed: {error}"}
-            fired = bool(after is not None and not after.get("charged"))
-            return {"source": {"x": source[0], "y": source[1]},
-                    "target": {"x": target[0], "y": target[1]},
-                    "submitted": True, "fired": fired,
-                    "outcome": "ok" if fired else "partial",
-                    "changed": fired,
-                    "charged": None if after is None else after.get("charged"),
-                    "warning": "" if fired else
-                               "destination was dispatched but the source charge "
-                               "was not observed as consumed; do not retry",
-                    "first": self._result(first),
-                    "second": self._result(second)}
+                second = self._result(self._port.ui_click_cell(
+                    x=target[0], y=target[1]))
+            except Exception as error:  # source stage may already be armed
+                return receipt(
+                    submitted="all", executed="partial", changed=None,
+                    reason="transport_unknown",
+                    warning=f"destination click failed after source activation: {error}",
+                    source={"x": source[0], "y": source[1]},
+                    target={"x": target[0], "y": target[1]}, first=first)
+            return receipt(
+                submitted="all",
+                executed="all" if second.get("clicked", second.get("submitted", True))
+                else "none",
+                changed=None,
+                source={"x": source[0], "y": source[1]},
+                target={"x": target[0], "y": target[1]},
+                first=first, second=second)
         if method == "commands.beacon_place":
             cell = tuple(int(v) for v in params["cell"])
             ui = self._result(self._port.ui_beacon_place(cell))
             submitted = "all" if ui.get("submitted", True) else "none"
-            return {"submitted": submitted, "changed": None,
-                    "cell": {"x": cell[0], "y": cell[1]}, "ui": ui}
+            executed = "all" if ui.get("clicked", submitted == "all") else "none"
+            return receipt(submitted=submitted, executed=executed, changed=None,
+                           cell={"x": cell[0], "y": cell[1]}, ui=ui)
         if method == "commands.beacon_remove":
             slot = params.get("slot")
             cell = (tuple(int(v) for v in params["cell"])
@@ -542,9 +519,12 @@ class GamePythonRunner:
             deleted = self._result(self._port.ui_command(name="Delete"))
             submitted = ("all" if selected.get("submitted", True)
                          and deleted.get("submitted", True) else "none")
-            return {"submitted": submitted, "changed": None,
-                    "slot": slot, "cell": {"x": cell[0], "y": cell[1]},
-                    "ui": deleted}
+            executed = ("all" if selected.get("clicked", selected.get("submitted", True))
+                        and deleted.get("executed", deleted.get("clicked", True))
+                        else "none")
+            return receipt(submitted=submitted, executed=executed, changed=None,
+                           slot=slot, cell={"x": cell[0], "y": cell[1]},
+                           ui=deleted)
         if method == "commands.beacon_text":
             slot = params.get("slot")
             cell = params.get("cell") or (None, None)
@@ -841,6 +821,15 @@ class GamePythonRunner:
                 raise ValueError("file must stay inside the workspace")
             file = str(path.relative_to(self._workspace))
         with self._lock:
+            if self._rpc_thread is not None and self._rpc_thread.is_alive():
+                return {
+                    "status": "timeout", "stdout": "", "stderr": "",
+                    "exception": {"type": "Timeout",
+                                  "message": "previous game_python RPC is still running"},
+                    "last_call_may_have_submitted": True,
+                    "workspace": str(self._workspace), "reset": bool(reset),
+                }
+            self._rpc_thread = None
             self._ensure(reset)
             assert self._proc is not None and self._proc.stdin is not None
             assert self._lines is not None
@@ -889,6 +878,8 @@ class GamePythonRunner:
                     remaining = (max(0.1, self._deadline - __import__("time").monotonic())
                                  if getattr(self, "_deadline", None) is not None else None)
 
+                    rpc_proc = self._proc
+
                     def serve_rpc() -> None:
                         try:
                             value = self._rpc(message["method"],
@@ -898,12 +889,17 @@ class GamePythonRunner:
                             reply = {"ok": False,
                                      "error": f"{type(error).__name__}: {error}"}
                         try:
-                            self._proc.stdin.write(json.dumps(reply) + "\n")
-                            self._proc.stdin.flush()
+                            if rpc_proc.stdin is not None:
+                                rpc_proc.stdin.write(json.dumps(reply) + "\n")
+                                rpc_proc.stdin.flush()
                         except Exception:  # parent may have timed out/closed
                             pass
+                        finally:
+                            if self._rpc_thread is threading.current_thread():
+                                self._rpc_thread = None
 
                     rpc_thread = threading.Thread(target=serve_rpc, daemon=True)
+                    self._rpc_thread = rpc_thread
                     rpc_thread.start()
                     rpc_thread.join(remaining)
                     if rpc_thread.is_alive():
