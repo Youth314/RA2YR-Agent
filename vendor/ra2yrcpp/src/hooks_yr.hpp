@@ -19,6 +19,8 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+
+#include <intrin.h>
 #include <functional>
 #include <map>
 #include <memory>
@@ -40,15 +42,27 @@ using gpb::RepeatedPtrField;
 /// ran: the regular log is buffered and loses its tail when the process dies.
 /// One line is written and flushed per event, which is cheap enough for the
 /// low-frequency hooks and keeps the file consistent without a flush thread.
-inline void trace(const char* what, unsigned long long detail = 0U) {
+inline void trace(const char* what, unsigned long long detail = 0U,
+                  unsigned long long extra = 0U) {
   static std::FILE* handle = std::fopen("ra2yrcpp-trace.log", "a");
   if (handle == nullptr) {
     return;
   }
   const auto stamp = static_cast<unsigned long long>(
       std::chrono::high_resolution_clock::now().time_since_epoch().count());
-  std::fprintf(handle, "%llu %s %llu\n", stamp, what, detail);
+  std::fprintf(handle, "%llu %s %llu %llu\n", stamp, what, detail, extra);
   std::fflush(handle);
+}
+
+/// True when the calling thread's stack pointer no longer lies inside the
+/// stack the thread was created with. A hook trampoline or a smashed frame
+/// shows up here one frame before the wild jump.
+inline bool stack_pointer_outside() {
+  unsigned probe = 0U;
+  const auto sp = static_cast<unsigned>(reinterpret_cast<std::uintptr_t>(&probe));
+  const unsigned base = static_cast<unsigned>(__readfsdword(0x4));
+  const unsigned limit = static_cast<unsigned>(__readfsdword(0x8));
+  return limit != 0U && base != 0U && (sp < limit || sp >= base);
 }
 
 // Self-loader only: installed explicitly after validating the original bytes.

@@ -548,7 +548,9 @@ void prepare_match(MainData* main) {
 u32 __cdecl ra2yrcpp::hooks_yr::insufficient_funds(X86Regs* regs) noexcept {
   trace("hook insufficient_funds",
         regs == nullptr ? 0U
-                       : static_cast<unsigned long long>(regs->esi));
+                       : static_cast<unsigned long long>(regs->esi),
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esp));
   // 0x4F8B74 is after the native HouseClass::AI money check; EAX still holds
   // Available_Money and ESI is the local House. Avoid calling Available_Money
   // from this early AI path.
@@ -604,7 +606,9 @@ u32 __cdecl ra2yrcpp::hooks_yr::insufficient_funds(X86Regs* regs) noexcept {
 u32 __cdecl ra2yrcpp::hooks_yr::low_power(X86Regs* regs) noexcept {
   trace("hook low_power",
         regs == nullptr ? 0U
-                       : static_cast<unsigned long long>(regs->esi));
+                       : static_cast<unsigned long long>(regs->esi),
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esp));
   // 0x4F8D02 is the native one-shot low-power gate in HouseClass::AI. ESI is
   // the local House; 0xA8F040 is the engine's already-announced latch.
   try {
@@ -641,7 +645,9 @@ u32 __cdecl ra2yrcpp::hooks_yr::low_power(X86Regs* regs) noexcept {
 u32 __cdecl ra2yrcpp::hooks_yr::unit_lost(X86Regs* regs) noexcept {
   trace("hook unit_lost",
         regs == nullptr ? 0U
-                       : static_cast<unsigned long long>(regs->esi));
+                       : static_cast<unsigned long long>(regs->esi),
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esp));
   // The native local UnitLost branch, immediately before RadarEvent::Create.
   // Original push ecx / mov ecx,7 have executed; ESI retains the dying techno.
   try {
@@ -700,7 +706,9 @@ u32 __cdecl ra2yrcpp::hooks_yr::unit_lost(X86Regs* regs) noexcept {
 u32 __cdecl ra2yrcpp::hooks_yr::player_defeated(X86Regs* regs) noexcept {
   trace("hook player_defeated",
         regs == nullptr ? 0U
-                       : static_cast<unsigned long long>(regs->esi));
+                       : static_cast<unsigned long long>(regs->esi),
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esp));
   // AcceptDefeat has just stored Defeated=true at [ESI+0x1F5].
   try {
     if (regs == nullptr) {
@@ -789,7 +797,9 @@ bool publishable_radar_event(int type) {
 u32 __cdecl ra2yrcpp::hooks_yr::building_under_attack(X86Regs* regs) noexcept {
   trace("hook building_under_attack",
         regs == nullptr ? 0U
-                       : static_cast<unsigned long long>(regs->esi));
+                       : static_cast<unsigned long long>(regs->esi),
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esp));
   // 0x4F93E0 is HouseClass::BuildingUnderAttack. Its eight-byte prologue loads
   // the building argument into ESI; ECX still holds the notified house. No
   // attacker argument exists, so nothing about the enemy can leak here.
@@ -833,7 +843,9 @@ u32 __cdecl ra2yrcpp::hooks_yr::building_under_attack(X86Regs* regs) noexcept {
 u32 __cdecl ra2yrcpp::hooks_yr::harvester_under_attack(X86Regs* regs) noexcept {
   trace("hook harvester_under_attack",
         regs == nullptr ? 0U
-                       : static_cast<unsigned long long>(regs->esi));
+                       : static_cast<unsigned long long>(regs->esi),
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esp));
   // 0x7384DC sits inside the damage path after the engine's own checks: the
   // object is a harvester and its owner is the current player. ESI is that unit.
   try {
@@ -880,7 +892,9 @@ u32 __cdecl ra2yrcpp::hooks_yr::harvester_under_attack(X86Regs* regs) noexcept {
 u32 __cdecl ra2yrcpp::hooks_yr::building_captured(X86Regs* regs) noexcept {
   trace("hook building_captured",
         regs == nullptr ? 0U
-                       : static_cast<unsigned long long>(regs->esi));
+                       : static_cast<unsigned long long>(regs->esi),
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esp));
   // 0x4483FB is BuildingClass::ChangeOwner after the announce/human gate.
   // ESI is the building, EBX is the new owner, [ESI+0x21c] is the old owner.
   try {
@@ -962,7 +976,9 @@ const char* infiltration_effect(const BuildingTypeClass* type) {
 u32 __cdecl ra2yrcpp::hooks_yr::building_infiltrated(X86Regs* regs) noexcept {
   trace("hook building_infiltrated",
         regs == nullptr ? 0U
-                       : static_cast<unsigned long long>(regs->edi));
+                       : static_cast<unsigned long long>(regs->edi),
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esp));
   // 0x457234 is after RadarEventClass::Create(9) accepted the local
   // notification. EBP is the building; EDI is the infiltrator HouseClass*.
   try {
@@ -1013,7 +1029,9 @@ u32 __cdecl ra2yrcpp::hooks_yr::building_infiltrated(X86Regs* regs) noexcept {
 u32 __cdecl ra2yrcpp::hooks_yr::superweapon_detected(X86Regs* regs) noexcept {
   trace("hook superweapon_detected",
         regs == nullptr ? 0U
-                       : static_cast<unsigned long long>(regs->ebp));
+                       : static_cast<unsigned long long>(regs->ebp),
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esp));
   // 0x4468AD is the superweapon-detection block of
   // BuildingClass::OnConstructionComplete. EBP is the building.
   try {
@@ -1066,7 +1084,9 @@ u32 __cdecl ra2yrcpp::hooks_yr::superweapon_detected(X86Regs* regs) noexcept {
 u32 __cdecl ra2yrcpp::hooks_yr::building_sold(X86Regs* regs) noexcept {
   trace("hook building_sold",
         regs == nullptr ? 0U
-                       : static_cast<unsigned long long>(regs->ebp));
+                       : static_cast<unsigned long long>(regs->ebp),
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esp));
   // 0x449CDB is the local completed-sale branch immediately before the native
   // EVA_StructureSold call. EBP is the building.
   try {
@@ -1150,7 +1170,9 @@ void publish_unit_promoted(X86Regs* regs, const char* rank) {
 u32 __cdecl ra2yrcpp::hooks_yr::unit_promoted_veteran(X86Regs* regs) noexcept {
   trace("hook unit_promoted_veteran",
         regs == nullptr ? 0U
-                       : static_cast<unsigned long long>(regs->esi));
+                       : static_cast<unsigned long long>(regs->esi),
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esp));
   try {
     publish_unit_promoted(regs, "veteran");
   } catch (...) {
@@ -1162,7 +1184,9 @@ u32 __cdecl ra2yrcpp::hooks_yr::unit_promoted_veteran(X86Regs* regs) noexcept {
 u32 __cdecl ra2yrcpp::hooks_yr::unit_promoted_elite(X86Regs* regs) noexcept {
   trace("hook unit_promoted_elite",
         regs == nullptr ? 0U
-                       : static_cast<unsigned long long>(regs->esi));
+                       : static_cast<unsigned long long>(regs->esi),
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esp));
   try {
     publish_unit_promoted(regs, "elite");
   } catch (...) {
@@ -1175,7 +1199,9 @@ u32 __cdecl ra2yrcpp::hooks_yr::superweapon_launched(
     X86Regs* regs) noexcept {
   trace("hook superweapon_launched",
         regs == nullptr ? 0U
-                       : static_cast<unsigned long long>(regs->ecx));
+                       : static_cast<unsigned long long>(regs->ecx),
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esp));
   // 0x6CC390 is SuperClass::Launch, the per-type effect dispatcher every launch
   // goes through. ECX is the SuperClass. The target cell is deliberately not
   // published: a player only learns where a super landed once it takes effect.
@@ -1223,7 +1249,9 @@ u32 __cdecl ra2yrcpp::hooks_yr::superweapon_launched(
 u32 __cdecl ra2yrcpp::hooks_yr::superweapon_ready(X86Regs* regs) noexcept {
   trace("hook superweapon_ready",
         regs == nullptr ? 0U
-                       : static_cast<unsigned long long>(regs->esi));
+                       : static_cast<unsigned long long>(regs->esi),
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esp));
   // 0x6CBDD7 runs after the engine's own "is this our player" gate and before
   // the per-type announcement dispatch. ESI is the SuperClass and EAX holds the
   // superweapon type, so the readiness transition is already decided here.
@@ -1258,7 +1286,9 @@ u32 __cdecl ra2yrcpp::hooks_yr::superweapon_ready(X86Regs* regs) noexcept {
 u32 __cdecl ra2yrcpp::hooks_yr::building_destroyed(X86Regs* regs) noexcept {
   trace("hook building_destroyed",
         regs == nullptr ? 0U
-                       : static_cast<unsigned long long>(regs->esi));
+                       : static_cast<unsigned long long>(regs->esi),
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esp));
   // 0x441F60 is BuildingClass::AfterDestruction, whose only caller chain runs
   // after a building is removed. Selling and capture keep positive health, so
   // the health test below is what separates destruction from removal.
@@ -1302,7 +1332,9 @@ u32 __cdecl ra2yrcpp::hooks_yr::building_destroyed(X86Regs* regs) noexcept {
 u32 __cdecl ra2yrcpp::hooks_yr::radar_event_created(X86Regs* regs) noexcept {
   trace("hook radar_event_created",
         regs == nullptr ? 0U
-                       : static_cast<unsigned long long>(regs->ecx));
+                       : static_cast<unsigned long long>(regs->ecx),
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esp));
   // 0x65FA70 is RadarEventClass::Create(RadarEventType, CellStruct), the only
   // funnel every radar notification the player sees goes through. The trampoline
   // already ran the prologue, so ECX still holds the type and EBP is the frame
@@ -1339,7 +1371,9 @@ u32 __cdecl ra2yrcpp::hooks_yr::factory_product_completed(
     X86Regs* regs) noexcept {
   trace("hook factory_product_completed",
         regs == nullptr ? 0U
-                       : static_cast<unsigned long long>(regs->esi));
+                       : static_cast<unsigned long long>(regs->esi),
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esp));
   // 0x4C9C34 is the normal tick's one-shot completion branch. Our trampoline
   // executes its seven-byte Balance=0 store first, then resumes at 0x4C9C3B.
   // ESI (not ECX) still identifies the factory, which retains its product.
@@ -1522,7 +1556,13 @@ DEFINE_HOOK(0x55de4f, GameLoopBegin, 0x7) {
   // about every two seconds of game time.
   if (const auto beat = static_cast<unsigned>(Unsorted::CurrentFrame);
       beat != 0U && beat % 60U == 0U) {
-    trace("frame", beat);
+    unsigned probe = 0U;
+    trace("frame", beat, reinterpret_cast<std::uintptr_t>(&probe));
+  }
+  if (stack_pointer_outside()) {
+    unsigned probe = 0U;
+    trace("esp.outside", Unsorted::CurrentFrame,
+          reinterpret_cast<std::uintptr_t>(&probe));
   }
 
   try {
