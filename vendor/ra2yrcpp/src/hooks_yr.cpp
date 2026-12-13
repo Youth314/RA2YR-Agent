@@ -1045,8 +1045,8 @@ u32 __cdecl ra2yrcpp::hooks_yr::building_infiltrated(X86Regs* regs) noexcept {
 }
 
 u32 __cdecl ra2yrcpp::hooks_yr::superweapon_detected(X86Regs* regs) noexcept {
-  // 0x4468AD is the start of BuildingClass::OnConstructionComplete's
-  // superweapon-detection block. EBP is the building.
+  // 0x4468AD is the superweapon-detection block of
+  // BuildingClass::OnConstructionComplete. EBP is the building.
   try {
     if (regs == nullptr) {
       return 0U;
@@ -1056,16 +1056,22 @@ u32 __cdecl ra2yrcpp::hooks_yr::superweapon_detected(X86Regs* regs) noexcept {
       return 0U;
     }
     const auto* building = reinterpret_cast<const BuildingClass*>(regs->ebp);
-    if (building == nullptr || !valid_house(building->Owner)) {
+    if (building == nullptr) {
+      return 0U;
+    }
+    const auto* type = building->Type;
+    // Most buildings (including the initial Construction Yard) do not have a
+    // superweapon. Reject them before touching ownership or alliance helpers;
+    // this path runs for every completed building.
+    if (type == nullptr || type->SuperWeapon < 0 || type->SuperWeapon > 11) {
+      return 0U;
+    }
+    if (!valid_house(building->Owner)) {
       return 0U;
     }
     const auto* current = HouseClass::CurrentPlayer.get();
     if (!valid_house(current) || building->Owner == current ||
         current->IsAlliedWith(building->Owner)) {
-      return 0U;
-    }
-    const auto* type = building->Type;
-    if (type == nullptr || type->SuperWeapon < 0 || type->SuperWeapon > 11) {
       return 0U;
     }
     ra2yrproto::GameEvent event;
