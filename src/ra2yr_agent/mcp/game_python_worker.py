@@ -7,6 +7,7 @@ import contextlib
 import io
 import json
 import os
+import select
 import sys
 import traceback
 
@@ -18,6 +19,7 @@ class Rpc:
         self._next = 0
         self._out = sys.__stdout__
         self._in = sys.__stdin__
+        self.timeout: float | None = None
 
     def call(self, method: str, params: dict | None = None):
         self._next += 1
@@ -25,6 +27,10 @@ class Rpc:
                    "params": params or {}}
         self._out.write(json.dumps(request) + "\n")
         self._out.flush()
+        if self.timeout is not None:
+            ready, _, _ = select.select([self._in], [], [], max(0.1, self.timeout))
+            if not ready:
+                raise RuntimeError("game_python RPC timed out")
         line = self._in.readline()
         if not line:
             raise RuntimeError("parent closed the RPC channel")
@@ -489,6 +495,7 @@ def main() -> int:
         user_out, user_err = io.StringIO(), io.StringIO()
         payload = {"type": "result", "run_id": run_id, "ok": True,
                    "stdout": "", "stderr": "", "exception": None}
+        rpc.timeout = request.get("rpc_timeout")
         try:
             source = request.get("code")
             filename = "<game_python>"

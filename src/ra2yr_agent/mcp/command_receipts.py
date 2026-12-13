@@ -14,7 +14,7 @@ from ra2yr_agent.engine.ra2yrcpp.async_client import (
     RA2YRCppNotSent, RA2YRCppRejected, RA2YRCppUnknown)
 from ra2yr_agent.engine_port.errors import ActionError
 from ra2yr_agent.game_api.api import (
-    NoUsableMembers, StepFailed, SubmittedUnknown)
+    IdentityExpired, NoUsableMembers, StepFailed, SubmittedUnknown)
 
 Submitted = Literal["all", "none", "partial", "unknown"]
 Executed = Literal["all", "partial", "none", "unknown"]
@@ -125,6 +125,9 @@ def from_sequence(sequence: Any, *, dropped: Sequence[int] = (),
 
 
 def from_error(error: BaseException, *, sent: bool | None = None) -> dict[str, Any]:
+    if isinstance(error, IdentityExpired):
+        return receipt(submitted="none", executed="none",
+                       reason="identity_expired")
     if isinstance(error, NoUsableMembers):
         return receipt(submitted="none", executed="none",
                        reason="members_missing", dropped=error.dropped)

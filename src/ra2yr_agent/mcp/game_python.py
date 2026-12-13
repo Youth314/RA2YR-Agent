@@ -281,8 +281,8 @@ class GamePythonRunner:
                                    "primary factory only applies to production "
                                    "buildings and construction yards"}
             if observed is not None and bool(getattr(observed, "is_primary_factory", False)):
-                return {"building_id": building, "submitted": True,
-                        "changed": False}
+                return {"building_id": building, "submitted": False,
+                        "changed": False, "reason": "no_op"}
             self._select([building])
             ui = self._port.ui_click_object(
                 object_id=building, cell=self._cells().cell_of(building))
@@ -808,6 +808,7 @@ class GamePythonRunner:
             run_id = self._next_run
             self._proc.stdin.write(json.dumps({
                 "type": "run", "run_id": run_id, "code": code, "file": file,
+                "rpc_timeout": timeout,
             }) + "\n")
             self._proc.stdin.flush()
             deadline = __import__("time").monotonic() + timeout
@@ -846,6 +847,10 @@ class GamePythonRunner:
                 message = json.loads(line)
                 if message.get("type") == "rpc":
                     try:
+                        remaining = (max(0.1, self._deadline - __import__("time").monotonic())
+                                     if getattr(self, "_deadline", None) is not None else None)
+                        if remaining is not None:
+                            message["rpc_timeout"] = remaining
                         value = self._rpc(message["method"], message.get("params", {}))
                         reply = {"ok": True, "result": value}
                     except Exception as error:  # noqa: BLE001 - report to worker
