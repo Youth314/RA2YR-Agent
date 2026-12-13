@@ -198,11 +198,11 @@ EVA 来源与 canonical 映射见 [EVA 来源](eva-sources.md)。P0 新增事件
 | 事件 | 触发 | `data` |
 | --- | --- | --- |
 | `match_outcome` | 本机首次确定胜负，早于退出场景 | `house_id,result` |
-| `building_captured` | 工程车占领，旧/新主之一是本地 | `old_house_id,new_house_id,type_id,cell_x,cell_y,role,tech_building` |
-| `building_infiltrated` | 渗透通知被本地雷达接受，owner 或渗透者是本地 | `owner_house_id,infiltrator_house_id,type_id,cell_x,cell_y,role,effect`（effect 按建筑类型推导） |
-| `superweapon_detected` | 敌方超武建筑完工/被本地发现 | `owner_house_id,type_id,cell_x,cell_y,sw_type,list_index` |
-| `building_sold` | 本地建筑完成出售 | `type_id,cell_x,cell_y` |
-| `unit_promoted` | 本地单位晋升老兵/精英 | `type_id,cell_x,cell_y,rank` |
+| `building_captured` | 工程车占领，旧/新主之一是本地 | `old_house_id,new_house_id,type_id,type_name,cell_x,cell_y,role,tech_building` |
+| `building_infiltrated` | 渗透通知被本地雷达接受，owner 或渗透者是本地 | `owner_house_id,infiltrator_house_id,type_id,type_name,cell_x,cell_y,role,effect`（effect 按建筑类型推导） |
+| `superweapon_detected` | 敌方超武建筑完工/被本地发现 | `owner_house_id,type_id,type_name,cell_x,cell_y,sw_type,list_index` |
+| `building_sold` | 本地建筑完成出售 | `type_id,type_name,cell_x,cell_y` |
+| `unit_promoted` | 本地单位晋升老兵/精英 | `house_id,type_id,type_name,cell_x,cell_y,rank` |
 
 `superweapon_launched` 对超时空只发布 Type 4（目标/确认阶段）；Type 3 只是源点选择，可取消，不再作为发射事件。需要准备动作时另设 `superweapon_targeting`，不默认通知。
 

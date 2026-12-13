@@ -40,14 +40,15 @@ SUPERWEAPON_FIELDS = ("house_id", "type", "id")
 #: The radar event that names a superweapon's effect cell.
 SUPERWEAPON_ACTIVATED_FIELDS = ("cell_x", "cell_y")
 MATCH_OUTCOME_FIELDS = ("house_id", "result", "campaign")
-CAPTURE_FIELDS = ("old_house_id", "new_house_id", "type_id", "cell_x", "cell_y",
-                  "role", "tech_building")
+CAPTURE_FIELDS = ("old_house_id", "new_house_id", "type_id", "type_name",
+                  "cell_x", "cell_y", "role", "tech_building")
 INFILTRATE_FIELDS = ("owner_house_id", "infiltrator_house_id", "type_id",
-                     "cell_x", "cell_y", "role", "effect")
-DETECTED_FIELDS = ("owner_house_id", "type_id", "cell_x", "cell_y",
-                   "sw_type", "sw_id")
-SOLD_FIELDS = ("type_id", "cell_x", "cell_y")
-PROMOTED_FIELDS = ("type_id", "cell_x", "cell_y", "rank")
+                     "type_name", "cell_x", "cell_y", "role", "effect")
+DETECTED_FIELDS = ("owner_house_id", "type_id", "type_name", "cell_x",
+                   "cell_y", "sw_type", "sw_id", "list_index")
+SOLD_FIELDS = ("type_id", "type_name", "cell_x", "cell_y")
+PROMOTED_FIELDS = ("house_id", "type_id", "type_name", "cell_x", "cell_y",
+                   "rank")
 
 
 def _plain(value: Any, field: str) -> Any:

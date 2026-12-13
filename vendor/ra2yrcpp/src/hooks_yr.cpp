@@ -1080,7 +1080,22 @@ void publish_unit_promoted(X86Regs* regs, const char* rank) {
   if (unit == nullptr || !publishable(data, unit->Owner)) {
     return;
   }
-  const auto* type = unit->GetType();
+  const TechnoTypeClass* type = nullptr;
+  auto* abi = &data->abi;
+  switch (ra2::abi::AbstractClass_WhatAmI::call(
+      abi, reinterpret_cast<AbstractClass*>(const_cast<TechnoClass*>(unit)))) {
+    case AbstractType::Unit:
+      type = static_cast<const UnitClass*>(unit)->Type;
+      break;
+    case AbstractType::Infantry:
+      type = static_cast<const InfantryClass*>(unit)->Type;
+      break;
+    case AbstractType::Aircraft:
+      type = static_cast<const AircraftClass*>(unit)->Type;
+      break;
+    default:
+      return;
+  }
   if (type == nullptr) {
     return;
   }
