@@ -1,7 +1,7 @@
 # Action 目录
 
 > 本文件由 `scripts/gen_action_docs.py` 从 `src/ra2yr_agent/actions/` 生成，请勿手工编辑。
-> 当前共 51 个 Action：29 个工具、22 个事件处理器。
+> 当前共 48 个 Action：29 个工具、19 个事件处理器。
 
 ## 工具
 
@@ -50,20 +50,17 @@
 | `player_defeated` | Notify the model when a player is defeated; urgent for the local player. | `player_defeated` |
 | `match_lifecycle` | Notify the model when a match loads, starts or ends; urgent on ending. | `match_loading`<br>`match_started`<br>`match_ended` |
 | `unit_ready` | Notify the model when a unit finishes production in its factory. | `unit_ready` |
-| `low_power` | Notify the model when local power runs short or recovers. | `low_power`<br>`power_restored` |
-| `production_out_of_funds` | Notify the model when a production line stops for lack of funds or resumes. | `production_out_of_funds`<br>`production_funds_restored` |
+| `low_power` | Notify the model when the native low-power EVA condition fires. | `low_power` |
 | `building_under_attack` | Notify the model when one of its buildings is attacked. | `building_under_attack` |
 | `harvester_under_attack` | Notify the model when one of its harvesters is attacked. | `harvester_under_attack` |
 | `building_destroyed` | Notify the model when one of its buildings is destroyed. | `building_destroyed` |
 | `superweapon_ready` | Notify the model when one of its superweapons or skills is ready. | `superweapon_ready` |
 | `superweapon_launched` | Notify the model when any player fires a superweapon; the target is not known yet. | `superweapon_launched` |
-| `unit_delivered` | Notify the model when a produced unit actually leaves its factory. | `unit_delivered` |
 | `match_outcome` | Notify the model when a win/loss is decided, before scene exit. | `match_outcome` |
-| `funds_low` | Notify the model when available funds fall below 100 with a production line. | `funds_low` |
+| `insufficient_funds` | Notify the model when the native insufficient-funds EVA condition fires. | `insufficient_funds` |
 | `building_captured` | Notify the model when a building changes owner via engineer capture. | `building_captured` |
 | `building_infiltrated` | Notify the model when an infiltration succeeds; effect may still be unknown. | `building_infiltrated` |
 | `superweapon_detected` | Notify the model when an enemy superweapon building is detected. | `superweapon_detected` |
 | `building_sold` | Notify the model when one of its buildings is sold. | `building_sold` |
 | `unit_promoted` | Notify the model when one of its units gains a rank. | `unit_promoted` |
-| `production_ui` | Notify the model about local sidebar production feedback. | `production_started`<br>`production_held`<br>`production_canceled`<br>`production_refused` |
 | `superweapon_activated` | Notify the model when a superweapon effect lands, with the target cell. | `radar_event` |

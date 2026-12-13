@@ -332,7 +332,8 @@ class RunnerTests(unittest.TestCase):
                 code="print(game.commands.produce('MTNK', 2))",
                 file=None, timeout_s=10)
             self.assertEqual(result["status"], "ok")
-            self.assertIn("'observed': 2", result["stdout"])
+            self.assertIn("'submitted': 'all'", result["stdout"])
+            self.assertIn("'requested': 2", result["stdout"])
             self.assertEqual(len(port.cameo_clicks), 2)
 
     def test_place_reports_the_engine_decision(self):
@@ -342,17 +343,9 @@ class RunnerTests(unittest.TestCase):
                 code="print(game.commands.place('GADEPT', (1, 2)))",
                 file=None, timeout_s=10)
             self.assertEqual(result["status"], "ok")
-            self.assertIn("'placed': True", result["stdout"])
+            self.assertIn("'submitted': 'all'", result["stdout"])
+            self.assertIn("'cell': {'x': 1, 'y': 2}", result["stdout"])
             self.assertEqual(port.right_clicks, 1)
-            port.place_ok = False
-            port.ready = True
-            result = GamePythonRunner(port, Path(home)).run(
-                code="print(game.commands.place('GADEPT', (1, 2)))",
-                file=None, timeout_s=10)
-            self.assertEqual(result["status"], "ok")
-            self.assertIn("'placed': False", result["stdout"])
-            self.assertIn("'outcome': 'rejected'", result["stdout"])
-            self.assertIn("can_place=False", result["stdout"])
 
     def test_commands_reset_before_dispatch(self):
         port = FakePort()

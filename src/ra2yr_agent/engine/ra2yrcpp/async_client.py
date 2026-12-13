@@ -49,6 +49,18 @@ ASYNC_COMMAND_TYPES = frozenset(
 POLL_TIMEOUT_MS = 250
 
 
+class RA2YRCppNotSent(RA2YRCppError):
+    """The command definitely did not reach the game."""
+
+
+class RA2YRCppRejected(RA2YRCppError):
+    """The game received the command and rejected it; the socket is healthy."""
+
+
+class RA2YRCppUnknown(RA2YRCppError):
+    """The command may have reached the game but completion is unknown."""
+
+
 class RA2YRCppAsyncClient:
     def __init__(self, host: str = "127.0.0.1", port: int = 14521,
                  *, timeout: float = 10.0,
@@ -134,13 +146,13 @@ class RA2YRCppAsyncClient:
     def _execute(self, command: object) -> object:
         """Submit one async command and return its typed result."""
         if self._retired:
-            raise RA2YRCppError(
+            raise RA2YRCppNotSent(
                 "this connection was retired after an earlier failure; "
                 "a new connection is required")
         descriptor = getattr(command, "DESCRIPTOR", None)
         name = getattr(descriptor, "full_name", None)
         if name not in ASYNC_COMMAND_TYPES:
-            raise RA2YRCppError(f"{name} is not an allowed asynchronous command")
+            raise RA2YRCppNotSent(f"{name} is not an allowed asynchronous command")
 
         core = self._proto.core
         envelope = core.Command(command_type=core.CLIENT_COMMAND, blocking=False)
@@ -154,7 +166,7 @@ class RA2YRCppAsyncClient:
             # behind, so this client may still connect once the game is up.
             kind = connection_failure_kind(exc)
             label = {"refused": "refused", "timeout": "timed out"}.get(kind, "unavailable")
-            raise RA2YRCppError(
+            raise RA2YRCppNotSent(
                 f"RA2YRCpp connection {label} before command submission: {exc}") from exc
         # A send attempt may partially succeed, and losing the queue ACK does
         # not prove the game never received or executed this command.
@@ -164,7 +176,9 @@ class RA2YRCppAsyncClient:
             response = self._rpc(envelope)
             ack = core.RunCommandAck()
             if not response.body.Unpack(ack):
-                raise RA2YRCppError("RA2YRCpp returned an unexpected response type")
+                raise RA2YRCppUnknown(
+                    "RA2YRCpp returned an unexpected response type; completion is "
+                    "unknown; do not automatically retry")
             record("command.ack", seat=os.environ.get("RA2YR_SEAT") or f"port-{self._port}",
                    command=name, command_id=ack.id, queue_id=ack.queue_id)
             deadline = time.monotonic() + self._timeout
@@ -177,25 +191,31 @@ class RA2YRCppAsyncClient:
                         # A matched engine error is a completed request, not a
                         # missing receipt. It must not disable unrelated orders.
                         submitted = False
-                        raise RA2YRCppError(
+                        raise RA2YRCppRejected(
                             f"RA2YRCpp command failed: "
                             f"{result.error_message or 'unspecified command error'}")
                     typed = type(command)()
                     if not result.result.Unpack(typed):
-                        raise RA2YRCppError(
-                            "RA2YRCpp returned a mismatched command result")
+                        raise RA2YRCppUnknown(
+                            "RA2YRCpp returned a mismatched command result; completion is "
+                            "unknown; do not automatically retry")
                     submitted = False
                     return typed
+        except (RA2YRCppNotSent, RA2YRCppRejected):
+            raise
+        except RA2YRCppUnknown:
+            self.retire()
+            raise
         except Exception as exc:
             # Only an unmatched submission is uncertain. A definite engine
             # rejection leaves the socket healthy for a later, distinct order.
             if not submitted:
                 raise
             self.retire()
-            raise RA2YRCppError(
+            raise RA2YRCppUnknown(
                 "RA2YRCpp command completion is unknown; do not automatically retry "
                 f"or resend it on this connection: {exc}") from exc
         self.retire()
-        raise RA2YRCppError(
+        raise RA2YRCppUnknown(
             "RA2YRCpp command completion is unknown; do not automatically retry "
             "or resend it on this connection")

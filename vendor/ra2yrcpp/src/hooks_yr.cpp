@@ -471,112 +471,6 @@ bool product_type(const TechnoClass* product, ra2::abi::ABIGameMD* abi,
   return true;
 }
 
-/// Publishes power and production-funds changes of the local player.
-///
-/// Runs once per game-loop iteration from the existing GameLoopBegin hook: the
-/// comparison costs two integers, and only transitions reach the event queue.
-void publish_economy_transitions(GameDataYR* data, const HouseClass* player) {
-  if (data == nullptr || !valid_house(player) || Unsorted::CurrentFrame < 0) {
-    return;
-  }
-  // Same rule as HouseClass::HasLowPower: demand without enough output.
-  const bool low = player->PowerDrain != 0 && player->PowerOutput < player->PowerDrain;
-  if (!data->economy_known) {
-    data->economy_known = true;
-    data->low_power = low;
-  } else if (low != data->low_power) {
-    data->low_power = low;
-    ra2yrproto::GameEvent event;
-    event.set_event(low ? "low_power" : "power_restored");
-    event.set_frame(Unsorted::CurrentFrame);
-    auto* fields = event.mutable_data()->mutable_fields();
-    (*fields)["house_id"].set_number_value(player->ArrayIndex);
-    (*fields)["power_output"].set_number_value(player->PowerOutput);
-    (*fields)["power_drain"].set_number_value(player->PowerDrain);
-    (*fields)["low_power"].set_bool_value(low);
-    publish_game_event(event);
-  }
-
-  int factory_count = 0;
-  auto* all_factories = FactoryClass::Array.get();
-  if (all_factories != nullptr) {
-    for (int index = 0; index < all_factories->Count; ++index) {
-      const auto* factory = all_factories->Items[index];
-      if (factory != nullptr && factory->Owner == player) {
-        ++factory_count;
-      }
-    }
-  }
-  const bool low_funds = factory_count > 0 && player->Available_Money() < 100;
-  if (!data->funds_known) {
-    data->funds_known = true;
-    data->funds_low = low_funds;
-  } else if (low_funds != data->funds_low) {
-    data->funds_low = low_funds;
-    if (low_funds) {
-      ra2yrproto::GameEvent event;
-      event.set_event("funds_low");
-      event.set_frame(Unsorted::CurrentFrame);
-      auto* fields = event.mutable_data()->mutable_fields();
-      (*fields)["house_id"].set_number_value(player->ArrayIndex);
-      (*fields)["money"].set_number_value(player->Available_Money());
-      (*fields)["factory_count"].set_number_value(factory_count);
-      publish_game_event(event);
-    }
-  }
-
-  auto* abi = &data->abi;
-  auto* factories = FactoryClass::Array.get();
-  if (factories == nullptr) {
-    return;
-  }
-  for (int index = 0; index < factories->Count; ++index) {
-    const auto* factory = factories->Items[index];
-    if (factory == nullptr || factory->Owner != player) {
-      continue;
-    }
-    const int key = static_cast<int>(reinterpret_cast<uintptr_t>(factory));
-    const bool held = factory->OnHold;
-    auto previous = data->production_on_hold.find(key);
-    if (previous == data->production_on_hold.end()) {
-      // First sighting is a baseline, never a transition.
-      data->production_on_hold[key] = held;
-      continue;
-    }
-    if (previous->second == held) {
-      continue;
-    }
-    previous->second = held;
-    ra2yrproto::GameEvent event;
-    event.set_event(held ? "production_out_of_funds" : "production_funds_restored");
-    event.set_frame(Unsorted::CurrentFrame);
-    auto* fields = event.mutable_data()->mutable_fields();
-    (*fields)["house_id"].set_number_value(player->ArrayIndex);
-    (*fields)["paused"].set_bool_value(held);
-    if (const char* line = production_line(player, factory)) {
-      (*fields)["line"].set_string_value(line);
-    }
-    std::string type_id;
-    std::string type_name;
-    if (product_type(factory->Object, abi, &type_id, &type_name)) {
-      (*fields)["type_id"].set_string_value(type_id);
-      (*fields)["type_name"].set_string_value(type_name);
-    } else {
-      // The held item may already be gone; the line is still the useful fact.
-      const auto* queued = factory->QueuedObjects.Count > 0
-                               ? factory->QueuedObjects.Items[0]
-                               : nullptr;
-      if (queued != nullptr) {
-        (*fields)["type_id"].set_string_value(
-            std::string(queued->ID, strnlen(queued->ID, sizeof(queued->ID))));
-        (*fields)["type_name"].set_string_value(
-            std::string(queued->Name, strnlen(queued->Name, sizeof(queued->Name))));
-      }
-    }
-    publish_game_event(event);
-  }
-}
-
 namespace {
 
 //: Outcome the game decided while the match was still running. The engine clears
@@ -642,17 +536,92 @@ void prepare_match(MainData* main) {
   data->sv.Clear();
   data->ctx = std::make_unique<ra2::StateContext>(&data->abi, &data->sv);
   data->defeated_houses.clear();
-  data->economy_known = false;
-  data->low_power = false;
-  data->production_on_hold.clear();
-  data->funds_known = false;
-  data->funds_low = false;
   data->building_attacked_at.clear();
   data->harvester_attacked_at.clear();
   data->buildings_destroyed.clear();
 }
 
 }  // namespace
+
+u32 __cdecl ra2yrcpp::hooks_yr::insufficient_funds(X86Regs* regs) noexcept {
+  // 0x4F8B65 is the native HouseClass::AI funds gate, before the engine's
+  // Available_Money and factory-count checks. ESI is the local House.
+  try {
+    if (regs == nullptr) {
+      return 0U;
+    }
+    auto* data = MainData::get().data();
+    if (data == nullptr || data->match_events.stage != MatchEvents::Stage::ingame) {
+      return 0U;
+    }
+    const auto* owner = reinterpret_cast<const HouseClass*>(regs->esi);
+    if (!valid_house(owner) || owner != HouseClass::CurrentPlayer.get()) {
+      return 0U;
+    }
+    const int money = static_cast<int>(owner->Available_Money());
+    if (money >= 100) {
+      return 0U;
+    }
+    int factory_count = 0;
+    auto* factories = FactoryClass::Array.get();
+    if (factories != nullptr) {
+      for (int index = 0; index < factories->Count; ++index) {
+        const auto* factory = factories->Items[index];
+        if (factory != nullptr && factory->Owner == owner) {
+          ++factory_count;
+        }
+      }
+    }
+    if (factory_count <= 0) {
+      return 0U;
+    }
+    ra2yrproto::GameEvent event;
+    event.set_event("insufficient_funds");
+    event.set_frame(Unsorted::CurrentFrame);
+    auto* fields = event.mutable_data()->mutable_fields();
+    (*fields)["house_id"].set_number_value(owner->ArrayIndex);
+    (*fields)["money"].set_number_value(money);
+    (*fields)["factory_count"].set_number_value(factory_count);
+    publish_game_event(event);
+  } catch (...) {
+    OutputDebugStringA("ra2yrcpp: insufficient_funds callback failed\n");
+  }
+  return 0U;
+}
+
+u32 __cdecl ra2yrcpp::hooks_yr::low_power(X86Regs* regs) noexcept {
+  // 0x4F8D02 is the native one-shot low-power gate in HouseClass::AI. ESI is
+  // the local House; 0xA8F040 is the engine's already-announced latch.
+  try {
+    if (regs == nullptr) {
+      return 0U;
+    }
+    auto* data = MainData::get().data();
+    if (data == nullptr || data->match_events.stage != MatchEvents::Stage::ingame) {
+      return 0U;
+    }
+    const auto* owner = reinterpret_cast<const HouseClass*>(regs->esi);
+    if (!valid_house(owner) || owner != HouseClass::CurrentPlayer.get()) {
+      return 0U;
+    }
+    const auto* announced = reinterpret_cast<const int*>(0xA8F040);
+    if (announced == nullptr || *announced != 0 ||
+        owner->PowerDrain == 0 || owner->PowerOutput >= owner->PowerDrain) {
+      return 0U;
+    }
+    ra2yrproto::GameEvent event;
+    event.set_event("low_power");
+    event.set_frame(Unsorted::CurrentFrame);
+    auto* fields = event.mutable_data()->mutable_fields();
+    (*fields)["house_id"].set_number_value(owner->ArrayIndex);
+    (*fields)["power_output"].set_number_value(owner->PowerOutput);
+    (*fields)["power_drain"].set_number_value(owner->PowerDrain);
+    publish_game_event(event);
+  } catch (...) {
+    OutputDebugStringA("ra2yrcpp: low_power callback failed\n");
+  }
+  return 0U;
+}
 
 u32 __cdecl ra2yrcpp::hooks_yr::unit_lost(X86Regs* regs) noexcept {
   // The native local UnitLost branch, immediately before RadarEvent::Create.
@@ -880,42 +849,6 @@ u32 __cdecl ra2yrcpp::hooks_yr::harvester_under_attack(X86Regs* regs) noexcept {
 
 
 
-u32 __cdecl ra2yrcpp::hooks_yr::unit_delivered(X86Regs* regs) noexcept {
-  // 0x4FB63A is the local delivery path immediately before the native
-  // EVA_UnitReady call. EBP is the House, EDI is the delivered TechnoClass.
-  try {
-    if (regs == nullptr) {
-      return 0U;
-    }
-    auto* data = MainData::get().data();
-    auto* owner = reinterpret_cast<HouseClass*>(regs->ebp);
-    const auto* unit = reinterpret_cast<const TechnoClass*>(regs->edi);
-    if (!valid_house(owner) || unit == nullptr ||
-        owner != HouseClass::CurrentPlayer.get() ||
-        !publishable(data, owner)) {
-      return 0U;
-    }
-    const auto* type = unit->GetType();
-    if (type == nullptr) {
-      return 0U;
-    }
-    ra2yrproto::GameEvent event;
-    event.set_event("unit_delivered");
-    event.set_frame(Unsorted::CurrentFrame);
-    auto* fields = event.mutable_data()->mutable_fields();
-    (*fields)["house_id"].set_number_value(owner->ArrayIndex);
-    (*fields)["type_id"].set_string_value(
-        std::string(type->ID, strnlen(type->ID, sizeof(type->ID))));
-    (*fields)["type_name"].set_string_value(
-        std::string(type->Name, strnlen(type->Name, sizeof(type->Name))));
-    (*fields)["cell_x"].set_number_value(to_cell(unit->Location.X));
-    (*fields)["cell_y"].set_number_value(to_cell(unit->Location.Y));
-    publish_game_event(event);
-  } catch (...) {
-    OutputDebugStringA("ra2yrcpp: unit_delivered callback failed\n");
-  }
-  return 0U;
-}
 
 u32 __cdecl ra2yrcpp::hooks_yr::building_captured(X86Regs* regs) noexcept {
   // 0x4483FB is BuildingClass::ChangeOwner after the announce/human gate.
@@ -1537,7 +1470,6 @@ DEFINE_HOOK(0x55de4f, GameLoopBegin, 0x7) {
     auto* data = M->data();
     if (data->match_events.stage == MatchEvents::Stage::ingame) {
       sample_match_outcome(HouseClass::CurrentPlayer.get());
-      publish_economy_transitions(data, HouseClass::CurrentPlayer.get());
     }
   } catch (...) {
     OutputDebugStringA("ra2yrcpp: economy event callback failed\n");

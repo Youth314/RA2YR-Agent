@@ -37600,17 +37600,17 @@
       "reason": "Report a stable service instance id so clients can rebind after a game restart, and carry an optional command trace id"
     },
     "src/hooks_yr.cpp": {
-      "sha256": "ce8740eb70a48bbd4838ab249fe2981b08df9f5d21db717af9432b0a76676ebe",
+      "sha256": "74630f8080cd4375dbf345ab6e47a40cc50d923ec498a5903b4f34a62388a083",
       "mode": "100644",
       "reason": "Latch the match outcome every frame so match_ended can report won/lost, expose the score screen totals with the state snapshot, carry the loss cell in unit_lost, reset the map parse cache when a scenario changes, and publish radar_event from RadarEventClass::Create for the notifications without a dedicated event, and export the session game mode and beacon rows with each snapshot. Compute engine-side object visibility including building footprints. Add the visible-object ObjectDiff cache and StorageValue field"
     },
     "src/hooks_yr.hpp": {
-      "sha256": "2f62c0ac1abe712edcdedf9e2f23f822c01351918f31c5bfd9f7d3dd93c27b9c",
+      "sha256": "fd5892457450be2218818402ab7a9179ae0c7d6972a92a6190dc6639d95704c7",
       "mode": "100644",
       "reason": "Declare event hooks and per-match transition state, and pass the game frame into gameloop callbacks for stage logging, and declare the radar-event hook callback; Retain the command shared_ptr before enqueueing game-loop work and clear pending on early failure."
     },
     "src/ra2yrcpp.cpp": {
-      "sha256": "7816cc6135c310cb4a51129a01ee1286ce98708d40a688dabccb8ece74daea15",
+      "sha256": "ca95161358182782c50b1ca317f5f81bb3b7f0ff6c19e03b7882af0efce13ae8",
       "mode": "100644",
       "reason": "Keep the hook list in step with the hooks that exist, and install the radar-event hook"
     },

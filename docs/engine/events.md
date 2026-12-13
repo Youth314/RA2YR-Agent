@@ -4,7 +4,7 @@
 
 RA2YRCpp 通过同一监听端口的独立 WebSocket 路径 `/events` 主动推送事件；原命令连接与 HTTP 请求协议不变。此路径只接收服务端推送，不创建命令结果队列，客户端发送应用消息会被关闭，普通 HTTP 请求返回 426。Python 使用独立接收线程，不轮询状态、不与命令 socket 竞争读取；EnginePort 和 MCP 的使用方式见[事件发送](../actions/interfaces.md#事件与通知)。
 
-游戏侧事件进入 EnginePort 的事件流；可信 Python 使用者可通过 `EnginePort.subscribe_events` 接收原始事件。MCP 服务只把登记在 `actions/` 中的事件处理 Action 接入通知路径，是否通知模型由该 Action 决定。当前游戏侧事件包括[工厂产物完成](#工厂产物完成)、[低电力与资金暂停](#低电力与资金暂停)、[己方遭袭与建筑损失](#己方遭袭与建筑损失)、[技能就绪](#技能就绪)、[技能发射](#技能发射)、[雷达事件](#雷达事件)、[己方单位损失](#己方单位损失)、[玩家失败](#玩家失败)、[对局生命周期](#对局生命周期)和 [P0 EVA 源事件](#p0-eva-源事件)。C++ hook 调用 `InstrumentationService::publish_event(const ra2yrproto::GameEvent&)`；发布者负责正确的帧号、所属玩家过滤、业务去重和可 JSON 表达的有限数据。不得把内部全图情报不加过滤地公开给模型。`publish_event` 返回 `true` 只表示进入本地队列，不表示任何订阅者已经收到。各事件 hook 的二进制位置、签名和安装约束见[实现边界](event-hooks.md)。
+游戏侧事件进入 EnginePort 的事件流；可信 Python 使用者可通过 `EnginePort.subscribe_events` 接收原始事件。MCP 服务只把登记在 `actions/` 中的事件处理 Action 接入通知路径，是否通知模型由该 Action 决定。当前游戏侧事件包括[工厂产物完成](#工厂产物完成)、[低电力与资金不足](#低电力与资金不足)、[己方遭袭与建筑损失](#己方遭袭与建筑损失)、[技能就绪](#技能就绪)、[技能发射](#技能发射)、[雷达事件](#雷达事件)、[己方单位损失](#己方单位损失)、[玩家失败](#玩家失败)、[对局生命周期](#对局生命周期)和 [P0 EVA 源事件](#p0-eva-源事件)。C++ hook 调用 `InstrumentationService::publish_event(const ra2yrproto::GameEvent&)`；发布者负责正确的帧号、所属玩家过滤、业务去重和可 JSON 表达的有限数据。不得把内部全图情报不加过滤地公开给模型。`publish_event` 返回 `true` 只表示进入本地队列，不表示任何订阅者已经收到。各事件 hook 的二进制位置、签名和安装约束见[实现边界](event-hooks.md)。
 
 ```cpp
 ra2yrproto::GameEvent event;
@@ -58,20 +58,16 @@ service->publish_event(event);
 
 实现位置、受检二进制指纹、原指令签名和安装边界见[工厂产物完成 hook](event-hooks.md#工厂产物完成)。清空完成产品并复位进度的函数不是进入待放置的转换点；本事件不钩取该函数、EVA 播报或雷达提醒。
 
-## 低电力与资金暂停
+## 低电力与资金不足
 
-这四个事件只在状态变化时入队；进入对局后的第一帧只建立基线，不补报既有状态。
+这两个事件只由 `HouseClass::AI` 的原生 EVA 条件触发，不是每帧状态差分；进入对局后的第一帧不会补报既有状态。
 
 | 事件 | 触发 | `data` |
 | --- | --- | --- |
-| `low_power` | 本机供电低于耗电 | `house_id`、`power_output`、`power_drain`、`low_power=true` |
-| `power_restored` | 由低电力恢复正常 | 同上，`low_power=false` |
-| `production_out_of_funds` | 本机某条产线因资金不足暂停 | `house_id`、`line`、`paused=true`，产品已知时附 `type_id`、`type_name` |
-| `production_funds_restored` | 该产线恢复生产 | 同上，`paused=false` |
+| `low_power` | 原生低电力 EVA 条件成立且一次性门控未触发 | `house_id`、`power_output`、`power_drain` |
+| `insufficient_funds` | 原生资金不足 EVA 条件成立：本地玩家、可用资金 <100、工厂数 >0 | `house_id`、`money`、`factory_count` |
 
-低电力判定与 `get_player_state` 的 `power` 字段同源（`PowerOutput < PowerDrain` 且耗电非零），描述供需不足，不等于所有断电特效。`production_out_of_funds` 对应工厂 `OnHold`，即引擎在资金不足时自动暂停、资金恢复后继续，与 `get_production_state` 的 `on_hold` 同源；它不是余额阈值判断，阈值与提醒方式由订阅事件的 Action 决定。该事件只对应工厂产线，不表示建筑维修因资金停止。
-
-两个方向的通知分别由 `low_power` 与 `production_out_of_funds` 处理器产生，都按非紧急投递；禁用对应 Action 即不再通知模型。
+EVA key 只作为 `perception`：`low_power` → `EVA_LowPower`，`insufficient_funds` → `EVA_InsufficientFunds`。不发布电力恢复、资金恢复或工厂 `OnHold` 状态事件。
 
 ## 己方遭袭与建筑损失
 
@@ -201,18 +197,12 @@ EVA 来源与 canonical 映射见 [EVA 来源](eva-sources.md)。P0 新增事件
 
 | 事件 | 触发 | `data` |
 | --- | --- | --- |
-| `unit_delivered` | 本地单位真正离厂，原生 `EVA_UnitReady` 门控点 | `type_id,type_name,house_id,cell_x,cell_y` |
 | `match_outcome` | 本机首次确定胜负，早于退出场景 | `house_id,result` |
-| `funds_low` | 可用资金 <100 且本机有产线，状态进入低资金 | `house_id,money,factory_count` |
 | `building_captured` | 工程车占领，旧/新主之一是本地 | `old_house_id,new_house_id,type_id,cell_x,cell_y,role,tech_building` |
 | `building_infiltrated` | 渗透通知被本地雷达接受，owner 或渗透者是本地 | `owner_house_id,infiltrator_house_id,type_id,cell_x,cell_y,role,effect`（effect 按建筑类型推导） |
 | `superweapon_detected` | 敌方超武建筑完工/被本地发现 | `owner_house_id,type_id,cell_x,cell_y,sw_type,list_index` |
 | `building_sold` | 本地建筑完成出售 | `type_id,cell_x,cell_y` |
 | `unit_promoted` | 本地单位晋升老兵/精英 | `type_id,cell_x,cell_y,rank` |
-| `production_started` | 本机侧栏开始/恢复生产 | `line,type_id,type_name,resumed` |
-| `production_held` | 本机侧栏转入 OnHold | `line,type_id,type_name` |
-| `production_canceled` | 本机侧栏取消生产 | `line,type_id,type_name,all` |
-| `production_refused` | 本机侧栏拒绝生产 | `line,type_id,reason` |
 
 `superweapon_launched` 对超时空只发布 Type 4（目标/确认阶段）；Type 3 只是源点选择，可取消，不再作为发射事件。需要准备动作时另设 `superweapon_targeting`，不默认通知。
 

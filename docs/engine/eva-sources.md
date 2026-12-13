@@ -30,12 +30,12 @@ RA2/YR 的 EVA 是本地音频表现，不是可靠事实源。它受队列、�
 | `harvester_under_attack` | `EVA_OreMinerUnderAttack` | 同上 + `kind=vehicle` | 只覆盖 `ReceiveDamage` 路径；超时空/NotifyUnderAttack 未覆盖 |
 | `player_defeated` | `EVA_YouHaveLost`（本地）、`EVA_PlayerDefeated`（远端） | `house_id,is_local` | 同帧早于 EVA |
 | `building_ready_to_place` | `EVA_ConstructionComplete` | `type_id,type_name,line,house_id` | 原生 EVA 在 `StripClass::AI`，可能差 0–数帧 |
-| `low_power` | `EVA_LowPower` 条件 | `house_id,power_output,power_drain` | 建议补 `has_construction_yard`，`perception` 用该条件 |
+| `low_power` | `EVA_LowPower` 原生条件 | `house_id,power_output,power_drain` | 来自 `HouseClass::AI` 的低电力 EVA 条件 |
 | `superweapon_ready` | 10 个 Ready key | `house_id,type,id` | type 4 无台词；本机 |
 | `superweapon_launched` | 6 个 Activated key | `house_id,type,id` | **只发已确认阶段**；超时空只发 type 4 |
 | `match_ended` | `EVA_BattleControlTerminated` | `match_id,stage,result` | 退出表现，不是胜负 EVA 时刻 |
 
-`unit_ready` 也是现有事件，但**不是** `EVA_UnitReady` 的 canonical 源：它在工厂完成点发出，早于真正出厂。`EVA_UnitReady` 使用新增的 `unit_delivered`；`unit_ready` 保留旧语义。
+`unit_ready` 保留工厂完成语义，不映射 `EVA_UnitReady`；`unit_delivered` 已删除，当前不发布 `EVA_UnitReady`。
 
 ## 3. 新增语义事件
 
@@ -43,19 +43,13 @@ RA2/YR 的 EVA 是本地音频表现，不是可靠事实源。它受队列、�
 
 | canonical 事件 | 来源类型 | 覆盖 EVA | 建议 data | 优先级 |
 | --- | --- | --- | --- | --- |
-| `production_started` | ui/branch | `EVA_Building`、`EVA_Training` | `line,type_id,type_name,resumed` | P0 |
-| `production_held` | ui/branch | `EVA_OnHold` | `line,type_id,type_name` | P0 |
-| `production_canceled` | ui/branch | `EVA_Canceled` | `line,type_id,type_name,all` | P0 |
-| `production_refused` | ui/branch | `EVA_UnableToComply` | `line,type_id,reason` | P0 |
 | `superweapon_targeting_requested` | ui/branch | `EVA_SelectTarget` | `sw_type,sw_id,sw_index` | P1 |
 | `build_options_unlocked` | ui/diff | `EVA_NewConstructionOptions` | `type_id,tab` | P1 |
-| `unit_delivered` | engine_hook | `EVA_UnitReady` | `type_id,type_name,line,house_id,cell_x,cell_y` | P0 |
 | `placement_rejected` / `deploy_rejected` | engine_hook | `EVA_CannotDeployHere` | `type_id,cell_x,cell_y,kind` | P1 |
 | `rally_point_set` | engine/command | `EVA_NewRallyPointEstablished` | `building_type,cell_x,cell_y` | P1 |
 | `primary_factory_selected` | engine/command | `EVA_PrimaryBuildingSelected` | `building_type,category` | P1 |
 | `building_repair_started` | engine_hook | `EVA_Repairing` | `type_id,cell_x,cell_y` | P1 |
 | `unit_repaired` | engine_hook | `EVA_UnitRepaired` | `type_id,cell_x,cell_y` | P1 |
-| `funds_low` | state | `EVA_InsufficientFunds` | `money,factory_count` | P0 |
 | `building_sold` | engine_hook | `EVA_StructureSold` | `type_id,cell_x,cell_y,refund?` | P0 |
 | `unit_promoted` | engine_hook | `EVA_UnitPromoted` | `type_id,cell_x,cell_y,rank` | P0 |
 | `superweapon_detected` | engine_hook | 6 个 Detected key | `owner_house_id,type_id,cell_x,cell_y,sw_type,sw_id,list_index` | P0 |
@@ -76,7 +70,7 @@ RA2/YR 的 EVA 是本地音频表现，不是可靠事实源。它受队列、�
 
 `building_infiltrated` 的 P0 实现记录 owner/infiltrator/type/cell，并按建筑类型给出 `effect`：电厂 `power`、矿厂/精炼厂 `cash`、雷达 `radar`、兵营/工厂/实验室 `tech`、带 `SuperWeapon=` 的建筑 `superweapon`；未知类型保持 `unknown`。电厂包含盟军 `GAPOWR`、苏军 `NAPOWR`、核电站 `NANRCT`、尤里 `YAPOWR` 和民用 `CAPOWR`。
 
-`production_started/held/canceled/refused` 的 P0 接线来自 agent 的 Python UI 命令入口，尚未覆盖真人侧栏点击；C++ `SelectClass::Action` 分支留待后续。
+命令层 `production_*` 事件已删除，生产操作只保留命令回执；不以命令回执冒充游戏事实。
 
 `EVA_LightningStormCreated` 有两个实际播放点：发射时和风暴 Process 再次播放。默认 canonical 源是 `superweapon_launched(type=2)`；`lightning_storm_started` 只作为可选记录源，不重复默认通知。
 
@@ -99,15 +93,9 @@ RA2/YR 的 EVA 是本地音频表现，不是可靠事实源。它受队列、�
 
 | EVA key | canonical 源 | 说明 |
 | --- | --- | --- |
-| `EVA_Building` | `production_started` | 非步兵产线开始/恢复；车辆、飞机、舰船、建筑、防御都归此 key |
-| `EVA_Training` | `production_started` | 仅步兵 cameo；与 Building 同源，按类型条件分流 |
-| `EVA_OnHold` | `production_held` | 右键转 OnHold |
-| `EVA_Canceled` | `production_canceled` | 右键放弃；Shift 全部 |
-| `EVA_UnableToComply` | `production_refused` | 产线忙/完工无建造者 |
 | `EVA_SelectTarget` | `superweapon_targeting_requested` | 仅需手动选目标的超武 |
 | `EVA_NewConstructionOptions` | `build_options_unlocked` | 新 cameo；可能多条 |
 | `EVA_ConstructionComplete` | `building_ready_to_place` | 建筑完工待放置，不是放置 |
-| `EVA_UnitReady` | `unit_delivered` | 真正出厂/雷达 6 接受；`unit_ready` 不是 canonical |
 | `EVA_CannotDeployHere` | `placement_rejected` / `deploy_rejected` | 放不下/展不开 |
 | `EVA_NewRallyPointEstablished` | `rally_point_set` | 建造厂/资源目的地不播；项目当前可主动静音 |
 | `EVA_PrimaryBuildingSelected` | `primary_factory_selected` | 仅设置路径 |
@@ -116,8 +104,8 @@ RA2/YR 的 EVA 是本地音频表现，不是可靠事实源。它受队列、�
 
 | EVA key | canonical 源 | 说明 |
 | --- | --- | --- |
-| `EVA_InsufficientFunds` | `funds_low` | 资金 <100 且有产线，按 `SpeakDelay` 重报；不是 `production_out_of_funds` |
-| `EVA_LowPower` | `low_power` + `has_construction_yard` | 原生需建造厂、一次性/计时；现有事件补字段后条件映射 |
+| `EVA_InsufficientFunds` | `insufficient_funds` | `HouseClass::AI` 的资金 <100 且工厂数 >0 条件 |
+| `EVA_LowPower` | `low_power` | `HouseClass::AI` 的低电力一次性条件 |
 | `EVA_SilosNeeded` | — | 零售无此 key；Ares only，不注册 |
 
 ### 5.3 维修、出售、晋升
@@ -314,9 +302,9 @@ EVA 只作为感知元数据：
 
 | 现有事件 | 对应 EVA | 偏差 |
 | --- | --- | --- |
-| `unit_ready` | 不直接映射 | 工厂完成点，早于出厂/雷达 6；EVA 用 `unit_delivered` |
-| `low_power` | `EVA_LowPower` | 缺“有建造厂”门控；加字段后条件映射 |
-| `production_out_of_funds` | 无 | 工厂 OnHold，不是 `EVA_InsufficientFunds`；后者用 `funds_low` |
+| `unit_ready` | 不直接映射 | 工厂完成点，不发布 EVA_UnitReady |
+| `low_power` | `EVA_LowPower` | 已改用原生条件 |
+| `production_out_of_funds` | 无 | 已删除；它不是 `EVA_InsufficientFunds` |
 | `building_under_attack` | `EVA_OurBaseIsUnderAttack` | hook 在雷达去重前，可能多报 |
 | `harvester_under_attack` | `EVA_OreMinerUnderAttack` | 覆盖不全 |
 | `unit_lost` | `EVA_UnitLost` | 在雷达去重前，可能多报 |
@@ -330,13 +318,11 @@ EVA 只作为感知元数据：
 
 ### P0
 
-1. `unit_delivered`
 2. `match_outcome`
 3. `building_captured`
 4. `building_infiltrated`
 5. `superweapon_detected`
-6. `funds_low`
-7. `production_started/held/canceled/refused`
+6. `insufficient_funds`
 8. `building_sold`
 9. `unit_promoted`
 10. `superweapon_launched` 只发 type 4
@@ -371,14 +357,14 @@ EVA 只作为感知元数据：
 | --- | --- | --- |
 | `building_captured` | `BuildingClass::ChangeOwner` 0x4483FB 附近 | announce 已过门；需读新/旧主、类型、格子 |
 | `building_infiltrated` | `BuildingClass::Infiltrate` 0x4571E0 入口及效果分支 | 需拿 owner/infiltrator/effect/role |
-| `unit_delivered` | `Place_Production` 0x4FB63F 附近 | 原生 EVA 门控点 |
+| `insufficient_funds` | `HouseClass::AI` 0x4F8B65 | 原生资金不足条件 |
 | `superweapon_detected` | `BuildingClass::OnConstructionComplete` 0x4468AD 附近 | 按 `[SuperWeaponTypes]` 列表序号 |
 | `structure_garrisoned` | `AddGarrisonOccupant` 0x5229AE 附近 | 首次进人 |
 | `structure_abandoned` | `CheckAutoSellOrCivilian` 0x4582D3 附近 | 驻军放弃 |
 | `bridge_repaired` | `InfantryClass::PerCellProcess` 0x519BC4 附近 | 修桥完成 |
 | `beacon_placed` | `PlaceBeacon` 0x430BA0 | slot==-1 为本地放置 |
 | `beacon_detected` | `PlaceBeacon` 0x430F16 附近 | 本地视角盟友信标 |
-| `funds_low` | `HouseClass::Update` 0x4F8B9B 附近 | 也可状态轮询 |
+| `low_power` | `HouseClass::AI` 0x4F8D02 | 原生一次性低电力条件 |
 | `building_sold` | `Mission_Selling` 0x449CE0 附近 | 出售阶段 |
 | `unit_promoted` | `TechnoClass::AI_Update` 0x6FA0C6/0x6FA134 | 老兵/精英 |
 | `match_outcome` | 每帧采样 `Flag_To_Win/Lose` | 推荐 latch，不新增 hook |
@@ -389,8 +375,8 @@ EVA 只作为感知元数据：
 ## 11. 未决项
 
 1. 触发器 EVA 是否纳入：建议只做 `mission_script_eva`，默认 record，不混入事实；
-2. `unit_ready` 是否长期保留：建议保留，新增 `unit_delivered`；
-3. `low_power` 是否补 `has_construction_yard`：建议补字段，不改变事件；
+2. `unit_ready` 保留工厂完成语义，不映射 EVA；
+3. `low_power`/`insufficient_funds` 只使用原生 EVA 条件，不做状态差分；
 4. `EVA_UnitPromoted` 轮询只能看可见单位：建议只用 hook，不用轮询兜底；
 5. `building_online/offline` 是否值得接：建议 P2、默认 record；
 6. `EVA_BeaconPlaced/Detected` 在遭遇战不可用：建议按 GameMode 隐藏 perception；

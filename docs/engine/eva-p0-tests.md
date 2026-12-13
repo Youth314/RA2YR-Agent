@@ -20,7 +20,7 @@ print(game.events.poll())
 
 ```python
 # 只静音高频通知，事件仍会入账本
-for name in ("unit_ready", "production_out_of_funds"):
+for name in ("unit_ready",):
     game.events.mute(name)
 ```
 
@@ -64,60 +64,44 @@ print(page)
 - `next_after_id` 可继续轮询；
 - `events.poll` 不会唤醒模型。
 
-## 3. 生产与出厂
+## 3. 工厂完成与命令回执
 
-### E1 `unit_delivered`
+### E1 `building_ready_to_place` / `unit_ready`
 
-生产一个单位并等它真正离厂：
+生产建筑或单位，确认工厂完成事件：
 
 ```python
 cursor = game.events.poll()["latest_id"]
-game.commands.produce("E1", 1)       # 替换为当前可造单位
+game.commands.produce("E1", 1)
 game.clock.wait_frames(60)
-page = events_since(cursor, types=["unit_delivered", "unit_ready"])
+page = events_since(cursor, types=["building_ready_to_place", "unit_ready"])
 print(page["events"])
 ```
 
 预期：
 
-- 出现 `unit_delivered`；
-- `data.type_id/type_name/house_id/cell_x/cell_y` 合理；
-- `perception[0].key == "EVA_UnitReady"`；
-- 旧的 `unit_ready` 是工厂完成事件，不等同于 `unit_delivered`。
+- 建筑出现 `building_ready_to_place`，单位出现 `unit_ready`；
+- `type_id/type_name/line/house_id` 合理；
+- `unit_ready` 只表示工厂完成，不映射 `EVA_UnitReady`。
 
-如果只看到 `unit_ready` 没有 `unit_delivered`，说明出厂 hook 没执行或单位被堵在工厂。
-
-### E2 `production_*` 命令入口
+### E2 生产命令不再产生事件
 
 ```python
 cursor = game.events.poll()["latest_id"]
-print(game.commands.produce("E1", 1))
+game.commands.produce("E1", 1)
+game.commands.pause("E1")
+game.commands.resume("E1")
+game.commands.cancel("E1")
 game.clock.wait_frames(30)
-print(events_since(cursor, types=["production_started"]))
-
-cursor = game.events.poll()["latest_id"]
-print(game.commands.pause("E1"))
-game.clock.wait_frames(30)
-print(events_since(cursor, types=["production_held"]))
-
-cursor = game.events.poll()["latest_id"]
-print(game.commands.resume("E1"))
-game.clock.wait_frames(30)
-print(events_since(cursor, types=["production_started"]))
-
-cursor = game.events.poll()["latest_id"]
-print(game.commands.cancel("E1"))
-game.clock.wait_frames(30)
-print(events_since(cursor, types=["production_canceled"]))
+page = game.events.poll(after_id=cursor, types=[
+    "production_started", "production_held", "production_canceled",
+    "production_refused"])
+print(page["events"])
 ```
 
 预期：
 
-- `production_started` 带 `resumed=false`；
-- `production_held` 带 `type_id/line`；
-- resume 的 `production_started` 带 `resumed=true`；
-- cancel 的 `all` 为 `false`；`cancel(all=True)` 为 `true`；
-- 全部只覆盖 agent 的 `commands.*` / Python UI 命令，不覆盖真人侧栏点击。
+- 空列表；生产操作只返回命令回执，不进入游戏事件账本。
 
 ## 4. 占领
 
@@ -273,21 +257,21 @@ print(page)
 - `type_id/cell_x/cell_y`；
 - `perception` 为 `EVA_UnitPromoted`。
 
-### E11 `funds_low`
+### E11 `insufficient_funds` / `low_power`
 
 ```python
 cursor = game.events.poll()["latest_id"]
-# 有产线时把资金降到 100 以下
-page = events_since(cursor, types=["funds_low"], wait=120)
+# 有产线时把资金降到 100 以下；或让电力输出低于耗电
+page = events_since(cursor, types=["insufficient_funds", "low_power"], wait=120)
 print(page)
 ```
 
 预期：
 
-- `money < 100` 且有产线时出现一次；
-- `factory_count` 合理；
-- 不把 `production_out_of_funds` 当成 `EVA_InsufficientFunds`；
-- 首帧已经低于 100 时不补报，这是已知 P0 行为。
+- `insufficient_funds` 只在原生 `HouseClass::AI` 资金条件成立时出现；
+- `low_power` 只在原生低电力一次性门控成立时出现；
+- 不出现 `funds_low/power_restored/production_out_of_funds/production_funds_restored`；
+- EVA 只出现在 `perception`，不声称实际播放。
 
 ### E12 `match_outcome`
 
@@ -309,8 +293,8 @@ print(page)
 
 ```text
 E0 账本: pass/fail, event ids=...
-E1 unit_delivered: pass/fail, type=..., cell=..., perception=...
-E2 production_*: pass/fail, receipts=...
+E1 factory completion: pass/fail, event=...
+E2 production commands: pass/fail, no event=...
 E3 capture normal: pass/fail, old/new=..., role=...
 E4 capture tech: pass/fail, tech=..., perception=...
 E5 infiltrate: effect=..., role=..., key=...
@@ -319,7 +303,7 @@ E7 detected: sw_type=..., key=...
 E8 chrono: type3/type4=...
 E9 sold: ...
 E10 promoted: rank=...
-E11 funds_low: money=..., factory_count=...
+E11 insufficient_funds/low_power: money=..., factory_count=..., power=...
 E12 outcome: result=..., duplicate=...
 ```
 
@@ -333,7 +317,6 @@ E12 outcome: result=..., duplicate=...
 ## 9. 已知不测/限制
 
 - `building_infiltrated` 的 `capture_eva` 字段未填；
-- `production_*` 不覆盖真人侧栏点击；
 - `match_outcome` 不提供 campaign 标记；
 - C++ hook 的签名匹配失败会在日志中跳过，不会伪造事件；
 - 画面/EVA 声音不作为事实判定依据，只看账本与观测。

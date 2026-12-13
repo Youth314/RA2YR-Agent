@@ -14,7 +14,7 @@ INSTALLER = (ROOT / "vendor/ra2yrcpp/src/ra2yrcpp.cpp").read_text(
 
 class EvaSourceContractTests(unittest.TestCase):
     def test_callbacks_are_declared(self):
-        for name in ("unit_delivered", "building_captured",
+        for name in ("insufficient_funds", "low_power", "building_captured",
                      "building_infiltrated", "superweapon_detected",
                      "building_sold", "unit_promoted_veteran",
                      "unit_promoted_elite"):
@@ -23,7 +23,8 @@ class EvaSourceContractTests(unittest.TestCase):
 
     def test_hooks_are_installed_with_signature_sizes(self):
         entries = {
-            "UnitDelivered": ("0x4FB63A", 10),
+            "InsufficientFunds": ("0x4F8B65", 6),
+            "LowPower": ("0x4F8D02", 6),
             "BuildingInfiltrated": ("0x457234", 8),
             "BuildingCaptured": ("0x4483FB", 6),
             "SuperWeaponDetected": ("0x4468AD", 6),
@@ -34,8 +35,8 @@ class EvaSourceContractTests(unittest.TestCase):
         for name, (address, _size) in entries.items():
             self.assertIn(name, INSTALLER)
             self.assertIn(address, INSTALLER)
-        self.assertIn("constexpr unsigned char delivered_bytes", INSTALLER)
-        self.assertIn("0x6A, 0xFF, 0x83, 0xCA, 0xFF", INSTALLER)
+        self.assertIn("constexpr unsigned char funds_bytes", INSTALLER)
+        self.assertIn("constexpr unsigned char power_bytes", INSTALLER)
 
     def test_chronosphere_source_phase_is_suppressed(self):
         self.assertIn("if (type_index == 3)", HOOKS)

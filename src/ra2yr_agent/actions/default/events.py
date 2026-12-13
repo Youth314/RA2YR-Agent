@@ -23,12 +23,14 @@ UNIT_READY = "unit_ready"
 NOTICE_FIELDS = ("type_id", "type_name", "line", "house_id")
 #: Fields that are identifiers or counts rather than measurements.
 INTEGER_FIELDS = ("house_id", "match_id", "power_output", "power_drain",
-                  "cell_x", "cell_y", "type")
+                  "cell_x", "cell_y", "type", "money", "factory_count",
+                  "old_house_id", "new_house_id", "owner_house_id",
+                  "infiltrator_house_id", "sw_type", "list_index")
 UNIT_LOST_FIELDS = ("house_id", "type_id", "type_name", "kind", "cell_x", "cell_y")
 PLAYER_DEFEATED_FIELDS = ("house_id", "is_local")
 MATCH_FIELDS = ("match_id", "stage", "house_id", "result")
-POWER_FIELDS = ("house_id", "low_power", "power_output", "power_drain")
-PRODUCTION_FIELDS = ("house_id", "line", "paused", "type_id", "type_name")
+POWER_FIELDS = ("house_id", "power_output", "power_drain")
+INSUFFICIENT_FUNDS_FIELDS = ("house_id", "money", "factory_count")
 #: An own object under attack; the game never tells us who attacked it.
 ATTACK_FIELDS = ("house_id", "type_id", "type_name", "cell_x", "cell_y")
 HARVESTER_FIELDS = (*ATTACK_FIELDS, "kind")
@@ -37,9 +39,7 @@ DESTROYED_FIELDS = ATTACK_FIELDS
 SUPERWEAPON_FIELDS = ("house_id", "type", "id")
 #: The radar event that names a superweapon's effect cell.
 SUPERWEAPON_ACTIVATED_FIELDS = ("cell_x", "cell_y")
-UNIT_DELIVERED_FIELDS = ("type_id", "type_name", "line", "house_id", "cell_x", "cell_y")
 MATCH_OUTCOME_FIELDS = ("house_id", "result", "campaign")
-FUNDS_FIELDS = ("house_id", "money", "factory_count")
 CAPTURE_FIELDS = ("old_house_id", "new_house_id", "type_id", "cell_x", "cell_y",
                   "role", "tech_building")
 INFILTRATE_FIELDS = ("owner_house_id", "infiltrator_house_id", "type_id",
@@ -48,7 +48,6 @@ DETECTED_FIELDS = ("owner_house_id", "type_id", "cell_x", "cell_y",
                    "sw_type", "sw_id")
 SOLD_FIELDS = ("type_id", "cell_x", "cell_y")
 PROMOTED_FIELDS = ("type_id", "cell_x", "cell_y", "rank")
-PRODUCTION_FIELDS_UI = ("line", "type_id", "type_name", "resumed", "all", "reason")
 
 
 def _plain(value: Any, field: str) -> Any:
@@ -98,9 +97,6 @@ def on_low_power(port: Any, event: Mapping[str, Any]) -> None:
     _notify(port, event, POWER_FIELDS)
 
 
-def on_production_out_of_funds(port: Any, event: Mapping[str, Any]) -> None:
-    _notify(port, event, PRODUCTION_FIELDS)
-
 
 def on_building_under_attack(port: Any, event: Mapping[str, Any]) -> None:
     _notify(port, event, ATTACK_FIELDS)
@@ -135,16 +131,12 @@ def on_superweapon_activated(port: Any, event: Mapping[str, Any]) -> None:
         frame=event.get("frame"))
 
 
-def on_unit_delivered(port: Any, event: Mapping[str, Any]) -> None:
-    _notify(port, event, UNIT_DELIVERED_FIELDS)
-
-
 def on_match_outcome(port: Any, event: Mapping[str, Any]) -> None:
     _notify(port, event, MATCH_OUTCOME_FIELDS)
 
 
-def on_funds_low(port: Any, event: Mapping[str, Any]) -> None:
-    _notify(port, event, FUNDS_FIELDS)
+def on_insufficient_funds(port: Any, event: Mapping[str, Any]) -> None:
+    _notify(port, event, INSUFFICIENT_FUNDS_FIELDS)
 
 
 def on_building_captured(port: Any, event: Mapping[str, Any]) -> None:
@@ -166,9 +158,6 @@ def on_building_sold(port: Any, event: Mapping[str, Any]) -> None:
 def on_unit_promoted(port: Any, event: Mapping[str, Any]) -> None:
     _notify(port, event, PROMOTED_FIELDS)
 
-
-def on_production_event(port: Any, event: Mapping[str, Any]) -> None:
-    _notify(port, event, PRODUCTION_FIELDS_UI)
 
 
 ACTION = Action(
@@ -206,15 +195,9 @@ ACTIONS = (
     ),
     Action(
         name="low_power",
-        description="Notify the model when local power runs short or recovers.",
-        events=("low_power", "power_restored"),
+        description="Notify the model when the native low-power EVA condition fires.",
+        events=("low_power",),
         on_event=on_low_power,
-    ),
-    Action(
-        name="production_out_of_funds",
-        description="Notify the model when a production line stops for lack of funds or resumes.",
-        events=("production_out_of_funds", "production_funds_restored"),
-        on_event=on_production_out_of_funds,
     ),
     Action(
         name="building_under_attack",
@@ -247,22 +230,16 @@ ACTIONS = (
         on_event=on_superweapon_launched,
     ),
     Action(
-        name="unit_delivered",
-        description="Notify the model when a produced unit actually leaves its factory.",
-        events=("unit_delivered",),
-        on_event=on_unit_delivered,
-    ),
-    Action(
         name="match_outcome",
         description="Notify the model when a win/loss is decided, before scene exit.",
         events=("match_outcome",),
         on_event=on_match_outcome,
     ),
     Action(
-        name="funds_low",
-        description="Notify the model when available funds fall below 100 with a production line.",
-        events=("funds_low",),
-        on_event=on_funds_low,
+        name="insufficient_funds",
+        description="Notify the model when the native insufficient-funds EVA condition fires.",
+        events=("insufficient_funds",),
+        on_event=on_insufficient_funds,
     ),
     Action(
         name="building_captured",
@@ -293,13 +270,6 @@ ACTIONS = (
         description="Notify the model when one of its units gains a rank.",
         events=("unit_promoted",),
         on_event=on_unit_promoted,
-    ),
-    Action(
-        name="production_ui",
-        description="Notify the model about local sidebar production feedback.",
-        events=("production_started", "production_held",
-                "production_canceled", "production_refused"),
-        on_event=on_production_event,
     ),
     Action(
         name="superweapon_activated",

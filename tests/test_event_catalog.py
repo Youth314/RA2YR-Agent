@@ -16,11 +16,13 @@ class EventPerceptionTests(unittest.TestCase):
         self.assertEqual(event_perception("unit_lost", {})[0]["key"],
                          "EVA_UnitLost")
 
-    def test_low_power_requires_a_construction_yard(self):
-        self.assertEqual(event_perception("low_power", {
-            "has_construction_yard": True})[0]["key"], "EVA_LowPower")
-        self.assertEqual(event_perception("low_power", {
-            "has_construction_yard": False}), ())
+    def test_low_power_maps_native_condition(self):
+        self.assertEqual(event_perception("low_power", {})[0]["key"],
+                         "EVA_LowPower")
+
+    def test_insufficient_funds_maps_native_condition(self):
+        self.assertEqual(event_perception("insufficient_funds", {})[0]["key"],
+                         "EVA_InsufficientFunds")
 
     def test_chronosphere_launch_only_maps_the_target_stage(self):
         self.assertEqual(event_perception("superweapon_launched", {
@@ -69,9 +71,3 @@ class EventPerceptionTests(unittest.TestCase):
             "sw_type": 2})[0]["key"], "EVA_WeatherDeviceReady")
         self.assertEqual(event_perception("superweapon_detected", {
             "sw_type": 8}), ())
-
-    def test_production_started_uses_infantry_line(self):
-        self.assertEqual(event_perception("production_started", {
-            "line": "infantry"})[0]["key"], "EVA_Training")
-        self.assertEqual(event_perception("production_started", {
-            "line": "vehicles"})[0]["key"], "EVA_Building")

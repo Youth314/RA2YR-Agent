@@ -34,6 +34,8 @@ using gpb::RepeatedPtrField;
 // Self-loader only: installed explicitly after validating the original bytes.
 // Do not expose this as Syringe metadata; Syringe cannot apply that guard.
 u32 __cdecl factory_product_completed(X86Regs* regs) noexcept;
+u32 __cdecl insufficient_funds(X86Regs* regs) noexcept;
+u32 __cdecl low_power(X86Regs* regs) noexcept;
 u32 __cdecl unit_lost(X86Regs* regs) noexcept;
 u32 __cdecl player_defeated(X86Regs* regs) noexcept;
 u32 __cdecl building_under_attack(X86Regs* regs) noexcept;
@@ -42,7 +44,6 @@ u32 __cdecl building_destroyed(X86Regs* regs) noexcept;
 u32 __cdecl superweapon_ready(X86Regs* regs) noexcept;
 u32 __cdecl superweapon_launched(X86Regs* regs) noexcept;
 u32 __cdecl radar_event_created(X86Regs* regs) noexcept;
-u32 __cdecl unit_delivered(X86Regs* regs) noexcept;
 u32 __cdecl building_captured(X86Regs* regs) noexcept;
 u32 __cdecl building_infiltrated(X86Regs* regs) noexcept;
 u32 __cdecl superweapon_detected(X86Regs* regs) noexcept;
@@ -74,15 +75,6 @@ struct GameDataYR {
   MatchEvents match_events;
   // AcceptDefeat may be called more than once for the same house.
   std::vector<int> defeated_houses;
-  // Economy transitions. The first in-game frame only records a baseline, so a
-  // match that already starts short of power is not reported as a change.
-  bool economy_known{false};
-  bool low_power{false};
-  // Factory address -> production held for lack of funds, as last published.
-  std::map<int, bool> production_on_hold;
-  // Funds transition baseline and latest state.
-  bool funds_known{false};
-  bool funds_low{false};
   // Object address -> last frame an attack event was published for it. Attack
   // notifications repeat every hit, so each object gets a quiet window.
   std::map<int, int> building_attacked_at;

@@ -16,22 +16,17 @@ EVENT_FIELDS: dict[str, tuple[str, ...]] = {
     "harvester_under_attack": ("house_id", "type_id", "type_name", "kind", "cell_x", "cell_y"),
     "player_defeated": ("house_id", "is_local"),
     "building_ready_to_place": ("type_id", "type_name", "line", "house_id"),
-    "low_power": ("house_id", "power_output", "power_drain", "low_power"),
+    "low_power": ("house_id", "power_output", "power_drain"),
+    "insufficient_funds": ("house_id", "money", "factory_count"),
     "superweapon_ready": ("house_id", "type", "id"),
     "superweapon_launched": ("house_id", "type", "id"),
     "match_ended": ("match_id", "stage", "result"),
-    "unit_delivered": ("type_id", "type_name", "line", "house_id", "cell_x", "cell_y"),
     "match_outcome": ("house_id", "result", "campaign"),
-    "funds_low": ("house_id", "money", "factory_count"),
     "building_captured": ("old_house_id", "new_house_id", "type_id", "cell_x", "cell_y", "role", "tech_building", "capture_eva"),
     "building_infiltrated": ("owner_house_id", "infiltrator_house_id", "type_id", "cell_x", "cell_y", "role", "effect"),
     "superweapon_detected": ("owner_house_id", "type_id", "cell_x", "cell_y", "sw_type", "sw_id", "list_index"),
     "building_sold": ("type_id", "cell_x", "cell_y"),
     "unit_promoted": ("type_id", "cell_x", "cell_y", "rank"),
-    "production_started": ("line", "type_id", "type_name", "resumed"),
-    "production_held": ("line", "type_id", "type_name"),
-    "production_canceled": ("line", "type_id", "type_name", "all"),
-    "production_refused": ("line", "type_id", "reason"),
 }
 
 _READY = {
@@ -96,17 +91,15 @@ def event_perception(event: str, data: Mapping[str, Any]) -> tuple[dict[str, Any
     if event == "building_ready_to_place":
         return (_perception("EVA_ConstructionComplete"),)
     if event == "low_power":
-        if data.get("has_construction_yard", True):
-            return (_perception("EVA_LowPower"),)
-        return ()
+        return (_perception("EVA_LowPower"),)
+    if event == "insufficient_funds":
+        return (_perception("EVA_InsufficientFunds"),)
     if event == "superweapon_ready":
         key = _READY.get(_int(data.get("type")))
         return (_perception(key),) if key else ()
     if event == "superweapon_launched":
         key = _LAUNCHED.get(_int(data.get("type")))
         return (_perception(key),) if key else ()
-    if event == "unit_delivered":
-        return (_perception("EVA_UnitReady"),)
     if event == "match_outcome":
         result = data.get("result")
         if result == "won":
@@ -114,21 +107,10 @@ def event_perception(event: str, data: Mapping[str, Any]) -> tuple[dict[str, Any
         # Non-campaign local loss already has a canonical EVA mapping on
         # player_defeated; do not emit the same EVA again from match_outcome.
         return ()
-    if event == "funds_low":
-        return (_perception("EVA_InsufficientFunds"),)
     if event == "building_sold":
         return (_perception("EVA_StructureSold"),)
     if event == "unit_promoted":
         return (_perception("EVA_UnitPromoted"),)
-    if event == "production_started":
-        return (_perception("EVA_Training" if data.get("line") == "infantry"
-                            else "EVA_Building"),)
-    if event == "production_held":
-        return (_perception("EVA_OnHold"),)
-    if event == "production_canceled":
-        return (_perception("EVA_Canceled"),)
-    if event == "production_refused":
-        return (_perception("EVA_UnableToComply"),)
     if event == "building_captured":
         tech = data.get("tech_building") is True
         role = data.get("role")

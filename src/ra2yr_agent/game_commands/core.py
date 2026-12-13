@@ -9,6 +9,7 @@ from typing import Protocol, Sequence
 from ra2yr_agent.game_api import (
     Click,
     GameAPI,
+    NoUsableMembers,
     PathLoop,
     SequenceReceipt,
     SetMode,
@@ -144,33 +145,12 @@ class GameCommands:
         self._refresh()
         units, dropped = self._survivors(units, kind=kind, owned=True)
         if not units:
-            return SequenceReceipt(
-                False, "rejected", -1, 0,
-                "all selected objects are no longer available", dropped=dropped)
+            raise NoUsableMembers(dropped)
         ops = self._order_ops(units, cell=cell, target_id=target_id,
                               modifiers=modifiers)
-        try:
-            receipt = self._api.sequence(*ops)
-        except StepFailed as error:
-            if error.step != 0:
-                raise
-            # A member disappeared between the observation and the game-loop
-            # execution. Refresh once and retry with the survivors.
-            self._refresh()
-            units, more = self._survivors(units, kind=kind, owned=True)
-            if not units:
-                return SequenceReceipt(
-                    False, "rejected", -1, 0,
-                    "all selected objects are no longer available",
-                    dropped=dropped + more)
-            if not more:
-                raise
-            dropped += more
-            ops = self._order_ops(units, cell=cell, target_id=target_id,
-                                  modifiers=modifiers)
-            receipt = self._api.sequence(*ops)
+        receipt = self._api.sequence(*ops)
         if dropped:
-            receipt = replace(receipt, outcome="partial", dropped=dropped)
+            receipt = replace(receipt, dropped=dropped)
         return receipt
 
     def move(self, unit_ids: Sequence[int], cell: Cell) -> SequenceReceipt:
@@ -207,15 +187,7 @@ class GameCommands:
         ops: list = [SetMode(mode, True)]
         ops.extend(Click(self._cell_of(b), object_id=b) for b in buildings)
         ops.append(SetMode(mode, False))
-        try:
-            return self._api.sequence(*ops)
-        except Exception:
-            # Best-effort state repair only; never replay the business clicks.
-            try:
-                self._api.sequence(SetMode(mode, False))
-            except Exception:
-                pass
-            raise
+        return self._api.sequence(*ops)
 
     def repair(self, building_ids: Sequence[int], *, on: bool = True) -> SequenceReceipt:
         buildings = _ids(building_ids, "building_ids")
@@ -226,7 +198,7 @@ class GameCommands:
             targets = [building for building in buildings
                        if bool(row_of(building, "buildings").get("being_repaired")) != on]
             if not targets:
-                return SequenceReceipt(submitted=True, outcome="ok",
+                return SequenceReceipt(submitted=False, outcome="no_op",
                                       failed_step=-1, completed_steps=0, error="")
             buildings = targets
         return self._mode_click("repair", buildings)

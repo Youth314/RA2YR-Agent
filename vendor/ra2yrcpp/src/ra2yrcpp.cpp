@@ -149,12 +149,16 @@ static void install_attack_hooks(Main* main) {
   install({0x6CC390, sizeof(launch_bytes), "SuperWeaponLaunched"},
           hooks_yr::superweapon_launched, launch_bytes);
 
-  // 0x4FB63A: local unit delivery path before EVA_UnitReady. The ten copied
-  // bytes cover push/or/mov and leave the call at 0x4FB644 intact.
-  constexpr unsigned char delivered_bytes[]{
-      0x6A, 0xFF, 0x83, 0xCA, 0xFF, 0xB9, 0xA0, 0x49, 0x82, 0x00};
-  install({0x4FB63A, sizeof(delivered_bytes), "UnitDelivered"},
-          hooks_yr::unit_delivered, delivered_bytes);
+  // 0x4F8B65: HouseClass::AI funds gate; six whole bytes before the native
+  // Available_Money and factory-count checks.
+  constexpr unsigned char funds_bytes[]{0x8B, 0x4E, 0x24, 0x8D, 0x46, 0x24};
+  install({0x4F8B65, sizeof(funds_bytes), "InsufficientFunds"},
+          hooks_yr::insufficient_funds, funds_bytes);
+
+  // 0x4F8D02: HouseClass::AI one-shot low-power gate; six whole bytes.
+  constexpr unsigned char power_bytes[]{0x39, 0x2D, 0x40, 0xF0, 0xA8, 0x00};
+  install({0x4F8D02, sizeof(power_bytes), "LowPower"},
+          hooks_yr::low_power, power_bytes);
 
   // 0x457234: after RadarEventClass::Create(9) accepted the notification.
   // EBP is the building and EDI is the infiltrator HouseClass*.

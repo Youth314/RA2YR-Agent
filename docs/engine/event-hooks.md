@@ -47,7 +47,8 @@ hook 在原指令执行后从 `ESI` 取工厂，筛选当前玩家、非空且�
 
 | 事件 | 入口 | 签名字节 | 回调使用的寄存器 |
 | --- | --- | --- | --- |
-| `unit_delivered` | `0x4FB63A` | `6A FF 83 CA FF B9 A0 49 82 00`（10 字节） | `EBP` 为 House、`EDI` 为交付的 Techno；入口在原生 `EVA_UnitReady` 调用前 |
+| `insufficient_funds` | `0x4F8B65` | `8B 4E 24 8D 46 24`（6 字节） | `ESI` 为本地 House；入口在原生资金条件前 |
+| `low_power` | `0x4F8D02` | `39 2D 40 F0 A8 00`（6 字节） | `ESI` 为本地 House；入口在原生低电力一次性门控 |
 | `building_infiltrated` | `0x457234` | `84 C0 74 04 88 5C 24 13`（8 字节） | `EBP` 为建筑、`EDI` 为渗透者 House；入口在 `CreateRadarEvent(9)` 接受之后 |
 | `building_captured` | `0x4483FB` | `8B 86 20 05 00 00`（6 字节） | `ESI` 为建筑、`EBX` 为新主；`[ESI+0x21c]` 为旧主 |
 | `superweapon_detected` | `0x4468AD` | `8B 8D 1C 02 00 00`（6 字节） | `EBP` 为建筑；按 `BuildingTypeClass::SuperWeapon` 列表序号 |
@@ -55,7 +56,7 @@ hook 在原指令执行后从 `ESI` 取工厂，筛选当前玩家、非空且�
 | `unit_promoted_veteran` | `0x6FA0C1` | `6A FF 83 CA FF B9 38 31 84 00`（10 字节） | `ESI` 为 Techno |
 | `unit_promoted_elite` | `0x6FA12F` | 同上（10 字节） | `ESI` 为 Techno |
 
-`match_outcome` 和 `funds_low` 复用 `GameLoopBegin` 的每帧状态采样，不新增安装点。`superweapon_launched` 在 `0x6CC390` 入口过滤 `SuperWeaponType::ChronoSphere`（3）；Type 4 `ChronoWarp` 仍发布。
+`match_outcome` 复用 `GameLoopBegin` 的每帧状态采样，不新增安装点。`superweapon_launched` 在 `0x6CC390` 入口过滤 `SuperWeaponType::ChronoSphere`（3）；Type 4 `ChronoWarp` 仍发布。
 
 `building_infiltrated` 的 `effect` 按建筑类型推导：电厂 `power`、矿厂/精炼厂 `cash`、雷达 `radar`、兵营/工厂/实验室 `tech`、带 `SuperWeapon=` 的建筑 `superweapon`；未知类型保持 `unknown`。该事件在雷达接受之后发布，不记录失败尝试。
 
