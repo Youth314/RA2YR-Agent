@@ -47,7 +47,7 @@ hook 在原指令执行后从 `ESI` 取工厂，筛选当前玩家、非空且�
 
 | 事件 | 入口 | 签名字节 | 回调使用的寄存器 |
 | --- | --- | --- | --- |
-| `insufficient_funds` | `0x4F8B65` | `8B 4E 24 8D 46 24`（6 字节） | `ESI` 为本地 House；入口在原生资金条件前 |
+| `insufficient_funds` | `0x4F8B74` | `8B 96 88 53 00 00`（6 字节） | `ESI` 为本地 House、`EAX` 为 Available_Money；入口在原生资金检查之后 |
 | `low_power` | `0x4F8D02` | `39 2D 40 F0 A8 00`（6 字节） | `ESI` 为本地 House；入口在原生低电力一次性门控 |
 | `building_infiltrated` | `0x457234` | `84 C0 74 04 88 5C 24 13`（8 字节） | `EBP` 为建筑、`EDI` 为渗透者 House；入口在 `CreateRadarEvent(9)` 接受之后 |
 | `building_captured` | `0x4483FB` | `8B 86 20 05 00 00`（6 字节） | `ESI` 为建筑、`EBX` 为新主；`[ESI+0x21c]` 为旧主 |

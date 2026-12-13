@@ -149,10 +149,9 @@ static void install_attack_hooks(Main* main) {
   install({0x6CC390, sizeof(launch_bytes), "SuperWeaponLaunched"},
           hooks_yr::superweapon_launched, launch_bytes);
 
-  // 0x4F8B65: HouseClass::AI funds gate; six whole bytes before the native
-  // Available_Money and factory-count checks.
-  constexpr unsigned char funds_bytes[]{0x8B, 0x4E, 0x24, 0x8D, 0x46, 0x24};
-  install({0x4F8B65, sizeof(funds_bytes), "InsufficientFunds"},
+  // 0x4F8B74: HouseClass::AI funds gate after the native money check.
+  constexpr unsigned char funds_bytes[]{0x8B, 0x96, 0x88, 0x53, 0x00, 0x00};
+  install({0x4F8B74, sizeof(funds_bytes), "InsufficientFunds"},
           hooks_yr::insufficient_funds, funds_bytes);
 
   // 0x4F8D02: HouseClass::AI one-shot low-power gate; six whole bytes.

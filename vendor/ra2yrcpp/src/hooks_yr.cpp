@@ -545,8 +545,9 @@ void prepare_match(MainData* main) {
 }  // namespace
 
 u32 __cdecl ra2yrcpp::hooks_yr::insufficient_funds(X86Regs* regs) noexcept {
-  // 0x4F8B65 is the native HouseClass::AI funds gate, before the engine's
-  // Available_Money and factory-count checks. ESI is the local House.
+  // 0x4F8B74 is after the native HouseClass::AI money check; EAX still holds
+  // Available_Money and ESI is the local House. Avoid calling Available_Money
+  // from this early AI path.
   try {
     if (regs == nullptr) {
       return 0U;
@@ -559,7 +560,7 @@ u32 __cdecl ra2yrcpp::hooks_yr::insufficient_funds(X86Regs* regs) noexcept {
     if (!valid_house(owner) || owner != HouseClass::CurrentPlayer.get()) {
       return 0U;
     }
-    const int money = static_cast<int>(owner->Available_Money());
+    const int money = static_cast<int>(regs->eax);
     if (money >= 100) {
       data->insufficient_funds_announced = false;
       return 0U;

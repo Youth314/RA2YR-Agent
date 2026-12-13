@@ -23,7 +23,7 @@ class EvaSourceContractTests(unittest.TestCase):
 
     def test_hooks_are_installed_with_signature_sizes(self):
         entries = {
-            "InsufficientFunds": ("0x4F8B65", 6),
+            "InsufficientFunds": ("0x4F8B74", 6),
             "LowPower": ("0x4F8D02", 6),
             "BuildingInfiltrated": ("0x457234", 8),
             "BuildingCaptured": ("0x4483FB", 6),
