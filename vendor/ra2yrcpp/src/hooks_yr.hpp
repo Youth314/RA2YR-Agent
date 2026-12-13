@@ -16,6 +16,9 @@
 
 #include <cstddef>
 
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
 #include <functional>
 #include <map>
 #include <memory>
@@ -30,6 +33,23 @@ struct ISCommand;
 namespace ra2yrcpp::hooks_yr {
 
 using gpb::RepeatedPtrField;
+
+/// Append one flushed breadcrumb line to the trace file.
+///
+/// The trace exists so a hard process crash still shows the last callback that
+/// ran: the regular log is buffered and loses its tail when the process dies.
+/// One line is written and flushed per event, which is cheap enough for the
+/// low-frequency hooks and keeps the file consistent without a flush thread.
+inline void trace(const char* what, unsigned long long detail = 0U) {
+  static std::FILE* handle = std::fopen("ra2yrcpp-trace.log", "a");
+  if (handle == nullptr) {
+    return;
+  }
+  const auto stamp = static_cast<unsigned long long>(
+      std::chrono::high_resolution_clock::now().time_since_epoch().count());
+  std::fprintf(handle, "%llu %s %llu\n", stamp, what, detail);
+  std::fflush(handle);
+}
 
 // Self-loader only: installed explicitly after validating the original bytes.
 // Do not expose this as Syringe metadata; Syringe cannot apply that guard.
@@ -154,7 +174,14 @@ void get_gameloop_command(const ra2yrcpp::command::ISCommand<T>* Q,
       if (*cancelled) {
         throw std::runtime_error("scenario ended before command dispatch");
       }
-      fn(ctx);
+      trace("cmd.begin", static_cast<unsigned long long>(Unsorted::CurrentFrame));
+      try {
+        fn(ctx);
+      } catch (...) {
+        trace("cmd.error", static_cast<unsigned long long>(Unsorted::CurrentFrame));
+        throw;
+      }
+      trace("cmd.end", static_cast<unsigned long long>(Unsorted::CurrentFrame));
     });
     ctx->put_work([shared, cancelled](bool cancel) {
       *cancelled = cancel;
