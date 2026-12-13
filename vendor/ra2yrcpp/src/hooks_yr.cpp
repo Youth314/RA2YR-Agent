@@ -925,6 +925,9 @@ u32 __cdecl ra2yrcpp::hooks_yr::building_captured(X86Regs* regs) noexcept {
       return 0U;
     }
     auto* data = MainData::get().data();
+    if (data == nullptr || data->match_events.stage != MatchEvents::Stage::ingame) {
+      return 0U;
+    }
     const auto* building = reinterpret_cast<const BuildingClass*>(regs->esi);
     auto* new_owner = reinterpret_cast<HouseClass*>(regs->ebx);
     if (building == nullptr || !valid_house(new_owner)) {
@@ -1001,6 +1004,9 @@ u32 __cdecl ra2yrcpp::hooks_yr::building_infiltrated(X86Regs* regs) noexcept {
       return 0U;
     }
     auto* data = MainData::get().data();
+    if (data == nullptr || data->match_events.stage != MatchEvents::Stage::ingame) {
+      return 0U;
+    }
     const auto* building = reinterpret_cast<const BuildingClass*>(regs->ebp);
     auto* infiltrator = reinterpret_cast<HouseClass*>(regs->edi);
     if (building == nullptr || !valid_house(building->Owner) ||
@@ -1046,6 +1052,9 @@ u32 __cdecl ra2yrcpp::hooks_yr::superweapon_detected(X86Regs* regs) noexcept {
       return 0U;
     }
     auto* data = MainData::get().data();
+    if (data == nullptr || data->match_events.stage != MatchEvents::Stage::ingame) {
+      return 0U;
+    }
     const auto* building = reinterpret_cast<const BuildingClass*>(regs->ebp);
     if (building == nullptr || !valid_house(building->Owner)) {
       return 0U;

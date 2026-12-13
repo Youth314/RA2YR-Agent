@@ -111,7 +111,7 @@ static void install_attack_hooks(Main* main) {
               entry.size);
       return;
     }
-    unsigned char original[8]{};
+    unsigned char original[32]{};
     if (windows_utils::read_memory(process::get_current_process_handle(), original,
                                   reinterpret_cast<const void*>(entry.address),
                                   entry.size) == 0 ||

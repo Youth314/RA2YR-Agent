@@ -47,6 +47,10 @@ class EvaSourceContractTests(unittest.TestCase):
         for effect in ("power", "cash", "radar", "tech", "superweapon"):
             self.assertIn(f'return "{effect}"', HOOKS)
 
+    def test_installer_signature_buffer_fits_longest_p0_hook(self):
+        self.assertIn("unsigned char original[32]{};", INSTALLER)
+        self.assertNotIn("unsigned char original[8]{};", INSTALLER)
+
     def test_no_voice_hook_is_introduced(self):
         self.assertNotIn("VoxClass", HOOKS)
         self.assertNotIn("PlayEVA", HOOKS)
