@@ -60,7 +60,7 @@ service->publish_event(event);
 
 ## 低电力与资金不足
 
-这两个事件只由 `HouseClass::AI` 的原生 EVA 条件触发，不是每帧状态差分；进入对局后的第一帧不会补报既有状态。
+这两个事件只由 `HouseClass::AI` 的原生 EVA 条件触发，不是状态差分；`insufficient_funds` 在低资金期间只发一次边沿，资金恢复后重新武装。
 
 | 事件 | 触发 | `data` |
 | --- | --- | --- |

@@ -347,6 +347,17 @@ class RunnerTests(unittest.TestCase):
             self.assertIn("'cell': {'x': 1, 'y': 2}", result["stdout"])
             self.assertEqual(port.right_clicks, 1)
 
+    def test_write_receipt_has_five_fields(self):
+        port = FakePort()
+        with tempfile.TemporaryDirectory() as home:
+            result = GamePythonRunner(port, Path(home)).run(
+                code="print(game.commands.move([1], (10, 20)))",
+                file=None, timeout_s=10)
+            self.assertEqual(result["status"], "ok")
+            for key in ("'submitted'", "'executed'", "'changed'",
+                        "'reason'", "'dropped'", "'details'"):
+                self.assertIn(key, result["stdout"])
+
     def test_commands_reset_before_dispatch(self):
         port = FakePort()
         with tempfile.TemporaryDirectory() as home:

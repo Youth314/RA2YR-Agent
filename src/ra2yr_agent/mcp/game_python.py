@@ -12,6 +12,7 @@ import threading
 from pathlib import Path
 from typing import Any, Mapping
 
+from ra2yr_agent.engine_port.errors import ActionError
 from ra2yr_agent.game_api import GameAPI
 from ra2yr_agent.game_commands import GameCommands
 from ra2yr_agent.paths import REPO_ROOT
@@ -172,17 +173,26 @@ class GamePythonRunner:
 
     @staticmethod
     def _normalize_write(value: Any) -> Any:
-        if not isinstance(value, dict) or "executed" in value:
+        if not isinstance(value, dict):
+            return value
+        if (value.get("submitted") in {"all", "none", "partial", "unknown"}
+                and value.get("executed") in {"all", "none", "partial", "unknown"}):
             return value
         raw_submitted = value.get("submitted")
         if isinstance(raw_submitted, bool):
             submitted = "all" if raw_submitted else "none"
-        else:
+        elif "submitted" in value:
             submitted = "unknown"
+        else:
+            submitted = "all" if value.get("executed") is not False else "none"
         outcome = value.get("outcome")
-        executed = {"ok": "all", "partial": "partial", "rejected": "none",
-                    "unknown": "unknown"}.get(outcome,
-                                               "all" if submitted == "all" else "none")
+        raw_executed = value.get("executed")
+        if isinstance(raw_executed, bool):
+            executed = "all" if raw_executed else "none"
+        else:
+            executed = {"ok": "all", "partial": "partial", "rejected": "none",
+                        "unknown": "unknown"}.get(
+                            outcome, "all" if submitted == "all" else "none")
         reason = value.get("reason")
         if reason is None and outcome == "rejected":
             reason = "rejected"
@@ -275,19 +285,20 @@ class GamePythonRunner:
             observed = self._port._objects.get(pointer)
             if observed is not None and not bool(getattr(
                     observed, "can_be_primary_factory", False)):
-                return {"building_id": building, "submitted": False,
-                        "outcome": "rejected", "changed": False,
-                        "warning": "building type cannot lead a production line; "
-                                   "primary factory only applies to production "
-                                   "buildings and construction yards"}
+                return receipt(submitted="none", executed="none",
+                               changed=False, reason="rejected",
+                               building_id=building,
+                               warning="building type cannot lead a production line")
             if observed is not None and bool(getattr(observed, "is_primary_factory", False)):
                 return {"building_id": building, "submitted": False,
                         "changed": False, "reason": "no_op"}
             self._select([building])
-            ui = self._port.ui_click_object(
-                object_id=building, cell=self._cells().cell_of(building))
-            return {"building_id": building, "submitted": True,
-                    "changed": True, "ui": self._result(ui)}
+            ui = self._result(self._port.ui_click_object(
+                object_id=building, cell=self._cells().cell_of(building)))
+            clicked = bool(ui.get("clicked", ui.get("submitted", True)))
+            return receipt(submitted="all" if ui.get("submitted", True) else "none",
+                           executed="all" if clicked else "none",
+                           changed=None, building_id=building, ui=ui)
         if method == "commands.produce":
             count = int(params.get("count", 1))
             if count < 1:
@@ -295,21 +306,27 @@ class GamePythonRunner:
             type_name = str(params["type"])
             sidebar = self._sidebar()
             item, tab = sidebar.resolve(type_name)
+            clicks = []
             for index in range(count):
-                sidebar.click(item, tab)
+                clicks.append(sidebar.click(item, tab))
                 if index + 1 < count:
                     self._port.wait_frames(1, timeout=2)
+            confirmed = sum(1 for click in clicks
+                            if click.get("clicked", True))
+            submitted = ("all" if confirmed == count else
+                         "none" if confirmed == 0 else "partial")
             return receipt(
-                submitted="all", executed="all", changed=None,
-                requested=count, line=item.get("line", ""),
-                type=type_name)
+                submitted=submitted, executed=submitted, changed=None,
+                requested=count, confirmed=confirmed,
+                line=item.get("line", ""), type=type_name)
         if method in {"commands.pause", "commands.resume", "commands.cancel"}:
             sidebar = self._sidebar()
             type_name = str(params["type"])
             item, tab = sidebar.resolve(type_name)
             status = self._port.production_status(type=type_name)
             if status["total"] == 0:
-                raise GamePythonError(
+                raise ActionError(
+                    "not_in_production",
                     f'"{type_name}" is not in production; the cameo would only queue a new item')
             current = status.get("factory_current") or {}
             is_current = bool(status.get("is_current"))
@@ -320,41 +337,59 @@ class GamePythonRunner:
                 if params.get("all"):
                     if not status.get("paused"):
                         sidebar.click(active_item, active_tab, right_click=True)
+                        self._port.wait_frames(2, timeout=2)
                     ui = sidebar.click(active_item, active_tab, right_click=True,
                                        shift=True)
                 else:
                     ui = sidebar.click(active_item, active_tab, right_click=True)
-                return receipt(submitted="all", executed="all", changed=None,
-                               type=type_name, all=bool(params.get("all")),
-                               ui=self._result(ui))
+                result = self._result(ui)
+                submitted = "all" if result.get("submitted", True) else "none"
+                return receipt(submitted=submitted, executed=submitted,
+                               changed=None, type=type_name,
+                               all=bool(params.get("all")), ui=result)
             if method == "commands.pause":
                 if status.get("paused"):
                     return receipt(submitted="none", executed="none",
                                    changed=False, reason="no_op")
                 ui = sidebar.click(active_item, active_tab, right_click=True)
-                return receipt(submitted="all", executed="all", changed=None,
-                               type=type_name, ui=self._result(ui))
+                result = self._result(ui)
+                submitted = "all" if result.get("submitted", True) else "none"
+                return receipt(submitted=submitted, executed=submitted,
+                               changed=None, type=type_name, ui=result)
             if not status.get("paused"):
-                raise GamePythonError(
+                raise ActionError(
+                    "not_ready",
                     "the line is not paused; left click would queue another item")
             ui = sidebar.click(active_item, active_tab)
-            return receipt(submitted="all", executed="all", changed=None,
-                           type=type_name, resumed=True, ui=self._result(ui))
+            result = self._result(ui)
+            submitted = "all" if result.get("submitted", True) else "none"
+            return receipt(submitted=submitted, executed=submitted,
+                           changed=None, type=type_name, resumed=True, ui=result)
         if method == "commands.place":
             cell = tuple(int(v) for v in params["cell"])
             type_name = str(params["type"])
             status = self._port.production_status(type=type_name)
             if not status.get("ready_to_place"):
-                raise GamePythonError(
+                raise ActionError(
+                    "not_ready",
                     f'"{type_name}" is not ready to place (no completed building)')
             sidebar = self._sidebar()
             item, tab = sidebar.resolve(type_name)
-            sidebar.click(item, tab)
-            ui = self._api_layer().click(cell)
+            cameo = sidebar.click(item, tab)
+            if not cameo.get("clicked", True):
+                return receipt(submitted="none", executed="none",
+                               changed=False, reason="not_sent",
+                               type=type_name)
+            ui = self._result(self._api_layer().click(cell))
+            if not ui.get("submitted", True):
+                return receipt(submitted="all", executed="none",
+                               changed=None, reason="not_sent",
+                               cell={"x": cell[0], "y": cell[1]},
+                               type=type_name, ui=ui)
             return receipt(
                 submitted="all", executed="all", changed=None,
                 cell={"x": cell[0], "y": cell[1]},
-                type=type_name, ui=self._result(ui))
+                type=type_name, ui=ui)
         if method == "commands.fire":
             if (params.get("cell") is None) == (params.get("target_id") is None):
                 raise GamePythonError("exactly one of cell or target_id is required")
@@ -370,7 +405,8 @@ class GamePythonRunner:
                 raise GamePythonError(
                     f"no superweapon type {index} is granted to the local player")
             if not power.get("charged"):
-                raise GamePythonError(
+                raise ActionError(
+                    "not_charged",
                     f"superweapon type {index} is not charged yet")
             if index in (3, 4):
                 raise GamePythonError(
@@ -382,10 +418,12 @@ class GamePythonRunner:
             ui = self._port.ui_superweapon(
                 index=index, cell=cell,
                 target_id=params.get("target_id"))
-            return receipt(submitted="all", executed="all", changed=None,
-                           fired=None, charged=None, index=index,
-                           cell={"x": cell[0], "y": cell[1]},
-                           ui=self._result(ui))
+            result = self._result(ui)
+            fired = result.get("fired")
+            executed = "all" if result.get("submitted", True) else "none"
+            return receipt(submitted=executed, executed=executed,
+                           changed=None, fired=fired, charged=None, index=index,
+                           cell={"x": cell[0], "y": cell[1]}, ui=result)
         if method == "commands.chronosphere":
             source = tuple(int(v) for v in params["source"])
             target = tuple(int(v) for v in params["target"])
@@ -404,7 +442,7 @@ class GamePythonRunner:
                                  ((player or {}).get("superweapons") or ())
                                  if int(row.get("type", -1)) == 3), None)
             if source_power is None or not source_power.get("charged"):
-                raise GamePythonError("Chronosphere is not charged")
+                raise ActionError("not_charged", "Chronosphere is not charged")
             # Use the real player gesture: tab -> cameo -> source -> target.
             # ui_superweapon alone sets 0x11B8 but does not run the cameo's
             # full arming path, so the engine never enters stage 2.
@@ -483,10 +521,10 @@ class GamePythonRunner:
                     "second": self._result(second)}
         if method == "commands.beacon_place":
             cell = tuple(int(v) for v in params["cell"])
-            ui = self._port.ui_beacon_place(cell)
-            return {"submitted": True, "changed": None,
-                    "cell": {"x": cell[0], "y": cell[1]},
-                    "ui": self._result(ui)}
+            ui = self._result(self._port.ui_beacon_place(cell))
+            submitted = "all" if ui.get("submitted", True) else "none"
+            return {"submitted": submitted, "changed": None,
+                    "cell": {"x": cell[0], "y": cell[1]}, "ui": ui}
         if method == "commands.beacon_remove":
             slot = params.get("slot")
             cell = (tuple(int(v) for v in params["cell"])
@@ -500,11 +538,13 @@ class GamePythonRunner:
                     raise GamePythonError(f"no local beacon in slot {slot}")
                 if cell is None:
                     cell = (int(own[0]["cell_x"]), int(own[0]["cell_y"]))
-            ui = self._port.ui_beacon_select(cell)
-            deleted = self._port.ui_command(name="Delete")
-            return {"submitted": True, "changed": None,
+            selected = self._result(self._port.ui_beacon_select(cell))
+            deleted = self._result(self._port.ui_command(name="Delete"))
+            submitted = ("all" if selected.get("submitted", True)
+                         and deleted.get("submitted", True) else "none")
+            return {"submitted": submitted, "changed": None,
                     "slot": slot, "cell": {"x": cell[0], "y": cell[1]},
-                    "ui": self._result(deleted)}
+                    "ui": deleted}
         if method == "commands.beacon_text":
             slot = params.get("slot")
             cell = params.get("cell") or (None, None)
@@ -846,18 +886,35 @@ class GamePythonRunner:
                     }
                 message = json.loads(line)
                 if message.get("type") == "rpc":
-                    try:
-                        remaining = (max(0.1, self._deadline - __import__("time").monotonic())
-                                     if getattr(self, "_deadline", None) is not None else None)
-                        if remaining is not None:
-                            message["rpc_timeout"] = remaining
-                        value = self._rpc(message["method"], message.get("params", {}))
-                        reply = {"ok": True, "result": value}
-                    except Exception as error:  # noqa: BLE001 - report to worker
-                        reply = {"ok": False,
-                                 "error": f"{type(error).__name__}: {error}"}
-                    self._proc.stdin.write(json.dumps(reply) + "\n")
-                    self._proc.stdin.flush()
+                    remaining = (max(0.1, self._deadline - __import__("time").monotonic())
+                                 if getattr(self, "_deadline", None) is not None else None)
+
+                    def serve_rpc() -> None:
+                        try:
+                            value = self._rpc(message["method"],
+                                              message.get("params", {}))
+                            reply = {"ok": True, "result": value}
+                        except Exception as error:  # noqa: BLE001
+                            reply = {"ok": False,
+                                     "error": f"{type(error).__name__}: {error}"}
+                        try:
+                            self._proc.stdin.write(json.dumps(reply) + "\n")
+                            self._proc.stdin.flush()
+                        except Exception:  # parent may have timed out/closed
+                            pass
+
+                    rpc_thread = threading.Thread(target=serve_rpc, daemon=True)
+                    rpc_thread.start()
+                    rpc_thread.join(remaining)
+                    if rpc_thread.is_alive():
+                        self.close()
+                        return {
+                            "status": "timeout", "stdout": "", "stderr": "",
+                            "exception": {"type": "Timeout",
+                                          "message": "game_python RPC timed out"},
+                            "last_call_may_have_submitted": True,
+                            "workspace": str(self._workspace), "reset": bool(reset),
+                        }
                 elif (message.get("type") == "result" and
                       message.get("run_id") == run_id):
                     self._last_used = __import__("time").monotonic()

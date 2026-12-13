@@ -224,7 +224,7 @@ finally:
     game.ui.set_mode("sell", False)
 ```
 
-预期：不应出现 `fired:true` 但超武未消耗；应为 `fired:false/outcome:"rejected"` 或明确错误。
+预期：不应出现 `fired:true` 但超武未消耗；应为 `executed:"all"` 且 `changed:null`，并说明需要调用方观察充能；或明确错误。
 
 ### D12 超时空 UI
 

@@ -81,6 +81,9 @@ struct GameDataYR {
   std::map<int, int> harvester_attacked_at;
   // Buildings already reported as destroyed; one event per object per match.
   std::map<int, bool> buildings_destroyed;
+  // Native insufficient-funds condition is level-triggered; publish one edge
+  // per low-funds period so a full AI tick cannot flood the event queue.
+  bool insufficient_funds_announced{false};
 };
 
 /// Singleton

@@ -48,6 +48,11 @@ class EvaSourceContractTests(unittest.TestCase):
         for effect in ("power", "cash", "radar", "tech", "superweapon"):
             self.assertIn(f'return "{effect}"', HOOKS)
 
+    def test_insufficient_funds_is_edge_triggered(self):
+        self.assertIn("insufficient_funds_announced", HEADER)
+        self.assertIn("insufficient_funds_announced = true", HOOKS)
+        self.assertIn("insufficient_funds_announced = false", HOOKS)
+
     def test_installer_signature_buffer_fits_longest_p0_hook(self):
         self.assertIn("unsigned char original[32]{};", INSTALLER)
         self.assertNotIn("unsigned char original[8]{};", INSTALLER)

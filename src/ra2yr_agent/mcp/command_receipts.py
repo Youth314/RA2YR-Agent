@@ -12,6 +12,7 @@ from typing import Any, Literal
 
 from ra2yr_agent.engine.ra2yrcpp.async_client import (
     RA2YRCppNotSent, RA2YRCppRejected, RA2YRCppUnknown)
+from ra2yr_agent.engine.ra2yrcpp.commands import UiSequenceError
 from ra2yr_agent.engine_port.errors import ActionError
 from ra2yr_agent.game_api.api import (
     IdentityExpired, NoUsableMembers, StepFailed, SubmittedUnknown)
@@ -143,8 +144,9 @@ def from_error(error: BaseException, *, sent: bool | None = None) -> dict[str, A
     if isinstance(error, (RA2YRCppUnknown, SubmittedUnknown)):
         return receipt(submitted="unknown", executed="unknown",
                        reason="transport_unknown")
-    if isinstance(error, StepFailed):
-        executed: Executed = "none" if error.step == 0 else "partial"
+    if isinstance(error, (StepFailed, UiSequenceError)):
+        step = int(getattr(error, "step", 0))
+        executed: Executed = "none" if step == 0 else "partial"
         return receipt(submitted="all", executed=executed,
-                       reason="step_failed", failed_step=error.step)
+                       reason="step_failed", failed_step=step)
     raise error

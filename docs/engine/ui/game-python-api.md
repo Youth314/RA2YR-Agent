@@ -75,7 +75,7 @@
 - `commands.repair(building_ids, on=True) -> dict`：设置维修状态；进入维修模式逐座点击，只点击当前状态与目标不同的建筑
 - `commands.sell(building_ids) -> dict`：批量变卖建筑（进入变卖模式逐座点击）。变卖有动画，建筑消失和退款到账通常要等约 80 帧；回执只表示提交。
 - `commands.set_rally(building_id, cell) -> dict`：设置建筑集结点
-- `commands.primary(building_id) -> dict`：设主工厂；只有 `can_be_primary_factory=true` 的建筑（生产建筑或建造厂）可以设置，其他类型返回 `submitted:false/outcome:"rejected"` 并说明原因；已经是主工厂时返回 `changed=false` 且不点击，不会取消
+- `commands.primary(building_id) -> dict`：设主工厂；只有 `can_be_primary_factory=true` 的建筑（生产建筑或建造厂）可以设置，其他类型返回 `submitted="none"`、`reason="rejected"`；已经是主工厂时返回 `submitted="none"`、`executed="none"`、`reason="no_op"`，不点击。
 - `commands.redeploy(building_id, cell) -> dict`：选中基地车后点击目标格，收起并移动
 - `commands.deploy` 已覆盖建筑撤驻军，不再单独提供 `unload` 方法
 
@@ -84,13 +84,13 @@
 - `commands.produce(type, count=1) -> dict`：左键点击侧栏 cameo `count` 次，**每次点击间隔 1 帧**；只返回提交回执，不等待或轮询生产结果。需要确认时由调用方查询 `observe.production_status`。
 - `commands.pause(type) -> dict`：右键一次暂停，进度保留
 - `commands.resume(type) -> dict`：左键一次恢复；只恢复，不增加生产数量
-- `commands.cancel(type, all=False) -> dict`：`all=True` 会先暂停当前项，再 Shift+右键取消全部（这是游戏要求的手势）；就绪建筑右键取消并退款；在产时右键先暂停、再右键减一个，保持暂停；已暂停时右键减一个。`cancel`/`pause`/`resume` 都会等待并轮询最多约 30 帧再判断；观察不到变化时返回 `outcome:"unknown"`、`changed:null`，只表示“已提交但未确认”，不是失败。需要确认效果时，调用方隔若干帧再查 `production_status`
+- `commands.cancel(type, all=False) -> dict`：`all=True` 会先暂停当前项，再 Shift+右键取消全部（这是游戏要求的手势）；其余分支按状态右键。只返回提交回执，不等待或轮询结果；需要确认时查询 `observe.production_status`。
 - `commands.place(type, cell) -> dict`：命令入口右键清理旧模式 → 点 READY 图标 → 点击目标格，由引擎最终判定；不再内部调用 `place_query`，也不等待观察结果。是否真正放置成功由调用方查询 `production_status` 或建筑状态确认。
 
 ### 超武与信标
 
-- `commands.fire(index, cell=None, target_id=None) -> dict`：发射超武；`index` 是 `observe.game_info` 里当前玩家 `superweapons` 的 `type`。必须先确认该类型已授予且 `charged=true`，否则拒绝；`cell` 与 `target_id` 二选一。命令入口会先右键清理残留模式/选中/放置并等待 5 帧，native 侧还会清 repair/sell/beacon/waypoint；发射后轮询 `charged` 是否变成 false；只有看到消耗才返回 `fired:true`，否则 `fired:false/outcome:"rejected"` 并说明可能被残留模式或无效目标吃掉。超时空（序号 3/4）请改用 `commands.chronosphere`；`commands.fire` 会明确拒绝。
-- `commands.chronosphere(source, target) -> dict`：两段式 UI：切到 armory 页 → 点 Chronosphere cameo（`31:3`）→ 点源格 → 点目标格；源格与目标格必须不同、都在地图内。返回 `fired/outcome`，只有源超武 `charged` 被观察到消耗才 `ok`；第二段进入后失败可能已消耗充能，不能重试。
+- `commands.fire(index, cell=None, target_id=None) -> dict`：发射超武；`index` 是 `observe.game_info` 里当前玩家 `superweapons` 的 `type`。必须先确认该类型已授予且 `charged=true`，否则拒绝；`cell` 与 `target_id` 二选一。只返回提交回执，不轮询充能；效果由调用方查询。超时空（序号 3/4）请改用 `commands.chronosphere`。
+- `commands.chronosphere(source, target) -> dict`：两段式 UI：切到超武页 → 点 Chronosphere cameo → 点源格 → 点目标格；源格与目标格必须不同、都在地图内。返回提交回执；第二段进入后失败可能已消耗充能，不能重试。
 - `commands.beacon_place(cell) -> dict`：开信标模式、点击、关模式。同一格已有信标（含己方/盟友）时直接拒绝，返回可读的 `beacon_occupied`（next_action=`choose_cell`），避免同格多信标无法按 slot 编辑
 - `commands.beacon_remove(slot=None, cell=None) -> dict`：选中信标后按 Delete；同格多信标必须传 `slot`
 - `commands.beacon_text(text, slot=None, cell=None) -> dict`：设置信标文本；这是显式保留的 native 例外

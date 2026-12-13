@@ -539,6 +539,7 @@ void prepare_match(MainData* main) {
   data->building_attacked_at.clear();
   data->harvester_attacked_at.clear();
   data->buildings_destroyed.clear();
+  data->insufficient_funds_announced = false;
 }
 
 }  // namespace
@@ -560,6 +561,7 @@ u32 __cdecl ra2yrcpp::hooks_yr::insufficient_funds(X86Regs* regs) noexcept {
     }
     const int money = static_cast<int>(owner->Available_Money());
     if (money >= 100) {
+      data->insufficient_funds_announced = false;
       return 0U;
     }
     int factory_count = 0;
@@ -573,8 +575,13 @@ u32 __cdecl ra2yrcpp::hooks_yr::insufficient_funds(X86Regs* regs) noexcept {
       }
     }
     if (factory_count <= 0) {
+      data->insufficient_funds_announced = false;
       return 0U;
     }
+    if (data->insufficient_funds_announced) {
+      return 0U;
+    }
+    data->insufficient_funds_announced = true;
     ra2yrproto::GameEvent event;
     event.set_event("insufficient_funds");
     event.set_frame(Unsorted::CurrentFrame);
