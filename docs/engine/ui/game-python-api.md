@@ -38,6 +38,8 @@
   | `veterancy` | `0=RECRUIT`, `1=VETERAN`, `2=ELITE`, `-1/None=未知` |
   | `mission` | `-1=NONE`, `0=SLEEP`, `1=ATTACK`, `2=MOVE`, `3=QUEUED_MOVE`, `4=RETREAT`, `5=GUARD`, `6=STICKY`, `7=ENTER`, `8=CAPTURE`, `9=EATEN`, `10=HARVEST`, `11=AREA_GUARD`, `12=RETURN`, `13=STOP`, `14=AMBUSH`, `15=HUNT`, `16=UNLOAD`, `17=SABOTAGE`, `18=CONSTRUCTION`, `19=SELLING`, `20=REPAIR`, `21=RESCUE`, `22=MISSILE`, `23=HARMLESS`, `24=OPEN`, `25=PATROL`, `26=PARADROP_APPROACH`, `27=PARADROP_OVERFLY`, `28=WAIT`, `29=ATTACK_MOVE`, `30=SPYPLANE_APPROACH`, `31=SPYPLANE_OVERFLY` |
 
+  默认字段为 `id/type_id/type_name/type_name_zh/is_mine/health/position`；`mission` **不默认**，未请求时为 `None`，不能解释成“没有任务”。`fields=["*"]` 返回全部字段；显式字段会自动补 `id/visible/observed_frame`。
+
   `deployed` 对步兵来自 `SequenceAnim` 27–30（Deploy/Deployed/DeployedFire/DeployedIdle），不使用 YRpp 虚函数。`weapon` 只对多炮塔/盖特类等会切换武器槽的单位有意义；GI 等单位返回 `None` 是正常的“不适用”，不是没有武器。`target` 只在引擎记录了当前攻击目标时出现，`None` 表示未知/没有目标，不等于“不会攻击”。
 公开 `id` 是随机不透明句柄，不是引擎 `UniqueID`；对象查询默认使用引擎侧可见对象 diff，断档/重连/帧回退时自动回退全量快照；命令涉及的玩家经济、信标、工厂等元数据仍走全量刷新。
 
@@ -46,7 +48,7 @@
 - `observe.player_state() -> dict`：当前玩家的身份、资金、电力与信标（`slot` 用于删除或改字）。
 - `observe.production_state() -> dict`：按侧边栏顺序返回六条产线；`has_factory` 只表示该产线是否设置了主工厂指针，**不是产线可用性**；`current` 是在产物品，`queue` 是后续队列，`ready_to_place` 表示建筑已完工等待放置。该投影按主工厂指针归线，主工厂指针为空时可能漏掉实际产线；`ready_to_place` 也可能比 `building_ready_to_place` 事件晚一帧。需要可靠状态时用 `observe.production_status(type)`。
 - `observe.production_status(type) -> dict`：按类型扫描己方工厂，返回 `current`、`factory_current`、`is_current`、`queued`、`total`、`paused`、`on_hold`、`ready_to_place`，不依赖主工厂指针。`paused` 按引擎的 suspended 标志判断，包含“队列存在但 current 为空”的暂停状态。
-- `observe.list_buildable(**filters) -> dict`：可建造类型及可用状态；filters：`include_unavailable`、`kind`、`line`。
+- `observe.list_buildable(**filters) -> dict`：可建造类型及可用状态；filters：`include_unavailable`、`kind`、`line`、`fields`。`fields` 只筛选 `items[]` 的 `type_id/type_name/kind/line/cost/tech_level/available`，默认全部；`house_unique_id/buildable/returned` 始终保留。
 - `observe.map_cells(x, y, width=1, height=1, fields=None) -> dict`：读取矩形地图区域，一次最多 1024 格；`fields` 省略时返回 `land_type`、`shrouded`、`visible`。
 - `observe.building_footprint(id) -> dict`：返回该建筑实际占用的地图格 `cells`，来自引擎快照的逐格对象链表（含朝向/非对称占地）；只含当前快照可见或已探索的格子。
 - `observe.place_query(type, cells) -> dict`：引擎的放置预检，`cells` 是**点击格**；内部换算成 foundation 左上角再检查。返回 `legal` 候选格和逐格 `verdicts`（`proximity`、`proximity_extra`、`can_place`、整块 `reason` 与整块占地的 `cells`：每格 `green`、`shrouded`、`can_exist`、`reason`）。`legal` 要求三项全真；`cells` 只表示预览色块，不包含 `can_place`；`can_exist` 是引擎逐格 `CanThisExistHere` 判定（对象、覆盖物/墙、斜坡、地形可建）；`proximity=false`（超出建造范围）时不返回 `cells`，`reason` 为 `out_of_range`。一次最多 1024 格；地图外的格子固定三项 false，不会算 legal。它仍是**预检，不是最终保证**：最终以 `commands.place` 的引擎点击结果为准。

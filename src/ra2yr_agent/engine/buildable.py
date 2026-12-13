@@ -50,6 +50,7 @@ def readable_entries(response: Any) -> list[dict[str, Any]]:
 
 def project_buildable(
     response: Any, *, kind: str | None = None, line: str | None = None,
+    fields: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Turn a ListBuildable response into JSON-facing rows.
 
@@ -62,12 +63,20 @@ def project_buildable(
             continue
         if line is not None and item["line"] != line:
             continue
-        items.append({name: item[name] for name in READABLE_FIELDS})
-    items.sort(key=lambda item: (LINE_ORDER.get(item["line"], len(LINES)),
-                                 item["cost"], item["type_id"]))
+        selected = READABLE_FIELDS
+        if fields is not None and fields != ["*"]:
+            selected = tuple(fields)
+            unknown = set(selected) - set(READABLE_FIELDS)
+            if unknown:
+                raise ValueError(
+                    "unknown buildable fields: " + ", ".join(sorted(unknown)))
+        items.append((item, selected))
+    items.sort(key=lambda pair: (LINE_ORDER.get(pair[0]["line"], len(LINES)),
+                                 pair[0]["cost"], pair[0]["type_id"]))
+    rows = [{name: item[name] for name in selected} for item, selected in items]
     return {
         "house_unique_id": int(response.result_house_unique_id),
         "buildable": int(response.buildable_count),
-        "returned": len(items),
-        "items": items,
+        "returned": len(rows),
+        "items": rows,
     }

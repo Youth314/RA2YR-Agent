@@ -564,7 +564,7 @@ class EnginePort:
 
     def list_buildable(
         self, *, include_unavailable: bool = False, kind: str | None = None,
-        line: str | None = None,
+        line: str | None = None, fields: list[str] | None = None,
     ) -> dict[str, Any]:
         """Return the types the engine lets the local player build now."""
         if not isinstance(include_unavailable, bool):
@@ -577,7 +577,7 @@ class EnginePort:
         frame = self._frame
         with self._reader_lock:
             response = self._reader.list_buildable(include_unavailable=include_unavailable)
-        result = project_buildable(response, kind=kind, line=line)
+        result = project_buildable(response, kind=kind, line=line, fields=fields)
         result["frame"] = frame
         return result
 
