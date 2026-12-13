@@ -19,6 +19,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <fstream>
 
 #include <intrin.h>
 #include <functional>
@@ -52,6 +53,26 @@ inline void trace(const char* what, unsigned long long detail = 0U,
       std::chrono::high_resolution_clock::now().time_since_epoch().count());
   std::fprintf(handle, "%llu %s %llu %llu\n", stamp, what, detail, extra);
   std::fflush(handle);
+}
+
+/// Diagnostic switches: an empty marker file in the game directory turns a
+/// subsystem off so a crash can be attributed to it without a rebuild. The
+/// answer is cached on first use; creating the marker later has no effect.
+inline bool event_hooks_disabled() {
+  static const bool disabled =
+      std::ifstream("ra2yrcpp-no-event-hooks").good();
+  return disabled;
+}
+
+inline bool superweapon_hook_disabled() {
+  static const bool disabled =
+      std::ifstream("ra2yrcpp-no-superweapon-hook").good();
+  return disabled;
+}
+
+inline bool state_save_disabled() {
+  static const bool disabled = std::ifstream("ra2yrcpp-no-state-save").good();
+  return disabled;
 }
 
 /// True when the calling thread's stack pointer no longer lies inside the

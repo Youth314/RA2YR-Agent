@@ -1580,7 +1580,9 @@ DEFINE_HOOK(0x55de4f, GameLoopBegin, 0x7) {
   }
 
   // Save state
-  StateSave::get()->execute();
+  if (!state_save_disabled()) {
+    StateSave::get()->execute();
+  }
   GameCommandData::get()->start_work();
   if (started) {
     try {

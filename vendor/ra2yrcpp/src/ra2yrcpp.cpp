@@ -98,6 +98,10 @@ static void install_loss_hooks(Main* main) {
 }
 
 static void install_attack_hooks(Main* main) {
+  if (hooks_yr::event_hooks_disabled()) {
+    eprintf("Skipping event hooks: ra2yrcpp-no-event-hooks marker present");
+    return;
+  }
   if (!IsProcessorFeaturePresent(PF_XMMI_INSTRUCTIONS_AVAILABLE)) {
     eprintf("Skipping attack hooks: SSE/FXSAVE unavailable");
     return;
@@ -173,8 +177,10 @@ static void install_attack_hooks(Main* main) {
 
   // 0x4468AD: start of the superweapon-detected block.
   constexpr unsigned char detected_bytes[]{0x8B, 0x8D, 0x1C, 0x02, 0x00, 0x00};
-  install({0x4468AD, sizeof(detected_bytes), "SuperWeaponDetected"},
-          hooks_yr::superweapon_detected, detected_bytes);
+  if (!hooks_yr::superweapon_hook_disabled()) {
+    install({0x4468AD, sizeof(detected_bytes), "SuperWeaponDetected"},
+            hooks_yr::superweapon_detected, detected_bytes);
+  }
 
   // 0x449CDB: local completed sale before EVA_StructureSold.
   constexpr unsigned char sold_bytes[]{
@@ -192,6 +198,10 @@ static void install_attack_hooks(Main* main) {
 }
 
 static void install_radar_event_hook(Main* main) {
+  if (hooks_yr::event_hooks_disabled()) {
+    eprintf("Skipping radar hook: ra2yrcpp-no-event-hooks marker present");
+    return;
+  }
   // 0x65FA70 RadarEventClass::Create: push ebp; mov ebp,esp; and esp,-8;
   // sub esp,0xc; push ebx; push esi; push edi. All twelve bytes are whole
   // instructions without absolute operands, which is what Hook copies. The
