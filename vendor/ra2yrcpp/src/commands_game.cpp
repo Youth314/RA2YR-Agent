@@ -1276,6 +1276,26 @@ void apply_mode(void* display, int mode, bool on) {
 int dispatch_click(void* display, const CellStruct& cell, ObjectClass* target) {
   auto* bytes = reinterpret_cast<unsigned char*>(display);
   *reinterpret_cast<CellStruct*>(bytes + 0x1174) = cell;
+  // The click handler recomputes 0x1180 for the click cell but reads 0x1181
+  // from the last hover update, which is keyed to the real mouse cell. Refresh
+  // it for the click cell so a valid target is not rejected because the mouse
+  // happens to rest on a shrouded cell.
+  auto* current_building = *reinterpret_cast<void**>(bytes + 0x11A4);
+  auto* current_type = *reinterpret_cast<BuildingTypeClass**>(bytes + 0x11A8);
+  auto* foundation = *reinterpret_cast<CellStruct**>(bytes + 0x117C);
+  if (current_building != nullptr && current_type != nullptr &&
+      foundation != nullptr) {
+    const unsigned house_index = *reinterpret_cast<unsigned*>(bytes + 0x11AC);
+    CellStruct top_left{};
+    top_left.X = static_cast<short>(
+        cell.X + *reinterpret_cast<short*>(bytes + 0x1178));
+    top_left.Y = static_cast<short>(
+        cell.Y + *reinterpret_cast<short*>(bytes + 0x117A));
+    using SomeCheckFn = bool(__thiscall*)(
+        void*, BuildingTypeClass*, unsigned, CellStruct*, CellStruct*);
+    bytes[0x1181] = reinterpret_cast<SomeCheckFn>(0x4A9070)(
+        display, current_type, house_index, foundation, &top_left) ? 1 : 0;
+  }
   const CoordStruct coord = CellClass::Cell2Coord(cell);
   using DecideFn = int(__thiscall*)(void*, const CellStruct*, void*, unsigned);
   const int action = reinterpret_cast<DecideFn>(0x692610)(
