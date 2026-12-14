@@ -19,6 +19,13 @@ export function readEnvelope(params) {
         ...(typeof candidate.frame === 'number' ? { frame: candidate.frame } : {}),
         ...(typeof candidate.urgent === 'boolean' ? { urgent: candidate.urgent } : {}),
         ...(candidate.data === undefined ? {} : { data: candidate.data }),
+        ...(typeof candidate.event === 'string' && candidate.event !== ''
+            ? { event: candidate.event } : {}),
+        ...(typeof candidate.id === 'number' ? { id: candidate.id } : {}),
+        ...(typeof candidate.interrupt === 'boolean' ? { interrupt: candidate.interrupt } : {}),
+        ...(typeof candidate.subscription === 'string' && candidate.subscription !== ''
+            ? { subscription: candidate.subscription } : {}),
+        ...(candidate.perception === undefined ? {} : { perception: candidate.perception }),
         ...(typeof candidate.target === 'string' && candidate.target !== ''
             ? { target: candidate.target } : {}),
         ...(typeof candidate.match === 'string' && candidate.match !== ''

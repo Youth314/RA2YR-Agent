@@ -12,6 +12,16 @@ export interface NoticeEnvelope {
   readonly frame?: number
   readonly data?: unknown
   readonly urgent?: boolean
+  /** Event name as the server recorded it; mirrors the polled ledger entry. */
+  readonly event?: string
+  /** Ledger id of the event, so a notice can be reconciled with poll results. */
+  readonly id?: number
+  /** True when the event interrupted the game loop. */
+  readonly interrupt?: boolean
+  /** Name of the subscription that matched. */
+  readonly subscription?: string
+  /** EVA hints for the fact, as a list of {key} objects. */
+  readonly perception?: unknown
   /** Session that currently controls the seat this notice belongs to. */
   readonly target?: string
   /** Match registration that produced the notice; prevents cross-match delivery. */
@@ -29,6 +39,13 @@ export function readEnvelope(params: unknown): NoticeEnvelope | undefined {
     ...(typeof candidate.frame === 'number' ? { frame: candidate.frame } : {}),
     ...(typeof candidate.urgent === 'boolean' ? { urgent: candidate.urgent } : {}),
     ...(candidate.data === undefined ? {} : { data: candidate.data }),
+    ...(typeof candidate.event === 'string' && candidate.event !== ''
+      ? { event: candidate.event } : {}),
+    ...(typeof candidate.id === 'number' ? { id: candidate.id } : {}),
+    ...(typeof candidate.interrupt === 'boolean' ? { interrupt: candidate.interrupt } : {}),
+    ...(typeof candidate.subscription === 'string' && candidate.subscription !== ''
+      ? { subscription: candidate.subscription } : {}),
+    ...(candidate.perception === undefined ? {} : { perception: candidate.perception }),
     ...(typeof candidate.target === 'string' && candidate.target !== ''
       ? { target: candidate.target } : {}),
     ...(typeof candidate.match === 'string' && candidate.match !== ''
