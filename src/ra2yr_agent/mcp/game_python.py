@@ -222,7 +222,7 @@ class GamePythonRunner:
             if is_write:
                 if isinstance(error, GamePythonError):
                     return receipt(submitted="none", executed="none",
-                                   reason="command_failed")
+                                   reason="command_failed", message=str(error))
                 return from_error(error)
             raise
 

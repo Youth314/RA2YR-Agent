@@ -598,30 +598,35 @@ class EnginePort:
                 "no active match; wait for in_game before issuing commands",
                 retryable=True)
 
-    def _resolve_type(self, requested: str) -> dict[str, Any]:
+    def _find_type(self, requested: str) -> dict[str, Any] | None:
         """Look the type up in the engine's own buildable list.
 
         The list omits permanently unbuildable types even with
         ``include_unavailable``; a missing entry therefore cannot distinguish a
-        wrong name from unmet prerequisites or tech level.
+        wrong name from unmet prerequisites or tech level, so callers that poll
+        decide for themselves whether a miss is an error.
         """
         with self._reader_lock:
             response = self._reader.list_buildable(include_unavailable=True)
         matches = select_type(readable_entries(response), requested,
                               fields=(TYPE_ID, TYPE_NAME))
-        if not matches:
-            raise ValueError(
-                f'"{requested}" is not in this player\'s current buildable list; '
-                "check the name, or whether its prerequisites and tech level are "
-                "met; list_buildable(include_unavailable=true) omits permanently "
-                "unbuildable types")
         if len(matches) > 1:
             candidates = ", ".join(
                 sorted(str(item.get(TYPE_ID) or item.get(TYPE_NAME))
                        for item in matches))
             raise ValueError(
                 f'type "{requested}" is ambiguous ({candidates}); use a type_id')
-        return matches[0]
+        return matches[0] if matches else None
+
+    def _resolve_type(self, requested: str) -> dict[str, Any]:
+        item = self._find_type(requested)
+        if item is None:
+            raise ValueError(
+                f'"{requested}" is not in this player\'s current buildable list; '
+                "check the name, or whether its prerequisites and tech level are "
+                "met; list_buildable(include_unavailable=true) omits permanently "
+                "unbuildable types")
+        return item
 
     def _line_row(self, line: str) -> dict[str, Any]:
         return next(row for row in self._production_rows() if row["line"] == line)
@@ -633,7 +638,15 @@ class EnginePort:
         the house's primary-factory pointers, so it can hide an active line.
         This scan uses the factories' current/queued types directly.
         """
-        item = self._resolve_type(type)
+        item = self._find_type(type)
+        if item is None:
+            # A poll must not break on a typo or a permanently unbuildable
+            # type; the row says the type is not listed and nothing is running.
+            return {"type": type, "type_id": None, "line": None,
+                    "has_factory": False, "current": None,
+                    "factory_current": None, "is_current": False,
+                    "queued": 0, "total": 0, "paused": False,
+                    "on_hold": False, "ready_to_place": False, "listed": False}
         self.refresh_state(force=True)
         matches = []
         for factory in self._factories:
@@ -658,7 +671,7 @@ class EnginePort:
                     "has_factory": False, "current": None,
                     "factory_current": None, "is_current": False,
                     "queued": 0, "total": 0, "paused": False,
-                    "on_hold": False, "ready_to_place": False}
+                    "on_hold": False, "ready_to_place": False, "listed": True}
         factory, current_entry, current, queued = next(
             (match for match in matches if match[2] is not None), matches[0])
         total = sum((1 if match[2] is not None else 0) + match[3]
@@ -681,6 +694,7 @@ class EnginePort:
             "paused": bool(getattr(factory, "is_suspended", False) and not ready),
             "on_hold": bool(getattr(factory, "on_hold", False)),
             "ready_to_place": ready,
+            "listed": True,
         }
 
     @staticmethod
@@ -723,7 +737,7 @@ class EnginePort:
             "type_id": item["type_id"],
             "type_name": item["type_name"],
             "requested": count,
-            "confirmed": int(response.accepted),
+            "enqueued": int(response.accepted),
             "cost_each": item["cost"],
         }
 

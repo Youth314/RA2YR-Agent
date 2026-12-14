@@ -125,11 +125,19 @@ def event_perception(event: str, data: Mapping[str, Any]) -> tuple[dict[str, Any
     if event == "building_infiltrated":
         effect = data.get("effect")
         role = data.get("role")
+        # Values mirror the engine's own infiltration branches: the shroud
+        # reset (radar), power sabotage, cash theft, the veteran promotion the
+        # barracks and war factory grant to later production, the hidden-unit
+        # unlock of a battle lab, and the superweapon reset.
         by_effect = {
             "radar": ("EVA_RadarSabotaged", "EVA_BuildingInfRadarSabotaged"),
             "power": ("EVA_PowerSabotaged", "EVA_EnemyBasePoweredDown"),
             "cash": ("EVA_CashStolen", "EVA_BuildingInfCashStolen"),
-            "tech": ("EVA_TechnologyStolen", "EVA_NewTechnologyAcquired"),
+            "infantry_veteran": ("EVA_TechnologyStolen",
+                                 "EVA_NewTechnologyAcquired"),
+            "vehicle_veteran": ("EVA_TechnologyStolen",
+                                "EVA_NewTechnologyAcquired"),
+            "unlock": ("EVA_TechnologyStolen", "EVA_NewTechnologyAcquired"),
         }
         if effect in by_effect:
             key = by_effect[effect][0 if role == "owner" else 1]

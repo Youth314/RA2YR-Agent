@@ -47,7 +47,7 @@
 - `observe.game_info() -> dict`：返回 `stage`、`frame`、`game_mode`、`players[]`、`unavailable_fields` 与结算后的 `match_scores`。玩家项含 `house_id`、`name`、`country_id`、`alive`、`defeated`、`current_player`、`start_credits`、`is_human_player`、`color`、`color_scheme`、`superweapons`；`superweapons` 在玩家行内，不在这层。
 - `observe.player_state() -> dict`：当前玩家的身份、资金、电力与信标（`slot` 用于删除或改字）。
 - `observe.production_state() -> dict`：按侧边栏顺序返回六条产线；`has_factory` 只表示该产线是否设置了主工厂指针，**不是产线可用性**；`current` 是在产物品，`queue` 是后续队列，`ready_to_place` 表示建筑已完工等待放置。该投影按主工厂指针归线，主工厂指针为空时可能漏掉实际产线；`ready_to_place` 也可能比 `building_ready_to_place` 事件晚一帧。需要可靠状态时用 `observe.production_status(type)`。
-- `observe.production_status(type) -> dict`：按类型扫描己方工厂，返回 `current`、`factory_current`、`is_current`、`queued`、`total`、`paused`、`on_hold`、`ready_to_place`，不依赖主工厂指针。`paused` 按引擎的 suspended 标志判断，包含“队列存在但 current 为空”的暂停状态。
+- `observe.production_status(type) -> dict`：按类型扫描己方工厂，返回 `current`、`factory_current`、`is_current`、`queued`、`total`、`paused`、`on_hold`、`ready_to_place`、`listed`，不依赖主工厂指针。`paused` 按引擎的 suspended 标志判断，包含“队列存在但 current 为空”的暂停状态。`listed=false` 表示该类型不在本玩家当前的可建造列表中（名字写错、前置/科技等级未满足，或永久不可造）；此时不抛错，其余字段为“没有产线”的空值。类型名有歧义（同时匹配多个 `type_id`）仍然抛错。
 - `observe.list_buildable(**filters) -> dict`：可建造类型及可用状态；filters：`include_unavailable`、`kind`、`line`、`fields`。`fields` 只筛选 `items[]` 的 `type_id/type_name/kind/line/cost/tech_level/available`，默认全部；`house_unique_id/buildable/returned` 始终保留。
 - `observe.map_cells(x, y, width=1, height=1, fields=None) -> dict`：读取矩形地图区域，一次最多 1024 格；`fields` 省略时返回 `land_type`、`shrouded`、`visible`。
 - `observe.building_footprint(id) -> dict`：返回该建筑实际占用的地图格 `cells`，来自引擎快照的逐格对象链表（含朝向/非对称占地）；只含当前快照可见或已探索的格子。
@@ -66,7 +66,7 @@
 - `commands.attack_move(unit_ids, cell) -> dict`：攻击移动（Ctrl+Shift）
 - 组命令（`move/attack/attack_move/guard/force_*`）在派发前剔除已消失成员；全部消失返回 `submitted="none"`、`executed="none"`、`reason="members_missing"` 与 `dropped`，命令层不自动重试。
 - `commands.guard(unit_ids, cell=None, target_id=None) -> dict`：守卫区域（`cell`）或目标（`target_id`）
-- `commands.stop(objects) -> dict`：S 命令，停止并恢复自动索敌
+- `commands.stop(objects) -> dict`：S 命令，停止并恢复自动索敌。矿车等自带 AI 的单位会立刻重新接回自己的任务（矿车回 `HARVEST`），`stop` 对它们通常不可持续，属于引擎行为。
 - `commands.deploy(objects) -> dict`：D 命令；单位部署/收起、运输卸载、建筑撤驻军。载具卸载只有在载具静止时才生效，移动中执行会无效（游戏机制）
 - `commands.scatter(objects) -> dict`：散开
 - `commands.enter(unit_ids, target_id) -> dict`：选中单位后点击目标；占领、渗透、维修、进入统一由引擎判定
@@ -84,7 +84,7 @@
 ### 生产与放置
 
 - `commands.produce(type, count=1) -> dict`：左键点击侧栏 cameo `count` 次，**每次点击间隔 1 帧**；只返回提交回执，不等待或轮询生产结果。需要确认时由调用方查询 `observe.production_status`。
-- `commands.pause(type) -> dict`：右键一次暂停，进度保留
+- `commands.pause(type) -> dict`：右键一次暂停，进度保留。对**已就绪的建筑**右键等于取消：会退款并撤掉这座待放置建筑，这是引擎行为；单位就绪窗口很短，通常看不到。
 - `commands.resume(type) -> dict`：左键一次恢复；只恢复，不增加生产数量
 - `commands.cancel(type, all=False) -> dict`：`all=True` 会先暂停当前项，再 Shift+右键取消全部（这是游戏要求的手势）；其余分支按状态右键。只返回提交回执，不等待或轮询结果；需要确认时查询 `observe.production_status`。
 - `commands.place(type, cell) -> dict`：命令入口右键清理旧模式 → 点 READY 图标 → 点击目标格，由引擎最终判定；不再内部调用 `place_query`，也不等待观察结果。是否真正放置成功由调用方查询 `production_status` 或建筑状态确认。
@@ -126,6 +126,8 @@
 - `events.unsubscribe(name) -> dict`：取消订阅
 - `events.list() -> list`：列出当前订阅
 - `events.poll(after_id=0, limit=100, types=None, where=None) -> dict`：读取该席位最近事件，返回 `events`、`latest_id`、`next_after_id`、`first_id`、`gap`、`dropped`；不会唤醒模型。每个席位独立编号，容量有界。
+
+  每条记录为 `{id, event, frame, data, interrupt, perception?}`。`perception` 是 `[{"key": "EVA_..."}]` 形式的列表，可以有多条也可以为空，只表示“这条事实对应哪条 EVA 提示”，不是事实来源，也不表示 EVA 已经播放。只有配置了 EVA 映射的事件才带 `perception`：`unit_lost`、`building_under_attack`、`harvester_under_attack`、`player_defeated`、`building_ready_to_place`、`low_power`、`insufficient_funds`、`superweapon_ready`、`superweapon_launched`、`superweapon_detected`、`building_captured`、`building_infiltrated`、`building_sold`、`unit_promoted`、`match_outcome`、`match_ended`。`unit_ready`、`building_destroyed`、`radar_event`、`superweapon_activated`、`match_loading`、`match_started`、`event_stream_gap`、`event_stream_resync_required` 都没有 `perception`。
 - `events.mute(name, on=True) -> dict`：按事件名或默认通知名静音；事件仍入账本，只是不产生通知。
 - `events.list_mutes() -> list`：列出静音名。
 - `clock.current_frame() -> dict`：轻量读取引擎当前帧，只读 `Unsorted::CurrentFrame`，不投影对象/地图；用于判断快照陈旧度。

@@ -42,11 +42,17 @@ class EvaSourceContractTests(unittest.TestCase):
         self.assertIn("if (type_index == 3)", HOOKS)
         self.assertIn("Type 3 is only source-cell selection", HOOKS)
 
-    def test_infiltration_effect_mapping_covers_power_variants(self):
-        for building_id in ("GAPOWR", "NAPOWR", "NANRCT", "YAPOWR", "CAPOWR"):
-            self.assertIn(f'id == "{building_id}"', HOOKS)
-        for effect in ("power", "cash", "radar", "tech", "superweapon"):
+    def test_infiltration_effect_follows_engine_type_flags(self):
+        # The engine branches on these flags itself, so a superweapon slot on a
+        # radar or a lab must not swallow the more specific effect.
+        for flag in ("type->Radar", "type->PowerBonus", "type->Storage",
+                     "type->GDIBarracks", "type->WeaponsFactory"):
+            self.assertIn(flag, HOOKS)
+        for effect in ("radar", "power", "cash", "infantry_veteran",
+                       "vehicle_veteran", "unlock", "superweapon"):
             self.assertIn(f'return "{effect}"', HOOKS)
+        for building_id in ("GATECH", "NATECH", "YATECH"):
+            self.assertIn(f'id == "{building_id}"', HOOKS)
 
     def test_insufficient_funds_is_edge_triggered(self):
         self.assertIn("insufficient_funds_announced", HEADER)

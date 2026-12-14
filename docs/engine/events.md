@@ -199,10 +199,25 @@ EVA 来源与 canonical 映射见 [EVA 来源](eva-sources.md)。P0 新增事件
 | --- | --- | --- |
 | `match_outcome` | 本机首次确定胜负，早于退出场景 | `house_id,result` |
 | `building_captured` | 工程车占领，旧/新主之一是本地 | `old_house_id,new_house_id,type_id,type_name,cell_x,cell_y,role,tech_building` |
-| `building_infiltrated` | 渗透通知被本地雷达接受，owner 或渗透者是本地 | `owner_house_id,infiltrator_house_id,type_id,type_name,cell_x,cell_y,role,effect`（effect 按建筑类型推导） |
+| `building_infiltrated` | 渗透通知被本地雷达接受，owner 或渗透者是本地 | `owner_house_id,infiltrator_house_id,type_id,type_name,cell_x,cell_y,role,effect`（effect 见下表） |
 | `superweapon_detected` | 敌方超武建筑完工/被本地发现 | `owner_house_id,type_id,type_name,cell_x,cell_y,sw_type,list_index` |
 | `building_sold` | 本地建筑完成出售 | `type_id,type_name,cell_x,cell_y` |
 | `unit_promoted` | 本地单位晋升老兵/精英 | `house_id,type_id,type_name,cell_x,cell_y,rank` |
+
+`building_infiltrated.effect` 按引擎自己的渗透分支（`FUN_004571e0` 读的建筑类型标志）分类，不按 `type_id` 列表：
+
+| `effect` | 判据 | 引擎效果 |
+| --- | --- | --- |
+| `radar` | `Radar` | 重置该玩家黑幕，已探索视野变黑；永久失去这一次已探索的视野，之后可重新探索 |
+| `power` | `PowerBonus > 0` | 电力破坏 |
+| `cash` | `Storage > 0` | 资金被盗（减半） |
+| `infantry_veteran` | 兵营标志（`GDIBarracks`/`NODBarracks`/`YuriBarracks`） | 之后生产的步兵出厂即老兵；不叠加；工程师、狗等不可升级单位不受影响 |
+| `vehicle_veteran` | `WeaponsFactory` | 之后生产的载具出厂即老兵（含直升机等）；不叠加 |
+| `unlock` | 作战实验室（`GATECH`/`NATECH`/`YATECH`） | 解锁该玩家的隐藏单位 |
+| `superweapon` | `SuperWeapon`/`SuperWeapon2` | 超武充能重置 |
+| `unknown` | 其他 | 无（复制中心、维修厂、指挥中心等不可被渗透） |
+
+`perception` 按 `role` 与 `effect` 选 EVA key：`radar`→`EVA_RadarSabotaged`/`EVA_BuildingInfRadarSabotaged`，`power`→`EVA_PowerSabotaged`/`EVA_EnemyBasePoweredDown`，`cash`→`EVA_CashStolen`/`EVA_BuildingInfCashStolen`，`infantry_veteran`/`vehicle_veteran`/`unlock`→`EVA_TechnologyStolen`/`EVA_NewTechnologyAcquired`，其余回落到 `EVA_BuildingInfiltrated`。`unlock` 的 EVA key 尚未实机核对。
 
 `superweapon_launched` 对超时空只发布 Type 4（目标/确认阶段）；Type 3 只是源点选择，可取消，不再作为发射事件。需要准备动作时另设 `superweapon_targeting`，不默认通知。
 

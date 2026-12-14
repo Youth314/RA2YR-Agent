@@ -945,28 +945,40 @@ u32 __cdecl ra2yrcpp::hooks_yr::building_captured(X86Regs* regs) noexcept {
 
 namespace {
 
+// The engine's infiltration routine (FUN_004571e0) branches on the building
+// type flags itself: Radar, PowerBonus, Storage and SuperWeapon decide which
+// effect it applies, so classification follows those flags instead of a
+// type-id table. A battle lab has no such flag, so it stays an id check.
 const char* infiltration_effect(const BuildingTypeClass* type) {
   if (type == nullptr || type->ID == nullptr) {
     return "unknown";
   }
-  if (type->SuperWeapon >= 0) {
-    return "superweapon";
-  }
-  const std::string id(type->ID, strnlen(type->ID, sizeof(type->ID)));
-  if (id == "GAPOWR" || id == "NAPOWR" || id == "NANRCT" ||
-      id == "YAPOWR" || id == "CAPOWR") {
-    return "power";
-  }
-  if (id == "GAREFN" || id == "NAREFN" || id == "YAREFN") {
-    return "cash";
-  }
-  if (id == "GARADR" || id == "NARADR" || id == "YARADR") {
+  if (type->Radar) {
+    // Radar towers, the Allied Air Force Command and Yuri's Psychic Sensor
+    // reset the owner's shroud: the explored map turns black again.
     return "radar";
   }
-  if (id == "GAPILE" || id == "NAHAND" || id == "YABRCK" ||
-      id == "GAWEAP" || id == "NAWEAP" || id == "YAWEAP" ||
-      id == "GATECH" || id == "NATECH" || id == "YATECH") {
-    return "tech";
+  if (type->PowerBonus > 0) {
+    return "power";
+  }
+  if (type->Storage > 0) {
+    return "cash";
+  }
+  if (type->GDIBarracks || type->NODBarracks || type->YuriBarracks) {
+    // Every infantry produced from now on leaves the barracks at veteran.
+    return "infantry_veteran";
+  }
+  if (type->WeaponsFactory) {
+    // Every vehicle produced from now on leaves the factory at veteran.
+    return "vehicle_veteran";
+  }
+  const std::string id(type->ID, strnlen(type->ID, sizeof(type->ID)));
+  if (id == "GATECH" || id == "NATECH" || id == "YATECH") {
+    // A battle lab unlocks its owner's hidden units.
+    return "unlock";
+  }
+  if (type->SuperWeapon >= 0 || type->SuperWeapon2 >= 0) {
+    return "superweapon";
   }
   return "unknown";
 }

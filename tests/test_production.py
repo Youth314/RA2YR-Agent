@@ -173,7 +173,7 @@ class PortCommandTests(unittest.TestCase):
     def test_units_queue_with_a_single_call(self):
         port, commands = self.make_port()
         result = port.produce(type="GI", count=3)
-        self.assertEqual(result["confirmed"], 3)
+        self.assertEqual(result["enqueued"], 3)
         self.assertEqual(result["line"], "infantry")
         self.assertEqual(commands.calls[0]["action"], "produce")
         self.assertEqual(commands.calls[0]["pointer"], 901)

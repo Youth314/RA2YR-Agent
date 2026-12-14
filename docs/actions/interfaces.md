@@ -75,7 +75,7 @@ Action 通过宿主传入的 `EnginePort` 实例调用游戏，所有方法使�
 
 ### `produce(*, type, count=1)`
 
-提交生产请求，返回 `line`、`type_id`、`type_name`、`requested`、`confirmed`、`cost_each`。`confirmed` 是引擎实际接受的条数；只要命令没有报错就与 `requested` 相同，不代表资金足够或生产能够完成。资金不足不会在提交时拒绝；需要资金策略时，由调用方用 `cost_each` 与 `get_player_state().money` 自行判断。建筑一次只能造一个，`count` 必须为 1，产线已有在产物时再下单会被拒绝。`count` 上限 64。
+提交生产请求，返回 `line`、`type_id`、`type_name`、`requested`、`enqueued`、`cost_each`。`enqueued` 是已提交给引擎的条数；只要命令没有报错就与 `requested` 相同，不代表资金足够或生产能够完成。资金不足不会在提交时拒绝；需要资金策略时，由调用方用 `cost_each` 与 `get_player_state().money` 自行判断。建筑一次只能造一个，`count` 必须为 1，产线已有在产物时再下单会被拒绝。`count` 上限 64。
 
 ### `place_query(*, type, cells)`
 

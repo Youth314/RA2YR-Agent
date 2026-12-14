@@ -62,9 +62,13 @@ class EventPerceptionTests(unittest.TestCase):
         self.assertEqual(event_perception("building_infiltrated", {
             "effect": "power", "role": "infiltrator"})[0]["key"],
             "EVA_EnemyBasePoweredDown")
+        for effect in ("infantry_veteran", "vehicle_veteran", "unlock"):
+            self.assertEqual(event_perception("building_infiltrated", {
+                "effect": effect, "role": "infiltrator"})[0]["key"],
+                "EVA_NewTechnologyAcquired")
         self.assertEqual(event_perception("building_infiltrated", {
-            "effect": "tech", "role": "infiltrator"})[0]["key"],
-            "EVA_NewTechnologyAcquired")
+            "effect": "unknown", "role": "owner"})[0]["key"],
+            "EVA_BuildingInfiltrated")
 
     def test_detected_uses_superweapon_type_not_radar_twelve(self):
         self.assertEqual(event_perception("superweapon_detected", {
