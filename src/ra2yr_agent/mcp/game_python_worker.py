@@ -119,52 +119,58 @@ class Events:
         return self._rpc.call("events.mutes")
 
 
+def _batch(ids, group, key="unit_ids"):
+    """Explicit public IDs or one session group name; the worker resolves it."""
+    if (ids is None) == (group is None):
+        raise ValueError("provide exactly one of unit_ids or group")
+    if group is not None:
+        return {"group": str(group)}
+    return {key: list(ids)}
+
+
 class Commands:
     def __init__(self, rpc: Rpc) -> None:
         self._rpc = rpc
 
-    def move(self, unit_ids, cell):
-        return self._rpc.call("commands.move", {"unit_ids": list(unit_ids),
-                                                 "cell": list(cell)})
+    def move(self, unit_ids=None, cell=None, group=None):
+        return self._rpc.call("commands.move", _batch(unit_ids, group) | {
+            "cell": list(cell)})
 
-    def force_move(self, objects, cell=None, target_id=None):
-        return self._rpc.call("commands.force_move", {
-            "object_ids": list(objects),
+    def force_move(self, objects=None, cell=None, target_id=None, group=None):
+        return self._rpc.call("commands.force_move", _batch(objects, group, "object_ids") | {
             "cell": None if cell is None else list(cell),
             "target_id": target_id})
 
-    def attack(self, objects, target_id):
-        return self._rpc.call("commands.attack", {"object_ids": list(objects),
-                                                   "target_id": target_id})
+    def attack(self, objects=None, target_id=None, group=None):
+        return self._rpc.call("commands.attack", _batch(objects, group, "object_ids") | {
+            "target_id": target_id})
 
-    def force_attack(self, objects, cell=None, target_id=None):
-        return self._rpc.call("commands.force_attack", {
-            "object_ids": list(objects),
+    def force_attack(self, objects=None, cell=None, target_id=None, group=None):
+        return self._rpc.call("commands.force_attack", _batch(objects, group, "object_ids") | {
             "cell": None if cell is None else list(cell),
             "target_id": target_id})
 
-    def attack_move(self, unit_ids, cell):
-        return self._rpc.call("commands.attack_move", {
-            "unit_ids": list(unit_ids), "cell": list(cell)})
+    def attack_move(self, unit_ids=None, cell=None, group=None):
+        return self._rpc.call("commands.attack_move", _batch(unit_ids, group) | {
+            "cell": list(cell)})
 
-    def guard(self, unit_ids, cell=None, target_id=None):
-        return self._rpc.call("commands.guard", {
-            "unit_ids": list(unit_ids),
+    def guard(self, unit_ids=None, cell=None, target_id=None, group=None):
+        return self._rpc.call("commands.guard", _batch(unit_ids, group) | {
             "cell": None if cell is None else list(cell),
             "target_id": target_id})
 
-    def stop(self, objects):
-        return self._rpc.call("commands.stop", {"object_ids": list(objects)})
+    def stop(self, objects=None, group=None):
+        return self._rpc.call("commands.stop", _batch(objects, group, "object_ids"))
 
-    def deploy(self, objects):
-        return self._rpc.call("commands.deploy", {"object_ids": list(objects)})
+    def deploy(self, objects=None, group=None):
+        return self._rpc.call("commands.deploy", _batch(objects, group, "object_ids"))
 
-    def scatter(self, objects):
-        return self._rpc.call("commands.scatter", {"object_ids": list(objects)})
+    def scatter(self, objects=None, group=None):
+        return self._rpc.call("commands.scatter", _batch(objects, group, "object_ids"))
 
-    def enter(self, unit_ids, target_id):
-        return self._rpc.call("commands.enter", {"unit_ids": list(unit_ids),
-                                                  "target_id": target_id})
+    def enter(self, unit_ids=None, target_id=None, group=None):
+        return self._rpc.call("commands.enter", _batch(unit_ids, group) | {
+            "target_id": target_id})
 
     def repair(self, building_ids, on=True):
         return self._rpc.call("commands.repair", {
@@ -227,10 +233,9 @@ class Commands:
             "text": text, "slot": slot,
             "cell": None if cell is None else list(cell)})
 
-    def path(self, unit_ids, points, loop=False):
-        return self._rpc.call("commands.path", {
-            "unit_ids": list(unit_ids), "points": list(points),
-            "loop": bool(loop)})
+    def path(self, unit_ids=None, points=None, loop=False, group=None):
+        return self._rpc.call("commands.path", _batch(unit_ids, group) | {
+            "points": list(points), "loop": bool(loop)})
 
 
 class Orders:

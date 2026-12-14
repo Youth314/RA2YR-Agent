@@ -1275,6 +1275,10 @@ class EnginePort:
         self._groups.set(key, ids)
         return {"group": key, "unit_ids": ids, "submitted": True}
 
+    def group_unit_ids(self, name: object) -> list[int]:
+        """Members of a session group, in the order they were saved."""
+        return [int(member) for member in self._groups.members(name)]
+
     def query_groups(self) -> dict[str, Any]:
         """List session groups; each member reports whether it can take orders now."""
         self.refresh_state()

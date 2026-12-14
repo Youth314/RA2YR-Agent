@@ -49,6 +49,10 @@
 - `observe.production_state() -> dict`：按侧边栏顺序返回六条产线；`has_factory` 只表示该产线是否设置了主工厂指针，**不是产线可用性**；`current` 是在产物品，`queue` 是后续队列，`ready_to_place` 表示建筑已完工等待放置。该投影按主工厂指针归线，主工厂指针为空时可能漏掉实际产线；`ready_to_place` 也可能比 `building_ready_to_place` 事件晚一帧。需要可靠状态时用 `observe.production_status(type)`。
 - `observe.production_status(type) -> dict`：按类型扫描己方工厂，返回 `current`、`factory_current`、`is_current`、`queued`、`total`、`paused`、`on_hold`、`ready_to_place`、`listed`，不依赖主工厂指针。`paused` 按引擎的 suspended 标志判断，包含“队列存在但 current 为空”的暂停状态。`listed=false` 表示该类型不在本玩家当前的可建造列表中（名字写错、前置/科技等级未满足，或永久不可造）；此时不抛错，其余字段为“没有产线”的空值。类型名有歧义（同时匹配多个 `type_id`）仍然抛错。
 - `observe.list_buildable(**filters) -> dict`：可建造类型及可用状态；filters：`include_unavailable`、`kind`、`line`、`fields`。`fields` 只筛选 `items[]` 的 `type_id/type_name/kind/line/cost/tech_level/available`，默认全部；`house_unique_id/buildable/returned` 始终保留。
+- `groups.set(name, unit_ids) -> dict`：把一个名称绑定到一组己方单位（`name` 1–32 字符，最多 50 个成员）；只保存映射，不改动单位。
+- `groups.query() -> dict`：列出会话里的编组，每个成员带当前状态（`active` 等），失效成员不会自动移除。
+- `groups.clear(name) -> dict`：删除编组；`cleared=false` 表示原本就没有这个名称。
+
 - `observe.map_cells(x, y, width=1, height=1, fields=None) -> dict`：读取矩形地图区域，一次最多 1024 格；`fields` 省略时返回 `land_type`、`shrouded`、`visible`。
 - `observe.building_footprint(id) -> dict`：返回该建筑实际占用的地图格 `cells`，来自引擎快照的逐格对象链表（含朝向/非对称占地）；只含当前快照可见或已探索的格子。
 - `observe.place_query(type, cells) -> dict`：引擎的放置预检，`cells` 是**点击格**；内部换算成 foundation 左上角再检查。返回 `legal` 候选格和逐格 `verdicts`（`proximity`、`proximity_extra`、`can_place`、整块 `reason` 与整块占地的 `cells`：每格 `green`、`shrouded`、`can_exist`、`reason`）。`legal` 要求三项全真；`cells` 只表示预览色块，不包含 `can_place`；`can_exist` 是引擎逐格 `CanThisExistHere` 判定（对象、覆盖物/墙、斜坡、地形可建）；`proximity=false`（超出建造范围）时不返回 `cells`，`reason` 为 `out_of_range`。一次最多 1024 格；地图外的格子固定三项 false，不会算 legal。它仍是**预检，不是最终保证**：最终以 `commands.place` 的引擎点击结果为准。
@@ -59,9 +63,11 @@
 
 ### 单位与防御建筑
 
-- `commands.move(unit_ids, cell) -> dict`：移动到地图格
-- `commands.force_move(objects, cell=None, target_id=None) -> dict`：强制移动（Alt），目标可为地图格或对象
-- `commands.attack(objects, target_id) -> dict`：攻击目标对象；防御建筑同样适用
+本节的命令都接受二选一的成员来源：`unit_ids`（`observe.units` 得到的公开 id）或 `group`（`groups.set` 保存的会话编组名）。两者必须且只能提供一个；编组成员在下令时重新解析，失效成员计入回执的 `dropped`。编组只存在 worker 会话里，worker 重启后需要重新 `groups.set`。
+
+- `commands.move(unit_ids | group, cell) -> dict`：移动到地图格
+- `commands.force_move(unit_ids | group, cell=None, target_id=None) -> dict`：强制移动（Alt），目标可为地图格或对象
+- `commands.attack(unit_ids | group, target_id) -> dict`：攻击目标对象；防御建筑同样适用
 - `commands.force_attack(objects, cell=None, target_id=None) -> dict`：强制攻击（Ctrl）；`cell` 与 `target_id` 二选一
 - `commands.attack_move(unit_ids, cell) -> dict`：攻击移动（Ctrl+Shift）
 - 组命令（`move/attack/attack_move/guard/force_*`）在派发前剔除已消失成员；全部消失返回 `submitted="none"`、`executed="none"`、`reason="members_missing"` 与 `dropped`，命令层不自动重试。

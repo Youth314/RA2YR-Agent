@@ -40,7 +40,7 @@ class SplitStateTests(unittest.TestCase):
                                   "sell_buildings", "redeploy_building", "set_building_repair", "set_primary_factory",
                                   "set_rally_point", "unload_building", "launch_superweapon", "launch_chronosphere",
                                   "place_beacon", "remove_beacon", "set_beacon_text",
-                          "set_group", "query_groups", "clear_group",
+                          "set_group", "group_unit_ids", "query_groups", "clear_group",
                                   "notify_agent", "set_notice_sink", "subscribe_events",
                                   "start_events", "close",
                                   "attach_game", "current_frame", "wait_frames", "frames", "attach_action_host",

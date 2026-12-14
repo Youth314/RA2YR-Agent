@@ -77,6 +77,13 @@ class FakePort:
         self.last_order = (unit_ids, action, x, y)
         return {"order": action}
 
+    def group_unit_ids(self, name):
+        self.group_calls = getattr(self, "group_calls", []) + [name]
+        groups = getattr(self, "groups", {})
+        if name not in groups:
+            raise ValueError(f"unknown group: {name}")
+        return list(groups[name])
+
     def order_units_to_target(self, *, unit_ids, action, target_id):
         self.last_order = (unit_ids, action, target_id)
         return {"order": action}
@@ -346,6 +353,27 @@ class RunnerTests(unittest.TestCase):
             self.assertIn("'submitted': 'all'", result["stdout"])
             self.assertIn("'cell': {'x': 1, 'y': 2}", result["stdout"])
             self.assertEqual(port.right_clicks, 1)
+
+    def test_unit_order_accepts_a_session_group(self):
+        port = FakePort()
+        port.groups = {"alpha": [7, 8]}
+        with tempfile.TemporaryDirectory() as home:
+            result = GamePythonRunner(port, Path(home)).run(
+                code="print(game.commands.move(group='alpha', cell=(10, 20)))",
+                file=None, timeout_s=10)
+            self.assertEqual(result["status"], "ok")
+            self.assertIn("'submitted': 'all'", result["stdout"])
+            self.assertEqual(port.group_calls, ["alpha"])
+
+    def test_unit_order_rejects_both_sources_at_once(self):
+        port = FakePort()
+        with tempfile.TemporaryDirectory() as home:
+            result = GamePythonRunner(port, Path(home)).run(
+                code="print(game.commands.move([1], (10, 20), group='alpha'))",
+                file=None, timeout_s=10)
+            self.assertEqual(result["status"], "error")
+            self.assertIn("exactly one of unit_ids or group",
+                          result["exception"]["message"])
 
     def test_write_receipt_has_five_fields(self):
         port = FakePort()

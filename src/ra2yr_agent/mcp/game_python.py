@@ -161,6 +161,16 @@ class GamePythonRunner:
     def _cells(self) -> _ObjectCells:
         return _ObjectCells(self._port)
 
+    def _unit_batch(self, params: Mapping[str, Any], key: str) -> list[int]:
+        """The unit batch argument: explicit IDs or one session group name."""
+        group = params.get("group")
+        ids = params.get(key)
+        if (ids is None) == (group is None):
+            raise GamePythonError(f"provide exactly one of {key} or group")
+        if group is not None:
+            return self._port.group_unit_ids(str(group))
+        return [int(value) for value in ids]
+
     def _select(self, object_ids: list[int]) -> Any:
         self._port.refresh_state(force=True)
         self._port._require_in_game()
@@ -237,26 +247,26 @@ class GamePythonRunner:
                                reason="not_sent", reset_failed=True)
         if method == "commands.move":
             return self._result(self._command_layer().move(
-                params["unit_ids"], tuple(params["cell"])))
+                self._unit_batch(params, "unit_ids"), tuple(params["cell"])))
         if method == "commands.force_move":
             return self._result(self._command_layer().force_move(
-                params["object_ids"],
+                self._unit_batch(params, "object_ids"),
                 cell=(tuple(params["cell"]) if params.get("cell") else None),
                 target_id=params.get("target_id")))
         if method == "commands.attack":
             return self._result(self._command_layer().attack(
-                params["object_ids"], int(params["target_id"])))
+                self._unit_batch(params, "object_ids"), int(params["target_id"])))
         if method == "commands.force_attack":
             return self._result(self._command_layer().force_attack(
-                params["object_ids"],
+                self._unit_batch(params, "object_ids"),
                 cell=(tuple(params["cell"]) if params.get("cell") else None),
                 target_id=params.get("target_id")))
         if method == "commands.attack_move":
             return self._result(self._command_layer().attack_move(
-                params["unit_ids"], tuple(params["cell"])))
+                self._unit_batch(params, "unit_ids"), tuple(params["cell"])))
         if method == "commands.guard":
             return self._result(self._command_layer().guard(
-                params["unit_ids"],
+                self._unit_batch(params, "unit_ids"),
                 cell=(tuple(params["cell"]) if params.get("cell") else None),
                 target_id=params.get("target_id")))
         if method == "commands.repair":
@@ -272,7 +282,7 @@ class GamePythonRunner:
             names = {"commands.stop": "StopObject",
                      "commands.deploy": "DeployObject",
                      "commands.scatter": "ScatterObject"}
-            self._select([int(i) for i in params["object_ids"]])
+            self._select(self._unit_batch(params, "object_ids"))
             ui = self._port.ui_command(name=names[method])
             result = self._result(ui)
             submitted = "all" if result.get("submitted", True) else "none"
@@ -281,7 +291,7 @@ class GamePythonRunner:
             return {"submitted": submitted, "executed": executed,
                     "changed": None, "command": names[method], "ui": result}
         if method == "commands.enter":
-            units = [int(i) for i in params["unit_ids"]]
+            units = self._unit_batch(params, "unit_ids")
             target = int(params["target_id"])
             self._select(units)
             ui = self._result(self._port.ui_click_object(
@@ -587,7 +597,7 @@ class GamePythonRunner:
                 cell_x=cell[0], cell_y=cell[1])
         if method == "commands.path":
             return self._result(self._command_layer().path(
-                params["unit_ids"], list(params["points"]),
+                self._unit_batch(params, "unit_ids"), list(params["points"]),
                 loop=bool(params.get("loop", False))))
         if method == "docs.list":
             return [{"name": name, "title": title} for name, (title, _path) in DOCS.items()]
