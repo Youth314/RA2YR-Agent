@@ -2,7 +2,7 @@
 
 本页说明 MCP 的对局、席位与进程生命周期工具。它们不经过 RA2YRCpp 协议、不发送游戏指令；观测与操作由 [EnginePort 游戏接口](../engine/README.md)提供。
 
-MCP 注册 6 个生命周期工具：`register_match`、`connect_seat`、`get_seat_keys`、`list_matches`、`start_match`、`stop_match`；`game_python` 是独立的执行入口。其中只有 `connect_seat` 发布给「RA2YR 对战」预设；其余 5 个由设置页在 profile 根连接上调用。
+MCP 注册 6 个生命周期工具：`register_match`、`connect_seat`、`get_seat_keys`、`list_matches`、`start_match`、`stop_match`；`game_python` 是独立的执行入口。其中只有 `connect_seat` 发布给「RA2YR 对战」预设；其余 5 个由 DSH 插件设置页在 profile 根连接上通过 MCP 调用。
 
 ## `register_match`
 

@@ -19,28 +19,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import ra2yr_agent
 from ra2yr_agent import prompts
-from ra2yr_agent.actions import ACTION_NAMES
 from ra2yr_agent.mcp.catalog import build_catalog
-from ra2yr_agent.mcp.config import ToolSettings
 from ra2yr_agent.mcp.server import MCPServer
 
 
 # Expected published payloads; intentional text/schema edits update these fingerprints.
-TOOLS_SHA256 = "1b59fde58f5b36744b3885c58b5ef6cb3a55e26781788225b367df36e1747098"
-SCHEMA_SHA256 = "42e3560b7bfdaee14fe5907f5376a7e4088dcba8d58bb77d3ed4dd332302f740"
-INSTRUCTIONS_SHA256 = "cb17e10a29c4fe361e58fcbcd50c35868bcc948a36459e5b802795ff29915146"
+TOOLS_SHA256 = "02ec9785710e1f6e41059de28d7218d37892c9d99c46b999c0e69c0e3b23ff5f"
+SCHEMA_SHA256 = "b78059816eb92d5e28854875923d1e3dbc1d03213c9703fbc58d2918dee1a98c"
+INSTRUCTIONS_SHA256 = "ffe62ceaf2f5cd89e9adf0152ca681b5e6f30b488f16d271c2e581b85146c903"
 RESOURCE_NAMES = (
     "mcp-instructions.md",
-    "tools/observe.json",
-    "tools/build.json",
-    "tools/orders.json",
     "tools/lifecycle.json",
-    "tools/manage.json",
 )
-
-
-def all_enabled():
-    return ToolSettings(enabled=ACTION_NAMES, disabled=frozenset(), source=None)
 
 
 def clear_caches():
@@ -91,9 +81,9 @@ class PromptPayloadTests(unittest.TestCase):
     def tearDown(self):
         clear_caches()
 
-    def test_all_enabled_wire_payload_matches_expected_fingerprints(self):
-        catalog = build_catalog(all_enabled())
-        self.assertEqual(len(catalog.tools), 36)
+    def test_all_published_wire_payload_matches_expected_fingerprints(self):
+        catalog = build_catalog()
+        self.assertEqual(len(catalog.tools), 7)
         payload = json.dumps(list(catalog.tools), ensure_ascii=False, sort_keys=True,
                              separators=(",", ":")).encode("utf-8")
         self.assertEqual(hashlib.sha256(payload).hexdigest(), TOOLS_SHA256)
@@ -116,15 +106,15 @@ class PromptPayloadTests(unittest.TestCase):
     def test_resources_are_cached_after_first_read(self):
         with fake_resources() as loader:
             instructions = prompts.mcp_instructions()
-            description = prompts.tool_description("produce")
+            description = prompts.tool_description("game_python")
             calls = loader.call_count
             self.assertGreater(calls, 0)
             loader.side_effect = AssertionError("cached resources were read again")
             self.assertEqual(prompts.mcp_instructions(), instructions)
-            self.assertEqual(prompts.tool_description("produce"), description)
-            schema = {"properties": {"type": {}, "count": {}}}
-            self.assertEqual(prompts.tool_input_schema("produce", schema),
-                             prompts.tool_input_schema("produce", schema))
+            self.assertEqual(prompts.tool_description("game_python"), description)
+            schema = {"properties": {"code": {}, "file": {}, "timeout_s": {}, "reset": {}}}
+            self.assertEqual(prompts.tool_input_schema("game_python", schema),
+                             prompts.tool_input_schema("game_python", schema))
             self.assertEqual(loader.call_count, calls)
 
     def test_instruction_normalization_removes_only_one_final_newline(self):
@@ -135,12 +125,12 @@ class PromptPayloadTests(unittest.TestCase):
 
     def test_description_whitespace_and_unicode_are_preserved(self):
         value = "  Command: 中文.\nSecond line.  "
-        with fake_resources(changed_tool("produce", value)):
-            self.assertEqual(prompts.tool_description("produce"), value)
+        with fake_resources(changed_tool("game_python", value)):
+            self.assertEqual(prompts.tool_description("game_python"), value)
 
     def test_all_published_tool_and_parameter_descriptions_use_chinese(self):
-        tools = build_catalog(all_enabled()).tools
-        self.assertEqual(len(tools), 36)
+        tools = build_catalog().tools
+        self.assertEqual(len(tools), 7)
         count = 0
         for tool in tools:
             with self.subTest(tool=tool["name"]):
@@ -149,26 +139,7 @@ class PromptPayloadTests(unittest.TestCase):
                 with self.subTest(tool=tool["name"], parameter=name):
                     self.assertRegex(schema["description"], r"[\u4e00-\u9fff]")
                 count += 1
-        self.assertEqual(count, 73)
-
-    def test_wildcard_parameter_help_matches_exclusive_selection(self):
-        from ra2yr_agent.engine.map import validate_map_fields
-        from ra2yr_agent.engine.object_pool import validate_query
-
-        tools = {tool["name"]: tool for tool in build_catalog(all_enabled()).tools}
-        for name in ("query_units", "query_buildings", "get_map_cells"):
-            with self.subTest(tool=name):
-                text = tools[name]["inputSchema"]["properties"]["fields"]["description"]
-                self.assertIn('fields=["*"]', text)
-                self.assertIn("不能与其他字段混用", text)
-        for kind in ("units", "buildings"):
-            with self.subTest(kind=kind):
-                self.assertIsNone(validate_query(None, None, None, True, ["*"], kind=kind))
-                with self.assertRaises(ValueError):
-                    validate_query(None, None, None, True, ["*", "health"], kind=kind)
-        self.assertTrue(validate_map_fields(["*"]))
-        with self.assertRaises(ValueError):
-            validate_map_fields(["*", "land_type"])
+        self.assertEqual(count, 9)
 
     def test_non_description_wire_payload_is_unchanged(self):
         def strip_descriptions(value):
@@ -179,29 +150,30 @@ class PromptPayloadTests(unittest.TestCase):
                 return [strip_descriptions(item) for item in value]
             return value
 
-        tools = strip_descriptions(list(build_catalog(all_enabled()).tools))
+        tools = strip_descriptions(list(build_catalog().tools))
         payload = json.dumps(tools, ensure_ascii=False, sort_keys=True,
                              separators=(",", ":")).encode()
         self.assertEqual(hashlib.sha256(payload).hexdigest(), SCHEMA_SHA256)
 
     def test_schema_attachment_is_deep_copied_and_repeatable(self):
         source = {"type": "object", "properties": {
-            "type": {"type": "string", "enum": ["A", "B"]},
-            "count": {"type": "integer", "default": 1, "minimum": 1,
-                      "maximum": 64}}, "required": ["type"],
+            "code": {"type": "string", "enum": ["A", "B"]},
+            "file": {"type": "string"},
+            "timeout_s": {"type": "number", "default": 30},
+            "reset": {"type": "boolean", "default": False}}, "required": ["code"],
                   "additionalProperties": False}
         original = deepcopy(source)
-        first = prompts.tool_input_schema("produce", source)
-        second = prompts.tool_input_schema("produce", source)
+        first = prompts.tool_input_schema("game_python", source)
+        second = prompts.tool_input_schema("game_python", source)
         self.assertEqual(first, second)
         self.assertEqual(source, original)
         self.assertIsNot(first, source)
         self.assertIsNot(first["properties"], second["properties"])
-        first["properties"]["type"]["enum"].append("C")
-        first["properties"]["count"]["description"] = "mutated"
-        first["required"].append("count")
+        first["properties"]["code"]["enum"].append("C")
+        first["properties"]["timeout_s"]["description"] = "mutated"
+        first["required"].append("file")
         self.assertEqual(source, original)
-        self.assertEqual(prompts.tool_input_schema("produce", source), second)
+        self.assertEqual(prompts.tool_input_schema("game_python", source), second)
         for name in source["properties"]:
             copied = dict(second["properties"][name])
             self.assertIsInstance(copied.pop("description"), str)
@@ -209,16 +181,16 @@ class PromptPayloadTests(unittest.TestCase):
 
     def test_parameter_whitespace_and_unicode_are_preserved(self):
         text = "  中文 | 参数。\nSecond line.  "
-        overrides = changed_tool("produce", transform=lambda entry:
-                                 entry["parameters"].update(type=text))
+        overrides = changed_tool("game_python", transform=lambda entry:
+                                 entry["parameters"].update(code=text))
         with fake_resources(overrides):
-            schema = prompts.tool_input_schema("produce", {
-                "properties": {"type": {}, "count": {}}})
-            self.assertEqual(schema["properties"]["type"]["description"], text)
+            schema = prompts.tool_input_schema("game_python", {
+                "properties": {"code": {}, "file": {}, "timeout_s": {}, "reset": {}}})
+            self.assertEqual(schema["properties"]["code"]["description"], text)
 
     def test_no_argument_schema_is_copied_without_adding_properties(self):
         source = {"type": "object", "additionalProperties": False}
-        first = prompts.tool_input_schema("get_player_state", source)
+        first = prompts.tool_input_schema("register_match", source)
         self.assertEqual(first, source)
         self.assertIsNot(first, source)
 
@@ -237,31 +209,31 @@ class PromptValidationTests(unittest.TestCase):
     def test_invalid_json_and_invalid_top_level_values_fail_clearly(self):
         for text, pattern in (("{", "JSON"), ("[]", "object"),
                               ("null", "object"), ("{}", "object")):
-            with self.subTest(text=text), fake_resources({"tools/observe.json": text}):
-                self.assert_resource_error(lambda: prompts.tool_description("produce"), pattern)
+            with self.subTest(text=text), fake_resources({"tools/lifecycle.json": text}):
+                self.assert_resource_error(lambda: prompts.tool_description("game_python"), pattern)
 
     def test_duplicate_json_keys_are_not_silently_overwritten(self):
         text = '{"repeat": "first", "repeat": "second"}'
-        with fake_resources({"tools/observe.json": text}):
-            self.assert_resource_error(lambda: prompts.tool_description("produce"),
+        with fake_resources({"tools/lifecycle.json": text}):
+            self.assert_resource_error(lambda: prompts.tool_description("game_python"),
                                        "duplicate.*repeat")
 
     def test_duplicate_names_across_files_fail_clearly(self):
-        with fake_resources({"tools/extra.json": json.dumps({"produce": {"description": "duplicate", "parameters": {}}})}):
-            self.assert_resource_error(lambda: prompts.tool_description("produce"),
-                                       "duplicate.*produce")
+        with fake_resources({"tools/extra.json": json.dumps({"game_python": {"description": "duplicate", "parameters": {}}})}):
+            self.assert_resource_error(lambda: prompts.tool_description("game_python"),
+                                       "duplicate.*game_python")
 
     def test_blank_or_padded_names_fail_clearly(self):
         for name in ("", " ", " padded", "padded "):
             with self.subTest(name=name), fake_resources({
-                    "tools/observe.json": json.dumps({name: {"description": "description", "parameters": {}}})}):
-                self.assert_resource_error(lambda: prompts.tool_description("produce"), "name")
+                    "tools/extra.json": json.dumps({name: {"description": "description", "parameters": {}}})}):
+                self.assert_resource_error(lambda: prompts.tool_description("game_python"), "name")
 
     def test_blank_and_nonstring_descriptions_fail_clearly(self):
         for value in ("", " \t\n", None, 1, False, [], {}):
-            with self.subTest(value=value), fake_resources(changed_tool("produce", value)):
-                self.assert_resource_error(lambda: prompts.tool_description("produce"),
-                                           "produce.*string")
+            with self.subTest(value=value), fake_resources(changed_tool("game_python", value)):
+                self.assert_resource_error(lambda: prompts.tool_description("game_python"),
+                                           "game_python.*string")
 
     def test_unknown_lookup_never_falls_back_to_inline_text(self):
         with fake_resources():
@@ -269,8 +241,8 @@ class PromptValidationTests(unittest.TestCase):
                                        "missing.*not_a_tool")
 
     def test_validation_rejects_missing_and_unknown_names(self):
-        definitions = build_catalog(all_enabled()).tools
-        cases = ((changed_tool("produce", remove=True), "missing.*produce"),
+        definitions = build_catalog().tools
+        cases = ((changed_tool("game_python", remove=True), "missing.*game_python"),
                  ({"tools/extra.json": '{"not_a_tool": {"description": "unexpected", "parameters": {}}}'},
                   "unknown.*not_a_tool"))
         for overrides, pattern in cases:
@@ -279,55 +251,56 @@ class PromptValidationTests(unittest.TestCase):
                     lambda: prompts.validate_tool_prompts(definitions), pattern)
 
     def test_validation_rejects_mismatched_definition_description(self):
-        definitions = [dict(tool) for tool in build_catalog(all_enabled()).tools]
+        definitions = [dict(tool) for tool in build_catalog().tools]
         definitions[0]["description"] = "not the resource description"
         with fake_resources():
             self.assert_resource_error(lambda: prompts.validate_tool_prompts(definitions),
                                        "match.*" + definitions[0]["name"])
 
     def test_missing_and_extra_parameter_names_are_rejected(self):
-        definitions = build_catalog(all_enabled()).tools
-        cases = ((lambda entry: entry["parameters"].pop("type"), "missing.*produce.*type"),
+        definitions = build_catalog().tools
+        cases = ((lambda entry: entry["parameters"].pop("code"), "missing.*game_python.*code"),
                  (lambda entry: entry["parameters"].update(extra="额外"),
-                  "unknown.*produce.*extra"))
+                  "unknown.*game_python.*extra"))
         for transform, pattern in cases:
             with self.subTest(pattern=pattern), fake_resources(
-                    changed_tool("produce", transform=transform)):
+                    changed_tool("game_python", transform=transform)):
                 self.assert_resource_error(lambda: prompts.tool_input_schema(
-                    "produce", {"properties": {"type": {}, "count": {}}}), pattern)
+                    "game_python", {"properties": {"code": {}, "file": {},
+                                                  "timeout_s": {}, "reset": {}}}), pattern)
                 self.assert_resource_error(
                     lambda: prompts.validate_tool_prompts(definitions), pattern)
 
     def test_invalid_parameter_maps_and_values_are_rejected(self):
         for value in (None, [], "text", 1, False):
             with self.subTest(value=value), fake_resources(changed_tool(
-                    "produce", transform=lambda entry: entry.update(parameters=value))):
-                self.assert_resource_error(lambda: prompts.tool_description("produce"),
-                                           "produce.*parameters.*object")
+                    "game_python", transform=lambda entry: entry.update(parameters=value))):
+                self.assert_resource_error(lambda: prompts.tool_description("game_python"),
+                                           "game_python.*parameters.*object")
         for value in ("", " \t\n", None, [], {}, 1, False):
             with self.subTest(value=value), fake_resources(changed_tool(
-                    "produce", transform=lambda entry:
-                    entry["parameters"].update(type=value))):
-                self.assert_resource_error(lambda: prompts.tool_description("produce"),
-                                           "produce.type.*string")
+                    "game_python", transform=lambda entry:
+                    entry["parameters"].update(code=value))):
+                self.assert_resource_error(lambda: prompts.tool_description("game_python"),
+                                           "game_python.code.*string")
 
     def test_parameter_names_must_not_be_blank_or_padded(self):
-        for name in ("", " ", " type", "type "):
+        for name in ("", " ", " code", "code "):
             with self.subTest(name=name), fake_resources(changed_tool(
-                    "produce", transform=lambda entry:
+                    "game_python", transform=lambda entry:
                     entry["parameters"].update({name: "说明"}))):
-                self.assert_resource_error(lambda: prompts.tool_description("produce"),
-                                           "parameter.*name.*produce")
+                self.assert_resource_error(lambda: prompts.tool_description("game_python"),
+                                           "parameter.*name.*game_python")
 
     def test_no_argument_tool_rejects_extra_parameter(self):
-        definitions = build_catalog(all_enabled()).tools
-        with fake_resources(changed_tool("get_player_state", transform=lambda entry:
+        definitions = build_catalog().tools
+        with fake_resources(changed_tool("register_match", transform=lambda entry:
                             entry["parameters"].update(extra="额外"))):
             self.assert_resource_error(lambda: prompts.tool_input_schema(
-                "get_player_state", {"type": "object"}),
-                "unknown.*get_player_state.*extra")
+                "register_match", {"type": "object"}),
+                "unknown.*register_match.*extra")
             self.assert_resource_error(lambda: prompts.validate_tool_prompts(definitions),
-                                       "unknown.*get_player_state.*extra")
+                                       "unknown.*register_match.*extra")
 
     def test_entry_requires_exactly_description_and_parameters(self):
         entries = ("old format", None, [], {}, {"description": "说明"},
@@ -336,7 +309,7 @@ class PromptValidationTests(unittest.TestCase):
         for entry in entries:
             with self.subTest(entry=entry), fake_resources({
                     "tools/extra.json": json.dumps({"extra": entry})}):
-                self.assert_resource_error(lambda: prompts.tool_description("produce"),
+                self.assert_resource_error(lambda: prompts.tool_description("game_python"),
                                            "extra.*description.*parameters")
 
     def test_duplicate_parameter_and_entry_keys_are_rejected(self):
@@ -346,26 +319,25 @@ class PromptValidationTests(unittest.TestCase):
                 '{"extra":{"description":"a","parameters":{"x":"a","x":"b"}}}',
                 "x")):
             with self.subTest(key=key), fake_resources({"tools/extra.json": text}):
-                self.assert_resource_error(lambda: prompts.tool_description("produce"),
+                self.assert_resource_error(lambda: prompts.tool_description("game_python"),
                                            "duplicate.*" + key)
 
     def test_validation_checks_attached_parameter_descriptions(self):
-        original = build_catalog(all_enabled()).tools
+        original = build_catalog().tools
         for missing in (False, True):
             definitions = deepcopy(list(original))
-            tool = next(item for item in definitions if item["name"] == "produce")
-            parameter = tool["inputSchema"]["properties"]["type"]
+            tool = next(item for item in definitions if item["name"] == "game_python")
+            parameter = tool["inputSchema"]["properties"]["code"]
             if missing:
                 parameter.pop("description")
             else:
                 parameter["description"] = "incorrect"
-            tool["inputSchema"]["description"] = prompts.tool_description("produce")
             with self.subTest(missing=missing), fake_resources():
                 self.assert_resource_error(lambda: prompts.validate_tool_prompts(definitions),
-                                           "parameter description.*match.*produce.type")
+                                           "parameter description.*match.*game_python.code")
 
     def test_duplicate_tool_definitions_are_rejected(self):
-        definitions = list(build_catalog(all_enabled()).tools)
+        definitions = list(build_catalog().tools)
         definitions.append(definitions[0])
         self.assert_resource_error(lambda: prompts.validate_tool_prompts(definitions),
                                    "duplicate.*" + definitions[0]["name"])
@@ -373,13 +345,13 @@ class PromptValidationTests(unittest.TestCase):
     def test_no_tool_resources_fail_clearly(self):
         overrides = {name: None for name in RESOURCE_NAMES[1:]}
         with fake_resources(overrides):
-            self.assert_resource_error(lambda: prompts.tool_description("produce"), "no tool")
+            self.assert_resource_error(lambda: prompts.tool_description("game_python"), "no tool")
 
     def test_invalid_utf8_is_wrapped_as_a_resource_error(self):
         with fake_resources() as loader:
-            resource = loader.return_value / "tools" / "observe.json"
+            resource = loader.return_value / "tools" / "lifecycle.json"
             resource.write_bytes(b"\xff")
-            self.assert_resource_error(lambda: prompts.tool_description("produce"),
+            self.assert_resource_error(lambda: prompts.tool_description("game_python"),
                                        "cannot read prompt resource")
 
 
@@ -398,10 +370,8 @@ class PortableResourceTests(unittest.TestCase):
 import hashlib, json, sys
 sys.path.insert(0, sys.argv[1])
 from ra2yr_agent import prompts
-from ra2yr_agent.actions import ACTION_NAMES
 from ra2yr_agent.mcp.catalog import build_catalog
-from ra2yr_agent.mcp.config import ToolSettings
-catalog = build_catalog(ToolSettings(ACTION_NAMES, frozenset(), None))
+catalog = build_catalog()
 payload = json.dumps(list(catalog.tools), ensure_ascii=False, sort_keys=True,
                      separators=(',', ':')).encode('utf-8')
 print(json.dumps([hashlib.sha256(payload).hexdigest(),
@@ -409,7 +379,7 @@ print(json.dumps([hashlib.sha256(payload).hexdigest(),
                   prompts.__file__]))
 '''
         env = {key: value for key, value in os.environ.items()
-               if key not in ("RA2YR_AGENT_HOME", "RA2YR_ACTIONS_CONFIG")}
+               if key not in ("RA2YR_AGENT_HOME",)}
         result = subprocess.run(
             [sys.executable, "-I", "-c", script, str(import_path)], cwd=cwd,
             env=env, capture_output=True, text=True, timeout=30, check=False)

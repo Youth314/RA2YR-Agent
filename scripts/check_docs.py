@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Check relative Markdown links, heading anchors and generated documentation."""
+"""Check relative Markdown links and heading anchors."""
 from __future__ import annotations
 
 import argparse
 import json
 import re
-import subprocess
 import sys
 from pathlib import Path
 from urllib.parse import unquote
@@ -107,35 +106,18 @@ def check_file(path: Path, root: Path) -> list[tuple[Path, int, str]]:
     return errors
 
 
-def check_generated(root: Path) -> list[tuple[Path, int, str]]:
-    script = root / "scripts/gen_action_docs.py"
-    if not script.is_file():
-        return []
-    result = subprocess.run([sys.executable, str(script), "--check"], cwd=root,
-                            capture_output=True, text=True, check=False)
-    if result.returncode == 0:
-        return []
-    detail = (result.stdout or result.stderr).strip() or "generated documentation is stale"
-    return [(script, 0, detail)]
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--json", action="store_true")
-    parser.add_argument("--skip-generated", action="store_true")
     args = parser.parse_args(argv)
     root = args.root.resolve()
     files = markdown_files(root)
     errors = []
     for path in files:
         errors.extend(check_file(path, root))
-    generated = [] if args.skip_generated else check_generated(root)
-    errors.extend(generated)
     if args.json:
         print(json.dumps({"ok": not errors, "files": len(files),
-                          "generated": not generated,
-                          "generated_checked": not args.skip_generated,
                           "errors": [{"path": str(path.relative_to(root)), "line": line,
                                       "message": message} for path, line, message in errors]},
                          ensure_ascii=False, indent=2))
@@ -146,8 +128,7 @@ def main(argv: list[str] | None = None) -> int:
         if errors:
             print(f"ERROR: {len(errors)} Markdown problem(s)", file=sys.stderr)
         else:
-            suffix = "" if args.skip_generated else "; generated docs current"
-            print(f"PASS: {len(files)} Markdown file(s), links and anchors verified{suffix}")
+            print(f"PASS: {len(files)} Markdown file(s), links and anchors verified")
     return 0 if not errors else 1
 
 

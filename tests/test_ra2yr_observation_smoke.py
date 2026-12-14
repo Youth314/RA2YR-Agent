@@ -137,20 +137,11 @@ class ObservationSmokeTest(unittest.TestCase):
         self.assertEqual(responses[0]["result"]["capabilities"],
                          {"tools": {"listChanged": True}, "logging": {}})
         self.assertEqual([tool["name"] for tool in responses[1]["result"]["tools"]],
-                         ["list_buildable", "produce", "place_query", "place_building", "control_production",
-                          "list_actions", "stop_action", "get_game_info", "get_player_state", "query_units", "query_buildings",
-                          "get_map_cells", "get_production_state",
-                          "order_units_to_cell", "order_units_to_target", "order_units",
-                          "sell_buildings", "redeploy_building", "set_building_repair",
-                          "set_primary_factory", "set_rally_point", "unload_building",
-                          "set_group", "query_groups", "clear_group",
-                          "place_beacon", "remove_beacon", "set_beacon_text",
-                          "remove_all_beacons",
-                          "register_match", "get_seat_keys", "list_matches", "start_match",
+                         ["register_match", "get_seat_keys", "list_matches", "start_match",
                           "stop_match", "connect_seat", "game_python"])
         self.assertEqual(responses[2]["result"], {})
         self.assertTrue(responses[3]["result"]["isError"])
-        self.assertIn("unsupported", responses[3]["result"]["content"][0]["text"])
+        self.assertIn("unknown tool", responses[3]["result"]["content"][0]["text"])
 
     def test_transport_rejects_non_observation_commands(self) -> None:
         client = object.__new__(RA2YRCppClient)
@@ -217,6 +208,7 @@ class ObservationSmokeTest(unittest.TestCase):
 
         port = FakePort()
         server = MCPServer(engine_port=port)
+        self.addCleanup(server.close)
         initialized = server.handle(
             {
                 "jsonrpc": "2.0",
@@ -229,48 +221,45 @@ class ObservationSmokeTest(unittest.TestCase):
                          {"tools": {"listChanged": True}, "logging": {}})
         tools = server.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         self.assertEqual([tool["name"] for tool in tools["result"]["tools"]],
-                         ["list_buildable", "produce", "place_query", "place_building", "control_production",
-                          "list_actions", "stop_action", "get_game_info", "get_player_state", "query_units", "query_buildings",
-                          "get_map_cells", "get_production_state",
-                          "order_units_to_cell", "order_units_to_target", "order_units",
-                          "sell_buildings", "redeploy_building", "set_building_repair",
-                          "set_primary_factory", "set_rally_point", "unload_building",
-                          "set_group", "query_groups", "clear_group",
-                          "place_beacon", "remove_beacon", "set_beacon_text",
-                          "remove_all_beacons",
-                          "register_match", "get_seat_keys", "list_matches", "start_match",
+                         ["register_match", "get_seat_keys", "list_matches", "start_match",
                           "stop_match", "connect_seat", "game_python"])
-        query_tool = next(tool for tool in tools["result"]["tools"]
-                          if tool["name"] == "query_units")
-        self.assertEqual(set(query_tool["inputSchema"]["properties"]),
-                         {"id", "type_name", "owner", "visible", "fields"})
-        self.assertFalse(query_tool["inputSchema"]["additionalProperties"])
         called = server.handle(
             {
                 "jsonrpc": "2.0",
                 "id": 3,
                 "method": "tools/call",
-                "params": {"name": "query_units", "arguments": {"owner": "self", "fields": []}},
+                "params": {
+                    "name": "game_python",
+                    "arguments": {
+                        "code": "import json; print(json.dumps("
+                                "game.observe.units(owner='self', fields=[])))"
+                    },
+                },
             }
         )
         self.assertFalse(called["result"]["isError"])
-        self.assertEqual(json.loads(called["result"]["content"][0]["text"]),
-                         {"frame": 42, "current_player_house_id": 0, "units": [], "returned": 0})
+        value = json.loads(called["result"]["content"][0]["text"])
+        self.assertEqual(json.loads(value["stdout"]),
+                         {"frame": 42, "current_player_house_id": 0, "units": [],
+                          "returned": 0})
         self.assertEqual(port.calls, [{"owner": "self", "fields": []}])
 
-        for name, arguments, expected in (
-            ("get_game_info", {}, "get_game_info"),
-            ("get_player_state", {}, "get_player_state"),
-            ("query_buildings", {"owner": 1}, ("query_buildings", {"owner": 1})),
-        ):
+        cases = (
+            ("game.observe.game_info()", "get_game_info"),
+            ("game.observe.player_state()", "get_player_state"),
+            ("game.observe.buildings(owner=1)", ("query_buildings", {"owner": 1})),
+        )
+        for index, (expression, expected) in enumerate(cases, start=4):
             before = len(port.calls)
             response = server.handle({
-                "jsonrpc": "2.0", "id": 4, "method": "tools/call",
-                "params": {"name": name, "arguments": arguments},
+                "jsonrpc": "2.0", "id": index, "method": "tools/call",
+                "params": {
+                    "name": "game_python",
+                    "arguments": {"code": f"import json; print(json.dumps({expression}))"},
+                },
             })
             self.assertFalse(response["result"]["isError"])
             self.assertEqual(port.calls[before:], [expected])
-
 
 if __name__ == "__main__":
     unittest.main()

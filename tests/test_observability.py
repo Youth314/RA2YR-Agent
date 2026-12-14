@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 import tempfile
 from threading import Event
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -126,18 +127,14 @@ class LoggingTests(unittest.TestCase):
 
     def test_mcp_metadata_trace_flows_without_recording_arguments(self):
         from ra2yr_agent.mcp.server import MCPServer
-        class Port:
-            def get_game_info(self):
-                return {"frame": 23}
-            def set_notice_sink(self, sink):
-                pass
-            def subscribe_events(self, handler):
-                return lambda: None
+        class Registry:
+            def list_status(self):
+                return []
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {
                 "RA2YR_AGENT_HOME": tmp, "RA2YR_DIAGNOSTIC_LOG": "1"}):
-            server = MCPServer(engine_port=Port())
+            server = MCPServer(registry=Registry())
             reply = server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                                   "params": {"name": "get_game_info", "arguments": {},
+                                   "params": {"name": "list_matches", "arguments": {},
                                               "_meta": {"ra2yr_trace_id": "host-trace", "secret": "private"}}})
             self.assertFalse(reply["result"]["isError"])
             log = next(iter(obs._LOGS.values()))
@@ -149,26 +146,22 @@ class LoggingTests(unittest.TestCase):
 
     def test_read_only_tool_calls_are_recorded_by_default(self):
         from ra2yr_agent.mcp.server import MCPServer
-        class Port:
-            def get_game_info(self):
-                return {"frame": 29}
-            def set_notice_sink(self, sink):
-                pass
-            def subscribe_events(self, handler):
-                return lambda: None
+        class Registry:
+            def list_status(self):
+                return []
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {
                 "RA2YR_AGENT_HOME": tmp, "RA2YR_DIAGNOSTIC_LOG": "0"}):
-            server = MCPServer(engine_port=Port())
+            server = MCPServer(registry=Registry())
             reply = server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                                   "params": {"name": "get_game_info", "arguments": {}}})
+                                   "params": {"name": "list_matches", "arguments": {}}})
             self.assertFalse(reply["result"]["isError"])
             log = next(iter(obs._LOGS.values()))
             log.flush()
             rows = [json.loads(line) for line in log.writer.path.read_text().splitlines()]
             obs.close_logs()
         phases = [(row["phase"], row["command"]) for row in rows]
-        self.assertIn(("rpc.begin", "get_game_info"), phases)
-        self.assertIn(("rpc.end", "get_game_info"), phases)
+        self.assertIn(("rpc.begin", "list_matches"), phases)
+        self.assertIn(("rpc.end", "list_matches"), phases)
         self.assertTrue(any(row.get("read_only") is True for row in rows
                             if row["phase"] == "rpc.begin"))
 
@@ -176,7 +169,10 @@ class LoggingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             writer = obs.JsonlWriter(AgentHome(Path(tmp)), "run", "p1", "proc",
                                      "python", obs.LogLimits(max_bytes=1024, total_bytes=1024))
-            with patch.object(obs.time, "monotonic", side_effect=[0.0, 5.0, 5.0, 5.0]):
+            main = threading.get_ident()
+            clock = iter([0.0, 5.0, 5.0, 5.0])
+            monotonic = lambda: next(clock) if threading.get_ident() == main else 0.0
+            with patch.object(obs.time, "monotonic", side_effect=monotonic):
                 with patch.object(obs.Path, "is_symlink", return_value=False):
                     writer.write(b"{}\n")
             self.assertIsNone(writer._cached_total)

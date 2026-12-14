@@ -8,7 +8,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from test_current_state import Reader, unit
 from ra2yr_agent.engine_port import EnginePort
-from ra2yr_agent.mcp.server import MCPServer
 
 
 class Commands:
@@ -115,18 +114,6 @@ class GroupTests(TestCase):
         self.assertFalse(self.port.clear_group(name="tanks")["cleared"])
         self.assertEqual(self.port.query_groups()["groups"], [])
 
-    def test_mcp_tool_requires_one_of_ids_or_group(self):
-        server = MCPServer(self.port)
-        def call(tool, **arguments):
-            return server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                                  "params": {"name": tool, "arguments": arguments}})["result"]
-        self.assertTrue(call("order_units", action="guard")["isError"])
-        self.assertTrue(call("order_units", unit_ids=self.ids,
-                             group="tanks", action="guard")["isError"])
-        self.assertFalse(call("set_group", name="tanks", unit_ids=self.ids)["isError"])
-        self.assertFalse(call("order_units", group="tanks", action="guard")["isError"])
-        self.assertEqual(call("query_groups")["structuredContent"]["groups"][0]["count"], 3)
-        self.assertFalse(call("clear_group", name="tanks")["isError"])
 
 
 if __name__ == "__main__":

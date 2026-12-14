@@ -1,10 +1,10 @@
 # 引擎接入
 
-`ra2yr_agent.engine_port.EnginePort` 为可信 Python 代码提供可读字典；RA2YRCpp 命令、HTTP、protobuf 和地址关联留在内部实现。Action 通过这些公开方法与游戏交互，不直接使用内部协议客户端。
+`ra2yr_agent.engine_port.EnginePort` 为可信 Python 代码提供可读字典；RA2YRCpp 命令、HTTP、protobuf 和地址关联留在内部实现。`game_python` 的 worker 通过这些公开方法与游戏交互，不直接使用内部协议客户端。
 
 UI 动作层的入口见 [UI 动作层](ui/README.md)：执行约定、能力清单与边界记录都在其中。
 
-本页只描述接入边界与运行前提。各能力怎么调用见 [Action 可调用的接口](../actions/interfaces.md)，返回与错误约定见[约定](../actions/conventions.md)。事件语义与覆盖范围见[通用事件推送](events.md)，hook 安装细节见[游戏事件 Hook 实现边界](event-hooks.md)；EVA 来源与事件映射见 [EVA 来源](eva-sources.md)，P0 实机验收见 [EVA P0 测试](eva-p0-tests.md)；地图信标的原生对象与同步方式见[地图信标](beacons.md)。
+本页只描述接入边界与运行前提。各能力怎么调用见 [game_python API](ui/game-python-api.md) 与 [MCP 服务](../mcp/README.md)，错误与回执语义见 [game_python 工具](../mcp/game-python.md)。事件语义与覆盖范围见[通用事件推送](events.md)，hook 安装细节见[游戏事件 Hook 实现边界](event-hooks.md)；EVA 来源与事件映射见 [EVA 来源](eva-sources.md)，P0 实机验收见 [EVA P0 测试](eva-p0-tests.md)；地图信标的原生对象与同步方式见[地图信标](beacons.md)。
 
 ## 运行前提
 
@@ -14,7 +14,7 @@ UI 动作层的入口见 [UI 动作层](ui/README.md)：执行约定、能力清
 
 ## 修改接口时
 
-修改 EnginePort 的方法、参数、返回结构或错误约定时，同步更新[调用接口文档](../actions/interfaces.md)；`game_python` 的 API 文档在[游戏 Python 接口](../engine/ui/game-python-api.md)同步维护。
+修改 EnginePort 的方法、参数、返回结构或错误约定时，同步更新[游戏 Python 接口](ui/game-python-api.md)与相关测试。
 
 ## 使用方式
 

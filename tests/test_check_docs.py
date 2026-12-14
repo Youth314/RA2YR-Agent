@@ -1,4 +1,4 @@
-"""Markdown link, anchor and generated-document checks."""
+"""Markdown link and anchor checks."""
 from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
@@ -70,16 +70,14 @@ class CheckDocsTests(unittest.TestCase):
         source = self.write("source.md", "[sub](sub)\n")
         self.assertEqual(self.errors(source), [])
 
-    def test_main_reports_json_and_respects_skip_generated(self):
+    def test_main_reports_json(self):
         self.write("source.md", "[missing](missing.md)\n")
         stdout, stderr = io.StringIO(), io.StringIO()
         with redirect_stdout(stdout), redirect_stderr(stderr):
-            code = check_docs.main(["--root", str(self.root), "--skip-generated", "--json"])
+            code = check_docs.main(["--root", str(self.root), "--json"])
         self.assertEqual(code, 1)
         payload = json.loads(stdout.getvalue())
         self.assertFalse(payload["ok"])
-        self.assertTrue(payload["generated"])
-        self.assertFalse(payload["generated_checked"])
         self.assertEqual(payload["errors"][0]["message"], "missing link target: missing.md")
         self.assertEqual(stderr.getvalue(), "")
 
@@ -88,7 +86,7 @@ class CheckDocsTests(unittest.TestCase):
         self.write("target.md", "# Target\n")
         stdout, stderr = io.StringIO(), io.StringIO()
         with redirect_stdout(stdout), redirect_stderr(stderr):
-            code = check_docs.main(["--root", str(self.root), "--skip-generated"])
+            code = check_docs.main(["--root", str(self.root)])
         self.assertEqual(code, 0)
         self.assertIn("PASS:", stdout.getvalue())
         self.assertEqual(stderr.getvalue(), "")
@@ -101,15 +99,6 @@ class CheckDocsTests(unittest.TestCase):
         found = [path.relative_to(self.root).as_posix() for path in check_docs.markdown_files(self.root)]
         self.assertEqual(found, ["docs.md"])
 
-    def test_generated_document_failure_is_included(self):
-        script = self.root / "scripts" / "gen_action_docs.py"
-        script.parent.mkdir(parents=True)
-        script.write_text("import sys\nsys.stderr.write('stale catalog')\nsys.exit(1)\n",
-                          encoding="utf-8")
-        self.write("source.md", "# Source\n")
-        errors = check_docs.check_generated(self.root)
-        self.assertEqual(len(errors), 1)
-        self.assertIn("stale catalog", errors[0][2])
 
 
 if __name__ == "__main__":

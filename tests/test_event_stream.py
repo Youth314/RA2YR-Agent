@@ -12,7 +12,6 @@ from ra2yr_agent.engine.ra2yrcpp.events import EventStreamClient
 from ra2yr_agent.engine.ra2yrcpp.protocol import load_protocol, ProtocolBootstrapError
 from ra2yr_agent.engine.ra2yrcpp.websocket import WebSocketConnection, WebSocketError
 from ra2yr_agent.engine_port import EnginePort
-from ra2yr_agent.mcp.catalog import build_catalog
 from ra2yr_agent.mcp.server import MCPServer
 
 try:
@@ -63,49 +62,6 @@ class EventStreamTests(unittest.TestCase):
         self.receive_all([self.hello(), self.event()])
         self.assertEqual(self.received, [{"event": "example", "frame": 99,
                                          "data": {"line": "structures"}, "interrupt": False}])
-
-    def test_events_reach_the_model_through_the_catalog_handlers(self):
-        cases = [
-            ("building_ready_to_place", {"type_id": "GAPOWR", "type_name": "Test Building",
-                                         "line": "structures", "house_id": 0}, False),
-            ("building_ready_to_place", {"type_id": "GAPILL", "line": "defense"}, False),
-            ("unit_lost", {"house_id": 0, "type_id": "MTNK",
-                           "type_name": "Grizzly Tank", "kind": "unit"}, False),
-            ("unit_lost", {"type_id": "MTNK"}, False),
-            ("player_defeated", {"house_id": 0, "is_local": True}, True),
-            ("player_defeated", {"house_id": 1, "is_local": False}, False),
-        ]
-        for name in ("match_loading", "match_started", "match_ended"):
-            cases.append((name, {"match_id": 7, "stage": name, "house_id": 0,
-                                 "result": "victory"}, name == "match_ended"))
-        for name, payload, urgent in cases:
-            with self.subTest(event=name, payload=payload):
-                sent = []
-                port = EnginePort(reader=SimpleNamespace(), notice_sink=sent.append)
-                catalog = build_catalog()
-                catalog.install(port)
-                try:
-                    self.client = EventStreamClient("127.0.0.1", 14521,
-                                                    port._deliver_event)
-                    message = self.event(frame=12345)
-                    message.event.event = name
-                    message.event.data.Clear()
-                    message.event.data.update({**payload, "pointer_self": 123,
-                                                "unrelated": "dropped"})
-                    self.receive_all([self.hello(), message])
-                finally:
-                    catalog.close()
-                    port.close()
-                self.assertEqual(len(sent), 1)
-                envelope = sent[0]
-                self.assertEqual(envelope["notice"], name)
-                self.assertEqual(envelope["frame"], 12345)
-                self.assertIs(envelope["urgent"], urgent)
-                self.assertEqual(envelope["data"], payload)
-                for key in ("house_id", "match_id"):
-                    if key in payload:
-                        self.assertIsInstance(envelope["data"][key], int)
-                self.assertEqual(port._frame, 0)
 
     def test_explicit_gap_is_not_reported_twice(self):
         gap = CORE.EventStreamMessage(stream_id="test", sequence=3)
@@ -229,9 +185,9 @@ class EventPortTests(unittest.TestCase):
         server.handle({"jsonrpc": "2.0", "method": "notifications/initialized"})
         self.assertNotIn("start", calls)
         server._port()
-        self.assertEqual(calls, ["subscribe", "start"])
+        self.assertEqual(calls, ["start"])
         server.run(StringIO(""), StringIO())
-        self.assertEqual(calls, ["subscribe", "start", "close", "unsubscribe"])
+        self.assertEqual(calls, ["start", "close"])
         self.assertIsNone(server._output)
 
     def test_notifications_and_responses_share_one_writer(self):

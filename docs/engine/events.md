@@ -2,9 +2,9 @@
 
 ## 职责与接入
 
-RA2YRCpp 通过同一监听端口的独立 WebSocket 路径 `/events` 主动推送事件；原命令连接与 HTTP 请求协议不变。此路径只接收服务端推送，不创建命令结果队列，客户端发送应用消息会被关闭，普通 HTTP 请求返回 426。Python 使用独立接收线程，不轮询状态、不与命令 socket 竞争读取；EnginePort 和 MCP 的使用方式见[事件发送](../actions/interfaces.md#事件与通知)。
+RA2YRCpp 通过同一监听端口的独立 WebSocket 路径 `/events` 主动推送事件；原命令连接与 HTTP 请求协议不变。此路径只接收服务端推送，不创建命令结果队列，客户端发送应用消息会被关闭，普通 HTTP 请求返回 426。Python 使用独立接收线程，不轮询状态、不与命令 socket 竞争读取；EnginePort 和 MCP 的使用方式见 [game_python API](ui/game-python-api.md#事件与时钟) 与 [MCP 服务](../mcp/README.md)。
 
-游戏侧事件进入 EnginePort 的事件流；可信 Python 使用者可通过 `EnginePort.subscribe_events` 接收原始事件。MCP 服务只把登记在 `actions/` 中的事件处理 Action 接入通知路径，是否通知模型由该 Action 决定。当前游戏侧事件包括[工厂产物完成](#工厂产物完成)、[低电力与资金不足](#低电力与资金不足)、[己方遭袭与建筑损失](#己方遭袭与建筑损失)、[技能就绪](#技能就绪)、[技能发射](#技能发射)、[雷达事件](#雷达事件)、[己方单位损失](#己方单位损失)、[玩家失败](#玩家失败)、[对局生命周期](#对局生命周期)和 [P0 EVA 源事件](#p0-eva-源事件)。C++ hook 调用 `InstrumentationService::publish_event(const ra2yrproto::GameEvent&)`；发布者负责正确的帧号、所属玩家过滤、业务去重和可 JSON 表达的有限数据。不得把内部全图情报不加过滤地公开给模型。`publish_event` 返回 `true` 只表示进入本地队列，不表示任何订阅者已经收到。各事件 hook 的二进制位置、签名和安装约束见[实现边界](event-hooks.md)。
+游戏侧事件进入 EnginePort 的事件流；可信 Python 使用者可通过 `EnginePort.subscribe_events` 接收原始事件。MCP 服务把每个席位的原始事件送入会话级事件账本，模型通过 `game_python` 的 `game.events.subscribe` 订阅或 `game.events.poll` 读取；事件本身不会自动通知模型。当前游戏侧事件包括[工厂产物完成](#工厂产物完成)、[低电力与资金不足](#低电力与资金不足)、[己方遭袭与建筑损失](#己方遭袭与建筑损失)、[技能就绪](#技能就绪)、[技能发射](#技能发射)、[雷达事件](#雷达事件)、[己方单位损失](#己方单位损失)、[玩家失败](#玩家失败)、[对局生命周期](#对局生命周期)和 [P0 EVA 源事件](#p0-eva-源事件)。C++ hook 调用 `InstrumentationService::publish_event(const ra2yrproto::GameEvent&)`；发布者负责正确的帧号、所属玩家过滤、业务去重和可 JSON 表达的有限数据。不得把内部全图情报不加过滤地公开给模型。`publish_event` 返回 `true` 只表示进入本地队列，不表示任何订阅者已经收到。各事件 hook 的二进制位置、签名和安装约束见[实现边界](event-hooks.md)。
 
 ```cpp
 ra2yrproto::GameEvent event;
@@ -26,7 +26,7 @@ service->publish_event(event);
 | `stream_id` | 本次服务实例的身份，不是对局 ID；同一服务内切局仍需业务源管理自己的局次 |
 | `sequence` | 发布的事件序号；合法事件即使因队列满被丢弃也占用序号 |
 | `hello` | 首包，`protocol_version=1`，其序号为订阅时最新发布序号 |
-| `event` | `GameEvent`：名称 `event`、源帧号 `frame`、对象数据 `data`、投递偏好 `interrupt`；EnginePort 原样交给订阅者，MCP 仅由对应 Action 决定通知名称、字段和 `urgent` |
+| `event` | `GameEvent`：名称 `event`、源帧号 `frame`、对象数据 `data`、投递偏好 `interrupt`；EnginePort 原样交给订阅者，MCP 把原始信封写入会话事件账本 |
 | `gap` | 明确告知丢失条数 `dropped`，序号为对应缺口末端 |
 
 每次连接先发 `hello` 再发后续事件；新订阅者不会收到 hello 序号以前尚在队列中的记录。事件按序发送，不提供历史重放、逐条确认或 exactly-once 保证。首次订阅需要调用方自行建立状态基线，不能把连接成功解释为已收到之前的事实。
@@ -52,7 +52,7 @@ service->publish_event(event);
 
 `line` 优先以当前玩家该产线的主工厂指针判定，建筑在指针不匹配时回退到类型 `BuildCat`；建筑取 `structures` 或 `defense`，单位取 `infantry`、`vehicles`、`naval` 或 `aircraft`。`house_id` 是当前所属 House 的数组编号，不是内存地址。
 
-这层映射是唯一的通知来源：`actions/events.py` 的 `building_ready` 处理器收到 `building_ready_to_place` 后调用 `notify_agent`，`unit_ready` 处理器做同样的转换；禁用对应的 Action 即不再产生该类通知。
+这两类事件只写入原始事件流与会话账本；模型需要感知时通过 `game_python` 的 `game.events.subscribe` 订阅，不会产生默认通知。
 
 事件只包含自有数据副本，不暴露工厂或产物指针，也不提供可操作对象 ID。正常完成分支本身只执行一次，不因产物继续等待、查询状态或放置失败而重复发出；没有跨读档的全局去重表，也不保证补报通过 `SetObject`、存档恢复或订阅前已经完成的产物。连接或队列丢失沿用通用流的缺口提示，不自动重放这类业务事件。
 
@@ -119,7 +119,7 @@ hook 地址、安装器实际校验的完整签名字节和寄存器约定见[�
 
 ## 己方单位损失
 
-`unit_lost` 接入原生本地 `UnitLost` 雷达/EVA 提醒分支，额外要求单位的 Owner 严格等于当前玩家。只复制 `house_id`、`type_id`、`type_name`、`kind`（`infantry`、`vehicle`、`aircraft`，其中舰船归为 `vehicle`）以及损失位置的 `cell_x`、`cell_y`；不发送指针、可操作对象 ID 或攻击者。对应 `unit_lost` Action 以非紧急通知投递这些字段。
+`unit_lost` 接入原生本地 `UnitLost` 雷达/EVA 提醒分支，额外要求单位的 Owner 严格等于当前玩家。只复制 `house_id`、`type_id`、`type_name`、`kind`（`infantry`、`vehicle`、`aircraft`，其中舰船归为 `vehicle`）以及损失位置的 `cell_x`、`cell_y`；不发送指针、可操作对象 ID 或攻击者。
 
 它表示原生损失提醒的**尝试**，不是完整死亡审计：原生分支排除 `Spawned` 子单位，不覆盖建筑，也不承诺每类销毁路径都经过此分支。hook 位于雷达距离/重复抑制之前，因此事件不保证随后真的出现雷达动画或声音。对象离开观察池、进入运输工具、视野消失、出售或部署均不会由本实现自行推断为损失；不得据此计算精确伤亡总数。
 
@@ -144,7 +144,7 @@ hook 地址、签名字节和类型读取细节见[单位损失 hook](event-hook
 
 `data` 为 `type`、`cell_x`、`cell_y` 和可读的 `name`。`type` 是引擎枚举值，`name` 是上表的名字；未知类型不带 `name`。
 
-`actions/default/events.py` 的 `superweapon_activated` 处理器只把 type 13 转成模型通知，字段为 `cell_x`、`cell_y`；其他雷达类型仍只进入原始事件流。`superweapon_launched` 仍不带目标格。
+所有雷达类型都进入原始事件流；type 13 的事件载荷带 `cell_x`、`cell_y`，是超武目标格的来源。`superweapon_launched` 仍不带目标格。
 
 投递范围按类型不同：8（载具在维修厂修好）和 14（桥修复）只发给完成操作的玩家，12 只发给敌方，13 发给所有玩家，9 和 10 在双方都发（渗透方与被渗透方、占领方与被占领方同帧收到）；11 只发给同阵营，放信标的人自己也不收。占领中立或科技建筑不会产生 10，游戏只播 EVA，需要另查建筑归属确认结果。以上范围是实机观测结果，消费方不应假设所有雷达事件都会送到每个客户端。
 
@@ -154,13 +154,13 @@ hook 地址、签名字节和类型读取细节见[单位损失 hook](event-hook
 
 ## 玩家失败
 
-`player_defeated` 表示一个 House 经过原生 `AcceptDefeat` 写入败北状态，是公开的玩家结果而非单位情报。`data` 只含 `house_id` 和布尔值 `is_local`；`player_defeated` Action 对所有此类事实通知模型，只有 `is_local=true` 才标记紧急。其他玩家败北不等于本机失败，也不等于整局已经退出。
+`player_defeated` 表示一个 House 经过原生 `AcceptDefeat` 写入败北状态，是公开的玩家结果而非单位情报。`data` 只含 `house_id` 和布尔值 `is_local`；其他玩家败北不等于本机失败，也不等于整局已经退出。
 
 原指令执行后的状态核验、按局次去重和安装器签名保护见[玩家失败 hook](event-hooks.md#玩家失败)。读档、重附着或订阅前已败北的玩家不补报，应查询公开状态建立基线。
 
 ## 对局生命周期
 
-`match_lifecycle` Action 处理以下三种事件，只有 `match_ended` 为紧急通知。进程启动、WebSocket 连接和重新附着本身不产生对局事件。
+对局生命周期发布以下三种事件。进程启动、WebSocket 连接和重新附着本身不产生对局事件。
 
 | 事件 | 原生边界 | `data` |
 | --- | --- | --- |
@@ -172,7 +172,7 @@ hook 地址、签名字节和类型读取细节见[单位损失 hook](event-hook
 
 引擎会在胜利展示倒计时结束后、退出场景之前清掉 `IsWinner`，所以退出帧单独读标志只能得到 `unknown`。服务端因此每帧采样一次本机 House 的 `IsWinner`、`IsLoser`/`Defeated` 以及放弃标志（`IsGiverUpper`/`IsResigner`），记住第一次确定的结果，退出时发布。新局开始时清空。玩家主动退出而未分胜负、或只加载未进入游戏，仍然没有结果。
 
-结算画面的统计在场景退出之后才由结算界面生成，不包含在 `match_ended` 中，也不作为独立事件发布。需要在结算表生成后调用 `get_game_info`，读取返回的 `match_scores` 快照；字段和数据不可用时的行为见[对局信息接口](../actions/interfaces.md#get_game_info)。
+结算画面的统计在场景退出之后才由结算界面生成，不包含在 `match_ended` 中，也不作为独立事件发布。需要在结算表生成后调用 `game.observe.game_info()`，读取返回的 `match_scores` 快照；字段和数据不可用时的行为见 [game_python API](ui/game-python-api.md#观察)。
 
 `match_ended` 表示离开场景，不是胜负刚判定时的通知；玩家败北可更早独立到达。
 
@@ -187,7 +187,7 @@ Python 验证 hello 版本、流身份、事件序号和帧大小。握手/首�
 | `event_stream_gap` | 服务端报告丢失或接收器发现序号缺口；`data` 包含 `stream_id` 和 `dropped` |
 | `event_stream_resync_required` | 已经建立过流后再次连接成功，连续性不再保证；包含前后流身份及游标 |
 
-这两类不是游戏事实，`frame=0`、`interrupt=false`。默认**只写 warning 日志，不通知模型**——它们说明信息可能不完整，正确反应是重新查询状态。需要提示模型时，可以另写一个 Action 订阅这两个名字。重连不能恢复已经丢失的短暂事实，也不会伪造完成通知。
+这两类不是游戏事实，`frame=0`、`interrupt=false`。它们写入事件账本并只写 warning 日志，**不自动通知模型**——它们说明信息可能不完整，正确反应是重新查询状态。需要提示模型时，可在 `game_python` 中用 `game.events.subscribe` 订阅这两个名字。重连不能恢复已经丢失的短暂事实，也不会伪造完成通知。
 
 MCP 不在初始化时启动接收：席位在 `connect_seat` 时启动（首次使用该席位工具时启动），stdin 结束时停止并回收；独立 Python 使用者需显式 `close()`。需要重新构建 DLL 和 Python 绑定才能使用新协议，旧游戏副本不会因仓库源码修改而自动更新；构建、部署边界见[游戏侧运行环境](../runtime/README.md)。
 

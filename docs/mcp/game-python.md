@@ -65,10 +65,10 @@ game.capabilities()
 ## 限制
 
 - worker 按席位常驻，命名空间跨调用保留；
-- `observe`、`clock`、`events`、`notify`、`commands`、`orders`、`production`、`groups`、`beacons`、`buildings`、`superweapon`、`ui`、`docs`；
+- `observe`、`clock`、`events`、`notify`、`commands`、`groups`、`ui`、`docs`；
 - 文件访问限制在工作区；DSH 会话通过请求元数据提供工作目录时，`file` 与 `helpers/` 相对该目录解析；
 - 文档通过 `game.docs.read` 只读读取，不写入工作区；
 - 阻止 `subprocess`、`socket`、`ctypes` 等操作；
 - `reset` 重启 worker 并清空命名空间；
 - 超时/崩溃/TTL 后 worker 自动重启；
-- 不提供原始 EnginePort、地址、proto 或 Action。
+- 不提供原始 EnginePort、地址或 proto。

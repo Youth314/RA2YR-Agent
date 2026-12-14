@@ -36,4 +36,3 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "ra2yr_agent.prompts" = ["*.md", "tools/*.json", "workspace/*.md"]
-"ra2yr_agent.actions" = ["default/*.py"]

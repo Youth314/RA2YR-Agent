@@ -210,6 +210,12 @@ class SeatRoutingTest(unittest.TestCase):
         return self.server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                                    "params": params})
 
+    def _game(self, code, client=None):
+        return self._call("game_python", {"code": code}, client)
+
+    def _state(self, client):
+        return self._game("import json; print(json.dumps(game.observe.player_state()))", client)
+
     def test_connect_seat_binds_the_caller_without_returning_the_key(self):
         original = self.match.keys[0]
         result = self._call("connect_seat", {"key": original}, "s1")
@@ -239,8 +245,10 @@ class SeatRoutingTest(unittest.TestCase):
         self.assertEqual(result["result"]["structuredContent"]["seat_index"], 0)
         self.assertNotEqual(self.match.keys[0], used)
         self.assertEqual(self.server._output.getvalue(), "")
-        state = self._call("get_player_state", {}, "s1")
-        self.assertEqual(state["result"]["structuredContent"], {"seat": 0})
+        state = self._state("s1")
+        self.assertFalse(state["result"].get("isError", False), state)
+        self.assertEqual(json.loads(state["result"]["structuredContent"]["stdout"]),
+                         {"seat": 0})
         stale = self._call("connect_seat", {"key": used}, "s2")
         self.assertTrue(stale["result"]["isError"])
         self.assertIs(self.registry.seat_of("s1"), seat)
@@ -262,11 +270,11 @@ class SeatRoutingTest(unittest.TestCase):
         self.assertEqual((value["house_id"], value["country"]), (3, 2))
         self.assertIsNone(value["identity_note"])
 
-    def test_gameplay_action_fails_fast_before_the_game_starts(self):
+    def test_gameplay_tool_fails_fast_before_the_game_starts(self):
         for seat in self.match.seats:
             seat.manager.status = lambda: {"state": "stopped", "game": None}
         self._call("connect_seat", {"key": self.match.keys[0]}, "s1")
-        result = self._call("query_units", {}, "s1")["result"]
+        result = self._game("print(1)", "s1")["result"]
         self.assertTrue(result["isError"])
         self.assertEqual(result["structuredContent"]["code"], "not_in_game")
         self.assertTrue(result["structuredContent"]["retryable"])
@@ -282,7 +290,7 @@ class SeatRoutingTest(unittest.TestCase):
         self.assertIn("not reached in_game", value["identity_note"])
 
     def test_unbound_tool_returns_structured_seat_not_bound(self):
-        result = self._call("get_player_state", {}, "nobody")["result"]
+        result = self._game("print(1)", "nobody")["result"]
         self.assertTrue(result["isError"])
         structured = result["structuredContent"]
         self.assertEqual(structured["code"], "seat_not_bound")
@@ -296,7 +304,7 @@ class SeatRoutingTest(unittest.TestCase):
         server = server_module.MCPServer(registry=MatchRegistry())
         result = server.handle({
             "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": {"name": "get_player_state", "arguments": {}},
+            "params": {"name": "game_python", "arguments": {"code": "print(1)"}},
         })["result"]
         self.assertTrue(result["isError"])
         structured = result["structuredContent"]
@@ -317,13 +325,13 @@ class SeatRoutingTest(unittest.TestCase):
     def test_ended_seat_returns_structured_match_ended(self):
         self._call("connect_seat", {"key": self.match.keys[0]}, "s1")
         self.match.ended_seats.add(0)
-        result = self._call("get_player_state", {}, "s1")["result"]
+        result = self._game("print(1)", "s1")["result"]
         self.assertEqual(result["structuredContent"]["code"], "match_ended")
         self.assertEqual(result["structuredContent"]["match_id"], self.match.id)
         self.assertEqual(result["structuredContent"]["seat_index"], 0)
         self.assertIn("设置页", result["content"][0]["text"])
 
-    def test_disconnected_game_returns_retryable_game_disconnected(self):
+    def test_disconnected_game_is_reported_as_a_failed_script(self):
         from ra2yr_agent.engine.ra2yrcpp.client import RA2YRCppError
 
         self._call("connect_seat", {"key": self.match.keys[0]}, "s1")
@@ -333,12 +341,10 @@ class SeatRoutingTest(unittest.TestCase):
             raise RA2YRCppError("connection refused") from ConnectionRefusedError("refused")
 
         engine.get_player_state = refused
-        result = self._call("get_player_state", {}, "s1")["result"]
-        structured = result["structuredContent"]
-        self.assertEqual(structured["code"], "game_disconnected")
-        self.assertTrue(structured["retryable"])
-        self.assertEqual(structured["action"], "reconnect")
-        self.assertEqual(structured["seat_index"], 0)
+        result = self._state("s1")["result"]
+        self.assertTrue(result["isError"])
+        self.assertEqual(result["structuredContent"]["status"], "error")
+        self.assertIn("connection refused", result["content"][0]["text"])
 
     def test_start_match_does_not_need_connected_seats(self):
         match = self.server._registry.matches()[0]
@@ -350,7 +356,7 @@ class SeatRoutingTest(unittest.TestCase):
         self._call("connect_seat", {"key": self.match.keys[0]}, "s1")
         match = self.registry.matches()[0]
         match.ended_seats.add(0)
-        ended = self._call("get_player_state", {}, "s1")
+        ended = self._game("print(1)", "s1")
         self.assertTrue(ended["result"]["isError"])
         text = ended["result"]["content"][0]["text"]
         self.assertIn("设置页", text)
@@ -367,12 +373,14 @@ class SeatRoutingTest(unittest.TestCase):
         self._call("connect_seat", {"key": self.match.keys[0]}, "s1")
         self._call("connect_seat", {"key": self.match.keys[1]}, "s2")
 
-        first = self._call("get_player_state", {}, "s1")
-        second = self._call("get_player_state", {}, "s2")
-        self.assertEqual(first["result"]["structuredContent"], {"seat": 0})
-        self.assertEqual(second["result"]["structuredContent"], {"seat": 1})
+        first = self._state("s1")
+        second = self._state("s2")
+        self.assertEqual(json.loads(first["result"]["structuredContent"]["stdout"]),
+                         {"seat": 0})
+        self.assertEqual(json.loads(second["result"]["structuredContent"]["stdout"]),
+                         {"seat": 1})
 
-        unbound = self._call("get_player_state", {}, "s3")
+        unbound = self._game("print(1)", "s3")
         self.assertTrue(unbound["result"]["isError"])
         self.assertIn("seat_not_bound", unbound["result"]["content"][0]["text"])
 
@@ -734,7 +742,7 @@ class SeatRoutingTest(unittest.TestCase):
     def test_notices_carry_the_holder_and_stop_after_a_transfer(self):
         self._call("connect_seat", {"key": self.match.keys[0]}, "s1")
         # The connection is created on first use, not on the claim itself.
-        self._call("get_player_state", {}, "s1")
+        self._game("print(1)", "s1")
         engine = self.engines[0]
         self.server._output = __import__("io").StringIO()
         engine.sink({"event": "unit_ready"})
@@ -796,14 +804,15 @@ class SeatRoutingTest(unittest.TestCase):
         self.assertNotIn("epoch", value)
         # No notice is broadcast; the displaced session learns from its next call.
         self.assertEqual(self.server._output.getvalue(), "")
-        lost = self._call("get_player_state", {}, "s1")
+        lost = self._game("print(1)", "s1")
         self.assertTrue(lost["result"]["isError"])
         self.assertIn("seat_taken_over", lost["result"]["content"][0]["text"])
         self.assertIn("用户", lost["result"]["content"][0]["text"])
         self.assertEqual(lost["result"]["structuredContent"]["action"],
                          "stop_and_notify_user")
-        state = self._call("get_player_state", {}, "s2")
-        self.assertEqual(state["result"]["structuredContent"], {"seat": 0})
+        state = self._state("s2")
+        self.assertEqual(json.loads(state["result"]["structuredContent"]["stdout"]),
+                         {"seat": 0})
 
 
 class StreamRobustnessTest(unittest.TestCase):
@@ -835,16 +844,7 @@ class StreamRobustnessTest(unittest.TestCase):
         class Catalog:
             tools = [{"name": "boom", "inputSchema": {"type": "object", "properties": {}}}]
             lifecycle = {"boom"}
-            disabled = frozenset()
-
-            def action(self, name):
-                return None
-
-            def install(self, port):
-                pass
-
-            def close(self):
-                pass
+            system = frozenset()
 
         server._catalog = Catalog()
         server._lifecycle = lambda name, args, client: calls.append(name) or (_ for _ in ()).throw(

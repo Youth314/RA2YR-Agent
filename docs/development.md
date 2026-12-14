@@ -7,7 +7,6 @@
 - [贡献指南](../CONTRIBUTING.md)：分支、提交、PR 与合并流程。
 - [根 Agent 指引](../AGENTS.md)：Agent 工作规则、计划入口与操作授权。
 - [文档指引](AGENTS.md)：文档编写与验证要求。
-- [Action 文档与配置](actions/README.md#加载与配置)：Action 的加载、配置开关与生成文档入口。
 
 ## 第三方源码
 
@@ -17,7 +16,7 @@
 
 - CI 检查：从仓库根目录执行 `CI_DIFF_BASE=main ./scripts/check-ci.sh`，要求目标分支已存在于本地。
 - 本地未提交和已暂存差异：分别执行 `git diff --check` 与 `git diff --cached --check`。
-- 文档链接与锚点：执行 `python3 scripts/check_docs.py`；同时检查生成的 Action 目录。
+- 文档链接与锚点：执行 `python3 scripts/check_docs.py`。
 - 默认构建新鲜度：执行 `python3 scripts/check_build_current.py`；没有 `build/game-runtime` 时跳过，产物与当前 vendor 源码不一致时提示重建。
 - 部署预检与验收：`python3 scripts/setup.py doctor --stage build --json`、`python3 scripts/setup.py doctor --stage prepare --json` 与 `python3 scripts/setup.py verify --json`。
 - release 包：`python3 scripts/release.py package` 生成 zip，`python3 scripts/release.py verify --archive <zip>` 校验；安装后用 `doctor --stage artifacts --json` 验收。

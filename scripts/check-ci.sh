@@ -177,9 +177,9 @@ check_vendor_sources() {
 
 check_docs() {
   if python3 scripts/check_docs.py; then
-    printf 'PASS: Markdown links, anchors and generated Action catalog verified\n'
+    printf 'PASS: Markdown links and anchors verified\n'
   else
-    printf 'ERROR: Markdown links/anchors failed or docs/actions/catalog.md is stale\n' >&2
+    printf 'ERROR: Markdown links/anchors failed\n' >&2
     failures=$((failures + 1))
   fi
 }

@@ -392,7 +392,6 @@ P0 实机验收清单见 [EVA P0 源事件测试用例](eva-p0-tests.md)。
 - [当前事件语义](events.md)
 - [事件 Hook 边界](event-hooks.md)
 - [信标](beacons.md)
-- `src/ra2yr_agent/actions/default/events.py`
 - `vendor/ra2yrcpp/src/hooks_yr.cpp`
 - retail `evamd.ini`、`rulesmd.ini`
 - vera20k: [eva_producers.rs](https://github.com/YuriPlanet/vera20k/blob/main/src/app/match_runtime/eva_producers.rs)、[sound_dispatch.rs](https://github.com/YuriPlanet/vera20k/blob/main/src/app/match_runtime/sound_dispatch.rs)、[house_eva.rs](https://github.com/YuriPlanet/vera20k/blob/main/src/sim/house_eva.rs)、[sidebar_eva.rs](https://github.com/YuriPlanet/vera20k/blob/main/src/app/input/sidebar_eva.rs)、[house_diplomacy.rs](https://github.com/YuriPlanet/vera20k/blob/main/src/sim/house_diplomacy.rs)

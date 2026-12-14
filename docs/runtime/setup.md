@@ -31,7 +31,7 @@ ra2yrcpp 和 cnc-ddraw 的维护补丁分别记录在[引擎来源清单](../../
 python3 scripts/setup.py --home "$HOME/ra2yr-agent-data" init
 ```
 
-该命令创建 `config/`、`state/`、`logs/`、`cache/`、`tmp/`、`diagnostics/`，以及两个部署配置文件。游戏配置采用目录池形态，产物目录指向当前 checkout，Windows Python 默认填写 `python.exe`；`source_dir`、`instances_root`、`spawner_archive` 和 `map_file` 留空，必须填写后才能准备游戏。Action 配置默认启用全部内置 Action，只能继续收窄。配置字段见[准备游戏目录](build-and-prepare.md#准备游戏目录)。
+该命令创建 `config/`、`state/`、`logs/`、`cache/`、`tmp/`、`diagnostics/`，以及部署配置文件。游戏配置采用目录池形态，产物目录指向当前 checkout，Windows Python 默认填写 `python.exe`；`source_dir`、`instances_root`、`spawner_archive` 和 `map_file` 留空，必须填写后才能准备游戏。配置字段见[准备游戏目录](build-and-prepare.md#准备游戏目录)。
 
 也可以在 `init` 时直接传 `--source-dir`、`--target-dir` 或 `--instances-root`、`--spawner-archive`、`--map-file`、`--maps-dir`、`--artifacts-dir`、`--windows-python`，避免手工编辑 JSON；两种目录形态互斥。`--json` 输出 created/preserved 列表，便于 agent 读取。
 
@@ -43,8 +43,7 @@ python3 scripts/setup.py --home "$HOME/ra2yr-agent-data" init
 
 ```bash
 python3 scripts/setup.py --home "$HOME/ra2yr-agent-data" init \
-  --import-config config/game-runtime.local.json \
-  --import-actions config/actions.local.json --confirm-import
+  --import-config config/game-runtime.local.json --confirm-import
 ```
 
 只有实际存在的输入才传对应选项；未导入的配置生成默认模板。导入前校验配置基本结构，游戏输入文件、完整对局约束和部署所有权仍由准备阶段校验。已初始化目录若需替换配置，请先备份，再手动处理，setup 不提供强制覆盖选项。
@@ -58,7 +57,7 @@ eval "$(python3 scripts/setup.py --home "$HOME/ra2yr-agent-data" env)"
 python3 scripts/setup.py --home "$HOME/ra2yr-agent-data" doctor --stage build
 ```
 
-`env` 输出 `RA2YR_AGENT_HOME`、指向该 HOME 的游戏／Action 配置路径、当前 checkout 的 `RA2YR_AGENT_ROOT` 和当前 Python 的 `RA2YR_PYTHON`。它不固化运行、席位或请求标识。setup 各阶段及 `run` 同样固定这些值，避免旧配置覆盖变量让不同入口读到不同文件；直接调用其他脚本时则遵循原有配置优先级。
+`env` 输出 `RA2YR_AGENT_HOME`、指向该 HOME 的游戏配置路径、当前 checkout 的 `RA2YR_AGENT_ROOT` 和当前 Python 的 `RA2YR_PYTHON`。它不固化运行、席位或请求标识。setup 各阶段及 `run` 同样固定这些值，避免旧配置覆盖变量让不同入口读到不同文件；直接调用其他脚本时则遵循原有配置优先级。
 
 也可以始终显式传 `--home`，不用 eval；该选项放在子命令之前。`doctor` 是只读的初步检查，不创建 HOME、不安装依赖、不连接或启动游戏；`check` 保留为兼容别名。检查失败返回非零，按缺失项修复后重试；检查通过不替代准备入口的内容哈希、目录所有权和 Windows 实际互操作校验。`doctor --json` 输出 `ok`、`stage` 和逐项检查，便于 agent 判断。`windows_python` 使用 Windows 绝对路径时，检查会通过 `wslpath -u` 转换后核对文件是否存在，配置原值不变；`doctor --stage prepare` 还会执行一次 `import iced_x86`，但不会运行 patch 工具或启动游戏。
 
