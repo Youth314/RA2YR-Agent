@@ -112,8 +112,8 @@
 - `ui.set_mode(mode, on) -> dict`：切换显示模式，`mode` 为 `repair` / `sell` / `waypoint` / `beacon`
 - `ui.command(name, wwkey=0) -> dict`：执行 UI 命令，如 `StopObject` / `DeployObject` / `ScatterObject` / `Delete`
 - `ui.sidebar_tab(tab) -> dict`：切换侧栏页签。`tab` 可写名字 `buildings` / `armory` / `infantry` / `vehicles`，也兼容旧的 `0..3`；别名 `structures`→buildings、`defenses`→armory、`units`→vehicles。
-- `ui.sidebar_cameos(tab) -> list`：列出页签上的 cameo，格式 `"type:index"`：`type` 是 AbstractType，`index` 是该类型的 array_index；用于拼 `ui.sidebar_cameo` 的参数。中文手册把四个页签称作“建筑 / 兵营（Armory）/ 步兵 / 车辆”，这里以英文手册为准，分类仅供提示。
-- `ui.sidebar_cameo(tab, item_type, item_index, right_click=False, shift=False) -> dict`：点击 cameo；`tab` 同上。
+- `ui.sidebar_cameos(tab, all_pages=False) -> list`：列出页签上的 cameo，格式 `"type:index"`：`type` 是 AbstractType，`index` 是该类型的 array_index；用于拼 `ui.sidebar_cameo` 的参数。默认只列当前滚动到的那一页；`all_pages=True` 列出该页签的全部建造项（页签的 cameo 槽位不够显示全部条目时会翻页）。中文手册把四个页签称作“建筑 / 兵营（Armory）/ 步兵 / 车辆”，这里以英文手册为准，分类仅供提示。
+- `ui.sidebar_cameo(tab, item_type, item_index, right_click=False, shift=False) -> dict`：点击 cameo；`tab` 同上。目标不在当前页时，命令先把页签滚到目标条目所在页再点击，所以不需要调用方自己翻页。
 - `ui.right_click() -> dict`：右键
 - `ui.superweapon_click(index, cell, target_id=None) -> dict`：超武点击
 - `ui.beacon_place(cell) -> dict` / `ui.beacon_select(cell) -> dict` / `ui.beacon_delete() -> dict`：信标原语

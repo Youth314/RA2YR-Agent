@@ -270,4 +270,6 @@ message UiSidebarCameo {
   bool right_click = 7;
   // Hold Shift for the action (used by cancel-all).
   bool shift = 8;
+  // List every build entry of the tab instead of the visible cameo page.
+  bool all_pages = 9;
 }

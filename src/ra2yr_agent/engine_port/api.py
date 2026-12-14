@@ -998,13 +998,19 @@ class EnginePort:
             {"op": "click", "cell": cell},
         ])
 
-    def ui_sidebar_cameos(self, *, tab: int | str) -> list[str]:
-        """List the cameos on a sidebar tab as "type:index"."""
+    def ui_sidebar_cameos(self, *, tab: int | str,
+                          all_pages: bool = False) -> list[str]:
+        """List the cameos on a sidebar tab as "type:index".
+
+        ``all_pages`` lists every build entry of the tab instead of only the
+        page it is scrolled to, which is what a lookup by type needs.
+        """
         tab = _tab_index(tab)
         self.refresh_state(force=True)
         self._require_in_game()
         return self._game_commands().ui_sidebar_cameo(
-            tab=tab, item_type=-1, item_index=-1).get("available", [])
+            tab=tab, item_type=-1, item_index=-1,
+            all_pages=bool(all_pages)).get("available", [])
 
     def ui_sidebar_cameo(self, *, tab: int | str, item_type: int,
                          item_index: int, right_click: bool = False,

@@ -177,7 +177,7 @@ class SidebarPort(FakePort):
         return {"type_id": "MTNK", "type_name": "MTNK", "line": "vehicles",
                 "abstract_type": 1, "array_index": 2}
 
-    def ui_sidebar_cameos(self, *, tab):
+    def ui_sidebar_cameos(self, *, tab, all_pages=False):
         return ["1:2"] if tab == 3 else []
 
     def production_status(self, *, type):

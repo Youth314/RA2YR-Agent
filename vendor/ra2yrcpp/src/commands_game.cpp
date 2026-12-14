@@ -2137,46 +2137,87 @@ auto ui_sidebar_cameo() {
       }
 
       auto* base = reinterpret_cast<unsigned char*>(0xB07E80);
-      auto* wanted_parent = reinterpret_cast<unsigned char*>(display) +
-                            0x1544 + args.tab() * 0xF94;
+      auto* parent = reinterpret_cast<unsigned char*>(display) + 0x1544 +
+                     args.tab() * 0xF94;
+      // The tab owns one build entry per buildable type; the cameo objects are
+      // only the slots that display the page the tab is scrolled to.
+      const int count = *reinterpret_cast<int*>(parent + 0x54);
+      auto* entries = parent + 0x58;
+      auto type_of = [entries](int idx) {
+        return *reinterpret_cast<const int*>(entries + idx * 0x34 + 4);
+      };
+      auto index_of = [entries](int idx) {
+        return *reinterpret_cast<const int*>(entries + idx * 0x34);
+      };
+
+      if (args.item_type() < 0) {
+        auto result = args;
+        if (args.all_pages()) {
+          for (int idx = 0; idx < count; ++idx) {
+            result.add_available(std::to_string(type_of(idx)) + ":" +
+                                 std::to_string(index_of(idx)));
+          }
+        } else {
+          const int row = *reinterpret_cast<int*>(parent + 0x44);
+          for (int i = 0; i < 0xF0; ++i) {
+            auto* cameo = base + i * 0x38;
+            if (*reinterpret_cast<unsigned*>(cameo) != 0x7F2FCCu) {
+              continue;
+            }
+            if (*reinterpret_cast<unsigned char**>(cameo + 0x2C) != parent) {
+              continue;
+            }
+            const int pos = *reinterpret_cast<int*>(cameo + 0x30);
+            const int idx = pos + row * 2;
+            if (idx < 0 || idx >= count) {
+              continue;
+            }
+            result.add_available(std::to_string(type_of(idx)) + ":" +
+                                 std::to_string(index_of(idx)));
+          }
+        }
+        result.set_submitted(true);
+        command->command_data()->M.PackFrom(result);
+        return;
+      }
+
+      int target = -1;
+      for (int idx = 0; idx < count; ++idx) {
+        if (type_of(idx) == args.item_type() &&
+            index_of(idx) == args.item_index()) {
+          target = idx;
+          break;
+        }
+      }
+      if (target < 0) {
+        throw std::runtime_error("sidebar cameo is not available");
+      }
+      // A cameo slot reports entry `pos + row * 2`, so scrolling the tab to
+      // target / 2 puts the entry on screen at pos 0 or 1. The action reads the
+      // row when it runs, so no redraw is needed before the click.
+      const int wanted_row = target / 2;
+      if (*reinterpret_cast<int*>(parent + 0x44) != wanted_row) {
+        *reinterpret_cast<int*>(parent + 0x44) = wanted_row;
+      }
+      const int wanted_pos = target - wanted_row * 2;
       void* match = nullptr;
-      auto result = args;
       for (int i = 0; i < 0xF0; ++i) {
         auto* cameo = base + i * 0x38;
         if (*reinterpret_cast<unsigned*>(cameo) != 0x7F2FCCu) {
           continue;
         }
-        auto* parent = *reinterpret_cast<unsigned char**>(cameo + 0x2C);
-        if (parent != wanted_parent) {
+        if (*reinterpret_cast<unsigned char**>(cameo + 0x2C) != parent) {
           continue;
         }
-        const int row = *reinterpret_cast<int*>(parent + 0x44);
-        const int pos = *reinterpret_cast<int*>(cameo + 0x30);
-        const int idx = pos + row * 2;
-        const int count = *reinterpret_cast<int*>(parent + 0x54);
-        if (idx < 0 || idx >= count) {
-          continue;
-        }
-        auto* build_type = parent + 0x58 + idx * 0x34;
-        const int item_index = *reinterpret_cast<int*>(build_type);
-        const int item_type = *reinterpret_cast<int*>(build_type + 4);
-        if (args.item_type() < 0) {
-          result.add_available(std::to_string(item_type) + ":" +
-                               std::to_string(item_index));
-        } else if (item_type == args.item_type() &&
-                   item_index == args.item_index()) {
+        if (*reinterpret_cast<int*>(cameo + 0x30) == wanted_pos) {
           match = cameo;
           break;
         }
       }
-      if (args.item_type() < 0) {
-        result.set_submitted(true);
-        command->command_data()->M.PackFrom(result);
-        return;
-      }
       if (match == nullptr) {
-        throw std::runtime_error("sidebar cameo is not available");
+        throw std::runtime_error("sidebar has no cameo slot on that page");
       }
+
       using ActionFn = bool(__thiscall*)(void*, unsigned, unsigned*, unsigned);
       unsigned key = 0;
       auto action = reinterpret_cast<ActionFn>(0x6AAD00);
@@ -2188,14 +2229,13 @@ auto ui_sidebar_cameo() {
         // it the cameo can keep its pressed visual state until a redraw.
         action(match, 0x8u, &key, 0u);
       }
+      auto result = args;
       result.set_clicked(clicked);
       result.set_submitted(true);
       command->command_data()->M.PackFrom(result);
     });
   });
 }
-
-
 
 
 std::map<std::string, ra2yrcpp::command::iservice_cmd::handler_t>

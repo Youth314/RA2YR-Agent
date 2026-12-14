@@ -84,7 +84,9 @@ class _Sidebar:
         item = self._port._resolve_type(type_name)
         pair = f"{item['abstract_type']}:{item['array_index']}"
         for tab in range(4):
-            if pair in self._port.ui_sidebar_cameos(tab=tab):
+            # Every entry of the tab, not just the visible page: a full tab
+            # scrolls, and the click path pages to the entry itself.
+            if pair in self._port.ui_sidebar_cameos(tab=tab, all_pages=True):
                 return item, tab
         raise GamePythonError(
             f'"{type_name}" has no sidebar cameo right now; '
@@ -728,7 +730,8 @@ class GamePythonRunner:
         if method == "ui.sidebar_tab":
             return self._port.ui_sidebar_tab(tab=params["tab"])
         if method == "ui.sidebar_cameos":
-            return self._port.ui_sidebar_cameos(tab=params["tab"])
+            return self._port.ui_sidebar_cameos(
+                tab=params["tab"], all_pages=bool(params.get("all_pages", False)))
         if method == "ui.sidebar_cameo":
             return self._port.ui_sidebar_cameo(
                 tab=params["tab"], item_type=int(params["item_type"]),
