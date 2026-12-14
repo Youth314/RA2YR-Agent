@@ -51,6 +51,7 @@ METHODS: tuple[Method, ...] = (
            "查询建筑；返回 buildings 列表与 frame；filters 与 EnginePort.query_buildings 一致"),
     Method("observe.game_info", "observe.game_info() -> dict", "读取对局阶段与信息"),
     Method("observe.player_state", "observe.player_state() -> dict", "读取当前玩家状态"),
+    Method("clock.current_frame", "clock.current_frame() -> dict", "只读当前帧，不投影对象或地图"),
     Method("clock.wait_frames", "clock.wait_frames(count, timeout=None) -> int",
            "等待帧推进并返回到达的帧号，不发送游戏操作"),
     Method("observe.list_buildable", "observe.list_buildable(**filters) -> dict", "查询当前可建造项"),

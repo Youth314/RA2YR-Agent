@@ -55,21 +55,19 @@ print(page)
 ```python
 cursor = game.events.poll()["latest_id"]
 print(game.commands.produce("MTNK", 1))
-game.commands.pause("MTNK")
-game.commands.resume("MTNK")
-game.commands.cancel("MTNK")
+print(game.commands.pause("MTNK"))
+print(game.commands.resume("MTNK"))
+print(game.commands.cancel("MTNK"))
 game.clock.wait_frames(20)
-print(game.events.poll(after_id=cursor, types=[
-    "production_started", "production_held",
-    "production_canceled", "production_refused"]))
+print(game.events.poll(after_id=cursor))
 ```
 
 预期：
 
-- 生产命令返回五字段回执；
-- 上述四类事件为空；
-- 账本中没有 `unit_delivered`；
-- 生产是否开始/完成由 `observe.production_status` 查询。
+- 生产命令返回五字段回执（`submitted/executed/changed/reason/dropped/details`）；
+- 账本里没有由命令派生的生产事件：只有引擎事实 `unit_ready`、`building_ready_to_place` 一类，不存在“下令成功/被拒/暂停/取消”这类镜像事件；
+- 生产是否开始/完成由 `observe.production_status` 查询；
+- `pause` 打在就绪建筑上返回 `not_ready`，不是 `no_op`。
 
 ## E2 `low_power`
 
@@ -138,14 +136,16 @@ print(page)
 
 ## E6 渗透
 
-分别渗透：
+分别渗透。`effect` 由引擎自己的类型标志决定（雷达/实验室不会被超武槽吞掉）：
 
 ```text
-电厂：GAPOWR / NAPOWR / NANRCT / YAPOWR / CAPOWR → power
-矿厂：GAREFN / NAREFN / YAREFN → cash
-雷达：NARADR / GARADR / YARADR → radar
-兵营/工厂/实验室：GAPILE / NAHAND / YABRCK / GAWEAP / NAWEAP / YAWEAP / GATECH / NATECH / YATECH → tech
-超武建筑 → superweapon
+电厂（PowerBonus > 0）：GAPOWR / NAPOWR / NANRCT / YAPOWR → power
+矿厂（Storage > 0）：GAREFN / NAREFN / YAREFN → cash
+雷达类（Radar）：GARADR / NARADR / YARADR / GAAIRC / 心灵探测仪 → radar
+兵营（GDIBarracks/NODBarracks/YuriBarracks）：GAPILE / NAHAND / YABRCK → infantry_veteran
+战车工厂（WeaponsFactory）：GAWEAP / NAWEAP / YAWEAP → vehicle_veteran
+实验室（类型 ID）：GATECH / NATECH / YATECH → unlock
+超武建筑（SuperWeapon/SuperWeapon2）：铁幕 / 超时空 / 基因突变器 / 心灵控制器 / 天气控制器 / 核弹 → superweapon
 ```
 
 ```python
@@ -158,9 +158,10 @@ print(page)
 预期：
 
 - `owner_house_id/infiltrator_house_id/type_id/type_name/role/effect`；
-- `effect` 与建筑类型对应；
+- `effect` 与上表一致：雷达不再报 `superweapon`，实验室报 `unlock`，兵营/重工分别报 `infantry_veteran`/`vehicle_veteran`；
 - `role` 为 `owner` 或 `infiltrator`；
-- perception 按 role/effect 选择对应 EVA key。
+- perception 按 role/effect 选择 EVA key：`radar`→`EVA_RadarSabotaged`/`EVA_BuildingInfRadarSabotaged`，`power`→`EVA_PowerSabotaged`/`EVA_EnemyBasePoweredDown`，`cash`→`EVA_CashStolen`/`EVA_BuildingInfCashStolen`，`infantry_veteran`/`vehicle_veteran`/`unlock`→`EVA_TechnologyStolen`/`EVA_NewTechnologyAcquired`，其余回落 `EVA_BuildingInfiltrated`；
+- `unlock` 的 EVA key 尚未实机核对，按实测记录。
 
 ## E7 敌方超武探测
 

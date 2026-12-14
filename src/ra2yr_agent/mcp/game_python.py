@@ -328,13 +328,15 @@ class GamePythonRunner:
                 clicks.append(sidebar.click(item, tab))
                 if index + 1 < count:
                     self._port.wait_frames(1, timeout=2)
-            confirmed = sum(1 for click in clicks
-                            if click.get("clicked", True))
-            submitted = ("all" if confirmed == count else
-                         "none" if confirmed == 0 else "partial")
+            # The cameo action reports whether it accepted the click, which is
+            # all a UI submission can promise; the line's real state comes from
+            # production_status.
+            accepted = sum(1 for click in clicks if click.get("clicked", True))
+            submitted = ("all" if accepted == count else
+                         "none" if accepted == 0 else "partial")
             return receipt(
                 submitted=submitted, executed=submitted, changed=None,
-                requested=count, confirmed=confirmed,
+                requested=count, accepted=accepted,
                 line=item.get("line", ""), type=type_name)
         if method in {"commands.pause", "commands.resume", "commands.cancel",
                       "commands.dequeue"}:

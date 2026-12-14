@@ -83,7 +83,7 @@
 
 ### 生产与放置
 
-- `commands.produce(type, count=1) -> dict`：左键点击侧栏 cameo `count` 次，**每次点击间隔 1 帧**；只返回提交回执，不等待或轮询生产结果。需要确认时由调用方查询 `observe.production_status`。
+- `commands.produce(type, count=1) -> dict`：左键点击侧栏 cameo `count` 次，**每次点击间隔 1 帧**；回执带 `requested`、`accepted`（cameo 接受了多少次点击，不是“已经开始生产”）、`line`、`type`。只返回提交回执，不等待或轮询生产结果；需要确认时由调用方查询 `observe.production_status`。
 - `commands.pause(type) -> dict`：右键**当前项** cameo 一次，暂停该产线，进度保留。产线按工厂出口共享（所有兵营共用一个出口、所有重工共用一个出口……），所以暂停会阻塞同工厂的其他排队类型。已就绪的建筑**拒绝**（`not_ready`）：引擎里对就绪建筑右键是取消并退款，不是暂停。已暂停返回 `no_op`。
 - `commands.resume(type) -> dict`：左键一次恢复；只恢复，不增加生产数量。未暂停或已就绪时拒绝。
 - `commands.cancel(type) -> dict`：**整条产线取消**。就绪建筑用一次右键取消并退款；否则先右键暂停（若在跑），等 2 帧再 Shift+右键（引擎只接受暂停状态下的 Shift+右键）。只返回提交回执，不等待或轮询结果；需要确认时查询 `observe.production_status`。
