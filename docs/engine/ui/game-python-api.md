@@ -84,9 +84,16 @@
 ### 生产与放置
 
 - `commands.produce(type, count=1) -> dict`：左键点击侧栏 cameo `count` 次，**每次点击间隔 1 帧**；只返回提交回执，不等待或轮询生产结果。需要确认时由调用方查询 `observe.production_status`。
-- `commands.pause(type) -> dict`：右键一次暂停，进度保留。对**已就绪的建筑**右键等于取消：会退款并撤掉这座待放置建筑，这是引擎行为；单位就绪窗口很短，通常看不到。
-- `commands.resume(type) -> dict`：左键一次恢复；只恢复，不增加生产数量
-- `commands.cancel(type, all=False) -> dict`：`all=True` 会先暂停当前项，再 Shift+右键取消全部（这是游戏要求的手势）；其余分支按状态右键。只返回提交回执，不等待或轮询结果；需要确认时查询 `observe.production_status`。
+- `commands.pause(type) -> dict`：右键**当前项** cameo 一次，暂停该产线，进度保留。产线按工厂出口共享（所有兵营共用一个出口、所有重工共用一个出口……），所以暂停会阻塞同工厂的其他排队类型。已就绪的建筑**拒绝**（`not_ready`）：引擎里对就绪建筑右键是取消并退款，不是暂停。已暂停返回 `no_op`。
+- `commands.resume(type) -> dict`：左键一次恢复；只恢复，不增加生产数量。未暂停或已就绪时拒绝。
+- `commands.cancel(type) -> dict`：**整条产线取消**。就绪建筑用一次右键取消并退款；否则先右键暂停（若在跑），等 2 帧再 Shift+右键（引擎只接受暂停状态下的 Shift+右键）。只返回提交回执，不等待或轮询结果；需要确认时查询 `observe.production_status`。
+- `commands.dequeue(type, count=1) -> dict`：去掉 `count` 个**排队中的该类型**，不动正在生产的那一项。引擎的右键分支按“点击的 cameo 是否挂在工厂上”决定动作（`FUN_006aad00`）：挂在工厂上的入口（正在生产的那一项）右键是 `Suspend`（0xF），只在队列里、没有工厂入口的类型右键是 `Abandon`（0x10），所以：
+
+  - 目标类型**只在排队**：直接右键 `count` 次，每次减一个，不需要暂停；
+  - 目标类型**正在生产**且产线在跑：先右键暂停（`paused=true`），再右键减队列，最后左键恢复（`resumed=true`）；
+  - `removed = min(count, queued)`，`queued=0` 时直接 `no_op`，因此不会误点成“取消并退款当前项”。
+
+  产线操作的完整手势：正在生产的项在跑时右键 = 暂停；已暂停（或建筑已就绪）时右键 = 取消并退款；排队中的类型右键 = 直接减一个；Shift+右键（暂停或就绪）= 整条取消。需要其他组合时用原始 `ui.sidebar_cameo(..., right_click=True, shift=...)`。
 - `commands.place(type, cell) -> dict`：命令入口右键清理旧模式 → 点 READY 图标 → 点击目标格，由引擎最终判定；不再内部调用 `place_query`，也不等待观察结果。是否真正放置成功由调用方查询 `production_status` 或建筑状态确认。
 
 ### 超武与信标

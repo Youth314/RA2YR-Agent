@@ -334,7 +334,8 @@ class GamePythonRunner:
                 submitted=submitted, executed=submitted, changed=None,
                 requested=count, confirmed=confirmed,
                 line=item.get("line", ""), type=type_name)
-        if method in {"commands.pause", "commands.resume", "commands.cancel"}:
+        if method in {"commands.pause", "commands.resume", "commands.cancel",
+                      "commands.dequeue"}:
             sidebar = self._sidebar()
             type_name = str(params["type"])
             item, tab = sidebar.resolve(type_name)
@@ -348,32 +349,81 @@ class GamePythonRunner:
             active_item, active_tab = (
                 (item, tab) if is_current else
                 sidebar.resolve(str(current.get("type_id") or type_name)))
+            paused = bool(status.get("paused"))
+            ready = bool(status.get("ready_to_place"))
             if method == "commands.cancel":
-                if params.get("all"):
-                    if not status.get("paused"):
+                # Right click pauses an active line; only a paused line accepts
+                # Shift+right click. A completed building cancels (and refunds)
+                # with a single right click instead.
+                if ready:
+                    ui = sidebar.click(active_item, active_tab, right_click=True)
+                else:
+                    if not paused:
                         sidebar.click(active_item, active_tab, right_click=True)
                         self._port.wait_frames(2, timeout=2)
                     ui = sidebar.click(active_item, active_tab, right_click=True,
                                        shift=True)
-                else:
-                    ui = sidebar.click(active_item, active_tab, right_click=True)
                 result = self._result(ui)
                 submitted = "all" if result.get("submitted", True) else "none"
                 executed = "all" if result.get("clicked", submitted == "all") else "none"
                 return receipt(submitted=submitted, executed=executed,
-                               changed=None, type=type_name,
-                               all=bool(params.get("all")), ui=result)
+                               changed=None, type=type_name, ready=ready,
+                               ui=result)
             if method == "commands.pause":
-                if status.get("paused"):
+                if ready:
+                    raise ActionError(
+                        "not_ready",
+                        f'"{type_name}" is ready to place; pausing would cancel '
+                        "it and refund the cost, use commands.place")
+                if paused:
                     return receipt(submitted="none", executed="none",
-                                   changed=False, reason="no_op")
+                                   changed=False, reason="no_op",
+                                   type=type_name)
                 ui = sidebar.click(active_item, active_tab, right_click=True)
                 result = self._result(ui)
                 submitted = "all" if result.get("submitted", True) else "none"
                 executed = "all" if result.get("clicked", submitted == "all") else "none"
                 return receipt(submitted=submitted, executed=executed,
-                               changed=None, type=type_name, ui=result)
-            if not status.get("paused"):
+                               changed=None, type=type_name, paused=True,
+                               ui=result)
+            if method == "commands.dequeue":
+                count = int(params.get("count", 1))
+                if count < 1:
+                    raise GamePythonError("count must be at least 1")
+                queued = int(status.get("queued", 0))
+                if queued <= 0:
+                    return receipt(submitted="none", executed="none",
+                                   changed=False, reason="no_op",
+                                   type=type_name, queued=0)
+                # Never click past the queue: one more click would cancel the
+                # item that is being produced and refund it.
+                removed = min(count, queued)
+                paused_by_us = False
+                if is_current and not paused:
+                    # The cameo whose entry owns the factory only suspends on a
+                    # right click, so a running line has to pause first; a type
+                    # that is merely queued is abandoned by one click.
+                    sidebar.click(active_item, active_tab, right_click=True)
+                    self._port.wait_frames(2, timeout=2)
+                    paused_by_us = True
+                ui = {}
+                for _ in range(removed):
+                    ui = sidebar.click(active_item, active_tab, right_click=True)
+                if paused_by_us:
+                    self._port.wait_frames(2, timeout=2)
+                    sidebar.click(active_item, active_tab)
+                result = self._result(ui)
+                submitted = "all" if result.get("submitted", True) else "none"
+                executed = "all" if result.get("clicked", submitted == "all") else "none"
+                return receipt(submitted=submitted, executed=executed,
+                               changed=None, type=type_name, removed=removed,
+                               queued=queued, paused=paused_by_us,
+                               resumed=paused_by_us, ui=result)
+            if ready:
+                raise ActionError(
+                    "not_ready",
+                    f'"{type_name}" is ready to place; there is nothing to resume')
+            if not paused:
                 raise ActionError(
                     "not_ready",
                     "the line is not paused; left click would queue another item")

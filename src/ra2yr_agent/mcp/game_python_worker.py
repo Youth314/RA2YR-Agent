@@ -194,9 +194,12 @@ class Commands:
     def resume(self, type):
         return self._rpc.call("commands.resume", {"type": type})
 
-    def cancel(self, type, all=False):
-        return self._rpc.call("commands.cancel", {"type": type,
-                                                   "all": bool(all)})
+    def cancel(self, type):
+        return self._rpc.call("commands.cancel", {"type": type})
+
+    def dequeue(self, type, count=1):
+        return self._rpc.call("commands.dequeue", {"type": type,
+                                                    "count": int(count)})
 
     def place(self, type, cell):
         return self._rpc.call("commands.place", {"type": type,
