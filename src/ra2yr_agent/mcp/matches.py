@@ -19,6 +19,7 @@ from ra2yr_agent.runtime import GameProcessManager, GameProcessError
 from ra2yr_agent.seat_lease import SeatWriteGate
 from ra2yr_agent.runtime import handoff
 from ra2yr_agent.runtime.instance import INSTANCE_NAME, read_instance as _read_instance
+from ra2yr_agent.mcp.monitor import SeatMonitor
 from ra2yr_agent.runtime.match_check import check_match
 from ra2yr_agent.runtime.prepared import PreparedSnapshot, read_prepared
 
@@ -145,13 +146,19 @@ def read_instance(target) -> dict:
 class MatchRegistry:
     """Every match this server knows, and the connection behind each seat."""
 
-    def __init__(self, *, manager_factory=None, engine_factory=None) -> None:
+    def __init__(self, *, manager_factory=None, engine_factory=None,
+                 monitor_interval_s: float = 1.0) -> None:
         self._matches: dict[str, Match] = {}
         self._audit: list[dict] = []
         #: Sessions that lost a seat through a takeover; used only for error text.
         self._displaced: dict[str, dict] = {}
         self._manager = manager_factory or (lambda target: GameProcessManager(target=target))
         self._engine_factory = engine_factory or self._default_engine
+        self._monitor = SeatMonitor(self, interval_s=monitor_interval_s)
+
+    @property
+    def monitor(self) -> SeatMonitor:
+        return self._monitor
 
     @staticmethod
     def _default_engine(seat: Seat):
@@ -223,6 +230,7 @@ class MatchRegistry:
                       prepared={seat.index: snapshot
                                 for seat, _key, snapshot in entries})
         self._matches[match.id] = match
+        self._monitor.start()
         return match
 
     def start(self, match_id) -> dict:
@@ -268,10 +276,9 @@ class MatchRegistry:
             return "partial"
         return "partial"
 
-    @staticmethod
-    def _start_seat(seat: Seat) -> dict:
+    def _start_seat(self, seat: Seat) -> dict:
         try:
-            return seat.manager.start()
+            return self._monitor.start_seat(seat)
         except Exception as error:  # noqa: BLE001 - report per seat, never abort
             return {"state": "error", "message": f"{type(error).__name__}: {error}"}
 
@@ -303,11 +310,8 @@ class MatchRegistry:
         seats = []
         states = []
         for seat in match.seats:
-            try:
-                process = seat.manager.status()
-            except Exception as error:  # noqa: BLE001 - one dead seat must not hide the rest
-                process = {"state": "error", "game": None,
-                           "message": f"{type(error).__name__}: {error}"}
+            process = {key: value for key, value in self._monitor.status(seat).items()
+                       if key not in ("since", "checked_at")}
             states.append(process.get("state", "error"))
             seats.append({"seat": seat.index, "process": process, **seat.to_dict()})
         return {"match": match.id, "name": match.name,
@@ -315,26 +319,9 @@ class MatchRegistry:
                 "running": any(state in ("running", "starting") for state in states),
                 "seats": seats}
 
-    @staticmethod
-    def _stop_seat(seat: Seat, *, force: bool) -> dict:
+    def _stop_seat(self, seat: Seat, *, force: bool) -> dict:
         try:
-            status = seat.manager.status()
-            game = status.get("game")
-            if game is None:
-                state = status.get("state")
-                if state == "stopped":
-                    return {"state": "stopped"}
-                return {"state": "running" if state == "running" else "error",
-                        "message": "process status did not confirm that the instance stopped"}
-            try:
-                return seat.manager.stop(game["game_id"], force=force)
-            except GameProcessError:
-                # A concurrent end-event status check may retire the game ID
-                # after the snapshot above; accept only a fresh stopped status.
-                status = seat.manager.status()
-                if status.get("state") == "stopped" and status.get("game") is None:
-                    return {"state": "stopped"}
-                raise
+            return self._monitor.stop_seat(seat, force=force)
         except Exception as error:  # noqa: BLE001 - report per seat, never abort
             return {"state": "error", "message": f"{type(error).__name__}: {error}"}
 
@@ -358,7 +345,9 @@ class MatchRegistry:
         uncertain = False
         for seat in match.seats:
             try:
-                status = seat.manager.status()
+                # Decide from the manager's current view: a stale cache must
+                # never release a directory that still has a live process.
+                status = self._monitor.refresh(seat)
             except Exception:  # noqa: BLE001 - unknown state must not release a live match
                 uncertain = True
                 continue
@@ -469,6 +458,7 @@ class MatchRegistry:
         if removed is None:
             return
         for seat in removed.seats:
+            self._monitor.forget(seat)
             engine, seat.engine = seat.engine, None
             close = getattr(engine, "close", None)
             if callable(close):
@@ -593,5 +583,6 @@ class MatchRegistry:
         return [self._inspect(match) for match in self.matches()]
 
     def close(self) -> None:
+        self._monitor.close()
         for match in list(self._matches.values()):
             self.retire(match)

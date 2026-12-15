@@ -320,37 +320,45 @@ class SeatRoutingTest(unittest.TestCase):
                              {"code": "import time\ntime.sleep(10)"}, "s1")["result"]
         self.assertFalse(started.get("isError"), started)
         run_id = started["structuredContent"]["run_id"]
+        runner = self.server._control_runner("s1")
+        self.assertIsNotNone(runner)
+        stopped_at = time.monotonic()
         for seat in self.match.seats:
             seat.manager.status = lambda: {"state": "stopped", "game": None}
-        deadline = time.monotonic() + 5
+        deadline = stopped_at + 5
         value = None
         while time.monotonic() < deadline:
-            result = self._call("game_python_read",
-                                {"run_id": run_id, "cursor": 0}, "s1")["result"]
-            value = result["structuredContent"]
+            value = self._call("game_python_read",
+                               {"run_id": run_id, "cursor": 0}, "s1")["result"]
+            if value.get("isError", False):
+                break
+            value = value["structuredContent"]
             if value["eof"]:
                 break
-            time.sleep(0.05)
+            time.sleep(0.02)
+        self.assertFalse(value.get("isError", False), value)
         self.assertEqual(value["status"], "cancelled")
         self.assertIn("game stopped", value["exception"]["message"])
+        # The transition is noticed by the monitor poll, not by the runner.
+        self.assertLess(time.monotonic() - stopped_at, 2.5)
+        self.assertIsNotNone(self.server._control_runner("s1"))
+        # Cancelling kills the worker; the seat itself stays usable.
+        again = self._game("print('usable')", "s1")["result"]
+        self.assertFalse(again.get("isError"), again)
+        self.assertEqual(again["structuredContent"]["status"], "ok")
+        self.assertIn("usable", again["structuredContent"]["stdout"])
 
-    def test_a_seatless_runner_has_no_game_probe(self):
-        self._game("print(1)", "nobody")
-        runner = self.server._control_runner("nobody")
-        self.assertIsNotNone(runner)
-        self.assertIsNone(runner._seat_alive)
-
-    def test_a_bound_runner_watches_the_seat_game(self):
+    def test_an_error_status_does_not_cancel_the_run(self):
         self._call("connect_seat", {"key": self.match.keys[0]}, "s1")
         self._game("print(1)", "s1")
         runner = self.server._control_runner("s1")
         self.assertIsNotNone(runner)
-        probe = runner._seat_alive
-        self.assertIsNotNone(probe)
-        self.assertTrue(probe())
-        for seat in self.match.seats:
-            seat.manager.status = lambda: {"state": "stopped", "game": None}
-        self.assertFalse(probe())
+        seat = self.registry.seat_of("s1")
+        self.server._on_seat_status(
+            seat, {"state": "running", "game": {"game_id": "x"}},
+            {"state": "error", "game": None, "message": "unreadable"})
+        self.assertIs(self.server._control_runner("s1"), runner)
+        self.assertFalse(runner._closing)
 
     def test_stale_key_returns_structured_seat_key_invalid(self):
         key = self.match.keys[0]

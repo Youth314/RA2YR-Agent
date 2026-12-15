@@ -385,8 +385,8 @@ class RunnerTests(unittest.TestCase):
         result = runner.run(
             code="with game.exclusive():\n    print(len(game.observe.units()['units']))",
             file=None, timeout_s=10)
-        self.assertEqual(result["status"], "ok")
-        self.assertIn("1", result["stdout"])
+        self.assertEqual(result["status"], "ok", result)
+        self.assertIn("1", result["stdout"], result)
         self.assertIsNone(gate.snapshot()["owner"])
 
     def test_exclusive_block_raises_seat_busy_when_held(self):
@@ -685,32 +685,6 @@ class AsyncRunnerTests(unittest.TestCase):
                 break
             time.sleep(0.01)
         self.fail(f"never saw {needle!r} in {text!r}")
-
-    def test_a_running_game_stopping_cancels_the_run(self):
-        alive = {"value": True}
-        with tempfile.TemporaryDirectory() as home:
-            runner = GamePythonRunner(FakePort(), Path(home),
-                                      seat_alive=lambda: alive["value"],
-                                      seat_check_s=0.05)
-            self.addCleanup(runner.close)
-            started = runner.start(code="import time\ntime.sleep(10)", file=None)
-            self.assertEqual(started["status"], "running")
-            alive["value"] = False
-            chunks, final = self._drain(runner, started["run_id"], timeout=5)
-            self.assertEqual(final["status"], "cancelled")
-            self.assertIn("game stopped", final["exception"]["message"])
-            result = runner.run(code="print('back')", file=None, timeout_s=10)
-            self.assertEqual(result["status"], "ok")
-
-    def test_a_run_started_with_the_game_already_stopped_keeps_running(self):
-        with tempfile.TemporaryDirectory() as home:
-            runner = GamePythonRunner(FakePort(), Path(home),
-                                      seat_alive=lambda: False,
-                                      seat_check_s=0.05)
-            self.addCleanup(runner.close)
-            result = runner.run(code="import time\ntime.sleep(0.2)\nprint('ok')",
-                                file=None, timeout_s=10)
-            self.assertEqual(result["status"], "ok")
 
     def test_start_can_use_the_workspace_and_worker_uses_no_lease_for_reads(self):
         from ra2yr_agent.seat_lease import SeatWriteGate

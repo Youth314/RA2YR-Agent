@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -583,3 +584,104 @@ class ConcurrentStartTest(unittest.TestCase):
         result = registry.start(match.id)
         self.assertEqual([seat["process"]["state"] for seat in result["seats"]],
                          ["running", "error", "running"])
+
+
+class MonitorIntegrationTest(unittest.TestCase):
+    """Registry status reads the shared monitor and lifecycle controls it."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.root, ignore_errors=True))
+        _instance(self.root, "a", 0, 14521)
+
+    def test_list_status_reflects_a_process_change_after_refresh(self):
+        class Manager:
+            def __init__(self, target):
+                self.target = Path(target)
+                self.running = False
+
+            def status(self):
+                return ({"state": "running", "game": {"game_id": "g"},
+                         "directory": str(self.target), "port": 14521}
+                        if self.running else
+                        {"state": "stopped", "game": None,
+                         "directory": str(self.target), "port": 14521})
+
+        registry = MatchRegistry(manager_factory=Manager, monitor_interval_s=0.05)
+        self.addCleanup(registry.close)
+        match = registry.create([self.root / "a"])
+        seat = match.seats[0]
+        first = registry.list_status()[0]["seats"][0]["process"]
+        self.assertEqual(first["state"], "stopped")
+        self.assertNotIn("since", first)
+        self.assertNotIn("checked_at", first)
+
+        seat.manager.running = True
+        registry.monitor.refresh(seat)
+        second = registry.list_status()[0]["seats"][0]["process"]
+        self.assertEqual(second["state"], "running")
+        self.assertEqual(second["game"], {"game_id": "g"})
+
+    def test_the_monitor_thread_picks_up_a_change_for_list_status(self):
+        class Manager:
+            def __init__(self, target):
+                self.target = Path(target)
+                self.running = False
+
+            def status(self):
+                return ({"state": "running", "game": {"game_id": "g"},
+                         "directory": str(self.target), "port": 14521}
+                        if self.running else
+                        {"state": "stopped", "game": None,
+                         "directory": str(self.target), "port": 14521})
+
+        registry = MatchRegistry(manager_factory=Manager, monitor_interval_s=0.02)
+        self.addCleanup(registry.close)
+        match = registry.create([self.root / "a"])
+        match.seats[0].manager.running = True
+        deadline = time.monotonic() + 2
+        state = None
+        while time.monotonic() < deadline:
+            state = registry.list_status()[0]["seats"][0]["process"]["state"]
+            if state == "running":
+                break
+            time.sleep(0.01)
+        self.assertEqual(state, "running")
+
+    def test_retire_forgets_the_seat_from_the_monitor(self):
+        class Manager(FakeManager):
+            def __init__(self, target):
+                super().__init__(target)
+                self.state = "stopped"
+
+            def status(self):
+                self.calls.append("status")
+                return {"state": self.state, "game": None,
+                        "directory": str(self.target), "port": 14521}
+
+        registry = MatchRegistry(manager_factory=Manager, monitor_interval_s=60.0)
+        self.addCleanup(registry.close)
+        match = registry.create([self.root / "a"])
+        seat = match.seats[0]
+        registry.monitor.close()
+        registry.monitor.refresh(seat)
+        self.assertIn(id(seat), registry.monitor._cache)
+        seat.manager.state = "running"
+
+        registry.retire(match)
+
+        self.assertNotIn(id(seat), registry.monitor._cache)
+        self.assertEqual(registry.monitor.status(seat)["state"], "running")
+
+    def test_close_stops_the_monitor_thread_and_is_idempotent(self):
+        registry = MatchRegistry(manager_factory=FakeManager)
+        registry.create([self.root / "a"])
+        monitor = registry.monitor
+        self.assertIsNotNone(monitor._thread)
+        self.assertTrue(monitor._thread.is_alive())
+
+        registry.close()
+        self.assertFalse(monitor._thread.is_alive())
+        self.assertEqual(registry.seats(), [])
+        registry.close()
+        self.assertFalse(monitor._thread.is_alive())

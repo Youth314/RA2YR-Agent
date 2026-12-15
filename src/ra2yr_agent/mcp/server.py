@@ -69,6 +69,15 @@ class MCPServer:
         self._event_clients: dict[int, str] = {}
         self._router = SessionRouter(name="ra2yr")
         self._fallback_gate = SeatWriteGate()
+        self._monitor_unsubscribe = None
+        monitor = getattr(registry, "monitor", None) if registry is not None else None
+        subscribe = getattr(monitor, "subscribe", None)
+        if callable(subscribe):
+            try:
+                self._monitor_unsubscribe = subscribe(self._on_seat_status)
+            except Exception:  # noqa: BLE001 - monitoring is best effort
+                logging.getLogger(__name__).exception(
+                    "could not subscribe to the seat monitor")
 
     @staticmethod
     def _client(params: Mapping[str, Any]) -> str | None:
@@ -157,11 +166,17 @@ class MCPServer:
                 seat_index=seat.index)
         return seat
 
-    @staticmethod
-    def _seat_engine_ready(seat: Any) -> bool:
-        """Whether the MCP process record says the game reached its service port."""
+    def _seat_engine_ready(self, seat: Any) -> bool:
+        """Whether the monitored process record says the game reached its service port."""
+        monitor = (getattr(self._registry, "monitor", None)
+                   if self._registry is not None else None)
         try:
-            status = seat.manager.status()
+            if monitor is not None:
+                # Identity probes and event-stream starts need the live view,
+                # not a snapshot that may be a poll interval old.
+                status = monitor.refresh(seat)
+            else:
+                status = seat.manager.status()
         except Exception:  # noqa: BLE001 - an unreadable process is simply not ready
             return False
         game = status.get("game") if isinstance(status, Mapping) else None
@@ -384,6 +399,13 @@ class MCPServer:
 
     def close(self) -> None:
         """Stop workers and event subscriptions; safe to call twice."""
+        unsubscribe, self._monitor_unsubscribe = self._monitor_unsubscribe, None
+        if unsubscribe is not None:
+            try:
+                unsubscribe()
+            except Exception:  # noqa: BLE001 - a dead monitor needs no cleanup
+                logging.getLogger(__name__).exception(
+                    "could not unsubscribe from the seat monitor")
         with self._game_runners_guard:
             runners, self._game_runners = list(self._game_runners.values()), {}
         for _port, _workspace, runner in runners:
@@ -405,6 +427,14 @@ class MCPServer:
                         close_gate()
                     except Exception:  # noqa: BLE001 - best effort shutdown
                         pass
+        if self._registry is not None:
+            close_registry = getattr(self._registry, "close", None)
+            if callable(close_registry):
+                try:
+                    close_registry()
+                except Exception:  # noqa: BLE001 - best effort shutdown
+                    logging.getLogger(__name__).exception(
+                        "could not close the match registry")
         self._fallback_gate.close()
 
     def _gate_for(self, client: str | None) -> SeatWriteGate:
@@ -415,14 +445,46 @@ class MCPServer:
                 return seat.write_gate
         return self._fallback_gate
 
-    def _drop_game_python(self, client: str | None) -> None:
+    def _drop_game_python(self, client: str | None, *,
+                          reason: str | None = None) -> None:
         key = client or "<anonymous>"
         with self._game_runners_guard:
             entry = self._game_runners.pop(key, None)
         if entry is not None:
-            entry[2].close()
+            entry[2].close(reason=reason)
         if hasattr(self, "_events"):
             self._events.clear(key)
+
+    def _on_seat_status(self, seat: Any, old: Any, new: Any) -> None:
+        """Cancel a holder's run when its game was seen running and now stopped."""
+        try:
+            old_state = old.get("state") if isinstance(old, Mapping) else None
+            new_state = new.get("state") if isinstance(new, Mapping) else None
+            if old_state not in ("running", "starting") or new_state != "stopped":
+                return
+            binding = getattr(seat, "binding", None)
+            holder = getattr(binding, "holder", None)
+            if holder:
+                # Keep the runner (and its terminal record) so the holder can
+                # still read the cancellation; a later run spawns a new worker.
+                self._cancel_game_python(holder, reason="the game stopped")
+        except Exception:  # noqa: BLE001 - monitor callbacks must never raise
+            logging.getLogger(__name__).exception(
+                "seat stopped but its game_python run could not be cancelled")
+
+    def _cancel_game_python(self, client: str | None, *, reason: str) -> None:
+        """Cancel the client's active run, keeping the runner addressable."""
+        runner = self._control_runner(client)
+        if runner is None:
+            return
+        try:
+            current = runner.current()
+            run_id = current.get("run_id") if isinstance(current, Mapping) else None
+            if run_id:
+                runner.cancel(run_id, reason)
+        except Exception:  # noqa: BLE001 - an already settled run needs no cancel
+            logging.getLogger(__name__).exception(
+                "could not cancel the game_python run of a stopped seat")
 
     def _drop_game_python_for_seats(self, seats: Any) -> None:
         """Close each seat holder's runner; cancels any active run."""
@@ -487,39 +549,12 @@ class MCPServer:
                     port, runner_workspace,
                     events=self._events, client=client,
                     prepare_layout=session_workspace is None,
-                    gate=self._gate_for(client),
-                    seat_alive=self._seat_alive_probe(client)))
+                    gate=self._gate_for(client)))
                 self._game_runners[runner_key] = entry
             runner = entry[2]
         if previous is not None:
             previous.close()
         return runner
-
-    def _seat_alive_probe(self, client: str | None):
-        """Probe whether the client's seat still has a game process running.
-
-        ``None`` when the client has no seat: a seatless run only reads docs
-        and has no game to watch.
-        """
-        if self._registry is None or client is None:
-            return None
-        seat = self._registry.seat_of(client)
-        if seat is None:
-            return None
-
-        def alive() -> bool:
-            current = self._registry.seat_of(client)
-            if current is None:
-                return False
-            try:
-                status = current.manager.status()
-            except Exception:  # noqa: BLE001 - an unreadable probe is no proof
-                return True
-            if not isinstance(status, Mapping):
-                return True
-            return status.get("state") in ("running", "starting")
-
-        return alive
 
     def _control_runner(self, client: str | None) -> Any:
         key = client or "<anonymous>"

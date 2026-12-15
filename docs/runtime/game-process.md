@@ -40,9 +40,15 @@ MCP 注册 6 个生命周期工具：`register_match`、`connect_seat`、`get_se
 
 `enabled=false` 完全不改动进程掩码，保持系统默认行为。`cores` 必须非空、不重复、取值 0–62（第 63 位无法用有符号掩码回读），席位按 `cores[席位 % 列表长度]` 取核；给出后不再查询拓扑。
 
+## 监视器
+
+`MatchRegistry` 持有唯一的席位监视器：后台线程按约 1 秒的间隔对每个席位调用进程管理器的 `status()`，缓存标准化后的状态及其起始时间，状态改变时通知订阅者。`list_matches` 读缓存；启停决策与 `connect_seat` 的就绪判断使用即时刷新。管理器查询抛错时该席位记为 `error` 并附错误信息，不视为已停止。
+
+状态从 `running`/`starting` 变为 `stopped` 时，服务取消该席位当前持有者正在运行的后台 `game_python`；`error` 不触发取消。对局退役时清除对应席位缓存，服务关闭时停止监视线程。
+
 ## `list_matches`
 
-列出对局及其实时进程状态：match 级 `state`、各席 `process`（状态、`game_id`、`pid`、`engine_ready`、端口）、`seat_id` 与持有状态。只读；进程死亡后显示为 `stopped`，整场显示 `partial` 或 `stopped`。
+列出对局及其进程状态：match 级 `state`、各席 `process`（状态、`game_id`、`pid`、`engine_ready`、端口）、`seat_id` 与持有状态。只读；进程死亡后显示为 `stopped`，整场显示 `partial` 或 `stopped`。
 
 ## `stop_match`
 
