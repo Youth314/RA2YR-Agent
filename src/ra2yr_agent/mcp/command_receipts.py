@@ -1,8 +1,9 @@
 """Normalize command results into the public submission/execution receipt.
 
 The receipt is a command-layer fact: it says what Python submitted and what
-the UI layer reports executed.  It never claims a game effect; callers observe
-that separately and put it in ``changed``.
+the UI layer reports executed.  It never claims a game effect; commands do not
+observe, so ``changed`` is normally null and is only false/true when the
+preconditions already decide the outcome.
 """
 
 from __future__ import annotations
@@ -22,12 +23,6 @@ Executed = Literal["all", "partial", "none", "unknown"]
 
 _SUBMITTED = frozenset(("all", "none", "partial", "unknown"))
 _EXECUTED = frozenset(("all", "none", "partial", "unknown"))
-_REASON_ORDER = (
-    "transport_unknown", "step_failed", "rejected", "no_effect_observed",
-    "observation_failed", "no_op",
-)
-
-
 def receipt(*, submitted: Submitted, executed: Executed,
             changed: bool | None = None, reason: str | None = None,
             dropped: Sequence[int] = (), **details: Any) -> dict[str, Any]:
@@ -56,73 +51,6 @@ def receipt(*, submitted: Submitted, executed: Executed,
         "dropped": unique,
         "details": dict(details),
     }
-
-
-def merge_receipts(parts: Sequence[dict[str, Any]]) -> dict[str, Any]:
-    if not parts:
-        return receipt(submitted="none", executed="none")
-
-    def merge_state(key: str) -> str:
-        values = [part[key] for part in parts]
-        if "unknown" in values:
-            return "unknown"
-        if all(value == "none" for value in values):
-            return "none"
-        if all(value == "all" for value in values):
-            return "all"
-        return "partial"
-
-    submitted = merge_state("submitted")
-    executed = merge_state("executed")
-    changed: bool | None
-    observed = [part.get("changed") for part in parts]
-    if any(value is True for value in observed):
-        changed = True
-    elif observed and all(value is False for value in observed):
-        changed = False
-    else:
-        changed = None
-    reasons = [part.get("reason") for part in parts if part.get("reason")]
-    reason = (min(reasons, key=lambda value: (
-        _REASON_ORDER.index(value) if value in _REASON_ORDER
-        else len(_REASON_ORDER))) if reasons else None)
-    dropped: list[int] = []
-    details: dict[str, Any] = {}
-    for part in parts:
-        for value in part.get("dropped", ()):
-            if int(value) not in dropped:
-                dropped.append(int(value))
-        details.update(part.get("details") or {})
-    return receipt(submitted=submitted, executed=executed, changed=changed,
-                   reason=reason, dropped=dropped, **details)
-
-
-def from_sequence(sequence: Any, *, dropped: Sequence[int] = (),
-                  changed: bool | None = None,
-                  reason: str | None = None,
-                  **details: Any) -> dict[str, Any]:
-    outcome = str(getattr(sequence, "outcome", "unknown"))
-    failed = int(getattr(sequence, "failed_step", -1))
-    if getattr(sequence, "submitted", False) is False:
-        submitted: Submitted = "none"
-    elif failed < 0 and outcome == "unknown":
-        submitted = "unknown"
-    elif failed < 0:
-        submitted = "all"
-    else:
-        submitted = "partial"
-    if submitted == "none":
-        executed: Executed = "none"
-    elif submitted == "unknown":
-        executed = "unknown"
-    elif failed == 0:
-        executed = "none"
-    elif failed > 0:
-        executed = "partial"
-    else:
-        executed = "all"
-    return receipt(submitted=submitted, executed=executed, changed=changed,
-                   reason=reason, dropped=dropped, **details)
 
 
 def from_error(error: BaseException, *, sent: bool | None = None) -> dict[str, Any]:

@@ -15,7 +15,7 @@
 - 坐标一律是地图格 `[x, y]`，不是引擎坐标；`cell` 参数接受二元组或列表。
 - `unit_ids`、`building_ids`、`target_id` 使用 `observe.*` 返回的观测 `id`；不要自行构造，也不要跨服务实例或跨对局沿用。
 - `commands.*` 与 `ui.*` 返回回执，只表示已派发，效果需要再观测；`submitted=true` 不等于效果已发生。
-- 写命令和写 `ui.*` 返回 `submitted/executed/changed/reason/dropped/details`。`submitted` 和 `executed` 是命令层回执，`changed` 只表示已观察到的效果，未观察为 `null`；不再使用公有 `outcome`。
+- 写命令和写 `ui.*` 返回 `submitted/executed/changed/reason/dropped/details`。`submitted` 和 `executed` 是命令层回执；命令**不观察效果**，所以 `changed` 通常为 `null`，只有前置判断已能确定结果时才给 `false`（如 `no_op`、`rejected`）。需要确认效果时由调用方查询状态。不再使用公有 `outcome`。
 - `commands.*` 通常在内部设置选中集，不依赖调用前选了什么；`repair/sell` 会切换显示模式，结束后清空选中集。
 - 地图点击类 `commands.*` 在命令入口统一右键并等待 5 帧，清掉选中、维修/变卖/信标/路径和待放置建筑；`produce/pause/resume/cancel`、`beacon_text` 与所有 `ui.*` 不重置。
 - 写命令只提交，不等待效果。绝大多数操作至少需要 1 帧才能在 `observe` 中看到变化；生产、放置、信标、资金等通常要等 15–30 帧。同帧读到的仍是旧值，先 `clock.wait_frames(...)` 再查询。
