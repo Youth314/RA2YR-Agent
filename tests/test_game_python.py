@@ -375,6 +375,48 @@ class RunnerTests(unittest.TestCase):
             self.assertIn("exactly one of unit_ids or group",
                           result["exception"]["message"])
 
+    def test_exclusive_block_holds_and_releases_the_gate(self):
+        from ra2yr_agent.seat_lease import SeatWriteGate
+        gate = SeatWriteGate()
+        runner = GamePythonRunner(FakePort(), Path(tempfile.mkdtemp()), gate=gate)
+        result = runner.run(
+            code="with game.exclusive():\n    print(len(game.observe.units()['units']))",
+            file=None, timeout_s=10)
+        self.assertEqual(result["status"], "ok")
+        self.assertIn("1", result["stdout"])
+        self.assertIsNone(gate.snapshot()["owner"])
+
+    def test_exclusive_block_raises_seat_busy_when_held(self):
+        from ra2yr_agent.seat_lease import SeatWriteGate
+        gate = SeatWriteGate()
+        gate.acquire("handler:x")
+        runner = GamePythonRunner(FakePort(), Path(tempfile.mkdtemp()), gate=gate)
+        result = runner.run(
+            code=("try:\n"
+                  "    with game.exclusive(timeout=0.05):\n"
+                  "        pass\n"
+                  "except Exception as error:\n"
+                  "    print(type(error).__name__)"),
+            file=None, timeout_s=10)
+        self.assertEqual(result["status"], "ok")
+        self.assertIn("SeatBusy", result["stdout"])
+        gate.release_all("handler:x")
+
+    def test_writes_return_seat_busy_while_reads_run(self):
+        from ra2yr_agent.seat_lease import SeatWriteGate
+        gate = SeatWriteGate()
+        gate.acquire("handler:x")
+        runner = GamePythonRunner(FakePort(), Path(tempfile.mkdtemp()), gate=gate)
+        read = runner.run(code="print(len(game.observe.units()['units']))",
+                          file=None, timeout_s=10)
+        self.assertEqual(read["status"], "ok")
+        self.assertIn("1", read["stdout"])
+        write = runner.run(code="print(game.commands.move([1], (1, 2)))",
+                           file=None, timeout_s=10)
+        self.assertEqual(write["status"], "ok")
+        self.assertIn("'reason': 'seat_busy'", write["stdout"])
+        gate.release_all("handler:x")
+
     def test_write_receipt_has_five_fields(self):
         port = FakePort()
         with tempfile.TemporaryDirectory() as home:

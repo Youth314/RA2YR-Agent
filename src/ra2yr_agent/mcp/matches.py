@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ra2yr_agent.runtime import GameProcessManager, GameProcessError
+from ra2yr_agent.seat_lease import SeatWriteGate
 from ra2yr_agent.runtime import handoff
 from ra2yr_agent.runtime.instance import INSTANCE_NAME, read_instance as _read_instance
 from ra2yr_agent.runtime.match_check import check_match
@@ -66,6 +67,9 @@ class Seat:
     binding: Binding = field(default_factory=Binding)
     #: Whether a claimed agent started this seat's event receiver.
     stream_started: bool = False
+    #: Serializes this seat's Python write flows; closed when the seat retires.
+    write_gate: SeatWriteGate = field(default_factory=SeatWriteGate,
+                                      repr=False)
 
     def to_dict(self) -> dict:
         data = {"seat": self.index, "name": self.name,
@@ -476,6 +480,9 @@ class MatchRegistry:
             seat.binding.revoked.clear()
             seat.binding.holder = None
             seat.binding.acquired_at = ""
+            close_gate = getattr(seat.write_gate, "close", None)
+            if callable(close_gate):
+                close_gate()
         removed.keys.clear()
         removed.ended_seats.clear()
         removed.running = False

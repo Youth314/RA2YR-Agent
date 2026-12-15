@@ -14,6 +14,45 @@ import traceback
 from pathlib import Path
 
 
+class SeatBusy(RuntimeError):
+    """Another owner holds the seat's write lease."""
+
+    def __init__(self, holder, since) -> None:
+        self.holder = holder
+        self.since = since
+        super().__init__(f"seat write lease is held by {holder} since {since:.1f}")
+
+
+class Exclusive:
+    """``game.exclusive()`` block: hold the seat's write lease across calls."""
+
+    def __init__(self, rpc, timeout: float = 2.0) -> None:
+        self._rpc = rpc
+        self._timeout = timeout
+        self._held = False
+
+    def __enter__(self):
+        result = self._rpc.call("seat.acquire",
+                                {"timeout": float(self._timeout)}) or {}
+        if not result.get("acquired"):
+            if result.get("closed"):
+                raise RuntimeError(
+                    f"seat write lease is closed: {result.get('reason', '')}")
+            raise SeatBusy(str(result.get("holder", "?")),
+                           float(result.get("since", 0.0)))
+        self._held = True
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        if self._held:
+            self._held = False
+            try:
+                self._rpc.call("seat.release", {})
+            except Exception:  # the parent may already be gone
+                pass
+        return False
+
+
 class Rpc:
     def __init__(self) -> None:
         self._next = 0
@@ -448,6 +487,9 @@ class Game:
         if os.environ.get("RA2YR_DEBUG_API") == "1":
             self.debug = Debug(rpc)
         self._rpc = rpc
+
+    def exclusive(self, timeout: float = 2.0):
+        return Exclusive(self._rpc, timeout)
 
     def notify(self, message, data=None):
         return self._rpc.call("notify", {"message": message,

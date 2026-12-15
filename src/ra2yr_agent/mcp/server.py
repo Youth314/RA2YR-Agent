@@ -23,6 +23,7 @@ from ra2yr_agent.mcp.errors import (ToolError, game_disconnected, match_ended,
 from ra2yr_agent.mcp.matches import MatchError
 from ra2yr_agent.mcp.router import SessionRouter
 from ra2yr_agent.prompts import mcp_instructions
+from ra2yr_agent.seat_lease import SeatWriteGate
 from ra2yr_agent.runtime import GameProcessError
 
 
@@ -66,6 +67,7 @@ class MCPServer:
         self._event_ports: set[int] = set()
         self._event_clients: dict[int, str] = {}
         self._router = SessionRouter(name="ra2yr")
+        self._fallback_gate = SeatWriteGate()
 
     @staticmethod
     def _client(params: Mapping[str, Any]) -> str | None:
@@ -391,6 +393,15 @@ class MCPServer:
             runners, self._game_runners = list(self._game_runners.values()), {}
         for _port, _workspace, runner in runners:
             runner.close()
+        self._fallback_gate.close()
+
+    def _gate_for(self, client: str | None) -> SeatWriteGate:
+        """The seat's write lease, or the server's fallback without a registry."""
+        if self._registry is not None:
+            seat = self._registry.seat_of(client)
+            if seat is not None:
+                return seat.write_gate
+        return self._fallback_gate
 
     def _drop_game_python(self, client: str | None) -> None:
         key = client or "<anonymous>"
@@ -459,7 +470,8 @@ class MCPServer:
                     entry = (port, runner_workspace, GamePythonRunner(
                         port, runner_workspace,
                         events=self._events, client=client,
-                        prepare_layout=session_workspace is None))
+                        prepare_layout=session_workspace is None,
+                        gate=self._gate_for(client)))
                     self._game_runners[runner_key] = entry
                 runner = entry[2]
             try:

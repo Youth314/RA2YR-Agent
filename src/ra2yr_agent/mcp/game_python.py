@@ -18,7 +18,11 @@ from ra2yr_agent.game_commands import GameCommands
 from ra2yr_agent.paths import REPO_ROOT
 
 from .command_receipts import from_error, receipt
-from .game_python_spec import method_table
+from .game_python_spec import WRITE_UI, gate_write, method_table, receipt_write
+from ra2yr_agent.seat_lease import SeatBusyError, SeatClosedError
+
+#: How long a write waits for another owner's lease before giving up.
+GATE_WAIT_S = 2.0
 
 MAX_TIMEOUT = 120.0
 
@@ -33,15 +37,6 @@ DOCS = {
 
 class GamePythonError(RuntimeError):
     pass
-
-
-_WRITE_UI = frozenset({
-    "ui.select", "ui.click", "ui.click_object", "ui.set_mode", "ui.command",
-    "ui.sidebar_tab", "ui.sidebar_cameo", "ui.right_click",
-    "ui.superweapon", "ui.superweapon_click", "ui.beacon_place",
-    "ui.beacon_select", "ui.beacon_delete", "ui.path_loop", "ui.area_guard",
-    "ui.sequence",
-})
 
 
 class _ObjectCells:
@@ -124,8 +119,13 @@ class GamePythonRunner:
 
     def __init__(self, port: Any, workspace: Path, *,
                  idle_ttl_s: float = 600.0, events: Any | None = None,
-                 client: str | None = None, prepare_layout: bool = True) -> None:
+                 client: str | None = None, prepare_layout: bool = True,
+                 gate: Any | None = None) -> None:
         self._port = port
+        self._seat_gate = gate
+        self._run_owner: str | None = None
+        self._run_exclusive = True
+        self._run_lease_held = False
         self._events = events
         self._client = client or "<anonymous>"
         self._workspace = Path(workspace)
@@ -226,7 +226,31 @@ class GamePythonRunner:
                        dropped=value.get("dropped") or (), **details)
 
     def _rpc(self, method: str, params: Mapping[str, Any]) -> Any:
-        is_write = method.startswith("commands.") or method in _WRITE_UI
+        is_write = receipt_write(method)
+        gate = self._seat_gate
+        owner = self._run_owner
+        lease_here = False
+        if gate_write(method) and gate is not None and owner is not None:
+            if not self._run_lease_held:
+                try:
+                    gate.acquire(owner, timeout=GATE_WAIT_S)
+                except SeatBusyError as error:
+                    if is_write:
+                        return receipt(submitted="none", executed="none",
+                                       reason="seat_busy",
+                                       holder=str(error.holder),
+                                       since=float(error.since))
+                    raise GamePythonError(f"seat is busy: {error}") from error
+                except SeatClosedError as error:
+                    if is_write:
+                        return receipt(submitted="none", executed="none",
+                                       reason="seat_closed", message=str(error))
+                    raise GamePythonError(f"seat is closed: {error}") from error
+                if self._run_exclusive:
+                    # The exclusive run keeps the lease until it ends.
+                    self._run_lease_held = True
+                else:
+                    lease_here = True
         try:
             value = self._dispatch(method, params)
             return self._normalize_write(value) if is_write else value
@@ -237,6 +261,9 @@ class GamePythonRunner:
                                    reason="command_failed", message=str(error))
                 return from_error(error)
             raise
+        finally:
+            if lease_here and gate is not None and owner is not None:
+                gate.release(owner)
 
     def _dispatch(self, method: str, params: Mapping[str, Any]) -> Any:
         if method in self._RESET_BEFORE:
@@ -245,6 +272,30 @@ class GamePythonRunner:
             except Exception:
                 return receipt(submitted="none", executed="none",
                                reason="not_sent", reset_failed=True)
+        if method == "seat.acquire":
+            gate = self._seat_gate
+            owner = self._run_owner
+            if gate is None or owner is None:
+                return {"acquired": True}
+            try:
+                gate.acquire(owner, timeout=float(params.get("timeout", 2.0)))
+            except SeatBusyError as error:
+                return {"acquired": False, "holder": str(error.holder),
+                        "since": float(error.since)}
+            except SeatClosedError as error:
+                return {"acquired": False, "closed": True,
+                        "reason": str(error)}
+            if self._run_exclusive:
+                self._run_lease_held = True
+            return {"acquired": True}
+        if method == "seat.release":
+            gate = self._seat_gate
+            owner = self._run_owner
+            if gate is not None and owner is not None:
+                gate.release(owner)
+                self._run_lease_held = (
+                    gate.snapshot().get("owner") == owner)
+            return {"released": True}
         if method == "commands.move":
             return self._result(self._command_layer().move(
                 self._unit_batch(params, "unit_ids"), tuple(params["cell"])))
@@ -885,108 +936,135 @@ class GamePythonRunner:
             if path != self._workspace and self._workspace not in path.parents:
                 raise ValueError("file must stay inside the workspace")
             file = str(path.relative_to(self._workspace))
+    def run(self, *, code: str | None, file: str | None,
+            timeout_s: float, reset: bool = False,
+            exclusive: bool = True) -> dict[str, Any]:
+        if (code is None) == (file is None):
+            raise ValueError("exactly one of code or file is required")
+        timeout = max(1.0, min(float(timeout_s), MAX_TIMEOUT))
+        if file is not None:
+            path = (self._workspace / file).resolve()
+            if path != self._workspace and self._workspace not in path.parents:
+                raise ValueError("file must stay inside the workspace")
+            file = str(path.relative_to(self._workspace))
         with self._lock:
-            if self._rpc_thread is not None and self._rpc_thread.is_alive():
+            try:
+                return self._run_locked(code=code, file=file, timeout=timeout,
+                                        reset=reset, exclusive=exclusive)
+            finally:
+                owner, self._run_owner = self._run_owner, None
+                self._run_lease_held = False
+                if self._seat_gate is not None and owner is not None:
+                    self._seat_gate.release_all(owner)
+
+    def _run_locked(self, *, code: str | None, file: str | None,
+                    timeout: float, reset: bool,
+                    exclusive: bool) -> dict[str, Any]:
+        if self._rpc_thread is not None and self._rpc_thread.is_alive():
+            return {
+                "status": "timeout", "stdout": "", "stderr": "",
+                "exception": {"type": "Timeout",
+                              "message": "previous game_python RPC is still running"},
+                "last_call_may_have_submitted": True,
+                "workspace": str(self._workspace), "reset": bool(reset),
+            }
+        self._rpc_thread = None
+        self._ensure(reset)
+        assert self._proc is not None and self._proc.stdin is not None
+        assert self._lines is not None
+        self._next_run += 1
+        run_id = self._next_run
+        self._run_owner = f"run:{run_id}"
+        self._run_exclusive = bool(exclusive)
+        self._run_lease_held = False
+        self._proc.stdin.write(json.dumps({
+            "type": "run", "run_id": run_id, "code": code, "file": file,
+            "rpc_timeout": timeout,
+        }) + "\n")
+        self._proc.stdin.flush()
+        deadline = __import__("time").monotonic() + timeout
+        self._deadline = deadline
+        while True:
+            remaining = deadline - __import__("time").monotonic()
+            if remaining <= 0:
+                self.close()
                 return {
                     "status": "timeout", "stdout": "", "stderr": "",
                     "exception": {"type": "Timeout",
-                                  "message": "previous game_python RPC is still running"},
+                                  "message": "game_python worker timed out"},
                     "last_call_may_have_submitted": True,
                     "workspace": str(self._workspace), "reset": bool(reset),
                 }
-            self._rpc_thread = None
-            self._ensure(reset)
-            assert self._proc is not None and self._proc.stdin is not None
-            assert self._lines is not None
-            self._next_run += 1
-            run_id = self._next_run
-            self._proc.stdin.write(json.dumps({
-                "type": "run", "run_id": run_id, "code": code, "file": file,
-                "rpc_timeout": timeout,
-            }) + "\n")
-            self._proc.stdin.flush()
-            deadline = __import__("time").monotonic() + timeout
-            self._deadline = deadline
-            while True:
-                remaining = deadline - __import__("time").monotonic()
-                if remaining <= 0:
+            try:
+                line = self._lines.get(timeout=remaining)
+            except queue.Empty:
+                self.close()
+                return {
+                    "status": "timeout", "stdout": "", "stderr": "",
+                    "exception": {"type": "Timeout",
+                                  "message": "game_python worker timed out"},
+                    "last_call_may_have_submitted": True,
+                    "workspace": str(self._workspace), "reset": bool(reset),
+                }
+            if line is None:
+                self.close()
+                return {
+                    "status": "error", "stdout": "", "stderr": "",
+                    "exception": {"type": "WorkerExited",
+                                  "message": "worker exited without a result"},
+                    "last_call_may_have_submitted": True,
+                    "workspace": str(self._workspace), "reset": bool(reset),
+                }
+            message = json.loads(line)
+            if message.get("type") == "rpc":
+                remaining = (max(0.1, self._deadline - __import__("time").monotonic())
+                             if getattr(self, "_deadline", None) is not None else None)
+
+                rpc_proc = self._proc
+
+                def serve_rpc() -> None:
+                    try:
+                        value = self._rpc(message["method"],
+                                          message.get("params", {}))
+                        reply = {"ok": True, "result": value}
+                    except Exception as error:  # noqa: BLE001
+                        reply = {"ok": False,
+                                 "error": f"{type(error).__name__}: {error}"}
+                    try:
+                        if rpc_proc.stdin is not None:
+                            rpc_proc.stdin.write(json.dumps(reply) + "\n")
+                            rpc_proc.stdin.flush()
+                    except Exception:  # parent may have timed out/closed
+                        pass
+                    finally:
+                        if self._rpc_thread is threading.current_thread():
+                            self._rpc_thread = None
+
+                rpc_thread = threading.Thread(target=serve_rpc, daemon=True)
+                self._rpc_thread = rpc_thread
+                rpc_thread.start()
+                rpc_thread.join(remaining)
+                if rpc_thread.is_alive():
                     self.close()
                     return {
                         "status": "timeout", "stdout": "", "stderr": "",
                         "exception": {"type": "Timeout",
-                                      "message": "game_python worker timed out"},
+                                      "message": "game_python RPC timed out"},
                         "last_call_may_have_submitted": True,
                         "workspace": str(self._workspace), "reset": bool(reset),
                     }
-                try:
-                    line = self._lines.get(timeout=remaining)
-                except queue.Empty:
-                    self.close()
-                    return {
-                        "status": "timeout", "stdout": "", "stderr": "",
-                        "exception": {"type": "Timeout",
-                                      "message": "game_python worker timed out"},
-                        "last_call_may_have_submitted": True,
-                        "workspace": str(self._workspace), "reset": bool(reset),
-                    }
-                if line is None:
-                    self.close()
-                    return {
-                        "status": "error", "stdout": "", "stderr": "",
-                        "exception": {"type": "WorkerExited",
-                                      "message": "worker exited without a result"},
-                        "last_call_may_have_submitted": True,
-                        "workspace": str(self._workspace), "reset": bool(reset),
-                    }
-                message = json.loads(line)
-                if message.get("type") == "rpc":
-                    remaining = (max(0.1, self._deadline - __import__("time").monotonic())
-                                 if getattr(self, "_deadline", None) is not None else None)
+            elif (message.get("type") == "result" and
+                  message.get("run_id") == run_id):
+                self._last_used = __import__("time").monotonic()
+                return {
+                    "status": "ok" if message.get("ok") else "error",
+                    "stdout": message.get("stdout", ""),
+                    "stderr": message.get("stderr", ""),
+                    "exception": message.get("exception"),
+                    "last_call_may_have_submitted": False,
+                    "workspace": str(self._workspace), "reset": bool(reset),
+                }
 
-                    rpc_proc = self._proc
-
-                    def serve_rpc() -> None:
-                        try:
-                            value = self._rpc(message["method"],
-                                              message.get("params", {}))
-                            reply = {"ok": True, "result": value}
-                        except Exception as error:  # noqa: BLE001
-                            reply = {"ok": False,
-                                     "error": f"{type(error).__name__}: {error}"}
-                        try:
-                            if rpc_proc.stdin is not None:
-                                rpc_proc.stdin.write(json.dumps(reply) + "\n")
-                                rpc_proc.stdin.flush()
-                        except Exception:  # parent may have timed out/closed
-                            pass
-                        finally:
-                            if self._rpc_thread is threading.current_thread():
-                                self._rpc_thread = None
-
-                    rpc_thread = threading.Thread(target=serve_rpc, daemon=True)
-                    self._rpc_thread = rpc_thread
-                    rpc_thread.start()
-                    rpc_thread.join(remaining)
-                    if rpc_thread.is_alive():
-                        self.close()
-                        return {
-                            "status": "timeout", "stdout": "", "stderr": "",
-                            "exception": {"type": "Timeout",
-                                          "message": "game_python RPC timed out"},
-                            "last_call_may_have_submitted": True,
-                            "workspace": str(self._workspace), "reset": bool(reset),
-                        }
-                elif (message.get("type") == "result" and
-                      message.get("run_id") == run_id):
-                    self._last_used = __import__("time").monotonic()
-                    return {
-                        "status": "ok" if message.get("ok") else "error",
-                        "stdout": message.get("stdout", ""),
-                        "stderr": message.get("stderr", ""),
-                        "exception": message.get("exception"),
-                        "last_call_may_have_submitted": False,
-                        "workspace": str(self._workspace), "reset": bool(reset),
-                    }
 
 def workspace_for(home: Path, key: str) -> Path:
     """Per-seat workspace under the agent home state directory."""
