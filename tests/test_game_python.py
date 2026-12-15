@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from ra2yr_agent.mcp.game_python import (GamePythonRunner, RunActiveError,
+from ra2yr_agent.mcp.game_python import (GamePythonRunner, RunLimitError,
                                         RunUnknownError)
 from ra2yr_agent.mcp.game_python_spec import method_table, stub_text
 
@@ -514,22 +514,29 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(result["status"], "error")
             self.assertEqual(result["exception"]["type"], "ValueError")
 
-    def test_namespace_persists_between_calls(self):
-        with tempfile.TemporaryDirectory() as home:
-            runner = GamePythonRunner(FakePort(), Path(home))
-            self.addCleanup(runner.close)
-            runner.run(code="value = 41", file=None, timeout_s=10)
-            result = runner.run(code="print(value + 1)", file=None, timeout_s=10)
-            self.assertEqual(result["stdout"], "42\n")
-
-    def test_reset_clears_namespace(self):
+    def test_namespace_does_not_persist_between_runs(self):
         with tempfile.TemporaryDirectory() as home:
             runner = GamePythonRunner(FakePort(), Path(home))
             self.addCleanup(runner.close)
             runner.run(code="value = 41", file=None, timeout_s=10)
             result = runner.run(code="print('value' in globals())", file=None,
-                                timeout_s=10, reset=True)
+                                timeout_s=10)
             self.assertEqual(result["stdout"], "False\n")
+
+    def test_each_run_has_its_own_worker(self):
+        with tempfile.TemporaryDirectory() as home:
+            runner = GamePythonRunner(FakePort(), Path(home))
+            self.addCleanup(runner.close)
+            first = runner.start(code="import time; time.sleep(5)", file=None)
+            second = runner.start(code="import time; time.sleep(5)", file=None)
+            try:
+                pids = {runner._lookup(first["run_id"]).worker.proc.pid,
+                        runner._lookup(second["run_id"]).worker.proc.pid}
+                self.assertEqual(len(pids), 2)
+            finally:
+                runner.cancel_all("test done")
+                for run in (first, second):
+                    runner._lookup(run["run_id"]).terminal_event.wait(5)
 
     def test_timeout_then_restart(self):
         with tempfile.TemporaryDirectory() as home:
@@ -606,7 +613,7 @@ class SeatParallelTests(unittest.TestCase):
             elapsed = __import__("time").monotonic() - start
             self.assertLess(elapsed, 0.55)
 
-    def test_same_seat_is_serialized(self):
+    def test_same_seat_reads_overlap(self):
         import threading
         from ra2yr_agent.mcp.server import MCPServer
         class SlowPort(FakePort):
@@ -625,10 +632,11 @@ class SeatParallelTests(unittest.TestCase):
             for t in threads: t.start()
             for t in threads: t.join()
             elapsed = __import__("time").monotonic() - start
-            self.assertGreaterEqual(elapsed, 0.55)
+            self.assertLess(elapsed, 0.55)
+            server.close()
 
 class ToolTests(unittest.TestCase):
-    def test_game_python_keeps_worker_between_calls(self):
+    def test_game_python_tool_uses_a_fresh_worker(self):
         from ra2yr_agent.mcp.server import MCPServer
         with tempfile.TemporaryDirectory() as home, patch.dict(
                 os.environ, {"RA2YR_AGENT_HOME": home}):
@@ -637,8 +645,8 @@ class ToolTests(unittest.TestCase):
             server._port = lambda client=None: port
             server._game_python({"code": "value = 41"}, "same")
             result = server._game_python(
-                {"code": "print(value + 1)"}, "same")
-            self.assertEqual(result["stdout"], "42\n")
+                {"code": "print('value' in globals())"}, "same")
+            self.assertEqual(result["stdout"], "False\n")
             server.close()
 
     def test_game_python_tool_runs_code(self):
@@ -753,7 +761,7 @@ class AsyncRunnerTests(unittest.TestCase):
                 file=None)
             self.assertEqual(started["status"], "running")
             self.assertEqual(started["workspace"], str(Path(home)))
-            self.assertFalse(started["reset"])
+            self.assertEqual(started["kind"], "model")
             self._wait_for_text(runner, started["run_id"], "after-read")
             self.assertIsNone(gate.snapshot()["owner"])
             chunks, final = self._drain(runner, started["run_id"])
@@ -839,23 +847,26 @@ class AsyncRunnerTests(unittest.TestCase):
             runner = GamePythonRunner(FakePort(), Path(home),
                                       terminal_ttl_s=0.15, max_terminal_runs=1)
             self.addCleanup(runner.close)
-            first = runner.run(code="print('first')", file=None, timeout_s=3)
-            self.assertEqual(first["status"], "ok")
-            run_id = runner.current()["run_id"]
-            self.assertIsNotNone(run_id)
+            started = runner.start(code="print('first')", file=None,
+                                   request_id="first")
+            run_id = started["run_id"]
+            self._drain(runner, run_id)
             self.assertEqual(runner.read(run_id, 0)["status"], "ok")
+            self.assertEqual(runner.current(request_id="first")["status"], "ok")
             # A second terminal run evicts the first retained record.
-            runner.run(code="print('second')", file=None, timeout_s=3)
+            second = runner.start(code="print('second')", file=None,
+                                  request_id="second")
+            self._drain(runner, second["run_id"])
             with self.assertRaises(RunUnknownError):
                 runner.read(run_id, 0)
+            self.assertIsNone(runner.current(request_id="first")["run_id"])
             # The latest record expires after the terminal TTL.
-            latest = runner.current()["run_id"]
             time.sleep(0.25)
-            with self.assertRaises(RunUnknownError):
-                runner.read(latest, 0)
-            self.assertEqual(runner.current(), {"run_id": None})
+            self.assertEqual(runner.current(request_id="second")["status"],
+                             "missing")
+            self.assertEqual(runner.current(), {"runs": []})
 
-    def test_request_id_is_idempotent_and_only_one_run_is_active(self):
+    def test_request_id_is_idempotent_and_runs_overlap(self):
         with tempfile.TemporaryDirectory() as home:
             runner = GamePythonRunner(FakePort(), Path(home))
             self.addCleanup(runner.close)
@@ -867,12 +878,13 @@ class AsyncRunnerTests(unittest.TestCase):
                                      request_id="req-1")
             self.assertEqual(duplicate["run_id"], run_id)
             self.assertEqual(duplicate["status"], "running")
-            with self.assertRaises(RunActiveError) as caught:
-                runner.start(code="print('no')", file=None)
-            self.assertEqual(caught.exception.run_id, run_id)
+            other = runner.start(code="import time; time.sleep(10)", file=None)
             current = runner.current()
-            self.assertEqual(current["run_id"], run_id)
-            self.assertEqual(current["request_id"], "req-1")
+            self.assertEqual({item["run_id"] for item in current["runs"]},
+                             {run_id, other["run_id"]})
+            found = runner.current(request_id="req-1")
+            self.assertEqual(found["run_id"], run_id)
+            self.assertEqual(found["status"], "running")
             cancelled = runner.cancel(run_id, "test")
             self.assertEqual(cancelled["outcome"], "cancellation-requested")
             self._drain(runner, run_id)
@@ -883,6 +895,63 @@ class AsyncRunnerTests(unittest.TestCase):
             chunks, final = self._drain(runner, next_run["run_id"])
             self.assertEqual(final["status"], "ok")
             self.assertIn("next", "".join(c["text"] for c in chunks))
+            self.assertEqual(runner.current(request_id="req-1")["status"],
+                             "cancelled")
+            runner.cancel_all("test done")
+            self._drain(runner, other["run_id"])
+            self._drain(runner, next_run["run_id"])
+
+    def test_model_run_limit_rejects_without_queueing(self):
+        with tempfile.TemporaryDirectory() as home:
+            runner = GamePythonRunner(FakePort(), Path(home))
+            self.addCleanup(runner.close)
+            runs = []
+            try:
+                runs = [runner.start(code="import time; time.sleep(5)",
+                                     file=None) for _ in range(4)]
+                with self.assertRaises(RunLimitError) as caught:
+                    runner.start(code="print('no')", file=None)
+                self.assertEqual(caught.exception.kind, "model")
+                self.assertEqual(caught.exception.limit, 4)
+                self.assertEqual(set(caught.exception.active),
+                                 {run["run_id"] for run in runs})
+            finally:
+                runner.cancel_all("test done")
+                for run in runs:
+                    self._drain(runner, run["run_id"])
+
+    def test_callback_runs_use_their_own_slots(self):
+        with tempfile.TemporaryDirectory() as home:
+            workspace = Path(home)
+            (workspace / "echo.py").write_text(
+                "import time; time.sleep(5)\nprint(callback, event['event'])\n")
+            runner = GamePythonRunner(FakePort(), workspace)
+            self.addCleanup(runner.close)
+            runs = []
+            try:
+                runs = [runner.start(code="import time; time.sleep(5)",
+                                     file=None) for _ in range(4)]
+                callbacks = [
+                    runner.start(code=None, file="echo.py", kind="callback",
+                                 callback="c1",
+                                 event={"event": "unit_ready", "frame": 1,
+                                        "data": {}, "interrupt": False})
+                    for _ in range(2)]
+                with self.assertRaises(RunLimitError) as caught:
+                    runner.start(code=None, file="echo.py", kind="callback",
+                                 callback="c3",
+                                 event={"event": "unit_ready", "frame": 2,
+                                        "data": {}, "interrupt": False})
+                self.assertEqual(caught.exception.kind, "callback")
+                for run in callbacks:
+                    chunks, final = self._drain(runner, run["run_id"])
+                    self.assertEqual(final["status"], "ok", final)
+                    self.assertIn("c1 unit_ready",
+                                  "".join(chunk["text"] for chunk in chunks))
+            finally:
+                runner.cancel_all("test done")
+                for run in runs:
+                    self._drain(runner, run["run_id"])
 
     def test_cancel_kills_the_worker_process_group(self):
         with tempfile.TemporaryDirectory() as home:
@@ -890,7 +959,7 @@ class AsyncRunnerTests(unittest.TestCase):
             self.addCleanup(runner.close)
             started = runner.start(code="import time; time.sleep(30)", file=None)
             run_id = started["run_id"]
-            pid = runner._worker.proc.pid
+            pid = runner._lookup(run_id).worker.proc.pid
             result = runner.cancel(run_id, "stop now")
             self.assertEqual(result["outcome"], "cancellation-requested")
             _, final = self._drain(runner, run_id)
@@ -911,7 +980,7 @@ class AsyncRunnerTests(unittest.TestCase):
                                       max_runtime_s=0.3, rpc_grace_s=0.2)
             self.addCleanup(runner.close)
             started = runner.start(code="import time; time.sleep(10)", file=None)
-            pid = runner._worker.proc.pid
+            pid = runner._lookup(started["run_id"]).worker.proc.pid
             _, final = self._drain(runner, started["run_id"], timeout=4)
             self.assertEqual(final["status"], "timeout")
             self.assertEqual(final["exception"]["type"], "Timeout")
@@ -1059,41 +1128,17 @@ class AsyncRunnerTests(unittest.TestCase):
             self._drain(runner, started["run_id"])
             self.assertIsNone(gate.snapshot()["owner"])
 
-    def test_ttl_never_closes_an_active_run_and_reset_refuses_active(self):
-        with tempfile.TemporaryDirectory() as home:
-            runner = GamePythonRunner(FakePort(), Path(home), idle_ttl_s=0.1)
-            self.addCleanup(runner.close)
-            started = runner.start(
-                code="import time; time.sleep(0.5); print('done')",
-                file=None)
-            first_pid = runner._worker.proc.pid
-            time.sleep(0.2)
-            with self.assertRaises(RunActiveError):
-                runner.start(code="print('no')", file=None, reset=True)
-            _, final = self._drain(runner, started["run_id"])
-            self.assertEqual(final["status"], "ok")
-            self.assertIn("done", "".join(c["text"] for c in runner.read(
-                started["run_id"], 0)["chunks"]))
-            # After the idle TTL the next start replaces the worker.
-            time.sleep(0.2)
-            next_run = runner.start(code="print('new')", file=None)
-            self.assertNotEqual(runner._worker.proc.pid, first_pid)
-            _, final_next = self._drain(runner, next_run["run_id"])
-            self.assertEqual(final_next["status"], "ok")
-
     def test_sync_wrapper_keeps_its_fields_and_maps_cancelled_to_timeout(self):
         with tempfile.TemporaryDirectory() as home:
             runner = GamePythonRunner(FakePort(), Path(home))
             self.addCleanup(runner.close)
-            result = runner.run(code="print('ok')", file=None, timeout_s=5,
-                                reset=True)
+            result = runner.run(code="print('ok')", file=None, timeout_s=5)
             self.assertEqual(set(result), {
                 "status", "stdout", "stderr", "exception",
-                "last_call_may_have_submitted", "workspace", "reset"})
+                "last_call_may_have_submitted", "workspace"})
             self.assertEqual(result["status"], "ok")
             self.assertEqual(result["stdout"], "ok\n")
             self.assertFalse(result["last_call_may_have_submitted"])
-            self.assertTrue(result["reset"])
             self.assertEqual(result["workspace"], str(Path(home)))
             error = runner.run(code="raise ValueError('bad')", file=None,
                                timeout_s=5)

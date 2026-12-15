@@ -15,10 +15,11 @@ from typing import Any, TextIO
 
 from ra2yr_agent.engine.ra2yrcpp.client import RA2YRCppError
 from ra2yr_agent.mcp.catalog import ToolCatalog, build_catalog
+from ra2yr_agent.mcp.callbacks import CallbackRegistry
 from ra2yr_agent.mcp.event_catalog import event_perception
 from ra2yr_agent.mcp.events import EventHub
 from ra2yr_agent.mcp.errors import (ToolError, game_disconnected, match_ended,
-                                   run_active, run_unknown, seat_closed,
+                                   run_limit, run_unknown, seat_closed,
                                    seat_key_invalid, seat_not_bound, seat_taken_over,
                                    seat_unknown)
 from ra2yr_agent.mcp.matches import MatchError
@@ -65,6 +66,7 @@ class MCPServer:
         self._game_runners_guard = RLock()
         self._events = EventHub(self._notify_client,
                                 perception=event_perception)
+        self._callbacks = CallbackRegistry(self._start_callback_run)
         self._event_ports: set[int] = set()
         self._event_clients: dict[int, str] = {}
         self._router = SessionRouter(name="ra2yr")
@@ -103,6 +105,7 @@ class MCPServer:
             target = self._event_clients.get(key)
             if target:
                 self._events.handle(target, envelope)
+                self._callbacks.handle(target, envelope)
 
         port.subscribe_events(handle)
         self._event_ports.add(key)
@@ -410,6 +413,7 @@ class MCPServer:
             runners, self._game_runners = list(self._game_runners.values()), {}
         for _port, _workspace, runner in runners:
             runner.close()
+        self._callbacks.close()
         try:
             self._router.close()
         except Exception:
@@ -448,6 +452,10 @@ class MCPServer:
     def _drop_game_python(self, client: str | None, *,
                           reason: str | None = None) -> None:
         key = client or "<anonymous>"
+        if hasattr(self, "_callbacks"):
+            # Callback registrations belong to the session and survive a seat
+            # change; queued events belong to the old seat and do not.
+            self._callbacks.clear_pending(key)
         with self._game_runners_guard:
             entry = self._game_runners.pop(key, None)
         if entry is not None:
@@ -458,7 +466,7 @@ class MCPServer:
             self._events.clear_ledger(key)
 
     def _on_seat_status(self, seat: Any, old: Any, new: Any) -> None:
-        """Cancel a holder's run when its game was seen running and now stopped."""
+        """Cancel a holder's runs when its game was seen running and now stopped."""
         try:
             old_state = old.get("state") if isinstance(old, Mapping) else None
             new_state = new.get("state") if isinstance(new, Mapping) else None
@@ -467,26 +475,25 @@ class MCPServer:
             binding = getattr(seat, "binding", None)
             holder = getattr(binding, "holder", None)
             if holder:
-                # Keep the runner (and its terminal record) so the holder can
-                # still read the cancellation; a later run spawns a new worker.
+                # Keep the runner (and its terminal records) so the holder can
+                # still read the cancellations; a later run spawns workers.
+                self._callbacks.clear_pending(holder)
                 self._cancel_game_python(holder, reason="the game stopped")
         except Exception:  # noqa: BLE001 - monitor callbacks must never raise
             logging.getLogger(__name__).exception(
-                "seat stopped but its game_python run could not be cancelled")
+                "seat stopped but its game_python runs could not be cancelled")
 
-    def _cancel_game_python(self, client: str | None, *, reason: str) -> None:
-        """Cancel the client's active run, keeping the runner addressable."""
+    def _cancel_game_python(self, client: str | None, *, reason: str) -> list[Any]:
+        """Cancel every active run for the client, keeping the runner."""
         runner = self._control_runner(client)
         if runner is None:
-            return
+            return []
         try:
-            current = runner.current()
-            run_id = current.get("run_id") if isinstance(current, Mapping) else None
-            if run_id:
-                runner.cancel(run_id, reason)
+            return runner.cancel_all(reason)
         except Exception:  # noqa: BLE001 - an already settled run needs no cancel
             logging.getLogger(__name__).exception(
-                "could not cancel the game_python run of a stopped seat")
+                "could not cancel the game_python runs of a stopped seat")
+            return []
 
     def _drop_game_python_for_seats(self, seats: Any) -> None:
         """Close each seat holder's runner; cancels any active run."""
@@ -556,9 +563,11 @@ class MCPServer:
                     previous = entry[2]
                 entry = (port, runner_workspace, GamePythonRunner(
                     port, runner_workspace,
-                    events=self._events, client=client,
+                    events=self._events, callbacks=self._callbacks,
+                    client=client,
                     prepare_layout=session_workspace is None,
-                    gate=self._gate_for(client)))
+                    gate=self._gate_for(client),
+                    on_run_end=self._run_ended))
                 self._game_runners[runner_key] = entry
             runner = entry[2]
         if previous is not None:
@@ -570,6 +579,27 @@ class MCPServer:
         with self._game_runners_guard:
             entry = self._game_runners.get(key)
         return entry[2] if entry is not None else None
+
+    def _run_ended(self, record: Any) -> None:
+        """Report a finished callback run back to the session's registry."""
+        if getattr(record, "kind", None) != "callback":
+            return
+        client = getattr(record, "client", None)
+        if client:
+            self._callbacks.run_finished(
+                client, record.callback, record.run_id, record.status,
+                record.exception)
+
+    def _start_callback_run(self, client: str, name: str, file: str,
+                            workspace: Path, event: Mapping[str, Any],
+                            timeout_s: float) -> str:
+        """Start one callback run through the session's current runner."""
+        with self._seat_lock(client):
+            runner = self._runner_for(client, Path(workspace))
+        started = runner.start(
+            code=None, file=file, kind="callback", callback=name,
+            event=event, timeout_s=timeout_s)
+        return started["run_id"]
 
     @staticmethod
     def _required_text(arguments: Mapping[str, Any], name: str) -> str:
@@ -586,7 +616,7 @@ class MCPServer:
         """Execute model code in an isolated worker with read-only game access."""
         from ra2yr_agent.mcp.game_python import (GamePythonError,
                                                  RunnerClosedError,
-                                                 RunActiveError)
+                                                 RunLimitError)
         from ra2yr_agent.seat_lease import SeatClosedError
 
         code = arguments.get("code")
@@ -604,29 +634,29 @@ class MCPServer:
         session_workspace = self._session_workspace(workspace)
         with self._seat_lock(client):
             runner = self._runner_for(client, session_workspace)
-            timeout = arguments.get("timeout_s", 30)
-            try:
-                return runner.run(
-                    code=code, file=file, timeout_s=float(timeout),
-                    reset=bool(arguments.get("reset", False)))
-            except TimeoutError as error:
-                raise ToolError("timeout", str(error), retryable=False,
-                                action="stop",
-                                **self._seat_context(client)) from error
-            except RunActiveError as error:
-                raise run_active(
-                    f"该席位已有运行中的 game_python: {error.run_id}",
-                    run_id=error.run_id) from error
-            except SeatClosedError as error:
-                raise seat_closed(
-                    f"该席位的写入租约已关闭，需要重新开始对局: {error}",
-                    **self._seat_context(client)) from error
-            except RunnerClosedError as error:
-                raise seat_closed(str(error), **self._seat_context(client)) from error
-            except (ValueError, GamePythonError) as error:
-                raise ToolError("invalid_arguments", str(error), retryable=False,
-                                action="fix_arguments",
-                                **self._seat_context(client)) from error
+        timeout = arguments.get("timeout_s", 30)
+        try:
+            return runner.run(
+                code=code, file=file, timeout_s=float(timeout))
+        except TimeoutError as error:
+            raise ToolError("timeout", str(error), retryable=False,
+                            action="stop",
+                            **self._seat_context(client)) from error
+        except RunLimitError as error:
+            raise run_limit(
+                f"该席位同时最多运行 {error.limit} 个 {error.kind} run，"
+                f"当前活动: {', '.join(error.active) or '无'}；等待或取消后再试",
+                active_runs=error.active) from error
+        except SeatClosedError as error:
+            raise seat_closed(
+                f"该席位的写入租约已关闭，需要重新开始对局: {error}",
+                **self._seat_context(client)) from error
+        except RunnerClosedError as error:
+            raise seat_closed(str(error), **self._seat_context(client)) from error
+        except (ValueError, GamePythonError) as error:
+            raise ToolError("invalid_arguments", str(error), retryable=False,
+                            action="fix_arguments",
+                            **self._seat_context(client)) from error
 
     def _game_python_control(self, name: str, arguments: Mapping[str, Any],
                              client: str | None,
@@ -634,7 +664,7 @@ class MCPServer:
         """Internal run-handle tools used by the job adapter, not the model."""
         from ra2yr_agent.mcp.game_python import (DEFAULT_READ_BYTES,
                                                  GamePythonError, RunnerClosedError,
-                                                 RunActiveError, RunUnknownError)
+                                                 RunLimitError, RunUnknownError)
         from ra2yr_agent.seat_lease import SeatClosedError
 
         if name == "game_python_start":
@@ -650,11 +680,10 @@ class MCPServer:
             if file is not None and not isinstance(file, str):
                 raise ToolError("invalid_arguments", "file must be a string",
                                 retryable=False, action="fix_arguments")
-            reset = arguments.get("reset", False)
-            exclusive = arguments.get("exclusive", True)
-            if not isinstance(reset, bool) or not isinstance(exclusive, bool):
+            exclusive = arguments.get("exclusive", False)
+            if not isinstance(exclusive, bool):
                 raise ToolError("invalid_arguments",
-                                "reset and exclusive must be booleans",
+                                "exclusive must be a boolean",
                                 retryable=False, action="fix_arguments")
             request_id = arguments.get("request_id")
             if request_id is not None and (
@@ -665,28 +694,47 @@ class MCPServer:
             session_workspace = self._session_workspace(workspace)
             with self._seat_lock(client):
                 runner = self._runner_for(client, session_workspace)
-                try:
-                    return runner.start(
-                        code=code, file=file, reset=reset,
-                        exclusive=exclusive, request_id=request_id)
-                except RunActiveError as error:
-                    raise run_active(
-                        f"该席位已有运行中的 game_python: {error.run_id}；"
-                        "先读取或取消它", run_id=error.run_id) from error
-                except SeatClosedError as error:
-                    raise seat_closed(
-                        f"该席位的写入租约已关闭，需要重新开始对局: {error}",
-                        **self._seat_context(client)) from error
-                except RunnerClosedError as error:
-                    raise seat_closed(str(error),
-                                      **self._seat_context(client)) from error
-                except (ValueError, GamePythonError) as error:
-                    raise ToolError("invalid_arguments", str(error),
-                                    retryable=False,
-                                    action="fix_arguments") from error
+            try:
+                return runner.start(
+                    code=code, file=file, exclusive=exclusive,
+                    request_id=request_id)
+            except RunLimitError as error:
+                raise run_limit(
+                    f"该席位同时最多运行 {error.limit} 个 {error.kind} run，"
+                    f"当前活动: {', '.join(error.active) or '无'}；"
+                    "等待或取消后再试",
+                    active_runs=error.active) from error
+            except SeatClosedError as error:
+                raise seat_closed(
+                    f"该席位的写入租约已关闭，需要重新开始对局: {error}",
+                    **self._seat_context(client)) from error
+            except RunnerClosedError as error:
+                raise seat_closed(str(error),
+                                  **self._seat_context(client)) from error
+            except (ValueError, GamePythonError) as error:
+                raise ToolError("invalid_arguments", str(error),
+                                retryable=False,
+                                action="fix_arguments") from error
         runner = self._control_runner(client)
         if name == "game_python_current":
-            return runner.current() if runner is not None else {"run_id": None}
+            request_id = arguments.get("request_id")
+            if request_id is not None and (
+                    not isinstance(request_id, str) or not request_id):
+                raise ToolError("invalid_arguments",
+                                "request_id must be a nonempty string",
+                                retryable=False, action="fix_arguments")
+            if runner is None:
+                result: dict[str, Any] = {"runs": []}
+                if request_id is not None:
+                    result.update(request_id=request_id, run_id=None,
+                                  status="missing", run=None)
+                return result
+            try:
+                return runner.current(request_id)
+            except ValueError as error:
+                raise ToolError("invalid_arguments", str(error),
+                                retryable=False,
+                                action="fix_arguments") from error
         if name == "game_python_read":
             run_id = self._required_text(arguments, "run_id")
             if runner is None:

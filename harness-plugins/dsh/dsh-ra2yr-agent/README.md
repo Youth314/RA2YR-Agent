@@ -38,13 +38,13 @@ bundle 补丁声明一个 `ra2yr` 对战预设：MCP 连接在 profile 根挂一
 
 `ra2yr-game-python`（包入口 `dsh-ra2yr-agent/game-python`，源码 `src/game-python.ts`）把 MCP 的 `game_python_start` / `game_python_read` / `game_python_cancel` / `game_python_current` 控制工具接到 DSH 作业注册表，发布与原先同名的模型工具 `mcp__ra2yr__game_python`。`ra2yr-tools` 的显式名单只保留 `connect_seat`，四个控制工具不发布给模型；适配器依赖 `tool-jobs` 提供的 `ctx.jobs`，缺少时不发布工具并在日志中报告组合错误。`package.json` 声明 `@deepseek-ai/dsh-jobs` 为可选 peerDependency，包导出增加 `./game-python`。
 
-模型参数：`code` 与 `file` 二选一；`timeout_s` 是前台等待预算，默认 120、范围 1–600 秒，后台调用忽略；`reset`（默认 false）重启 worker 并清空命名空间；`run_in_background`（默认 false）立即返回作业 id；`exclusive`（默认 true）让整个 run 持有席位写入租约，false 时每个 RPC 单独持有，跨 RPC 的短临界区仍用 `game.exclusive()`；`description` 是作业标签，缺省取 `file` 或代码首个非空行，截断到 120 字符。
+模型参数：`code` 与 `file` 二选一；`timeout_s` 是前台等待预算，默认 120、范围 1–600 秒，后台调用忽略；`run_in_background`（默认 false）立即返回作业 id；`exclusive`（默认 false）让整个 run 持有席位写入租约，false 时每个 RPC 单独持有，跨 RPC 的短临界区用 `game.exclusive()`；`description` 是作业标签，缺省取 `file` 或代码首个非空行，截断到 120 字符。每个 run 使用独立 worker，命名空间不跨调用保留。
 
 每次调用先以 `connection.call('game_python_start', …)` 启动 run，让会话身份与工作区 `_meta` 随请求发送，并用本次 `request_id` 标识；随后以 `ctx.jobs.start({kind:'game_python', owner: agent.id, toolCall, outputLimitBytes: 262144, …})` 登记作业，输出上限 262144 字节。启动响应丢失时，适配器通过 `game_python_current` 按 `request_id` 找到刚启动的 run 并调用 `game_python_cancel`，不重试脚本；作业登记失败也会取消已启动的 run。
 
 作业生产者每 250 毫秒调用 `game_python_read` 读取增量，把 stdout/stderr 块以对应的 `channel` 写入作业输出；`lost=true` 时从下一个追加块开始带 `gapBefore`，丢失只标记不补偿；读到 `eof` 后继续消费到没有新块才结算 `done`，保证最终输出先于作业完成。连接失败按 250 毫秒到 1 秒退避重试，最多 5 次，仍失败则作业失败；控制工具的 `isError` 直接作为控制错误结算，不重试。MCP 的 `ok` 映射为 completed，`error`/`timeout` 映射为 failed，`cancelled` 映射为 killed；终态结果同时作为作业的 `result` JSON，供前台结果或 `job_output` 读取。
 
-前台调用通过 `ctx.jobs.wait` 等待 `timeout_s`：等待到期仍运行时，做一次消费读并返回 `promoted` 结果，保留作业继续运行并用文本提示改用 `job_output`/`job_kill`；已结算时消费读、移除作业并返回 `foreground` 结果。`exec.signal` 中止时调用 `ctx.jobs.kill`、等待结算、移除作业并抛出 `TOOL_ABORTED`。后台调用立即返回 `background` 结果；`job_kill` 通过作业的 `cancel` 钩子调用 `game_python_cancel`，轮询继续到终态或在 5 秒后结算 killed。插件卸载时清理轮询、尽力取消远端 run 并让 `done` 结算。脚本超时、取消或 worker 崩溃会丢失命名空间；同一席位同时只能有一个活动 run。
+前台调用通过 `ctx.jobs.wait` 等待 `timeout_s`：等待到期仍运行时，做一次消费读并返回 `promoted` 结果，保留作业继续运行并用文本提示改用 `job_output`/`job_kill`；已结算时消费读、移除作业并返回 `foreground` 结果。`exec.signal` 中止时调用 `ctx.jobs.kill`、等待结算、移除作业并抛出 `TOOL_ABORTED`。后台调用立即返回 `background` 结果；`job_kill` 通过作业的 `cancel` 钩子调用 `game_python_cancel`，轮询继续到终态或在 5 秒后结算 killed。插件卸载时清理轮询、尽力取消远端 run 并让 `done` 结算。同一适配器可同时持有多个作业（每席位 model 上限 4，超限 `run_limit`）；start 响应丢失时用 `game_python_current(request_id=...)` 找回同一 run 并继续轮询，找不到才把原始 start 错误抛给模型。
 
 ## 工作区与沙箱
 

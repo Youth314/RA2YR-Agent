@@ -160,18 +160,17 @@ function lastCallMayHaveSubmitted(status, exception) {
         && ['Timeout', 'RpcTimeout', 'WorkerExited', 'ProtocolError'].includes(type);
 }
 /** Build the JSON result `job_output` and the foreground path read back. */
-function runResultJson(status, exception, workspace, reset) {
+function runResultJson(status, exception, workspace) {
     return JSON.stringify({
         status,
         exception,
         workspace,
-        reset,
         last_call_may_have_submitted: lastCallMayHaveSubmitted(status, exception),
     });
 }
 /** Map one terminal MCP run status onto the DSH job outcome vocabulary. */
-function runOutcome(status, exception, workspace, reset, cancelReason) {
-    const result = runResultJson(status, exception, workspace, reset);
+function runOutcome(status, exception, workspace, cancelReason) {
+    const result = runResultJson(status, exception, workspace);
     switch (status) {
         case 'ok':
             return { status: 'completed', detail: 'ok', result };
@@ -200,7 +199,6 @@ function parseStart(value) {
     return {
         runId,
         workspace: typeof record.workspace === 'string' ? record.workspace : '',
-        reset: record.reset === true,
     };
 }
 /** Parse and validate one `game_python_read` response. */
@@ -234,7 +232,6 @@ function parseRead(value) {
         exception: jsonValue(record.exception),
         lost: record.lost === true,
         workspace: typeof record.workspace === 'string' ? record.workspace : undefined,
-        reset: typeof record.reset === 'boolean' ? record.reset : undefined,
     };
 }
 /** Parse the terminal result JSON carried by the job, falling back to the projection. */
@@ -246,7 +243,6 @@ function parseTerminalPayload(raw, fallback) {
                 const status = typeof value.status === 'string' ? value.status : fallback.status;
                 const exception = value.exception === undefined ? fallback.exception : jsonValue(value.exception);
                 const workspace = typeof value.workspace === 'string' ? value.workspace : fallback.workspace;
-                const reset = typeof value.reset === 'boolean' ? value.reset : fallback.reset;
                 const last = typeof value.last_call_may_have_submitted === 'boolean'
                     ? value.last_call_may_have_submitted
                     : lastCallMayHaveSubmitted(status, exception);
@@ -254,7 +250,6 @@ function parseTerminalPayload(raw, fallback) {
                     status,
                     exception,
                     workspace,
-                    reset,
                     last_call_may_have_submitted: last,
                 };
             }
@@ -269,9 +264,9 @@ function parseTerminalPayload(raw, fallback) {
     };
 }
 /** Map a settled job projection to the MCP status vocabulary when no result arrived. */
-function fallbackTerminal(view, workspace, reset) {
+function fallbackTerminal(view, workspace) {
     const status = view.status === 'completed' ? 'ok' : view.status === 'killed' ? 'cancelled' : 'error';
-    return { status, exception: null, workspace, reset };
+    return { status, exception: null, workspace };
 }
 /** Model-facing label: explicit description, else the file or the first non-empty code line. */
 function gamePythonLabel(args) {
@@ -388,7 +383,6 @@ function createRunHooks(job, run) {
     let cursor = 0;
     let pendingGap = false;
     let workspace = run.workspace;
-    let reset = run.reset;
     const finish = (outcome) => {
         if (settled)
             return;
@@ -409,7 +403,7 @@ function createRunHooks(job, run) {
         if (!cancelRequested) {
             cancelRequested = true;
             cancelTimer = setTimeout(() => {
-                finish(runOutcome('cancelled', null, workspace, reset, cancelReason));
+                finish(runOutcome('cancelled', null, workspace, cancelReason));
             }, CANCEL_SETTLE_MS);
         }
         sendCancel(run.connection, run.sessionId, run.runId, reason);
@@ -420,12 +414,12 @@ function createRunHooks(job, run) {
             if (settled)
                 return;
             sendCancel(run.connection, run.sessionId, run.runId, 'plugin teardown');
-            finish(runOutcome('cancelled', null, workspace, reset, 'plugin teardown'));
+            finish(runOutcome('cancelled', null, workspace, 'plugin teardown'));
         },
     };
     run.active.add(entry);
     const fail = (message) => {
-        finish(runOutcome('error', { type: 'ReadError', message }, workspace, reset, cancelReason));
+        finish(runOutcome('error', { type: 'ReadError', message }, workspace, cancelReason));
     };
     const poll = async () => {
         let failures = 0;
@@ -441,8 +435,6 @@ function createRunHooks(job, run) {
                 failures = 0;
                 if (read.workspace !== undefined)
                     workspace = read.workspace;
-                if (read.reset !== undefined)
-                    reset = read.reset;
                 if (read.lost)
                     pendingGap = true;
                 for (const chunk of read.chunks) {
@@ -459,7 +451,7 @@ function createRunHooks(job, run) {
                 const previous = cursor;
                 cursor = read.nextCursor;
                 if (read.eof && read.chunks.length === 0) {
-                    finish(runOutcome(read.status, read.exception, workspace, reset, cancelReason));
+                    finish(runOutcome(read.status, read.exception, workspace, cancelReason));
                     return;
                 }
                 if (read.eof && read.chunks.length > 0 && cursor <= previous) {
@@ -492,20 +484,22 @@ function createRunHooks(job, run) {
     });
     return { done, cancel: requestCancel };
 }
-/** Recover a start whose response was lost by matching the request id on the current run. */
-async function cancelLostStart(connection, sessionId, requestId) {
+/** Recover a start whose response was lost by matching the request id. */
+async function recoverLostStart(connection, sessionId, requestId) {
     try {
-        const current = asRecord(resultValue(await connection.callAs(sessionId, 'game_python_current', {})));
+        const current = asRecord(resultValue(await connection.callAs(sessionId, 'game_python_current', { request_id: requestId })));
         const runId = current?.run_id;
-        if (typeof runId === 'string' && runId !== '' && current?.request_id === requestId) {
-            await connection.callAs(sessionId, 'game_python_cancel', {
-                run_id: runId,
-                reason: 'game_python start response was lost',
-            });
-        }
+        if (typeof runId !== 'string' || runId === '')
+            return undefined;
+        const run = asRecord(current?.run);
+        return {
+            runId,
+            workspace: typeof run?.workspace === 'string' ? run.workspace : '',
+        };
     }
     catch {
-        // Best effort: the original start failure is what the model sees.
+        // Without a recovery answer the original start failure is what the model sees.
+        return undefined;
     }
 }
 /** Cancel a run after local job registration failed. */
@@ -531,10 +525,10 @@ function makeGamePythonTool(connection, serverName, registry, active) {
             + 'when that budget expires the script keeps running as a background job instead of being killed. '
             + 'Set run_in_background for an immediate job id. Collect background work with job_output, stop it with '
             + 'job_kill, and list it with job_list. Runs have a 30-minute hard cap. Output is bounded and dropped bytes '
-            + 'are marked. Only one script per seat can run at a time; another call fails with run_active. '
-            + 'exclusive (default true) holds the seat write lease across the run; use game.exclusive() for a shorter '
-            + 'cross-RPC critical section. Do not rely on namespace state across calls: timeouts, cancellation and '
-            + 'worker crashes lose it. Provide exactly one of code or file.',
+            + 'are marked. Several scripts can run on one seat at once (at most 4 model runs; more returns run_limit '
+            + 'without queueing). Every run gets a fresh worker, so do not rely on namespace state across calls. '
+            + 'Write operations take the seat write lease per call; exclusive=true (default false) holds it for the '
+            + 'whole run, and game.exclusive() marks a shorter cross-RPC critical section. Provide exactly one of code or file.',
         parameters: {
             code: {
                 type: 'string',
@@ -548,17 +542,13 @@ function makeGamePythonTool(connection, serverName, registry, active) {
                 type: 'number',
                 description: 'Foreground wait budget in seconds (default 120, range 1-600). Ignored with run_in_background.',
             },
-            reset: {
-                type: 'boolean',
-                description: 'Restart the worker and clear its namespace before running (default false).',
-            },
             run_in_background: {
                 type: 'boolean',
                 description: 'Return a background job id immediately instead of waiting (default false).',
             },
             exclusive: {
                 type: 'boolean',
-                description: 'Hold the seat write lease for the whole run (default true); false takes it per RPC.',
+                description: 'Hold the seat write lease for the whole run (default false); otherwise each write takes it.',
             },
             description: {
                 type: 'string',
@@ -598,7 +588,6 @@ function makeGamePythonTool(connection, serverName, registry, active) {
                             exception: { type: 'json', required: true },
                             last_call_may_have_submitted: { type: 'boolean', required: true },
                             workspace: { type: 'string', required: true },
-                            reset: { type: 'boolean', required: true },
                         },
                     },
                 ],
@@ -625,8 +614,7 @@ function makeGamePythonTool(connection, serverName, registry, active) {
                 throw toolAborted();
             const timeoutS = Math.min(MAX_TIMEOUT_S, Math.max(MIN_TIMEOUT_S, args.timeout_s ?? DEFAULT_TIMEOUT_S));
             const timeoutMs = Math.round(timeoutS * 1000);
-            const reset = args.reset ?? false;
-            const exclusive = args.exclusive ?? true;
+            const exclusive = args.exclusive ?? false;
             const background = args.run_in_background === true;
             const label = gamePythonLabel(args);
             const requestId = randomUUID();
@@ -634,22 +622,22 @@ function makeGamePythonTool(connection, serverName, registry, active) {
             const startArgs = {
                 ...(args.code !== undefined ? { code: args.code } : {}),
                 ...(args.file !== undefined ? { file: args.file } : {}),
-                reset,
                 exclusive,
                 request_id: requestId,
             };
-            let startValue;
+            let start;
             try {
                 const result = await connection.call('game_python_start', startArgs, agent, exec.signal);
-                startValue = resultValue(result);
+                start = parseStart(resultValue(result));
             }
             catch (error) {
-                if (!(error instanceof ControlError)) {
-                    await cancelLostStart(connection, sessionId, requestId);
-                }
-                throw error;
+                if (error instanceof ControlError)
+                    throw error;
+                const recovered = await recoverLostStart(connection, sessionId, requestId);
+                if (recovered === undefined)
+                    throw error;
+                start = recovered;
             }
-            const start = parseStart(startValue);
             let jobId;
             try {
                 jobId = registry.start({
@@ -663,7 +651,6 @@ function makeGamePythonTool(connection, serverName, registry, active) {
                         sessionId,
                         runId: start.runId,
                         workspace: start.workspace,
-                        reset: start.reset,
                         active,
                     }),
                 });
@@ -704,7 +691,7 @@ function makeGamePythonTool(connection, serverName, registry, active) {
             const read = registry.read(jobId, owner);
             registry.remove(jobId, owner);
             const { stdout, stderr } = aggregateChunks(read.chunks);
-            const terminal = parseTerminalPayload(read.result, fallbackTerminal(view, start.workspace, start.reset));
+            const terminal = parseTerminalPayload(read.result, fallbackTerminal(view, start.workspace));
             return {
                 kind: 'foreground',
                 status: terminal.status,
@@ -713,7 +700,6 @@ function makeGamePythonTool(connection, serverName, registry, active) {
                 exception: terminal.exception,
                 last_call_may_have_submitted: terminal.last_call_may_have_submitted,
                 workspace: terminal.workspace,
-                reset: terminal.reset,
             };
         },
     });

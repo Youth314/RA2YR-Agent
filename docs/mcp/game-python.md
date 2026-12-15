@@ -7,7 +7,7 @@
 ```json
 {"code": "print(game.observe.units())"}
 {"file": "scripts/observe.py"}
-{"timeout_s": 30, "reset": false}
+{"timeout_s": 30}
 ```
 
 `code` 与 `file` 二选一；`file` 必须是工作区相对路径。
@@ -23,12 +23,11 @@
   "stderr": "",
   "exception": null,
   "last_call_may_have_submitted": false,
-  "workspace": "/home/.../p1",
-  "reset": false
+  "workspace": "/home/.../p1"
 }
 ```
 
-- `status`：`ok` 表示脚本执行完；`error` 表示脚本抛异常，`exception` 带 `type`、`message`、`traceback`；`timeout` 表示本次超时且 worker 已重启。
+- `status`：`ok` 表示脚本执行完；`error` 表示脚本抛异常，`exception` 带 `type`、`message`、`traceback`；`timeout` 表示本次超时且该 run 的 worker 已被终止。
 - `last_call_may_have_submitted`：超时或 worker 异常退出时为 true，表示最后一次调用可能已经提交，不要自动重试。
 - 工具自身无法执行时（未绑定席位、参数错误等）走 MCP 错误结果 `isError: true`，不会返回上面的 `status`。
 
@@ -46,9 +45,9 @@ $RA2YR_AGENT_HOME/state/game_python/seats/<seat>/
 
 ## 运行句柄与后台作业
 
-MCP 服务把一次脚本执行做成运行句柄：`game_python_start` 立即返回 `run_id`，`game_python_read` 按绝对 `cursor` 增量读取（`chunks[].seq/stream/text`、`next_cursor`、`eof`、`lost`），`game_python_cancel` 取消，`game_python_current` 查询活动或最近终态。一个席位同时只有一个活动运行（否则 `run_active`）；输出有界，被淘汰的旧块以 `lost=true` 标记，不补偿。
+MCP 服务把一次脚本执行做成运行句柄：`game_python_start` 立即返回 `run_id` 与 `request_id`，`game_python_read` 按绝对 `cursor` 增量读取（`chunks[].seq/stream/text`、`next_cursor`、`eof`、`lost`），`game_python_cancel` 取消，`game_python_current` 列出活动运行或按 `request_id` 查找运行（含最近保留的终态）。每个 run 使用独立 worker；同一席位可并行多个运行，model 最多 4 个（超限 `run_limit`，不排队），回调最多 2 个；输出有界，被淘汰的旧块以 `lost=true` 标记，不补偿。
 
-DSH 适配器（`dsh-ra2yr-agent/game-python`）把运行句柄接到 `ctx.jobs`，以原本的工具名 `mcp__ra2yr__game_python` 发布给模型：前台等待 `timeout_s`（默认 120，范围 1–600），到期转后台并返回 job id，`run_in_background=true` 立即返回；之后用 DSH 的 `job_output`/`job_kill`/`job_list` 收作业。脚本有 30 分钟硬上限；所在席位的游戏进程停止或对局结束时，活动脚本会被取消（`status=cancelled`）。同步 `game_python` 工具保留给非 DSH 客户端。
+DSH 适配器（`dsh-ra2yr-agent/game-python`）把运行句柄接到 `ctx.jobs`，以原本的工具名 `mcp__ra2yr__game_python` 发布给模型：前台等待 `timeout_s`（默认 120，范围 1–600），到期转后台并返回 job id，`run_in_background=true` 立即返回；之后用 DSH 的 `job_output`/`job_kill`/`job_list` 收作业。默认 `exclusive=false`，写操作逐次获取席位写入租约；`game.exclusive()` 或 `exclusive=true` 用于跨调用的原子段。start 响应丢失时适配器用 `game_python_current(request_id=...)` 找回同一个 run 并继续读取。脚本有 30 分钟硬上限；所在席位的游戏进程停止或对局结束时，活动脚本会被取消（`status=cancelled`）。同步 `game_python` 工具保留给非 DSH 客户端。
 
 ## API
 
@@ -74,11 +73,10 @@ game.capabilities()
 
 ## 限制
 
-- worker 按席位常驻，命名空间跨调用保留；
-- `observe`、`clock`、`events`、`notify`、`commands`、`groups`、`ui`、`docs`；
+- 每个 run 使用独立 worker，命名空间只在本次运行内有效；
+- `observe`、`clock`、`events`、`callbacks`、`notify`、`commands`、`groups`、`ui`、`docs`；
 - 文件访问限制在工作区；DSH 会话通过请求元数据提供工作目录时，`file` 与 `helpers/` 相对该目录解析；
 - 文档通过 `game.docs.read` 只读读取，不写入工作区；
 - 阻止 `subprocess`、`socket`、`ctypes` 等操作；
-- `reset` 重启 worker 并清空命名空间；
-- 超时/崩溃/TTL 后 worker 自动重启；
+- 事件回调脚本在独立 worker 中运行，可用完整 `game` API；
 - 不提供原始 EnginePort、地址或 proto。

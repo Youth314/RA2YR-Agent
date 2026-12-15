@@ -14,6 +14,7 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping
@@ -50,6 +51,11 @@ RPC_GRACE_S = 5.0
 TERMINAL_TTL_S = 600.0
 MAX_TERMINAL_RUNS = 16
 
+#: Per-seat concurrent runs. Model runs fail with run_limit when full;
+#: callbacks wait for a slot.
+MODEL_RUN_LIMIT = 4
+CALLBACK_RUN_LIMIT = 2
+
 #: Per-run output buffer bound; older chunks are evicted and reported as lost.
 OUTPUT_LIMIT_CHARS = 262144
 DEFAULT_READ_BYTES = 65536
@@ -75,12 +81,17 @@ class RunnerClosedError(GamePythonError):
     """The runner is shutting down and accepts no new runs."""
 
 
-class RunActiveError(RuntimeError):
-    """Another run already owns this seat's worker."""
+class RunLimitError(RuntimeError):
+    """The seat already runs as many runs of this kind as it allows."""
 
-    def __init__(self, run_id: str) -> None:
-        self.run_id = run_id
-        super().__init__(f"a game_python run is already active: {run_id}")
+    def __init__(self, kind: str, limit: int,
+                 active: list[str] | None = None) -> None:
+        self.kind = kind
+        self.limit = limit
+        self.active = list(active or ())
+        super().__init__(
+            f"at most {limit} {kind} game_python runs can run at once; "
+            f"active: {', '.join(self.active) or 'none'}")
 
 
 class RunUnknownError(RuntimeError):
@@ -103,10 +114,13 @@ class RunRecord:
     run_id: str
     request_id: str | None
     workspace: Path
-    reset: bool
     exclusive: bool
     owner: str
     gate: Any | None
+    client: str | None = None
+    kind: str = "model"
+    callback: str | None = None
+    event: dict[str, Any] | None = None
     file: str | None = None
     code_hash: str = ""
     status: str = "running"
@@ -133,7 +147,8 @@ class RunRecord:
     killed_at: float = 0.0
     seat_closed: bool = False
     stderr_tail: str = ""
-    worker_generation: int = 0
+    runtime_cap_s: float = 0.0
+    worker: Any | None = None
     supervisor: threading.Thread | None = None
     run_lease_held: bool = False
     lock: threading.RLock = field(default_factory=threading.RLock)
@@ -147,9 +162,8 @@ class _FrameError:
 class _Worker:
     """One worker process plus its stdout/stderr reader threads."""
 
-    def __init__(self, proc: subprocess.Popen, generation: int) -> None:
+    def __init__(self, proc: subprocess.Popen) -> None:
         self.proc = proc
-        self.generation = generation
         self.lines: queue.Queue = queue.Queue()
         self.stderr_lock = threading.Lock()
         self.stderr_tail = ""
@@ -160,30 +174,38 @@ class _Worker:
 class _ObjectCells:
     def __init__(self, port) -> None:
         self._port = port
+        self._lock = getattr(port, "_state_lock", None)
+
+    def _guard(self):
+        return self._lock if self._lock is not None else nullcontext()
 
     def refresh(self) -> None:
-        self._port.refresh_state(force=True)
-        self._port._require_in_game()
+        with self._guard():
+            self._port.refresh_state(force=True)
+            self._port._require_in_game()
 
     def validate(self, object_id: int, *, kind: str | None = None,
                  owned: bool = False) -> None:
-        self._port._pool.resolve_address(object_id, kind=kind, owned=owned)
+        with self._guard():
+            self._port._pool.resolve_address(object_id, kind=kind, owned=owned)
 
     def row_of(self, object_id: int, kind: str) -> dict[str, Any]:
-        for row in self._port._pool.rows(kind, visible=True):
-            if row.get("id") == object_id:
-                return row
+        with self._guard():
+            for row in self._port._pool.rows(kind, visible=True):
+                if row.get("id") == object_id:
+                    return row
         raise GamePythonError(f"object {object_id} is not currently observed")
 
     def cell_of(self, object_id: int):
-        pool = self._port._pool
-        kind = pool.kind_of(object_id)
-        if kind not in {"units", "buildings"}:
-            raise GamePythonError(f"object {object_id} is not currently observed")
-        for row in pool.rows(kind, visible=True):
-            if row.get("id") == object_id:
-                position = row.get("position") or {}
-                return (int(position["cell_x"]), int(position["cell_y"]))
+        with self._guard():
+            pool = self._port._pool
+            kind = pool.kind_of(object_id)
+            if kind not in {"units", "buildings"}:
+                raise GamePythonError(f"object {object_id} is not currently observed")
+            for row in pool.rows(kind, visible=True):
+                if row.get("id") == object_id:
+                    position = row.get("position") or {}
+                    return (int(position["cell_x"]), int(position["cell_y"]))
         raise GamePythonError(f"object {object_id} has no visible cell")
 
 
@@ -214,11 +236,12 @@ class _Sidebar:
 
 
 class GamePythonRunner:
-    """Persistent worker for one seat; one run at a time.
+    """Run model scripts and callbacks for one seat, each in its own worker.
 
-    A run executes in the worker and streams output frames to the parent. The
-    parent keeps the output buffer, cursor, terminal records, timeouts and the
-    process-group lifecycle; the worker only reports frames and results.
+    A run executes in a fresh worker process and streams output frames to the
+    parent. The parent keeps the output buffer, cursor, terminal records,
+    timeouts, concurrency admission and the process-group lifecycle; the worker
+    only reports frames and results.
     """
 
     #: Frames to let the engine settle after clearing stale UI state.
@@ -227,10 +250,12 @@ class GamePythonRunner:
     _PORTLESS_METHODS = frozenset({
         "docs.list", "docs.read", "capabilities", "notify",
         "seat.acquire", "seat.release",
-        # Subscriptions live in the server's session event hub, not in the
-        # seat; registering before (or without) a seat is the point.
+        # Subscriptions and callbacks live in the server's session state, not
+        # in the seat; registering before (or without) a seat is the point.
         "events.list", "events.subscribe", "events.unsubscribe",
         "events.poll", "events.mute", "events.mutes",
+        "callbacks.register", "callbacks.unregister", "callbacks.list",
+        "callbacks.last",
     })
 
     @property
@@ -251,7 +276,7 @@ class GamePythonRunner:
     })
 
     def __init__(self, port: Any, workspace: Path, *,
-                 idle_ttl_s: float = 600.0, events: Any | None = None,
+                 events: Any | None = None, callbacks: Any | None = None,
                  client: str | None = None, prepare_layout: bool = True,
                  gate: Any | None = None,
                  max_runtime_s: float = MAX_RUNTIME_S,
@@ -259,31 +284,36 @@ class GamePythonRunner:
                  rpc_grace_s: float = RPC_GRACE_S,
                  terminal_ttl_s: float = TERMINAL_TTL_S,
                  max_terminal_runs: int = MAX_TERMINAL_RUNS,
-                 max_output_chars: int = OUTPUT_LIMIT_CHARS) -> None:
+                 max_output_chars: int = OUTPUT_LIMIT_CHARS,
+                 model_run_limit: int = MODEL_RUN_LIMIT,
+                 callback_run_limit: int = CALLBACK_RUN_LIMIT,
+                 on_run_end: Any | None = None) -> None:
         self._port = port
         self._seat_gate = gate
         self._events = events
+        self._callbacks = callbacks
         self._client = client or "<anonymous>"
         self._workspace = Path(workspace)
         # A caller-owned workspace (the session directory) already has its own
         # layout; only the application-owned scratch directory is created here.
         self._prepare_layout = bool(prepare_layout)
-        self._idle_ttl_s = float(idle_ttl_s)
         self._max_runtime_s = float(max_runtime_s)
         self._rpc_timeout_s = float(rpc_timeout_s)
         self._rpc_grace_s = float(rpc_grace_s)
         self._terminal_ttl_s = float(terminal_ttl_s)
         self._max_terminal_runs = int(max_terminal_runs)
         self._max_output_chars = max(1, int(max_output_chars))
+        self._run_limits = {"model": int(model_run_limit),
+                            "callback": int(callback_run_limit)}
+        self._on_run_end = on_run_end
         self._lock = threading.RLock()
+        self._spawn_lock = threading.Lock()
         self._stdin_lock = threading.Lock()
-        self._worker: _Worker | None = None
-        self._generation = 0
-        self._active_run: RunRecord | None = None
+        self._running: "collections.OrderedDict[str, RunRecord]" = (
+            collections.OrderedDict())
         self._terminal_runs: "collections.OrderedDict[str, RunRecord]" = (
             collections.OrderedDict())
         self._request_ids: dict[str, str] = {}
-        self._last_used = 0.0
         self._closing = False
         self._commands: GameCommands | None = None
         self._api: GameAPI | None = None
@@ -305,6 +335,10 @@ class GamePythonRunner:
 
     def _cells(self) -> _ObjectCells:
         return _ObjectCells(self._port)
+
+    def _state_guard(self):
+        lock = getattr(self._port, "_state_lock", None)
+        return lock if lock is not None else nullcontext()
 
     def _unit_batch(self, params: Mapping[str, Any], key: str) -> list[int]:
         """The unit batch argument: explicit IDs or one session group name."""
@@ -532,11 +566,12 @@ class GamePythonRunner:
                 int(params["building_id"]), tuple(params["cell"])))
         if method == "commands.primary":
             building = int(params["building_id"])
-            self._port.refresh_state(force=True)
-            self._port._require_in_game()
-            pointer = self._port._pool.resolve_address(
-                building, kind="buildings", owned=True)
-            observed = self._port._objects.get(pointer)
+            with self._state_guard():
+                self._port.refresh_state(force=True)
+                self._port._require_in_game()
+                pointer = self._port._pool.resolve_address(
+                    building, kind="buildings", owned=True)
+                observed = self._port._objects.get(pointer)
             if observed is not None and not bool(getattr(
                     observed, "can_be_primary_factory", False)):
                 return receipt(submitted="none", executed="none",
@@ -738,8 +773,9 @@ class GamePythonRunner:
             target = tuple(int(v) for v in params["target"])
             if source == target:
                 raise GamePythonError("source and target cells must differ")
-            self._port.refresh_state(force=True)
-            width, height = self._port._map_size
+            with self._state_guard():
+                self._port.refresh_state(force=True)
+                width, height = self._port._map_size
             for label, cell in (("source", source), ("target", target)):
                 if (cell[0] < 0 or cell[1] < 0 or
                         cell[0] >= width or cell[1] >= height):
@@ -850,8 +886,8 @@ class GamePythonRunner:
             return self._port.current_frame()
         if method == "clock.wait_frames":
             timeout = params.get("timeout")
-            if self._max_runtime_s > 0:
-                deadline = record.started_mono + self._max_runtime_s
+            if record.runtime_cap_s > 0:
+                deadline = record.started_mono + record.runtime_cap_s
                 remaining = max(0.05, deadline - time.monotonic())
                 timeout = remaining if timeout is None else min(float(timeout), remaining)
             return self._port.wait_frames(
@@ -1036,6 +1072,29 @@ class GamePythonRunner:
             if self._events is None:
                 raise GamePythonError("event mutes are unavailable")
             return self._events.list_mutes(self._client)
+        if method == "callbacks.register":
+            if self._callbacks is None:
+                raise GamePythonError("event callbacks are unavailable")
+            return self._callbacks.register(
+                self._client, name=params.get("name"),
+                file=params.get("file"), workspace=self._workspace,
+                types=params.get("types"), where=params.get("where"),
+                cooldown_frames=params.get("cooldown_frames", 0),
+                timeout_s=params.get("timeout_s"))
+        if method == "callbacks.unregister":
+            if self._callbacks is None:
+                raise GamePythonError("event callbacks are unavailable")
+            return self._callbacks.unregister(
+                self._client, params.get("name"))
+        if method == "callbacks.list":
+            if self._callbacks is None:
+                raise GamePythonError("event callbacks are unavailable")
+            return self._callbacks.list(self._client)
+        if method == "callbacks.last":
+            if self._callbacks is None:
+                raise GamePythonError("event callbacks are unavailable")
+            return self._callbacks.last(
+                self._client, params.get("name"))
         if method == "notify":
             if self._events is None:
                 raise GamePythonError("event notifications are unavailable")
@@ -1047,22 +1106,22 @@ class GamePythonRunner:
 
     # -- worker process management -----------------------------------------
 
-    def _start_worker_locked(self) -> _Worker:
+    def _spawn_worker(self, run_id: str) -> _Worker:
         self._workspace.mkdir(parents=True, exist_ok=True)
         if self._prepare_layout:
             (self._workspace / "lib").mkdir(exist_ok=True)
             (self._workspace / "scripts").mkdir(exist_ok=True)
         env = dict(os.environ)
         env["PYTHONPATH"] = str(Path(__file__).resolve().parents[2])
-        self._generation += 1
-        generation = self._generation
+        # The parent's runless helper only needs the workspace path; the run
+        # itself is a separate process group that dies with this run.
         proc = subprocess.Popen(
             [sys.executable, "-u", "-m", "ra2yr_agent.mcp.game_python_worker"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, text=True, env=env,
             cwd=str(self._workspace), start_new_session=True)
         assert proc.stdin is not None and proc.stdout is not None
-        worker = _Worker(proc, generation)
+        worker = _Worker(proc)
 
         def read_stdout() -> None:
             try:
@@ -1193,25 +1252,6 @@ class GamePythonRunner:
         for thread in (worker.reader, worker.stderr_thread):
             if thread is not None and thread.is_alive():
                 thread.join(timeout=1.0)
-        with self._lock:
-            if self._worker is worker:
-                self._worker = None
-
-    def _ensure_locked(self, reset: bool) -> None:
-        if self._active_run is not None:
-            raise RunActiveError(self._active_run.run_id)
-        now = time.monotonic()
-        worker = self._worker
-        stale = (self._idle_ttl_s > 0 and worker is not None
-                 and now - self._last_used > self._idle_ttl_s)
-        if worker is not None and (
-                reset or stale or worker.proc.poll() is not None):
-            self._dispose_worker(worker)
-            worker = None
-        if worker is None:
-            worker = self._start_worker_locked()
-            self._worker = worker
-            self._last_used = time.monotonic()
 
     # -- run state machine -------------------------------------------------
 
@@ -1228,19 +1268,16 @@ class GamePythonRunner:
                     self._request_ids.get(record.request_id) == run_id):
                 self._request_ids.pop(record.request_id, None)
 
-    def _clear_terminal_locked(self) -> None:
-        self._terminal_runs.clear()
-        if self._active_run is not None and self._active_run.request_id:
-            self._request_ids = {
-                self._active_run.request_id: self._active_run.run_id}
-        else:
-            self._request_ids.clear()
-
     @staticmethod
     def _start_payload(record: RunRecord) -> dict[str, Any]:
-        return {"run_id": record.run_id, "status": record.status,
-                "workspace": str(record.workspace),
-                "reset": bool(record.reset)}
+        payload: dict[str, Any] = {
+            "run_id": record.run_id, "request_id": record.request_id,
+            "status": record.status,
+            "workspace": str(record.workspace), "kind": record.kind,
+        }
+        if record.callback is not None:
+            payload["callback"] = record.callback
+        return payload
 
     @staticmethod
     def _current_payload(record: RunRecord) -> dict[str, Any]:
@@ -1248,19 +1285,37 @@ class GamePythonRunner:
             "run_id": record.run_id,
             "request_id": record.request_id,
             "status": record.status,
+            "kind": record.kind,
+            "callback": record.callback,
+            "file": record.file,
             "started_at": record.started_at,
             "exclusive": record.exclusive,
             "workspace": str(record.workspace),
-            "reset": bool(record.reset),
         }
         if record.ended_at is not None:
             payload["ended_at"] = record.ended_at
             payload["exception"] = record.exception
         return payload
 
+    def _running_ids_locked(self, kind: str) -> list[str]:
+        return [record.run_id for record in self._running.values()
+                if record.kind == kind]
+
+    def _abandon(self, record: RunRecord) -> None:
+        """Forget a run that failed before its supervisor started."""
+        with self._lock:
+            if self._running.get(record.run_id) is record:
+                self._running.pop(record.run_id, None)
+            if (record.request_id is not None and
+                    self._request_ids.get(record.request_id) == record.run_id):
+                self._request_ids.pop(record.request_id, None)
+        record.terminal_event.set()
+
     def start(self, *, code: str | None, file: str | None,
-              reset: bool = False, exclusive: bool = True,
-              request_id: str | None = None) -> dict[str, Any]:
+              exclusive: bool = False, request_id: str | None = None,
+              kind: str = "model", callback: str | None = None,
+              event: Mapping[str, Any] | None = None,
+              timeout_s: float | None = None) -> dict[str, Any]:
         if (code is None) == (file is None):
             raise ValueError("exactly one of code or file is required")
         if code is not None and not isinstance(code, str):
@@ -1270,10 +1325,31 @@ class GamePythonRunner:
         if request_id is not None and (
                 not isinstance(request_id, str) or not request_id):
             raise ValueError("request_id must be a nonempty string")
+        if kind not in self._run_limits:
+            raise ValueError("kind must be model or callback")
+        if kind == "callback":
+            if not isinstance(callback, str) or not callback:
+                raise ValueError("callback runs require a callback name")
+            if file is None:
+                raise ValueError("callback runs require a file")
+            if event is not None and not isinstance(event, Mapping):
+                raise ValueError("event must be an object")
+        elif callback is not None or event is not None:
+            raise ValueError("only callback runs take callback and event")
+        runtime_cap = self._max_runtime_s
+        if timeout_s is not None:
+            if (isinstance(timeout_s, bool)
+                    or not isinstance(timeout_s, (int, float))
+                    or not (timeout_s > 0) or timeout_s != timeout_s):
+                raise ValueError("timeout_s must be a positive number")
+            runtime_cap = (min(runtime_cap, float(timeout_s))
+                           if runtime_cap > 0 else float(timeout_s))
         if file is not None:
             path = (self._workspace / file).resolve()
             if path != self._workspace and self._workspace not in path.parents:
                 raise ValueError("file must stay inside the workspace")
+            if not path.is_file():
+                raise ValueError(f"file does not exist: {file}")
             file = str(path.relative_to(self._workspace))
         with self._lock:
             if self._closing:
@@ -1284,51 +1360,52 @@ class GamePythonRunner:
                 existing_id = self._request_ids.get(request_id)
                 existing = None
                 if existing_id is not None:
-                    if (self._active_run is not None and
-                            self._active_run.run_id == existing_id):
-                        existing = self._active_run
-                    else:
-                        existing = self._terminal_runs.get(existing_id)
+                    existing = (self._running.get(existing_id) or
+                                self._terminal_runs.get(existing_id))
                 if existing is not None:
                     return self._start_payload(existing)
                 self._request_ids.pop(request_id, None)
-            if self._active_run is not None:
-                raise RunActiveError(self._active_run.run_id)
             if self._seat_gate is not None:
                 snapshot = self._seat_gate.snapshot()
                 if snapshot.get("closed"):
                     raise SeatClosedError(str(snapshot.get("reason") or ""))
-            if reset:
-                self._clear_terminal_locked()
-            started_wall = time.time()
-            started_mono = time.monotonic()
-            self._ensure_locked(reset)
-            worker = self._worker
-            assert worker is not None
+            active_ids = self._running_ids_locked(kind)
+            limit = self._run_limits[kind]
+            if len(active_ids) >= limit:
+                raise RunLimitError(kind, limit, active_ids)
             run_id = secrets.token_hex(8)
-            while run_id in self._terminal_runs or (
-                    self._active_run is not None and
-                    self._active_run.run_id == run_id):
+            while run_id in self._running or run_id in self._terminal_runs:
                 run_id = secrets.token_hex(8)
             record = RunRecord(
                 run_id=run_id, request_id=request_id,
-                workspace=self._workspace, reset=bool(reset),
-                exclusive=bool(exclusive), owner=f"run:{run_id}",
-                gate=self._seat_gate, file=file,
+                workspace=self._workspace, exclusive=bool(exclusive),
+                owner=f"run:{run_id}", gate=self._seat_gate,
+                client=self._client, kind=kind, callback=callback,
+                event=(dict(event) if event is not None else None),
+                file=file,
                 code_hash=(hashlib.sha256(code.encode("utf-8")).hexdigest()
                            if code is not None else ""),
-                started_at=started_wall, started_mono=started_mono,
-                worker_generation=worker.generation)
-            self._active_run = record
+                started_at=time.time(), started_mono=time.monotonic(),
+                runtime_cap_s=runtime_cap)
+            self._running[run_id] = record
             if request_id is not None:
                 self._request_ids[request_id] = run_id
+        # Admission reserved a slot; spawning and the ready handshake happen
+        # under a dedicated lock so close() waits for an in-flight spawn.
+        with self._spawn_lock:
+            try:
+                worker = self._spawn_worker(run_id)
+            except Exception:
+                self._abandon(record)
+                raise
+            with record.lock:
+                record.worker = worker
             sent = self._send_frame(worker, {
                 "type": "run", "run_id": run_id,
-                "code": code, "file": file})
+                "code": code, "file": file,
+                "callback": record.callback, "event": record.event})
             if not sent:
-                self._active_run = None
-                if request_id is not None:
-                    self._request_ids.pop(request_id, None)
+                self._abandon(record)
                 self._dispose_worker(worker)
                 raise GamePythonError("game_python worker is not running")
             # Snapshot the response while the run is certainly still running;
@@ -1339,15 +1416,13 @@ class GamePythonRunner:
                 name=f"game-python-{run_id}")
             record.supervisor = thread
             thread.start()
-            return payload
+        return payload
 
     def _lookup(self, run_id: str) -> RunRecord:
         with self._lock:
             self._prune_terminal_locked()
-            if (self._active_run is not None and
-                    self._active_run.run_id == run_id):
-                return self._active_run
-            record = self._terminal_runs.get(run_id)
+            record = (self._running.get(run_id) or
+                      self._terminal_runs.get(run_id))
             if record is not None:
                 return record
         raise RunUnknownError(run_id)
@@ -1387,10 +1462,11 @@ class GamePythonRunner:
                 "next_cursor": next_cursor,
                 "eof": record.status != "running",
                 "status": record.status,
+                "kind": record.kind,
+                "callback": record.callback,
                 "exception": record.exception,
                 "lost": lost,
                 "workspace": str(record.workspace),
-                "reset": bool(record.reset),
             }
 
     def cancel(self, run_id: str, reason: str | None = None) -> dict[str, Any]:
@@ -1398,12 +1474,8 @@ class GamePythonRunner:
             raise ValueError("run_id must be a nonempty string")
         with self._lock:
             self._prune_terminal_locked()
-            record = None
-            if (self._active_run is not None and
-                    self._active_run.run_id == run_id):
-                record = self._active_run
-            else:
-                record = self._terminal_runs.get(run_id)
+            record = (self._running.get(run_id) or
+                      self._terminal_runs.get(run_id))
             if record is None:
                 raise RunUnknownError(run_id)
             with record.lock:
@@ -1415,22 +1487,47 @@ class GamePythonRunner:
                     record.cancel_reason = (
                         str(reason) if isinstance(reason, str) and reason
                         else None)
-            worker = self._worker
+                worker = record.worker
             if worker is not None:
                 self._kill_worker(record, worker)
             return {"run_id": run_id,
                     "outcome": "cancellation-requested",
                     "status": "running"}
 
-    def current(self) -> dict[str, Any]:
+    def cancel_all(self, reason: str | None = None) -> list[dict[str, Any]]:
+        """Request cancellation of every active run on this seat."""
+        with self._lock:
+            records = list(self._running.values())
+        results = []
+        for record in records:
+            try:
+                results.append(self.cancel(record.run_id, reason))
+            except RunUnknownError:
+                pass
+        return results
+
+    def current(self, request_id: str | None = None) -> dict[str, Any]:
+        if request_id is not None and (
+                not isinstance(request_id, str) or not request_id):
+            raise ValueError("request_id must be a nonempty string")
         with self._lock:
             self._prune_terminal_locked()
-            if self._active_run is not None:
-                return self._current_payload(self._active_run)
-            if self._terminal_runs:
-                return self._current_payload(
-                    next(reversed(self._terminal_runs.values())))
-            return {"run_id": None}
+            result: dict[str, Any] = {
+                "runs": [self._current_payload(record)
+                         for record in self._running.values()],
+            }
+            if request_id is not None:
+                existing_id = self._request_ids.get(request_id)
+                record = None
+                if existing_id is not None:
+                    record = (self._running.get(existing_id) or
+                              self._terminal_runs.get(existing_id))
+                result["request_id"] = request_id
+                result["run_id"] = None if record is None else record.run_id
+                result["status"] = "missing" if record is None else record.status
+                result["run"] = (None if record is None
+                                 else self._current_payload(record))
+            return result
 
     # -- run output, RPC and supervision -----------------------------------
 
@@ -1575,16 +1672,16 @@ class GamePythonRunner:
                     with record.lock:
                         killed = record.worker_killed
                         killed_at = record.killed_at
-                if (self._max_runtime_s > 0 and not timed_out and
+                if (record.runtime_cap_s > 0 and not timed_out and
                         not cancel and not killed and
-                        now - record.started_mono >= self._max_runtime_s):
+                        now - record.started_mono >= record.runtime_cap_s):
                     with record.lock:
                         record.timed_out = True
                         if record.exception is None:
                             record.exception = {
                                 "type": "Timeout",
                                 "message": ("game_python run exceeded "
-                                            f"{self._max_runtime_s:g}s")}
+                                            f"{record.runtime_cap_s:g}s")}
                     self._kill_worker(record, worker)
                     with record.lock:
                         killed = record.worker_killed
@@ -1782,49 +1879,55 @@ class GamePythonRunner:
             record.status = status
             record.exception = exception
             record.ended_at = time.time()
-        if dispose or worker.proc.poll() is not None:
-            self._dispose_worker(worker)
+        # Each run owns one worker; it is always reaped with the run.
+        self._dispose_worker(worker)
         with self._lock:
-            if self._active_run is record:
-                self._active_run = None
+            if self._running.get(record.run_id) is record:
+                self._running.pop(record.run_id, None)
             self._terminal_runs[record.run_id] = record
-            self._last_used = time.monotonic()
             self._prune_terminal_locked()
         record.terminal_event.set()
+        callback = self._on_run_end
+        if callback is not None:
+            try:
+                callback(record)
+            except Exception:  # noqa: BLE001 - a listener must not wedge a run
+                pass
 
     # -- public lifecycle --------------------------------------------------
 
     def close(self, *, reason: str | None = None) -> None:
         with self._lock:
             self._closing = True
-            record = self._active_run
-            worker = self._worker
-        if record is not None:
+            records = list(self._running.values())
+        for record in records:
             with record.lock:
                 if record.status == "running":
                     record.cancelled = True
                     record.closing = True
                     if not record.cancel_reason:
                         record.cancel_reason = reason or "runner closed"
+                worker = record.worker
             if worker is not None:
                 self._kill_worker(record, worker)
-            if not record.terminal_event.wait(self._rpc_grace_s + 2.0):
-                # The supervisor could not settle the in-flight RPC in time;
-                # dispose anyway so the process group does not linger.
-                pass
-        with self._lock:
-            worker = self._worker
-        if worker is not None:
-            self._dispose_worker(worker)
+        # Wait for any start() that reserved a record but is still spawning,
+        # so close() returns only after every worker is accounted for.
+        with self._spawn_lock:
+            pass
+        for record in records:
+            record.terminal_event.wait(self._rpc_grace_s + 2.0)
+        for record in records:
+            with record.lock:
+                worker = record.worker
+            if worker is not None:
+                self._dispose_worker(worker)
 
     def run(self, *, code: str | None, file: str | None,
-            timeout_s: float, reset: bool = False,
-            exclusive: bool = True) -> dict[str, Any]:
+            timeout_s: float, exclusive: bool = False) -> dict[str, Any]:
         if (code is None) == (file is None):
             raise ValueError("exactly one of code or file is required")
         timeout = max(1.0, min(float(timeout_s), MAX_TIMEOUT))
-        started = self.start(code=code, file=file, reset=reset,
-                             exclusive=exclusive)
+        started = self.start(code=code, file=file, exclusive=exclusive)
         run_id = started["run_id"]
         record = self._lookup(run_id)
         finished = record.terminal_event.wait(timeout)
@@ -1874,7 +1977,6 @@ class GamePythonRunner:
                 "exception": exception,
                 "last_call_may_have_submitted": bool(last_call),
                 "workspace": str(record.workspace),
-                "reset": bool(record.reset),
             }
 
 

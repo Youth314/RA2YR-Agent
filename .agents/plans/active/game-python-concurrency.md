@@ -21,12 +21,12 @@
 8. 文档、提示词、测试、实机验证。
 
 ## 检查点
-- [ ] 每 run 独立 worker；并发 run 与 `run_limit` 测试通过
-- [ ] `EnginePort` 并发锁与 `wait_frames` 不阻塞测试通过
-- [ ] 回调注册/触发/合并/丢弃/超时/可见性测试通过；`on_connect_seat.py` 可注册回调
-- [ ] DSH 适配器多 job、`run_limit`、current/request_id 恢复测试通过
-- [ ] 全量测试与 check-ci 通过（active 计划门禁除外）
-- [ ] 实机验证：并发后台与交互、回调唤醒、超时隔离
+- [x] 每 run 独立 worker；并发 run 与 `run_limit` 测试通过
+- [x] `EnginePort` 并发锁与 `wait_frames` 不阻塞测试通过
+- [x] 回调注册/触发/合并/丢弃/超时/可见性测试通过；`on_connect_seat.py` 可注册回调
+- [x] DSH 适配器多 job、`run_limit`、current/request_id 恢复测试通过
+- [x] 全量测试与 check-ci 通过（active 计划门禁除外）
+- [x] 实机验证：并发后台与交互、回调唤醒、超时隔离
 
 ## 预计改动范围
 `src/ra2yr_agent/mcp/game_python.py`、`game_python_worker.py`、`server.py`、`events.py`、`src/ra2yr_agent/engine_port/api.py`、`harness-plugins/dsh/dsh-ra2yr-agent/src/game-python.ts` 与重建的 `lib/`、`tests/`、`docs/`、提示词。

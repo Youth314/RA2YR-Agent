@@ -9,7 +9,7 @@ stdio MCP 服务发布固定 11 个工具：6 个生命周期工具、`game_pyth
 | 来源 | 说明 |
 | --- | --- |
 | 生命周期工具 | 6 个：`register_match`、`get_seat_keys`、`list_matches`、`start_match`、`stop_match`、`connect_seat`；始终注册，其中只有 `connect_seat` 发布给对战预设 |
-| `game_python` | 按席位常驻 worker 执行 Python；DSH 预设由适配器发布同名工具；非 DSH 客户端用本服务的同步版本 |
+| `game_python` | 每个 run 使用独立 worker 执行 Python；DSH 预设由适配器发布同名工具；非 DSH 客户端用本服务的同步版本 |
 | 运行控制工具 | 4 个：`game_python_start`、`game_python_read`、`game_python_cancel`、`game_python_current`；供 DSH 适配器管理工作台后台作业，不发布给对战预设 |
 
 参数与位置见[游戏进程生命周期接口](../runtime/game-process.md)与 [game_python 工具](game-python.md)。
@@ -21,7 +21,7 @@ stdio MCP 服务发布固定 11 个工具：6 个生命周期工具、`game_pyth
 - 未知工具、未知参数与缺少必填参数直接报工具错误，不静默忽略。
 - 工具调用失败统一为 `isError: true`，`content[0].text` 给可读原因；这不是任务执行结果。
 - 同步 `game_python` 的脚本异常或超时也在结构化结果的 `status` 中体现，失败时 `isError: true`；脚本异常不自动重试。
-- 运行控制工具的控制错误（`run_active`、`run_unknown`、`seat_closed`、参数错误）为 `isError: true`；而 `game_python_read` 返回的脚本终态（`status` 为 `error`/`timeout`/`cancelled`）是数据，不是控制调用失败。
+- 运行控制工具的控制错误（`run_limit`、`run_unknown`、`seat_closed`、参数错误）为 `isError: true`；而 `game_python_read` 返回的脚本终态（`status` 为 `error`/`timeout`/`cancelled`）是数据，不是控制调用失败。
 - 服务源码改动后需重启 MCP 子进程，客户端才会看到新的工具。
 - 标准输入关闭（客户端退出）与前台 Ctrl+C 都是正常停止：进程安静退出，运行循环在退出前关闭引擎端口与 worker，不打印 traceback。
 
@@ -46,7 +46,7 @@ stdio MCP 服务发布固定 11 个工具：6 个生命周期工具、`game_pyth
 
 ## 事件通知
 
-服务把每个席位的原始游戏事件送入会话级事件账本；模型在 `game_python` 中用 `game.events.subscribe` 订阅、用 `game.events.poll` 按游标读取、用 `game.notify` 主动通知。命中订阅或主动通知时，服务走 MCP 的 `notifications/message`，`logger` 为 `ra2yr.notices`；事件本身不会自动唤醒模型。事件的产生、字段与覆盖范围见[事件推送](../engine/events.md)。
+服务把每个席位的原始游戏事件送入会话级事件账本；模型在 `game_python` 中用 `game.events.subscribe` 订阅、用 `game.events.poll` 按游标读取、用 `game.callbacks.register` 为事件注册工作区脚本（命中时在独立 worker 中运行）、用 `game.notify` 主动通知。命中订阅或主动通知时，服务走 MCP 的 `notifications/message`，`logger` 为 `ra2yr.notices`；事件本身不会自动唤醒模型。事件的产生、字段与覆盖范围见[事件推送](../engine/events.md)。
 
 ## 端到端测试
 
