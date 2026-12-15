@@ -25,6 +25,7 @@
       "@deepseek-ai/dsh-agent-preset-registry": ["packages/preset/agent-preset-registry/lib/types/index.d.ts"],
       "@deepseek-ai/dsh-client-connection": ["packages/client/connection/lib/types/index.d.ts"],
       "@deepseek-ai/dsh-llm": ["packages/llm/llm/lib/types/index.d.ts"],
+      "@deepseek-ai/dsh-jobs": ["packages/jobs/jobs/lib/types/index.d.ts"],
       "@deepseek-ai/dsh-mcp-client": ["packages/mcp/mcp-client/lib/types/index.d.ts"],
       "@deepseek-ai/dsh-subprocess": ["packages/subprocess/subprocess/lib/types/index.d.ts"],
       "@deepseek-ai/dsh-scope": ["packages/core/scope/lib/types/index.d.ts"],

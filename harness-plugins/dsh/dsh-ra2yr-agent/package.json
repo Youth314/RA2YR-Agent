@@ -24,6 +24,10 @@
     "./tools": {
       "types": "./lib/tools.d.ts",
       "default": "./lib/tools.js"
+    },
+    "./game-python": {
+      "types": "./lib/game-python.d.ts",
+      "default": "./lib/game-python.js"
     }
   },
   "files": [
@@ -52,6 +56,7 @@
     "@deepseek-ai/cordis-plugin-loader": "*",
     "@deepseek-ai/dsh-agent": "*",
     "@deepseek-ai/dsh-llm": "*",
+    "@deepseek-ai/dsh-jobs": "*",
     "@deepseek-ai/dsh-mcp-client": "*",
     "@deepseek-ai/dsh-scope": "*",
     "@deepseek-ai/dsh-session": "*",
@@ -76,6 +81,9 @@
       "optional": true
     },
     "@deepseek-ai/dsh-llm": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-jobs": {
       "optional": true
     },
     "@deepseek-ai/dsh-mcp-client": {

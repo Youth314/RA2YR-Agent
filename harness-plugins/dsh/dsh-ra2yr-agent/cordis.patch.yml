@@ -88,7 +88,9 @@
               serverName: ra2yr
               tools:
                 - connect_seat
-                - game_python
+
+          - id: ra2yr-game-python
+            name: 'dsh-ra2yr-agent/game-python'
 
     - id: ra2yr-agent
       name: 'dsh-ra2yr-agent'

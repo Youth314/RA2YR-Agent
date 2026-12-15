@@ -32,15 +32,16 @@ test('the bundle patch composes with the real include loader',
   const plugins = preset.config.plugins
   const tools = plugins.find(row => row.id === 'ra2yr-tools').config
   assert.equal(tools.serverName, 'ra2yr')
-  assert.ok(tools.tools.includes('game_python'))
-  assert.ok(tools.tools.includes('connect_seat'))
+  assert.deepEqual(tools.tools, ['connect_seat'])
   for (const name of ['register_match', 'start_match', 'stop_match', 'get_seat_keys']) {
     assert.equal(tools.tools.includes(name), false, `agent list must exclude ${name}`)
   }
   for (const name of ['agent-instructions', 'tool-fs', 'tool-fs-search', 'tool-bash', 'tool-jobs',
-    'tool-web']) {
+    'tool-web', 'ra2yr-tools', 'ra2yr-game-python']) {
     assert.ok(plugins.find(row => row.id === name), `preset mounts ${name}`)
   }
+  const gamePython = plugins.find(row => row.id === 'ra2yr-game-python')
+  assert.equal(gamePython.name, 'dsh-ra2yr-agent/game-python')
   const web = plugins.find(row => row.id === 'tool-web').config
   assert.equal(web.search, true)
   assert.equal(web.fetch, true)

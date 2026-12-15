@@ -12,13 +12,14 @@
 
 ## 配置内容
 
-插件包的 [cordis.patch.yml](../../harness-plugins/dsh/dsh-ra2yr-agent/cordis.patch.yml) 是 Cordis **补丁列表**，`insert` 添加 profile 根 MCP 连接、单个 `ra2yr` 对战预设和本包根行；根行只保留该预设的提示词段落。`package.json` 的 `dsh.bundle.patch` 指向该文件，安装 bundle 后由 Host 在启动或重载时自动套用。连接只在 profile 根挂一次（`ra2yr-connection`），预设挂一条工具发布行（`ra2yr-tools`）；同一服务只需这一条连接，避免重复连接和重复事件。
+插件包的 [cordis.patch.yml](../../harness-plugins/dsh/dsh-ra2yr-agent/cordis.patch.yml) 是 Cordis **补丁列表**，`insert` 添加 profile 根 MCP 连接、单个 `ra2yr` 对战预设和本包根行；根行只保留该预设的提示词段落。`package.json` 的 `dsh.bundle.patch` 指向该文件，安装 bundle 后由 Host 在启动或重载时自动套用。连接只在 profile 根挂一次（`ra2yr-connection`），预设挂一条工具发布行（`ra2yr-tools`）和一条 `game_python` 适配器行（`ra2yr-game-python`）；同一服务只需这一条连接，避免重复连接和重复事件。
 
 | 设置 | 作用 |
 | --- | --- |
 | `id: ra2yr-connection` | profile 根连接配置标识，整个 profile 只挂一次 |
 | `name` | 连接入口 `dsh-ra2yr-agent/connection` |
 | `id: ra2yr-tools` | 预设在根连接上发布的工具子集 |
+| `id: ra2yr-game-python` | 预设的 `game_python` 适配器，依赖 `tool-jobs` 的 `ctx.jobs` |
 | `serverName: ra2yr` | 模型可见工具的命名空间，区别于配置项 ID |
 | `transport: stdio` | Host 管理 Python 子进程，通过 stdin/stdout 交换 MCP 消息 |
 | `command` / `args` | 解释器与[启动脚本](../../scripts/run_mcp.py)；`cwd` 自动解析到链接包所在仓库，可用 `RA2YR_AGENT_ROOT` 覆盖 |
@@ -66,9 +67,10 @@ dsh plugin add "$PWD/harness-plugins/dsh/dsh-ra2yr-agent" --profile web
 
 ## 单预设
 
-「RA2YR 对战」（`id: ra2yr`）是唯一的游戏预设。它挂载 persona、compaction、`agent-instructions`、`tool-fs`、`tool-fs-search`、`tool-bash`、`tool-jobs`、`tool-web` 和本包 `tools` 行：
+「RA2YR 对战」（`id: ra2yr`）是唯一的游戏预设。它挂载 persona、compaction、`agent-instructions`、`tool-fs`、`tool-fs-search`、`tool-bash`、`tool-jobs`、`tool-web`、本包 `tools` 行和 `game_python` 适配器行：
 
-- `tools` 只发布 `connect_seat` 和 `game_python`；注册、启动、停止、列对局与读钥匙这 5 个对局管理工具仍定义在 MCP 服务中，但只由设置页通过 profile 根连接调用，不发布给玩家会话。
+- `tools` 只发布 `connect_seat`；注册、启动、停止、列对局与读钥匙这 5 个对局管理工具仍定义在 MCP 服务中，但只由设置页通过 profile 根连接调用，不发布给玩家会话。
+- `game_python` 由 `ra2yr-game-python` 适配器以 `mcp__ra2yr__game_python` 发布；适配器把 MCP 的 `game_python_start` / `game_python_read` / `game_python_cancel` / `game_python_current` 控制工具包装成 DSH 作业（`kind: game_python`）。前台调用等待 `timeout_s`，超时转后台并保留作业；后台用 `job_output` / `job_kill` / `job_list` 收尾。参数、作业语义和依赖见 [插件包 README](../../harness-plugins/dsh/dsh-ra2yr-agent/README.md#game_python-适配器)。
 - 联网检索由预设自己挂载的 `tool-web` 提供，发布 `web_search` 与 `web_fetch`；它们复用 profile 的 `web` 服务与搜索 provider，不经过本 MCP。
 - 会话拥有自己的长期工作区（DSH 会话工作目录）。工作区里的 `AGENTS.md` 作为基线上下文进入请求，`notes/` 与 `helpers/` 分别保存长期经验和可复用 Python。
 - 文件沙箱保持启用：`sandbox-policy` 按会话 cwd 解析 `workspace-write` 根，bash 与文件工具被限制在该工作区内；需要超出工作区的写操作由 DSH 审批策略处理。
@@ -129,6 +131,6 @@ python3 -m unittest discover -s tests -p 'test_ra2yr_observation_smoke.py' -v
 - stdout 必须只包含 MCP JSON-RPC；调试信息使用 stderr。不要在启动命令前后加入会向 stdout 打印提示的 shell 包装。
 - DSH 默认可重连失去连接的 MCP 服务。Python 进程重启会重建对象池，之前记录的对象 ID 不可跨进程沿用，应重新查询。
 
-游戏工具仍采用预设显式名单；`game_python` 是脚本入口，`code`/`file` 由受控 worker 执行，不接受绕过工作区的路径。生产、放置、产线控制和单位命令会改变当前对局。
+游戏工具仍采用预设显式名单；`game_python` 是脚本入口，由 DSH 适配器发布，`code`/`file` 由受控 worker 执行，不接受绕过工作区的路径。生产、放置、产线控制和单位命令会改变当前对局。
 
 服务端事件由 [dsh-ra2yr-agent](../../harness-plugins/dsh/dsh-ra2yr-agent/README.md) 接收：它取代官方 mcp-client 连到同一个服务，把 `notifications/message` 按队列策略投递给游戏会话。投递策略与配置项见该包的 README 与 `cordis.patch.yml`。

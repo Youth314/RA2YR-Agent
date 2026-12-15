@@ -25,7 +25,7 @@ test('only one game preset remains', () => {
 test('the preset mounts the tools it may use', () => {
   const ids = pluginIds('preset-ra2yr')
   for (const name of ['persona', 'agent-instructions', 'tool-fs', 'tool-fs-search',
-    'tool-bash', 'tool-jobs', 'tool-web', 'ra2yr-tools']) {
+    'tool-bash', 'tool-jobs', 'tool-web', 'ra2yr-tools', 'ra2yr-game-python']) {
     assert.ok(ids.includes(name), `preset mounts ${name}`)
   }
   for (const name of ['tool-subagent-control', 'tool-skill', 'spawn_player']) {
@@ -43,9 +43,11 @@ const toolNames = preset => {
   return [...match[1].matchAll(/^ {16}- ([a-z_]+)$/gm)].map(result => result[1])
 }
 
-test('agent-facing MCP list is connect_seat and game_python', () => {
+test('the raw MCP allowlist is connect_seat; the adapter publishes game_python', () => {
   const names = toolNames('preset-ra2yr')
-  assert.deepEqual(names, ['connect_seat', 'game_python'])
+  assert.deepEqual(names, ['connect_seat'])
+  const preset = presetBlock('preset-ra2yr')
+  assert.match(preset, /- id: ra2yr-game-python\n {12}name: 'dsh-ra2yr-agent\/game-python'/)
   for (const name of ['register_match', 'get_seat_keys', 'list_matches', 'start_match',
     'stop_match', 'list_actions', 'stop_action', 'produce', 'place_building',
     'query_units', 'order_units']) {

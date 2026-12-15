@@ -30,9 +30,21 @@ bundle 补丁声明一个 `ra2yr` 对战预设：MCP 连接在 profile 根挂一
 | `keepSections` | identity、persona 两段、`mcp:ra2yr` 与预设工具说明 | 该预设请求允许保留的系统提示词段落名 |
 | `dropSources` | `plugin:dsh-codegraph` | 进入游戏会话前丢弃的注入消息来源 |
 
-预设自己挂载 `agent-instructions`、`tool-fs`、`tool-fs-search`、`tool-bash`、`tool-jobs`、`tool-web` 和 `ra2yr-tools`。预设不继承 profile 根的插件行，但 Agent 会继承根作用域注册的工具（CodeGraph、skill、子代理控制等），所以根入口在 `agent/created`、`agent-preset/selected` 和 `tools/change` 时用 `ctx.tools.restrict({allow})` 把继承工具收敛到预设自己的 12 个工具加 `mcp__ra2yr__` 命名空间。`restrict()` 会同步触发 `tools/change`，遮罩实现带重入护栏，避免监听器自我递归。
+预设自己挂载 `agent-instructions`、`tool-fs`、`tool-fs-search`、`tool-bash`、`tool-jobs`、`tool-web`、`ra2yr-tools` 和 `ra2yr-game-python`。预设不继承 profile 根的插件行，但 Agent 会继承根作用域注册的工具（CodeGraph、skill、子代理控制等），所以根入口在 `agent/created`、`agent-preset/selected` 和 `tools/change` 时用 `ctx.tools.restrict({allow})` 把继承工具收敛到预设自己的 12 个工具加 `mcp__ra2yr__` 命名空间。`restrict()` 会同步触发 `tools/change`，遮罩实现带重入护栏，避免监听器自我递归。
 
 系统提示词由预设的 persona、服务端 `mcp:ra2yr` 和各工具自己的段落组成；根入口在 `system-prompt/assemble` 里按 `keepSections` 精确过滤，CodeGraph、GitHub MCP、MCP resources、交付与运行时说明都不进入游戏会话。web 工具说明随 `tool-web` 保留。persona 保持运行时上下文开启，Agent 因此能看到自己的工作目录与文件策略。
+
+## game_python 适配器
+
+`ra2yr-game-python`（包入口 `dsh-ra2yr-agent/game-python`，源码 `src/game-python.ts`）把 MCP 的 `game_python_start` / `game_python_read` / `game_python_cancel` / `game_python_current` 控制工具接到 DSH 作业注册表，发布与原先同名的模型工具 `mcp__ra2yr__game_python`。`ra2yr-tools` 的显式名单只保留 `connect_seat`，四个控制工具不发布给模型；适配器依赖 `tool-jobs` 提供的 `ctx.jobs`，缺少时不发布工具并在日志中报告组合错误。`package.json` 声明 `@deepseek-ai/dsh-jobs` 为可选 peerDependency，包导出增加 `./game-python`。
+
+模型参数：`code` 与 `file` 二选一；`timeout_s` 是前台等待预算，默认 120、范围 1–600 秒，后台调用忽略；`reset`（默认 false）重启 worker 并清空命名空间；`run_in_background`（默认 false）立即返回作业 id；`exclusive`（默认 true）让整个 run 持有席位写入租约，false 时每个 RPC 单独持有，跨 RPC 的短临界区仍用 `game.exclusive()`；`description` 是作业标签，缺省取 `file` 或代码首个非空行，截断到 120 字符。
+
+每次调用先以 `connection.call('game_python_start', …)` 启动 run，让会话身份与工作区 `_meta` 随请求发送，并用本次 `request_id` 标识；随后以 `ctx.jobs.start({kind:'game_python', owner: agent.id, toolCall, outputLimitBytes: 262144, …})` 登记作业，输出上限 262144 字节。启动响应丢失时，适配器通过 `game_python_current` 按 `request_id` 找到刚启动的 run 并调用 `game_python_cancel`，不重试脚本；作业登记失败也会取消已启动的 run。
+
+作业生产者每 250 毫秒调用 `game_python_read` 读取增量，把 stdout/stderr 块以对应的 `channel` 写入作业输出；`lost=true` 时从下一个追加块开始带 `gapBefore`，丢失只标记不补偿；读到 `eof` 后继续消费到没有新块才结算 `done`，保证最终输出先于作业完成。连接失败按 250 毫秒到 1 秒退避重试，最多 5 次，仍失败则作业失败；控制工具的 `isError` 直接作为控制错误结算，不重试。MCP 的 `ok` 映射为 completed，`error`/`timeout` 映射为 failed，`cancelled` 映射为 killed；终态结果同时作为作业的 `result` JSON，供前台结果或 `job_output` 读取。
+
+前台调用通过 `ctx.jobs.wait` 等待 `timeout_s`：等待到期仍运行时，做一次消费读并返回 `promoted` 结果，保留作业继续运行并用文本提示改用 `job_output`/`job_kill`；已结算时消费读、移除作业并返回 `foreground` 结果。`exec.signal` 中止时调用 `ctx.jobs.kill`、等待结算、移除作业并抛出 `TOOL_ABORTED`。后台调用立即返回 `background` 结果；`job_kill` 通过作业的 `cancel` 钩子调用 `game_python_cancel`，轮询继续到终态或在 5 秒后结算 killed。插件卸载时清理轮询、尽力取消远端 run 并让 `done` 结算。脚本超时、取消或 worker 崩溃会丢失命名空间；同一席位同时只能有一个活动 run。
 
 ## 工作区与沙箱
 
@@ -106,6 +118,7 @@ bundle 的根入口同时提供一张设置页（`settings.section`，标题「R
 ## 限制
 
 - 不实现后台自动重连：连接断开后，下一次工具调用会按需重新拉起一次；仍失败时需重载插件。
+- `game_python` 适配器不会自动重试启动；start 响应丢失时只能取消按 `request_id` 匹配到的 run，无法恢复脚本本身的进度。
 - 不代理 MCP resources：本服务当前不提供资源。
 - 事件不持久化：插件未加载时发出的通知会丢失。
 - 颜色只有名称没有色块：实际 RGB 定义在游戏的 `rulesmd.ini` 里，尚未测绘。
