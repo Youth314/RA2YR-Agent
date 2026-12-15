@@ -399,15 +399,38 @@ class GamePythonRunner:
             value = self._dispatch(record, method, params)
             return self._normalize_write(value) if is_write else value
         except Exception as error:
+            translated = self._translate_error(error, read_only=not is_write)
             if is_write:
-                if isinstance(error, GamePythonError):
+                if isinstance(translated, GamePythonError):
                     return receipt(submitted="none", executed="none",
-                                   reason="command_failed", message=str(error))
-                return from_error(error)
-            raise
+                                   reason="command_failed",
+                                   message=str(translated))
+                return from_error(translated)
+            raise translated
         finally:
             if lease_here and gate is not None and owner is not None:
                 gate.release(owner)
+
+    @staticmethod
+    def _translate_error(error: Exception, *, read_only: bool) -> Exception:
+        """Name a stopped or crashed game apart from a missing seat or an RPC fault.
+
+        A refused connection before anything was sent is a fact about the game
+        process; an interrupted write may already have been submitted, so its
+        receipt stays ``transport_unknown``.
+        """
+        from ra2yr_agent.engine.ra2yrcpp.client import (RA2YRCppError,
+                                                         connection_failure_kind)
+        if not isinstance(error, RA2YRCppError):
+            return error
+        kind = connection_failure_kind(error.__cause__ or error)
+        if kind == "refused" or (read_only and kind in ("interrupted", "unavailable")):
+            return ActionError(
+                "game_not_running",
+                "the game process is not running or not reachable (it may have "
+                "closed or crashed); ask the user to restart the match, then connect_seat",
+                retryable=True)
+        return error
 
     def _dispatch(self, record: "RunRecord", method: str, params: Mapping[str, Any]) -> Any:
         if method in self._RESET_BEFORE:

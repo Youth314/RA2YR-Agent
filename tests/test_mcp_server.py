@@ -390,7 +390,8 @@ class SeatRoutingTest(unittest.TestCase):
         result = self._state("s1")["result"]
         self.assertTrue(result["isError"])
         self.assertEqual(result["structuredContent"]["status"], "error")
-        self.assertIn("connection refused", result["content"][0]["text"])
+        self.assertIn("game process is not running",
+                      result["content"][0]["text"])
 
     def test_start_match_does_not_need_connected_seats(self):
         match = self.server._registry.matches()[0]

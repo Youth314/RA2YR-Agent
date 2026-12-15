@@ -588,6 +588,26 @@ class Game:
 
 def _install_audit_hook(workspace: Path) -> None:
     root = str(workspace.resolve())
+    # Importing a stdlib module lazily reads files outside the workspace, and
+    # so does importing this package's own submodules. Those are code, not
+    # seat data: keep them readable while everything else stays blocked.
+    readable_roots = []
+    for prefix in (sys.base_prefix, sys.prefix, sys.exec_prefix):
+        try:
+            value = str(Path(prefix).resolve())
+        except OSError:
+            continue
+        if value and value not in readable_roots:
+            readable_roots.append(value)
+    try:
+        package_root = str(Path(__file__).resolve().parent.parent)
+    except OSError:
+        package_root = ""
+    if package_root and package_root not in readable_roots:
+        readable_roots.append(package_root)
+
+    def inside(path: str, base: str) -> bool:
+        return path == base or path.startswith(base + os.sep)
 
     def hook(event: str, args: tuple) -> None:
         if event == "open" and args:
@@ -598,7 +618,8 @@ def _install_audit_hook(workspace: Path) -> None:
                     resolved = str(Path(text).resolve())
                 except OSError:
                     return
-                if not (resolved == root or resolved.startswith(root + os.sep)):
+                if not (inside(resolved, root) or
+                        any(inside(resolved, base) for base in readable_roots)):
                     raise PermissionError("file access is limited to the workspace")
         elif event in {"os.system", "subprocess.Popen", "socket.__new__",
                        "ctypes.dlopen", "ctypes.dlsym"}:

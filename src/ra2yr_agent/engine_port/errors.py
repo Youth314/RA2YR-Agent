@@ -9,6 +9,7 @@ from __future__ import annotations
 CODES = frozenset({
     "invalid_arguments",
     "not_in_game",
+    "game_not_running",
     "not_multiplayer",
     "beacon_limit",
     "beacon_occupied",
@@ -26,6 +27,7 @@ CODES = frozenset({
 NEXT_ACTION = {
     "invalid_arguments": "fix_arguments",
     "not_in_game": "wait_for_start",
+    "game_not_running": "wait_for_start",
     "not_multiplayer": "stop",
     "beacon_limit": "remove_beacon",
     "beacon_occupied": "choose_cell",

@@ -686,6 +686,46 @@ class AsyncRunnerTests(unittest.TestCase):
             time.sleep(0.01)
         self.fail(f"never saw {needle!r} in {text!r}")
 
+    def test_stdlib_imports_work_and_outside_reads_are_blocked(self):
+        with tempfile.TemporaryDirectory() as home, \
+                tempfile.TemporaryDirectory() as outside:
+            secret = Path(outside) / "secret.txt"
+            secret.write_text("x")
+            runner = GamePythonRunner(FakePort(), Path(home))
+            self.addCleanup(runner.close)
+            result = runner.run(
+                code="import collections, statistics\n"
+                     "print(len(collections.Counter('aab')), statistics.mean([1, 2, 3]))",
+                file=None, timeout_s=15)
+            self.assertEqual(result["status"], "ok", result)
+            self.assertIn("2 2", result["stdout"])
+            blocked = runner.run(code=f"open({str(secret)!r})",
+                                 file=None, timeout_s=15)
+            self.assertEqual(blocked["status"], "error", blocked)
+            self.assertEqual(blocked["exception"]["type"], "PermissionError")
+
+    def test_a_dead_game_is_named_apart_from_a_missing_seat(self):
+        from ra2yr_agent.engine.ra2yrcpp.client import RA2YRCppError
+
+        class DeadPort(FakePort):
+            def refresh_state(self, force=False):
+                raise RA2YRCppError("[Errno 111] Connection refused")
+
+            def query_units(self, **filters):
+                raise RA2YRCppError("[Errno 111] Connection refused")
+
+        with tempfile.TemporaryDirectory() as home:
+            runner = GamePythonRunner(DeadPort(), Path(home))
+            self.addCleanup(runner.close)
+            read = runner.run(code="game.observe.units()", file=None, timeout_s=15)
+            self.assertEqual(read["status"], "error", read)
+            self.assertIn("game process is not running",
+                          read["exception"]["message"])
+            write = runner.run(code="print(game.commands.stop([3]))",
+                               file=None, timeout_s=15)
+            self.assertEqual(write["status"], "ok", write)
+            self.assertIn("'game_not_running'", write["stdout"])
+
     def test_start_can_use_the_workspace_and_worker_uses_no_lease_for_reads(self):
         from ra2yr_agent.seat_lease import SeatWriteGate
         gate = SeatWriteGate()
