@@ -272,16 +272,16 @@ class SeatRoutingTest(unittest.TestCase):
         self.assertEqual((value["house_id"], value["country"]), (3, 2))
         self.assertIsNone(value["identity_note"])
 
-    def test_gameplay_tool_fails_fast_before_the_game_starts(self):
+    def test_docs_are_readable_before_the_game_starts(self):
         for seat in self.match.seats:
             seat.manager.status = lambda: {"state": "stopped", "game": None}
         self._call("connect_seat", {"key": self.match.keys[0]}, "s1")
-        result = self._game("print(1)", "s1")["result"]
-        self.assertTrue(result["isError"])
-        self.assertEqual(result["structuredContent"]["code"], "not_in_game")
-        self.assertTrue(result["structuredContent"]["retryable"])
-        self.assertEqual(result["structuredContent"]["action"], "wait_for_start")
-        self.assertIn("设置页", result["content"][0]["text"])
+        result = self._game("print(game.docs.list())", "s1")["result"]
+        self.assertFalse(result.get("isError", False), result)
+        self.assertEqual(result["structuredContent"]["status"], "ok")
+        self.assertIn("game-python-api", result["structuredContent"]["stdout"])
+        game_call = self._game("print(game.observe.units())", "s1")["result"]
+        self.assertEqual(game_call["structuredContent"]["status"], "error")
 
     def test_connect_seat_skips_the_identity_probe_before_start(self):
         for seat in self.match.seats:
@@ -291,30 +291,28 @@ class SeatRoutingTest(unittest.TestCase):
         self.assertIsNone(value["house_id"])
         self.assertIn("not reached in_game", value["identity_note"])
 
-    def test_unbound_tool_returns_structured_seat_not_bound(self):
-        result = self._game("print(1)", "nobody")["result"]
-        self.assertTrue(result["isError"])
-        structured = result["structuredContent"]
-        self.assertEqual(structured["code"], "seat_not_bound")
-        self.assertFalse(structured["retryable"])
-        self.assertEqual(structured["action"], "connect_seat")
-        self.assertIn("seat_not_bound", result["content"][0]["text"])
+    def test_unbound_session_can_read_docs_but_not_the_game(self):
+        result = self._game("print(game.docs.list())", "nobody")["result"]
+        self.assertFalse(result.get("isError", False), result)
+        self.assertEqual(result["structuredContent"]["status"], "ok")
+        self.assertIn("game-python-api", result["structuredContent"]["stdout"])
+        blocked = self._game("print(game.observe.units())", "nobody")["result"]
+        self.assertEqual(blocked["structuredContent"]["status"], "error")
+        self.assertIn("no game seat is bound",
+                      blocked["structuredContent"]["exception"]["message"])
 
-    def test_a_missing_match_points_to_the_settings_page(self):
+    def test_a_missing_match_still_allows_docs(self):
         from ra2yr_agent.mcp.matches import MatchRegistry
 
         server = server_module.MCPServer(registry=MatchRegistry())
         result = server.handle({
             "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": {"name": "game_python", "arguments": {"code": "print(1)"}},
+            "params": {"name": "game_python",
+                       "arguments": {"code": "print(game.docs.list())"}},
         })["result"]
-        self.assertTrue(result["isError"])
-        structured = result["structuredContent"]
-        self.assertEqual(structured["code"], "seat_unknown")
-        self.assertEqual(structured["action"], "request_registration")
-        text = result["content"][0]["text"]
-        self.assertIn("设置页", text)
-        self.assertNotIn("register_match", text)
+        self.assertFalse(result.get("isError", False), result)
+        self.assertEqual(result["structuredContent"]["status"], "ok")
+        self.assertIn("game-python-api", result["structuredContent"]["stdout"])
 
     def test_stale_key_returns_structured_seat_key_invalid(self):
         key = self.match.keys[0]
@@ -382,9 +380,10 @@ class SeatRoutingTest(unittest.TestCase):
         self.assertEqual(json.loads(second["result"]["structuredContent"]["stdout"]),
                          {"seat": 1})
 
-        unbound = self._game("print(1)", "s3")
-        self.assertTrue(unbound["result"]["isError"])
-        self.assertIn("seat_not_bound", unbound["result"]["content"][0]["text"])
+        unbound = self._game("print(game.docs.list())", "s3")
+        self.assertFalse(unbound["result"].get("isError", False), unbound)
+        blocked = self._game("print(game.observe.player_state())", "s3")
+        self.assertEqual(blocked["result"]["structuredContent"]["status"], "error")
 
     def test_register_match_is_idempotent_and_returns_no_keys(self):
         config = self.root / "match.json"

@@ -168,20 +168,6 @@ class MCPServer:
         return (isinstance(status, Mapping) and status.get("state") == "running"
                 and isinstance(game, Mapping) and bool(game.get("engine_ready")))
 
-    def _require_game(self, client: str | None) -> None:
-        """Stop gameplay tool calls before they touch a non-running engine."""
-        seat = self._bound_seat(client)
-        if seat is None or self._seat_engine_ready(seat):
-            return
-        # Keep the error on the same structured surface as game boundary
-        # errors: the model should ask the user to start the match and wait for
-        # in_game, not treat a stopped game as a disconnected transport.
-        raise ToolError(
-            "not_in_game",
-            "这个席位还没有正在运行的对局；请让用户在设置页启动对局，"
-            "等待游戏进入 in_game 后再调用游戏工具。",
-            retryable=True, action="wait_for_start", **self._seat_context(client))
-
     def _seat_port(self, client: str | None) -> Any:
         seat = self._bound_seat(client)
         if seat is None:
@@ -475,8 +461,15 @@ class MCPServer:
         from ra2yr_agent.mcp.game_python import GamePythonRunner, workspace_for
         from ra2yr_agent.paths import AgentHome
 
-        self._require_game(client)
-        port = self._port(client)
+        # A session without a seat (or before the match starts) can still run
+        # game_python for the read-only documents; game calls then fail at the
+        # port, so only the missing-seat errors are swallowed here.
+        try:
+            port = self._port(client)
+        except ToolError as error:
+            if error.code not in ("seat_unknown", "seat_not_bound"):
+                raise
+            port = None
         home = AgentHome.from_env(required=False)
         root = home.root if home is not None else Path.home() / ".ra2yr-agent"
         seat = self._registry.seat_of(client) if self._registry is not None else None

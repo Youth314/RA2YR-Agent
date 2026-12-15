@@ -165,4 +165,5 @@
 - `helpers/` 与 `lib/` 在存在时加入 `sys.path`，可 `from your_module import ...`；
 - worker 按席位常驻，命名空间跨调用保留；`reset` 重启并清空；取消/硬上限/崩溃/TTL 后自动重启并丢命名空间；前台等待预算到期只是转后台，不杀 worker；
 - 只读写工作区内的文件；不访问网络、子进程、系统命令或其他席位；
-- 不提供原始 EnginePort、地址、proto 或 Action。
+- 不提供原始 EnginePort、地址、proto 或 Action；
+- `docs.*` 与 `capabilities()` 不依赖席位或对局：未 `connect_seat` 或对局未开始时也能读 API 文档；其他 `game.*` 调用需要已绑定席位并进入 `in_game`，否则抛错（无席位 / `not_in_game`）。

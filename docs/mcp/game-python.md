@@ -68,6 +68,10 @@ game.capabilities()
 - 不自动重试有副作用的调用；
 - 本工具不是安全沙箱，只运行可信 agent 代码。
 
+## 无席位时
+
+`game_python` 不要求先 `connect_seat` 或先开对局：`game.docs.*` 与 `game.capabilities()` 在无席位、无对局时也可用（文档是本地只读文件）。其他 `game.*` 调用在没有绑定席位时返回明确错误，在对局未进入 `in_game` 时由引擎端口拒绝。
+
 ## 限制
 
 - worker 按席位常驻，命名空间跨调用保留；

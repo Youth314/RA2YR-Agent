@@ -10,7 +10,7 @@
 ## game_python
 
 - 通过 `game` 门面调用文档中的 API；不要猜测不存在的方法，也不要访问端口、地址或协议。
-- 文档用 `game.docs.read("game-python-api")` 只读查询。
+- 文档用 `game.docs.read("game-python-api")` 只读查询；未 `connect_seat` 或对局未开始时也能调用 `game_python` 读文档（`game.docs.*`、`game.capabilities()`），其他 API 需要已绑定席位并进入 `in_game`。
 - 写操作分两层：`commands.*` 是语义层，默认使用，内部走 UI 决策入口；`ui.*` 是原语层，只做选择/点击/模式/命令，调试时使用，日常不要用它替代 `commands.*`。
 - 旧的 `orders.*`/`production.*`/`buildings.*`/`beacons.*`/`superweapon.*` 默认不暴露；不要假设它们存在，也不要用旧路径做 UI 语义验证。
 - 坐标是地图格；`unit_ids`、`building_ids` 用 `observe.*` 返回的观测 id。

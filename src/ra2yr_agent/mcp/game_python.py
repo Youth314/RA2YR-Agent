@@ -223,6 +223,11 @@ class GamePythonRunner:
 
     #: Frames to let the engine settle after clearing stale UI state.
     RESET_SETTLE_FRAMES = 5
+    #: RPCs that answer from the server side and need no game seat.
+    _PORTLESS_METHODS = frozenset({
+        "docs.list", "docs.read", "capabilities", "notify",
+        "seat.acquire", "seat.release",
+    })
     #: Commands that click the map or depend on cursor/mode state. Sidebar
     #: operations and ui.* primitives must not be reset implicitly.
     _RESET_BEFORE = frozenset({
@@ -358,6 +363,14 @@ class GamePythonRunner:
 
     def _rpc(self, record: RunRecord, method: str, params: Mapping[str, Any]) -> Any:
         is_write = receipt_write(method)
+        if self._port is None and method not in self._PORTLESS_METHODS:
+            error = GamePythonError(
+                "no game seat is bound: call connect_seat first; only docs.* and "
+                "capabilities() work without a seat")
+            if is_write:
+                return receipt(submitted="none", executed="none",
+                               reason="command_failed", message=str(error))
+            raise error
         gate = record.gate
         owner = record.owner
         lease_here = False
