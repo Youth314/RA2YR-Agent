@@ -44,6 +44,12 @@ $RA2YR_AGENT_HOME/state/game_python/seats/<seat>/
 
 `lib` 与 `helpers/` 在存在时都会加入 `sys.path`，脚本可以 `from your_module import ...`。`file` 是相对工作区的路径。
 
+## 运行句柄与后台作业
+
+MCP 服务把一次脚本执行做成运行句柄：`game_python_start` 立即返回 `run_id`，`game_python_read` 按绝对 `cursor` 增量读取（`chunks[].seq/stream/text`、`next_cursor`、`eof`、`lost`），`game_python_cancel` 取消，`game_python_current` 查询活动或最近终态。一个席位同时只有一个活动运行（否则 `run_active`）；输出有界，被淘汰的旧块以 `lost=true` 标记，不补偿。
+
+DSH 适配器（`dsh-ra2yr-agent/game-python`）把运行句柄接到 `ctx.jobs`，以原本的工具名 `mcp__ra2yr__game_python` 发布给模型：前台等待 `timeout_s`（默认 120，范围 1–600），到期转后台并返回 job id，`run_in_background=true` 立即返回；之后用 DSH 的 `job_output`/`job_kill`/`job_list` 收作业。脚本有 30 分钟硬上限。同步 `game_python` 工具保留给非 DSH 客户端。
+
 ## API
 
 模型侧文档见 [game-python-api.md](../engine/ui/game-python-api.md)。运行时可用：
@@ -58,7 +64,7 @@ game.capabilities()
 - 优先用 `file` + 工作区封装；
 - 不访问网络、子进程、系统命令或其他席位；
 - 不写无限循环/高资源脚本；
-- 超时会终止 worker，最后一次调用可能已提交；
+- `timeout_s` 只是前台等待预算：到期后脚本转后台，可被杀；30 分钟硬上限；最后一次调用可能已提交；
 - 不自动重试有副作用的调用；
 - 本工具不是安全沙箱，只运行可信 agent 代码。
 

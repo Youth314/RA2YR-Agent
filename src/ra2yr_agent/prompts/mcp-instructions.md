@@ -16,9 +16,11 @@
 - 坐标是地图格；`unit_ids`、`building_ids` 用 `observe.*` 返回的观测 id。
 - `code` 与 `file` 二选一；复用逻辑写进工作区 `helpers/`，后续用 `file` 调用时可直接 import。
 - 只读写工作区内的文件；不要访问网络、启动子进程、执行系统命令，也不要读取其他席位的数据。
-- 单次调用有超时；不要写无限循环或长时间阻塞的脚本。超时会终止该席位的 worker，最后一次调用可能已经提交。
-- 结果用 `print` 输出到 stdout；裸表达式不会返回。工具结果含 `status`/`stdout`/`stderr`/`exception`。
-- 异常按结构化结果处理；可能已产生副作用的调用不要自动重试。
+- 一个席位同一时间只跑一个脚本；`timeout_s` 是前台等待预算，到期后脚本转后台并返回 job id，用 `job_output`/`job_kill`/`job_list` 收作业；`run_in_background=true` 立即返回。脚本有 30 分钟硬上限；不要写无限循环或长时间阻塞的脚本。
+- 取消、硬上限、worker 崩溃和 `reset` 都会丢命名空间；需要保留的状态写进工作区文件。
+- 输出有界并按块流式返回；被淘汰的旧输出会标记 `lost`，不补偿。结果用 `print` 输出到 stdout；裸表达式不会返回。
+- 写命令和写 `ui.*` 需要该席位的写入租约（读不需要）；跨多个调用的写流程用 `game.exclusive()` 包起来。租约被占用时写回执 `reason=seat_busy`；被 poison 后 `seat_closed`，需要用户重启对局。
+- 异常按结构化结果处理；可能已产生副作用的调用不要自动重试（超时/取消时 `last_call_may_have_submitted` 为 true）。
 
 ## 观测
 

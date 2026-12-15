@@ -22,11 +22,22 @@
 - `commands.attack/force_attack/stop/deploy` 的 `objects` 可为单位或建筑；`move/attack_move/guard/scatter/enter/path` 只接受单位。
 - `type` 取自 `observe.list_buildable` 或 `observe.production_state`，按类型标识或名称填写。
 
+## 运行、超时与写入租约
+
+- 一个席位同时只有一个活动脚本；再启动一个会得到 `run_active`。后台脚本运行期间，同席位不能启动第二个 `game_python`（包括只读脚本）。
+- DSH 适配器：`timeout_s` 是**前台等待预算**（默认 120，范围 1–600），到期后脚本转为后台作业并返回 job id，不会被杀；`run_in_background=true` 立即返回 job id。用 `job_output`/`job_kill`/`job_list` 收作业。原始同步 `game_python` 工具（非 DSH 客户端）每次调用最多等 30s（可到 120s），超时才终止该席位的 worker。
+- 每个脚本有 30 分钟硬上限；到点杀 worker，`status=timeout`。
+- 输出按块流式返回，有界；旧块被淘汰后 `lost=true`，不补偿、不重放。`eof=true` 表示脚本已结束。
+- 取消、硬上限、worker 崩溃和 `reset` 都会丢命名空间；只有 `print` 到 stdout/stderr 的输出被收集，直接写 `sys.__stdout__` 或 fd 1 会破坏 worker 协议。
+- 写命令和写 `ui.*` 需要该席位的**写入租约**；读不加锁。`game.exclusive(timeout=2.0)` 在块内跨多个 `game.*` 调用持有租约，块外每次写各自取放。租约只隔离同一席位的 Python 写者，不冻结游戏；读-决策-写之间状态仍会变化。租约被占用时写回执返回 `reason=seat_busy`（`game.exclusive()` 则抛 `SeatBusy`）；租约被 poison（在途写无法确认结束）后返回 `seat_closed`，需要用户重启对局。
+- 可能已经产生的副作用不要自动重试：超时/取消时 `last_call_may_have_submitted` 为 true。
+
 ## 文档与能力
 
 - `docs.list() -> list`：列出可只读查阅的文档
 - `docs.read(name) -> dict`：读取一份文档的全文（只读，没有写接口）
 - `capabilities() -> list[dict]`：返回本工具暴露的方法表
+- `exclusive(timeout=2.0) -> contextmanager`：独占该席位的写入租约，覆盖块内多个 `game.*` 调用；拿不到时抛 `SeatBusy`
 - `notify(message, data=None) -> dict`：主动向模型发通知
 
 ## 观察
@@ -145,13 +156,13 @@
 - `events.mute(name, on=True) -> dict`：按事件名或默认通知名静音；事件仍入账本，只是不产生通知。
 - `events.list_mutes() -> list`：列出静音名。
 - `clock.current_frame() -> dict`：轻量读取引擎当前帧，只读 `Unsorted::CurrentFrame`，不投影对象/地图；用于判断快照陈旧度。
-- `clock.wait_frames(count, timeout=None) -> int`：等待帧推进并返回到达的帧号；超时抛异常，不发送游戏操作。长等待务必传 `timeout`，避免在帧源短暂不可用时长时间阻塞；`game_python` 本身默认 30s 超时，长轮询要显式传 `timeout_s`。
+- `clock.wait_frames(count, timeout=None) -> int`：等待帧推进并返回到达的帧号；超时抛异常，不发送游戏操作。长等待务必传 `timeout`，避免在帧源短暂不可用时长时间阻塞；长轮询要显式传 `timeout_s`（DSH 后台作业不受前台等待预算限制）。
 
 ## 规则
 
 - 脚本用 `print` 输出结果；工具结果的 `stdout` 是文本，裸表达式不会返回；
 - `code` 与 `file` 二选一；`file` 是工作区相对路径；
 - `helpers/` 与 `lib/` 在存在时加入 `sys.path`，可 `from your_module import ...`；
-- worker 按席位常驻，命名空间跨调用保留；`reset` 重启并清空；超时/崩溃/TTL 后自动重启；
+- worker 按席位常驻，命名空间跨调用保留；`reset` 重启并清空；取消/硬上限/崩溃/TTL 后自动重启并丢命名空间；前台等待预算到期只是转后台，不杀 worker；
 - 只读写工作区内的文件；不访问网络、子进程、系统命令或其他席位；
 - 不提供原始 EnginePort、地址、proto 或 Action。
