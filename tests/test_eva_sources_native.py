@@ -67,3 +67,9 @@ class EvaSourceContractTests(unittest.TestCase):
         self.assertNotIn("VoxClass", HOOKS)
         self.assertNotIn("PlayEVA", HOOKS)
         self.assertNotIn("752700", HOOKS)
+
+    def test_alliance_checks_use_the_abi_stub_not_the_inline_helper(self):
+        # YRpp's inline IsAlliedWith is a JMP_THIS body; the compiler can inline
+        # it into a frame-pointer-less hook and rewrite the game stack.
+        self.assertIn("ra2::abi::House_IsAlliedWith::call", HOOKS)
+        self.assertNotIn("->IsAlliedWith(", HOOKS)
