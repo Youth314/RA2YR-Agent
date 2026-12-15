@@ -63,7 +63,7 @@
 
 ### 单位与防御建筑
 
-本节的命令都接受二选一的成员来源：`unit_ids`（`observe.units` 得到的公开 id）或 `group`（`groups.set` 保存的会话编组名）。两者必须且只能提供一个；编组成员在下令时重新解析，失效成员计入回执的 `dropped`。编组只存在 worker 会话里，worker 重启后需要重新 `groups.set`。
+本节的命令都接受二选一的成员来源：`unit_ids`（`observe.units` 得到的公开 id）或 `group`（`groups.set` 保存的会话编组名）。两者必须且只能提供一个；编组成员在下令时重新解析，失效成员计入回执的 `dropped`。编组存在服务端的席位对象上，不在 `game_python` worker 里：worker 超时、`reset`、空闲回收都不丢编组，`connect_seat` 重新绑定同一席位也不清；新对局（新席位对象）或服务端进程重启后才需要重新 `groups.set`。
 
 - `commands.move(unit_ids | group, cell) -> dict`：移动到地图格
 - `commands.force_move(unit_ids | group, cell=None, target_id=None) -> dict`：强制移动（Alt），目标可为地图格或对象
@@ -136,6 +136,7 @@
 ## 事件与时钟
 
 - `events.subscribe(name, types=None, where=None, cooldown_frames=0, wake=True) -> dict`：`name` 是本地订阅名；`types` 过滤事件名；`where` 按事件 `data` 字段等值过滤；命中后以 `game_event` 通知送达，含 `event`、`frame`、`data`、`interrupt`、`id`。`wake=False` 只更新订阅冷却、不通知，仍可用 `events.poll` 读取。
+  订阅、静音和会话事件账本都在 MCP 服务进程内、按调用会话（DSH 会话标识）保存，不在 `game_python` worker 里：worker 超时、`reset`、空闲回收不清它们；对局结束也不清（但结束后所有调用都会被拒绝）。再次 `connect_seat` 绑定或接管席位时，服务端会关闭该会话的 worker 并清空它的事件订阅、静音与账本，之后需要重新订阅；新会话或服务端进程重启也同样从空订阅开始。订阅不跨重新绑定席位，账本也不补重新绑定前的事件。
 - `events.unsubscribe(name) -> dict`：取消订阅
 - `events.list() -> list`：列出当前订阅
 - `events.poll(after_id=0, limit=100, types=None, where=None) -> dict`：读取该席位最近事件，返回 `events`、`latest_id`、`next_after_id`、`first_id`、`gap`、`dropped`；不会唤醒模型。每个席位独立编号，容量有界。
