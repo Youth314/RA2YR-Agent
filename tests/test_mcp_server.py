@@ -205,10 +205,15 @@ class SeatRoutingTest(unittest.TestCase):
         self.match = self.registry.create([self.root / "a", self.root / "b"])
         self.server = server_module.MCPServer(registry=self.registry)
 
-    def _call(self, name, arguments, client=None):
+    def _call(self, name, arguments, client=None, workspace=None):
         params = {"name": name, "arguments": arguments}
+        meta = {}
         if client is not None:
-            params["_meta"] = {"ra2yr/client": client}
+            meta["ra2yr/client"] = client
+        if workspace is not None:
+            meta["ra2yr/workspace"] = workspace
+        if meta:
+            params["_meta"] = meta
         return self.server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                                    "params": params})
 
@@ -282,6 +287,49 @@ class SeatRoutingTest(unittest.TestCase):
         self.assertIn("game-python-api", result["structuredContent"]["stdout"])
         game_call = self._game("print(game.observe.units())", "s1")["result"]
         self.assertEqual(game_call["structuredContent"]["status"], "error")
+
+    def test_connect_seat_runs_the_workspace_entry_file(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as workspace:
+            (Path(workspace) / "on_connect_seat.py").write_text(
+                "game.events.subscribe('entry', types=['unit_ready'], wake=False)\n",
+                encoding="utf-8")
+            result = self._call("connect_seat", {"key": self.match.keys[0]},
+                                "s1", workspace=workspace)["result"]
+            self.assertFalse(result.get("isError", False), result)
+            entry = result["structuredContent"]["on_connect_seat"]
+            self.assertEqual(entry, {"ran": True, "status": "ok"}, entry)
+            self.assertEqual(
+                [spec["name"] for spec in self.server._events.list("s1")], ["entry"])
+
+    def test_connect_seat_reports_a_missing_entry_file(self):
+        result = self._call("connect_seat", {"key": self.match.keys[0]},
+                            "s1")["result"]
+        self.assertEqual(result["structuredContent"]["on_connect_seat"],
+                         {"ran": False})
+
+    def test_a_failing_entry_file_does_not_block_connect_seat(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as workspace:
+            (Path(workspace) / "on_connect_seat.py").write_text(
+                "raise RuntimeError('entry boom')\n", encoding="utf-8")
+            result = self._call("connect_seat", {"key": self.match.keys[0]},
+                                "s1", workspace=workspace)["result"]
+            self.assertFalse(result.get("isError", False), result)
+            entry = result["structuredContent"]["on_connect_seat"]
+            self.assertEqual(entry["ran"], True)
+            self.assertEqual(entry["status"], "error")
+            self.assertIn("entry boom", entry["error"])
+
+    def test_connect_seat_keeps_subscriptions_but_clears_the_ledger(self):
+        self.server._events.subscribe("s1", name="keep", types=["unit_ready"])
+        self.server._events.handle(
+            "s1", {"event": "unit_ready", "frame": 1, "data": {}})
+        self.assertNotEqual(self.server._events.poll("s1")["events"], [])
+        self._call("connect_seat", {"key": self.match.keys[0]}, "s1")
+        self.assertEqual(self.server._events.poll("s1")["events"], [])
+        self.assertEqual(
+            [spec["name"] for spec in self.server._events.list("s1")], ["keep"])
 
     def test_connect_seat_skips_the_identity_probe_before_start(self):
         for seat in self.match.seats:
@@ -1135,7 +1183,7 @@ class StreamRobustnessTest(unittest.TestCase):
             system = frozenset()
 
         server._catalog = Catalog()
-        server._lifecycle = lambda name, args, client: calls.append(name) or (_ for _ in ()).throw(
+        server._lifecycle = lambda name, args, client, workspace=None: calls.append(name) or (_ for _ in ()).throw(
             RuntimeError("kaboom"))
 
         source = io.StringIO(

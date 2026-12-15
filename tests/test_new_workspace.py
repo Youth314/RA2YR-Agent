@@ -39,6 +39,9 @@ class WorkspaceTests(unittest.TestCase):
             self.assertIn("长期工作区", text)
             self.assertIn("game.docs.read", text)
             self.assertIn("notes/", text)
+            entry = (target / "on_connect_seat.py").read_text(encoding="utf-8")
+            self.assertIn("game.events.subscribe", entry)
+            self.assertIn("wake=True", entry)
 
     def test_refuses_a_nonempty_directory(self):
         with tempfile.TemporaryDirectory() as root:
@@ -53,8 +56,10 @@ class WorkspaceTests(unittest.TestCase):
             target = Path(root) / "player-a"
             self.script.initialize(target)
             (target / "AGENTS.md").write_text("# 我自己的约定\n")
+            (target / "on_connect_seat.py").write_text("# mine\n")
             self.script.initialize(target, update=True)
             self.assertEqual((target / "AGENTS.md").read_text(), "# 我自己的约定\n")
+            self.assertEqual((target / "on_connect_seat.py").read_text(), "# mine\n")
             marker = json.loads((target / ".ra2yr-workspace.json").read_text())
             self.assertEqual(marker["template"], self.script.TEMPLATE_VERSION)
 

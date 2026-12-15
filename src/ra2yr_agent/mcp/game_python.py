@@ -227,7 +227,16 @@ class GamePythonRunner:
     _PORTLESS_METHODS = frozenset({
         "docs.list", "docs.read", "capabilities", "notify",
         "seat.acquire", "seat.release",
+        # Subscriptions live in the server's session event hub, not in the
+        # seat; registering before (or without) a seat is the point.
+        "events.list", "events.subscribe", "events.unsubscribe",
+        "events.poll", "events.mute", "events.mutes",
     })
+
+    @property
+    def workspace(self) -> Path:
+        """The directory this runner treats as the session's file workspace."""
+        return self._workspace
     #: Commands that click the map or depend on cursor/mode state. Sidebar
     #: operations and ui.* primitives must not be reset implicitly.
     _RESET_BEFORE = frozenset({

@@ -149,7 +149,7 @@
 ## 事件与时钟
 
 - `events.subscribe(name, types=None, where=None, cooldown_frames=0, wake=True) -> dict`：`name` 是本地订阅名；`types` 过滤事件名；`where` 按事件 `data` 字段等值过滤；命中后以 `game_event` 通知送达，含 `event`、`frame`、`data`、`interrupt`、`id`。`wake=False` 只更新订阅冷却、不通知，仍可用 `events.poll` 读取。
-  订阅、静音和会话事件账本都在 MCP 服务进程内、按调用会话（DSH 会话标识）保存，不在 `game_python` worker 里：worker 超时、`reset`、空闲回收不清它们；对局结束也不清（但结束后所有调用都会被拒绝）。再次 `connect_seat` 绑定或接管席位时，服务端会关闭该会话的 worker 并清空它的事件订阅、静音与账本，之后需要重新订阅；新会话或服务端进程重启也同样从空订阅开始。订阅不跨重新绑定席位，账本也不补重新绑定前的事件。
+  订阅、静音和会话事件账本都在 MCP 服务进程内、按调用会话（DSH 会话标识）保存，不在 `game_python` worker 里：worker 超时、`reset`、空闲回收不清它们。订阅和静音是会话级的，跨 `connect_seat`、换席与对局保留；事件账本属于具体席位/对局，绑定或换席时清空，不补旧事件。新会话或服务端进程重启从头开始，可用工作区的 `on_connect_seat.py` 恢复订阅。`events.*` 不要求绑定席位或进入对局，可在 `connect_seat` 之前调用。
 - `events.unsubscribe(name) -> dict`：取消订阅
 - `events.list() -> list`：列出当前订阅
 - `events.poll(after_id=0, limit=100, types=None, where=None) -> dict`：读取该席位最近事件，返回 `events`、`latest_id`、`next_after_id`、`first_id`、`gap`、`dropped`；不会唤醒模型。每个席位独立编号，容量有界。
@@ -158,6 +158,7 @@
 - `events.mute(name, on=True) -> dict`：按事件名或默认通知名静音；事件仍入账本，只是不产生通知。
 - `events.list_mutes() -> list`：列出静音名。
 - `clock.current_frame() -> dict`：轻量读取引擎当前帧，只读 `Unsorted::CurrentFrame`，不投影对象/地图；用于判断快照陈旧度。
+- connect_seat 入口文件：会话工作区根目录的 `on_connect_seat.py` 在每次 `connect_seat` 成功后由服务端自动执行一次（在该会话的 worker 里，等同 `file="on_connect_seat.py"`，同步 run，10 秒超时；新会话、重绑和换席都会执行）。它适合在对局开始前写好，用来注册会话级事件订阅（`game.events.subscribe(..., wake=True)`）或做轻量开局设置；同名订阅会覆盖，重复执行幂等。文件不存在则跳过。结果在 `connect_seat` 响应的 `on_connect_seat` 字段：`{"ran": false}`，或 `{"ran": true, "status": "ok"}` / `{"ran": true, "status": "error", "error": "..."}`；加载失败不影响绑定。它是同步 run，保持短小；长流程等事件唤醒后再用 `game_python` 执行。
 - `clock.wait_frames(count, timeout=None) -> int`：等待帧推进并返回到达的帧号；超时抛异常，不发送游戏操作。长等待务必传 `timeout`，避免在帧源短暂不可用时长时间阻塞；长轮询要显式传 `timeout_s`（DSH 后台作业不受前台等待预算限制）。
 
 ## 规则
@@ -168,4 +169,4 @@
 - worker 按席位常驻，命名空间跨调用保留；`reset` 重启并清空；取消/硬上限/崩溃/TTL 后自动重启并丢命名空间；前台等待预算到期只是转后台，不杀 worker；
 - 只读写工作区内的文件；不访问网络、子进程、系统命令或其他席位；
 - 不提供原始 EnginePort、地址、proto 或 Action；
-- `docs.*` 与 `capabilities()` 不依赖席位或对局：未 `connect_seat` 或对局未开始时也能读 API 文档；其他 `game.*` 调用需要已绑定席位并进入 `in_game`，否则抛错（无席位 / `not_in_game`）。
+- `docs.*`、`capabilities()` 与 `events.*` 不依赖席位或对局：未 `connect_seat` 或对局未开始时也能读 API 文档、注册/读取事件订阅；其他 `game.*` 调用需要已绑定席位并进入 `in_game`，否则抛错（无席位 / `not_in_game`）。

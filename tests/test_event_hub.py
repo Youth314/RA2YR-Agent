@@ -117,6 +117,19 @@ class EventHubTests(unittest.TestCase):
         self.assertTrue(hub.poll("a", after_id=0)["gap"])
         self.assertFalse(hub.poll("a", after_id=1)["gap"])
 
+    def test_clear_ledger_keeps_subscriptions_and_mutes(self):
+        self.hub.subscribe("a", name="push", types=["unit_seen"])
+        self.hub.mute("a", "unit_seen")
+        self.hub.handle("a", {"event": "unit_seen", "frame": 5})
+        self.assertEqual(len(self.sent), 0)
+        self.hub.clear_ledger("a")
+        self.assertEqual(self.hub.poll("a")["events"], [])
+        self.assertEqual([spec["name"] for spec in self.hub.list("a")], ["push"])
+        self.assertEqual(self.hub.list_mutes("a"), ["unit_seen"])
+        self.hub.mute("a", "unit_seen", on=False)
+        self.hub.handle("a", {"event": "unit_seen", "frame": 6})
+        self.assertEqual(len(self.sent), 1)
+
     def test_clear_drops_ledger_and_resets_ids(self):
         self.hub.handle("a", {"event": "unit_seen"})
         self.hub.clear("a")

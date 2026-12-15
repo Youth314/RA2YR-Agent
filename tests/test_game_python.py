@@ -686,6 +686,20 @@ class AsyncRunnerTests(unittest.TestCase):
             time.sleep(0.01)
         self.fail(f"never saw {needle!r} in {text!r}")
 
+    def test_events_can_be_registered_without_a_seat(self):
+        from ra2yr_agent.mcp.events import EventHub
+        hub = EventHub(lambda client, envelope: None)
+        with tempfile.TemporaryDirectory() as home:
+            runner = GamePythonRunner(None, Path(home), events=hub, client="s1")
+            self.addCleanup(runner.close)
+            result = runner.run(
+                code="game.events.subscribe('early', types=['unit_ready'], wake=False)\n"
+                     "print(game.events.list())",
+                file=None, timeout_s=15)
+            self.assertEqual(result["status"], "ok", result)
+            self.assertEqual([spec["name"] for spec in hub.list("s1")], ["early"])
+            self.assertIn("'early'", result["stdout"])
+
     def test_stdlib_imports_work_and_outside_reads_are_blocked(self):
         with tempfile.TemporaryDirectory() as home, \
                 tempfile.TemporaryDirectory() as outside:

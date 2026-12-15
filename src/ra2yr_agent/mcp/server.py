@@ -366,7 +366,7 @@ class MCPServer:
                     value = self._game_python_control(
                         name, arguments, client, workspace)
             else:
-                value = self._lifecycle(name, arguments, client)
+                value = self._lifecycle(name, arguments, client, workspace)
         except ToolError as exc:
             return self._tool_error(exc)
         except MatchError as exc:
@@ -453,7 +453,9 @@ class MCPServer:
         if entry is not None:
             entry[2].close(reason=reason)
         if hasattr(self, "_events"):
-            self._events.clear(key)
+            # Subscriptions and mutes belong to the session and survive a seat
+            # change; recorded facts belong to the old seat and do not.
+            self._events.clear_ledger(key)
 
     def _on_seat_status(self, seat: Any, old: Any, new: Any) -> None:
         """Cancel a holder's run when its game was seen running and now stopped."""
@@ -517,11 +519,21 @@ class MCPServer:
                 retryable=False, action="fix_arguments")
         return candidate
 
+    def _runner_workspace(self, client: str | None,
+                          session_workspace: Path | None) -> Path:
+        """The workspace this client's runner uses: session first, then per seat."""
+        from ra2yr_agent.mcp.game_python import workspace_for
+        from ra2yr_agent.paths import AgentHome
+        home = AgentHome.from_env(required=False)
+        root = home.root if home is not None else Path.home() / ".ra2yr-agent"
+        seat = self._registry.seat_of(client) if self._registry is not None else None
+        key = f"seat-{seat.index}" if seat is not None else "default"
+        return session_workspace or workspace_for(root, key)
+
     def _runner_for(self, client: str | None,
                     session_workspace: Path | None) -> Any:
         """Find or replace this client's runner; caller holds the seat lock."""
-        from ra2yr_agent.mcp.game_python import GamePythonRunner, workspace_for
-        from ra2yr_agent.paths import AgentHome
+        from ra2yr_agent.mcp.game_python import GamePythonRunner
 
         seat = self._registry.seat_of(client) if self._registry is not None else None
         # A session without a seat (or before the match starts) can still run
@@ -533,10 +545,7 @@ class MCPServer:
             if error.code not in ("seat_unknown", "seat_not_bound"):
                 raise
             port = None
-        home = AgentHome.from_env(required=False)
-        root = home.root if home is not None else Path.home() / ".ra2yr-agent"
-        key = f"seat-{seat.index}" if seat is not None else "default"
-        runner_workspace = session_workspace or workspace_for(root, key)
+        runner_workspace = self._runner_workspace(client, session_workspace)
         runner_key = client or "<anonymous>"
         previous = None
         with self._game_runners_guard:
@@ -715,9 +724,10 @@ class MCPServer:
                         retryable=False, action="fix_arguments")
 
     def _lifecycle(self, name: str, arguments: Mapping[str, Any],
-                   client: str | None = None) -> dict[str, Any]:
+                   client: str | None = None,
+                   workspace: str | None = None) -> dict[str, Any]:
         if name == "connect_seat":
-            return self._connect_seat(arguments, client)
+            return self._connect_seat(arguments, client, workspace)
         return self._match_lifecycle(name, arguments, client)
 
 
@@ -928,24 +938,62 @@ class MCPServer:
             })
         return {"match_id": match.id, "seats": seats}
 
-    def _connect_seat(self, arguments: Mapping[str, Any], client: str | None) -> dict[str, Any]:
+    def _connect_seat(self, arguments: Mapping[str, Any], client: str | None,
+                      workspace: str | None = None) -> dict[str, Any]:
         """Bind the caller to the seat its key opens; the key itself is not returned."""
         if self._registry is None:
             raise GameProcessError("no match is registered; a seat key cannot be used yet")
         if client is None:
             raise GameProcessError("the caller identity is missing; connect_seat needs it")
+        # Validate the workspace before claiming the seat, so a bad path does
+        # not leave the caller bound and the entry file silently skipped.
+        session_workspace = self._session_workspace(workspace)
         seat, _fresh, previous = self._registry.claim(arguments["key"], client)
         if previous is not None:
             self._drop_game_python(previous)
         # Reclaiming a seat must not reuse the old seat's interpreter state.
         self._drop_game_python(client)
         identity = self._start_seat_stream(seat)
+        entry = self._run_connect_entry(client, session_workspace)
         return {"match_id": self._registry.match_of(seat),
                 "seat_id": getattr(seat.manager, "seat_id", None),
                 "seat_index": seat.index,
                 "house_id": identity.get("house_id") if identity else None,
                 "country": identity.get("country") if identity else None,
-                "identity_note": None if identity else "game has not reached in_game yet"}
+                "identity_note": None if identity else "game has not reached in_game yet",
+                "on_connect_seat": entry}
+
+    def _run_connect_entry(self, client: str | None,
+                           session_workspace: Path | None) -> dict[str, Any]:
+        """Run the session's on_connect_seat.py in its seat worker when present."""
+        from ra2yr_agent.workspace import (ON_CONNECT_SEAT_FILE,
+                                           ON_CONNECT_SEAT_TIMEOUT_S)
+        # Do not create a runner (or touch the seat's port) just to look for
+        # the file: connect_seat still drops the old runner when there is none.
+        if not (self._runner_workspace(client, session_workspace)
+                / ON_CONNECT_SEAT_FILE).is_file():
+            return {"ran": False}
+        with self._seat_lock(client):
+            runner = self._runner_for(client, session_workspace)
+            path = Path(runner.workspace) / ON_CONNECT_SEAT_FILE
+            if not path.is_file():
+                return {"ran": False}
+            try:
+                result = runner.run(code=None, file=ON_CONNECT_SEAT_FILE,
+                                    timeout_s=ON_CONNECT_SEAT_TIMEOUT_S)
+            except Exception as error:  # noqa: BLE001 - binding already succeeded
+                logging.getLogger(__name__).exception(
+                    "%s could not run", ON_CONNECT_SEAT_FILE)
+                return {"ran": True, "status": "error",
+                        "error": f"{type(error).__name__}: {error}"}
+        status = result.get("status")
+        entry: dict[str, Any] = {"ran": True, "status": status}
+        if status != "ok":
+            exception = result.get("exception")
+            message = (exception.get("message")
+                       if isinstance(exception, Mapping) else None)
+            entry["error"] = str(message or status)
+        return entry
 
     def _start_seat_stream(self, seat: Any) -> dict[str, Any] | None:
         """Start this seat's receiver once and report the identity the game has."""
