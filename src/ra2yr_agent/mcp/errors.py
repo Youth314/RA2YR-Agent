@@ -10,7 +10,8 @@ class ToolError(Exception):
 
     def __init__(self, code: str, message: str, *, retryable: bool = False,
                  action: str = "stop", match_id: str | None = None,
-                 seat_id: str | None = None, seat_index: int | None = None) -> None:
+                 seat_id: str | None = None, seat_index: int | None = None,
+                 run_id: str | None = None) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
@@ -19,6 +20,7 @@ class ToolError(Exception):
         self.match_id = match_id
         self.seat_id = seat_id
         self.seat_index = seat_index
+        self.run_id = run_id
 
     def structured(self) -> dict[str, Any]:
         data: dict[str, Any] = {
@@ -32,6 +34,8 @@ class ToolError(Exception):
             data["seat_id"] = self.seat_id
         if self.seat_index is not None:
             data["seat_index"] = self.seat_index
+        if self.run_id:
+            data["run_id"] = self.run_id
         return data
 
 
@@ -70,4 +74,22 @@ def game_disconnected(message: str, *, match_id: str | None = None,
                       seat_index: int | None = None) -> ToolError:
     return ToolError("game_disconnected", message, retryable=True,
                      action="reconnect", match_id=match_id,
+                     seat_id=seat_id, seat_index=seat_index)
+
+
+def run_active(message: str, *, run_id: str | None = None) -> ToolError:
+    return ToolError("run_active", message, retryable=True,
+                     action="wait_or_cancel", run_id=run_id)
+
+
+def run_unknown(message: str, *, run_id: str | None = None) -> ToolError:
+    return ToolError("run_unknown", message, retryable=False, action="stop",
+                     run_id=run_id)
+
+
+def seat_closed(message: str, *, match_id: str | None = None,
+                seat_id: str | None = None,
+                seat_index: int | None = None) -> ToolError:
+    return ToolError("seat_closed", message, retryable=False,
+                     action="restart_match", match_id=match_id,
                      seat_id=seat_id, seat_index=seat_index)

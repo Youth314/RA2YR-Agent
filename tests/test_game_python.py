@@ -2,11 +2,14 @@ import io
 import json
 import os
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from ra2yr_agent.mcp.game_python import GamePythonRunner
+from ra2yr_agent.mcp.game_python import (GamePythonRunner, RunActiveError,
+                                        RunUnknownError)
 from ra2yr_agent.mcp.game_python_spec import method_table, stub_text
 
 
@@ -651,6 +654,402 @@ class ToolTests(unittest.TestCase):
             })
             self.assertFalse(result.get("isError"))
             self.assertIn("stage", result["content"][0]["text"])
+
+
+class AsyncRunnerTests(unittest.TestCase):
+    def _drain(self, runner, run_id, timeout=5.0):
+        cursor = 0
+        chunks = []
+        deadline = time.monotonic() + timeout
+        last = None
+        while time.monotonic() < deadline:
+            last = runner.read(run_id, cursor)
+            chunks.extend(last["chunks"])
+            cursor = last["next_cursor"]
+            if last["eof"] and not last["chunks"]:
+                return chunks, last
+            time.sleep(0.01)
+        self.fail(f"run {run_id} did not finish: {last!r}")
+
+    def _wait_for_text(self, runner, run_id, needle, timeout=3.0):
+        cursor = 0
+        text = ""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            data = runner.read(run_id, cursor)
+            text += "".join(chunk["text"] for chunk in data["chunks"])
+            cursor = data["next_cursor"]
+            if needle in text:
+                return text
+            if data["eof"]:
+                break
+            time.sleep(0.01)
+        self.fail(f"never saw {needle!r} in {text!r}")
+
+    def test_start_can_use_the_workspace_and_worker_uses_no_lease_for_reads(self):
+        from ra2yr_agent.seat_lease import SeatWriteGate
+        gate = SeatWriteGate()
+        with tempfile.TemporaryDirectory() as home:
+            runner = GamePythonRunner(FakePort(), Path(home), gate=gate)
+            self.addCleanup(runner.close)
+            started = runner.start(
+                code=("game.observe.units()\n"
+                      "print('after-read')\n"
+                      "import time; time.sleep(0.4)"),
+                file=None)
+            self.assertEqual(started["status"], "running")
+            self.assertEqual(started["workspace"], str(Path(home)))
+            self.assertFalse(started["reset"])
+            self._wait_for_text(runner, started["run_id"], "after-read")
+            self.assertIsNone(gate.snapshot()["owner"])
+            chunks, final = self._drain(runner, started["run_id"])
+            self.assertEqual(final["status"], "ok")
+            self.assertIn("after-read", "".join(c["text"] for c in chunks))
+
+    def test_streams_output_in_order_and_read_is_idempotent(self):
+        with tempfile.TemporaryDirectory() as home:
+            runner = GamePythonRunner(FakePort(), Path(home))
+            self.addCleanup(runner.close)
+            started = runner.start(
+                code=("import sys\n"
+                      "print('one')\n"
+                      "sys.stderr.write('err\\n')\n"
+                      "print('two')\n"),
+                file=None)
+            run_id = started["run_id"]
+            chunks, final = self._drain(runner, run_id)
+            seqs = [chunk["seq"] for chunk in chunks]
+            self.assertEqual(seqs, list(range(1, len(chunks) + 1)))
+            self.assertEqual(final["status"], "ok")
+            self.assertTrue(final["eof"])
+            stdout = "".join(c["text"] for c in chunks if c["stream"] == "stdout")
+            stderr = "".join(c["text"] for c in chunks if c["stream"] == "stderr")
+            self.assertEqual(stdout, "one\ntwo\n")
+            self.assertEqual(stderr, "err\n")
+            # Reading from zero again returns the same retained chunks and is
+            # idempotent; nothing was consumed.
+            again = runner.read(run_id, 0)
+            self.assertEqual([c["seq"] for c in again["chunks"]], seqs)
+            self.assertFalse(again["lost"])
+            tail = runner.read(run_id, final["next_cursor"])
+            self.assertEqual(tail["chunks"], [])
+            self.assertTrue(tail["eof"])
+            self.assertEqual(tail["next_cursor"], final["next_cursor"])
+
+    def test_read_respects_max_bytes_and_cursor_tail(self):
+        with tempfile.TemporaryDirectory() as home:
+            runner = GamePythonRunner(FakePort(), Path(home))
+            self.addCleanup(runner.close)
+            code = "\n".join(f"print('{i:02d}' + 'x' * 20)" for i in range(6))
+            started = runner.start(code=code, file=None)
+            _, final = self._drain(runner, started["run_id"])
+            run_id = started["run_id"]
+            first = runner.read(run_id, 0, max_bytes=30)
+            self.assertTrue(first["chunks"])
+            self.assertLessEqual(sum(len(c["text"]) for c in first["chunks"]), 30)
+            self.assertGreater(first["next_cursor"], 1)
+            second = runner.read(run_id, first["next_cursor"], max_bytes=30)
+            self.assertTrue(second["chunks"])
+            self.assertGreaterEqual(second["chunks"][0]["seq"], first["next_cursor"])
+            beyond = runner.read(run_id, 100000)
+            self.assertEqual(beyond["chunks"], [])
+            self.assertEqual(beyond["next_cursor"], final["next_cursor"])
+
+    def test_lost_marks_evicted_chunks(self):
+        with tempfile.TemporaryDirectory() as home:
+            runner = GamePythonRunner(FakePort(), Path(home),
+                                      max_output_chars=256)
+            self.addCleanup(runner.close)
+            started = runner.start(
+                code="\n".join(f"print('{i:02d}' + 'y' * 12)" for i in range(80)),
+                file=None)
+            run_id = started["run_id"]
+            # Wait for the run to finish without reading its output.
+            deadline = time.monotonic() + 5
+            final = None
+            while time.monotonic() < deadline:
+                final = runner.read(run_id, 0, max_bytes=262144)
+                if final["eof"]:
+                    break
+                time.sleep(0.02)
+            self.assertTrue(final["eof"])
+            self.assertTrue(final["lost"])
+            self.assertGreater(final["chunks"][0]["seq"], 1)
+            self.assertEqual(final["next_cursor"], final["chunks"][-1]["seq"] + 1)
+            later = runner.read(run_id, final["next_cursor"])
+            self.assertFalse(later["lost"])
+            self.assertEqual(later["next_cursor"], final["next_cursor"])
+
+    def test_terminal_records_expire_and_are_bounded(self):
+        with tempfile.TemporaryDirectory() as home:
+            runner = GamePythonRunner(FakePort(), Path(home),
+                                      terminal_ttl_s=0.15, max_terminal_runs=1)
+            self.addCleanup(runner.close)
+            first = runner.run(code="print('first')", file=None, timeout_s=3)
+            self.assertEqual(first["status"], "ok")
+            run_id = runner.current()["run_id"]
+            self.assertIsNotNone(run_id)
+            self.assertEqual(runner.read(run_id, 0)["status"], "ok")
+            # A second terminal run evicts the first retained record.
+            runner.run(code="print('second')", file=None, timeout_s=3)
+            with self.assertRaises(RunUnknownError):
+                runner.read(run_id, 0)
+            # The latest record expires after the terminal TTL.
+            latest = runner.current()["run_id"]
+            time.sleep(0.25)
+            with self.assertRaises(RunUnknownError):
+                runner.read(latest, 0)
+            self.assertEqual(runner.current(), {"run_id": None})
+
+    def test_request_id_is_idempotent_and_only_one_run_is_active(self):
+        with tempfile.TemporaryDirectory() as home:
+            runner = GamePythonRunner(FakePort(), Path(home))
+            self.addCleanup(runner.close)
+            started = runner.start(
+                code="import time; time.sleep(10)", file=None,
+                request_id="req-1")
+            run_id = started["run_id"]
+            duplicate = runner.start(code="print('never')", file=None,
+                                     request_id="req-1")
+            self.assertEqual(duplicate["run_id"], run_id)
+            self.assertEqual(duplicate["status"], "running")
+            with self.assertRaises(RunActiveError) as caught:
+                runner.start(code="print('no')", file=None)
+            self.assertEqual(caught.exception.run_id, run_id)
+            current = runner.current()
+            self.assertEqual(current["run_id"], run_id)
+            self.assertEqual(current["request_id"], "req-1")
+            cancelled = runner.cancel(run_id, "test")
+            self.assertEqual(cancelled["outcome"], "cancellation-requested")
+            self._drain(runner, run_id)
+            again = runner.cancel(run_id, "test")
+            self.assertEqual(again["outcome"], "already-finished")
+            self.assertEqual(again["status"], "cancelled")
+            next_run = runner.start(code="print('next')", file=None)
+            chunks, final = self._drain(runner, next_run["run_id"])
+            self.assertEqual(final["status"], "ok")
+            self.assertIn("next", "".join(c["text"] for c in chunks))
+
+    def test_cancel_kills_the_worker_process_group(self):
+        with tempfile.TemporaryDirectory() as home:
+            runner = GamePythonRunner(FakePort(), Path(home))
+            self.addCleanup(runner.close)
+            started = runner.start(code="import time; time.sleep(30)", file=None)
+            run_id = started["run_id"]
+            pid = runner._worker.proc.pid
+            result = runner.cancel(run_id, "stop now")
+            self.assertEqual(result["outcome"], "cancellation-requested")
+            _, final = self._drain(runner, run_id)
+            self.assertEqual(final["status"], "cancelled")
+            self.assertEqual(final["exception"]["type"], "Cancelled")
+            self.assertIn("stop now", final["exception"]["message"])
+            with self.assertRaises(ProcessLookupError):
+                os.kill(pid, 0)
+            # The worker died, so the namespace is gone on the next run.
+            next_run = runner.start(code="print('x' in globals())", file=None)
+            chunks, final_next = self._drain(runner, next_run["run_id"])
+            self.assertEqual(final_next["status"], "ok")
+            self.assertEqual("".join(c["text"] for c in chunks), "False\n")
+
+    def test_max_runtime_hard_cap_kills_the_worker(self):
+        with tempfile.TemporaryDirectory() as home:
+            runner = GamePythonRunner(FakePort(), Path(home),
+                                      max_runtime_s=0.3, rpc_grace_s=0.2)
+            self.addCleanup(runner.close)
+            started = runner.start(code="import time; time.sleep(10)", file=None)
+            pid = runner._worker.proc.pid
+            _, final = self._drain(runner, started["run_id"], timeout=4)
+            self.assertEqual(final["status"], "timeout")
+            self.assertEqual(final["exception"]["type"], "Timeout")
+            with self.assertRaises(ProcessLookupError):
+                os.kill(pid, 0)
+            next_run = runner.start(code="print('alive')", file=None)
+            chunks, final_next = self._drain(runner, next_run["run_id"])
+            self.assertEqual(final_next["status"], "ok")
+            self.assertIn("alive", "".join(c["text"] for c in chunks))
+
+    def test_worker_crash_reports_worker_exited_with_stderr(self):
+        with tempfile.TemporaryDirectory() as home:
+            runner = GamePythonRunner(FakePort(), Path(home))
+            self.addCleanup(runner.close)
+            started = runner.start(
+                code="import os; os.write(2, b'boom-stderr'); os._exit(9)",
+                file=None)
+            _, final = self._drain(runner, started["run_id"])
+            self.assertEqual(final["status"], "error")
+            self.assertEqual(final["exception"]["type"], "WorkerExited")
+            self.assertIn("boom-stderr", final["exception"]["message"])
+            self.assertIn("9", final["exception"]["message"])
+
+    def test_non_json_worker_line_is_a_protocol_error(self):
+        with tempfile.TemporaryDirectory() as home:
+            runner = GamePythonRunner(FakePort(), Path(home))
+            self.addCleanup(runner.close)
+            started = runner.start(
+                code="import sys; sys.__stdout__.write('not json\\n')",
+                file=None)
+            _, final = self._drain(runner, started["run_id"], timeout=4)
+            self.assertEqual(final["status"], "error")
+            self.assertEqual(final["exception"]["type"], "ProtocolError")
+            # A protocol failure killed the worker; the next run restarts it.
+            next_run = runner.start(code="print('fresh')", file=None)
+            chunks, final_next = self._drain(runner, next_run["run_id"])
+            self.assertEqual(final_next["status"], "ok")
+            self.assertIn("fresh", "".join(c["text"] for c in chunks))
+
+    def test_rpc_timeout_poisons_an_in_flight_write_after_grace(self):
+        from ra2yr_agent.seat_lease import SeatClosedError, SeatWriteGate
+
+        class BlockPort(FakePort):
+            def __init__(self):
+                self.release = threading.Event()
+                self.started = threading.Event()
+
+            def ui_sidebar_cameo(self, *, tab, item_type, item_index,
+                                 right_click=False, shift=False):
+                self.started.set()
+                self.release.wait(5)
+                return {"submitted": True}
+
+        gate = SeatWriteGate()
+        port = BlockPort()
+        with tempfile.TemporaryDirectory() as home:
+            runner = GamePythonRunner(port, Path(home), gate=gate,
+                                      rpc_timeout_s=0.2, rpc_grace_s=0.2)
+            self.addCleanup(runner.close)
+            self.addCleanup(port.release.set)
+            started = runner.start(
+                code="game.ui.sidebar_cameo('vehicles', 1, 2)\nprint('after')",
+                file=None)
+            self.assertTrue(port.started.wait(2))
+            _, final = self._drain(runner, started["run_id"], timeout=4)
+            self.assertEqual(final["status"], "error")
+            self.assertEqual(final["exception"]["type"], "RpcTimeout")
+            self.assertIn("seat write lease poisoned",
+                          final["exception"]["message"])
+            snapshot = gate.snapshot()
+            self.assertTrue(snapshot["closed"])
+            self.assertEqual(snapshot["reason"], "in-flight write")
+            self.assertEqual(snapshot["owner"], f"run:{started['run_id']}")
+            with self.assertRaises(SeatClosedError):
+                runner.start(code="print('blocked')", file=None)
+
+    def test_in_flight_rpc_finishing_within_grace_releases_the_gate(self):
+        from ra2yr_agent.seat_lease import SeatWriteGate
+
+        class BlockPort(FakePort):
+            def __init__(self):
+                self.release = threading.Event()
+                self.started = threading.Event()
+
+            def ui_sidebar_cameo(self, *, tab, item_type, item_index,
+                                 right_click=False, shift=False):
+                self.started.set()
+                self.release.wait(5)
+                return {"submitted": True}
+
+        gate = SeatWriteGate()
+        port = BlockPort()
+        with tempfile.TemporaryDirectory() as home:
+            runner = GamePythonRunner(port, Path(home), gate=gate,
+                                      rpc_timeout_s=0.2, rpc_grace_s=1.0)
+            self.addCleanup(runner.close)
+            self.addCleanup(port.release.set)
+            started = runner.start(
+                code="game.ui.sidebar_cameo('vehicles', 1, 2)",
+                file=None)
+            self.assertTrue(port.started.wait(2))
+            threading.Timer(0.3, port.release.set).start()
+            _, final = self._drain(runner, started["run_id"], timeout=4)
+            self.assertEqual(final["status"], "error")
+            self.assertEqual(final["exception"]["type"], "RpcTimeout")
+            snapshot = gate.snapshot()
+            self.assertFalse(snapshot["closed"])
+            self.assertIsNone(snapshot["owner"])
+            next_run = runner.start(code="print('ok')", file=None)
+            _, final_next = self._drain(runner, next_run["run_id"])
+            self.assertEqual(final_next["status"], "ok")
+
+    def test_exclusive_flags_control_how_long_the_lease_is_held(self):
+        from ra2yr_agent.seat_lease import SeatWriteGate
+
+        class WritePort(FakePort):
+            def ui_sidebar_cameo(self, *, tab, item_type, item_index,
+                                 right_click=False, shift=False):
+                return {"submitted": True}
+
+        def script():
+            return ("game.ui.sidebar_cameo('vehicles', 1, 2)\n"
+                    "print('after-write')\n"
+                    "import os, time\n"
+                    "while not os.path.exists('go'):\n"
+                    "    time.sleep(0.01)\n")
+
+        with tempfile.TemporaryDirectory() as home:
+            gate = SeatWriteGate()
+            runner = GamePythonRunner(WritePort(), Path(home), gate=gate)
+            self.addCleanup(runner.close)
+            started = runner.start(code=script(), file=None, exclusive=True)
+            self._wait_for_text(runner, started["run_id"], "after-write")
+            self.assertEqual(gate.snapshot()["owner"],
+                             f"run:{started['run_id']}")
+            (Path(home) / "go").write_text("go")
+            self._drain(runner, started["run_id"])
+            self.assertIsNone(gate.snapshot()["owner"])
+
+            (Path(home) / "go").unlink()
+            started = runner.start(code=script(), file=None, exclusive=False)
+            self._wait_for_text(runner, started["run_id"], "after-write")
+            self.assertIsNone(gate.snapshot()["owner"])
+            (Path(home) / "go").write_text("go")
+            self._drain(runner, started["run_id"])
+            self.assertIsNone(gate.snapshot()["owner"])
+
+    def test_ttl_never_closes_an_active_run_and_reset_refuses_active(self):
+        with tempfile.TemporaryDirectory() as home:
+            runner = GamePythonRunner(FakePort(), Path(home), idle_ttl_s=0.1)
+            self.addCleanup(runner.close)
+            started = runner.start(
+                code="import time; time.sleep(0.5); print('done')",
+                file=None)
+            first_pid = runner._worker.proc.pid
+            time.sleep(0.2)
+            with self.assertRaises(RunActiveError):
+                runner.start(code="print('no')", file=None, reset=True)
+            _, final = self._drain(runner, started["run_id"])
+            self.assertEqual(final["status"], "ok")
+            self.assertIn("done", "".join(c["text"] for c in runner.read(
+                started["run_id"], 0)["chunks"]))
+            # After the idle TTL the next start replaces the worker.
+            time.sleep(0.2)
+            next_run = runner.start(code="print('new')", file=None)
+            self.assertNotEqual(runner._worker.proc.pid, first_pid)
+            _, final_next = self._drain(runner, next_run["run_id"])
+            self.assertEqual(final_next["status"], "ok")
+
+    def test_sync_wrapper_keeps_its_fields_and_maps_cancelled_to_timeout(self):
+        with tempfile.TemporaryDirectory() as home:
+            runner = GamePythonRunner(FakePort(), Path(home))
+            self.addCleanup(runner.close)
+            result = runner.run(code="print('ok')", file=None, timeout_s=5,
+                                reset=True)
+            self.assertEqual(set(result), {
+                "status", "stdout", "stderr", "exception",
+                "last_call_may_have_submitted", "workspace", "reset"})
+            self.assertEqual(result["status"], "ok")
+            self.assertEqual(result["stdout"], "ok\n")
+            self.assertFalse(result["last_call_may_have_submitted"])
+            self.assertTrue(result["reset"])
+            self.assertEqual(result["workspace"], str(Path(home)))
+            error = runner.run(code="raise ValueError('bad')", file=None,
+                               timeout_s=5)
+            self.assertEqual(error["status"], "error")
+            self.assertFalse(error["last_call_may_have_submitted"])
+            timeout = runner.run(code="import time; time.sleep(5)", file=None,
+                                 timeout_s=1)
+            self.assertEqual(timeout["status"], "timeout")
+            self.assertTrue(timeout["last_call_may_have_submitted"])
+            self.assertEqual(timeout["exception"]["type"], "Timeout")
 
 
 if __name__ == "__main__":

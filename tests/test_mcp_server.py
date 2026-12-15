@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -813,6 +815,246 @@ class SeatRoutingTest(unittest.TestCase):
         state = self._state("s2")
         self.assertEqual(json.loads(state["result"]["structuredContent"]["stdout"]),
                          {"seat": 0})
+
+
+    def test_connect_seat_rebind_closes_the_runner(self):
+        self._call("connect_seat", {"key": self.match.keys[0]}, "s1")
+        self._game("print(1)", "s1")
+        runner = self.server._game_runners["s1"][2]
+        self._call("connect_seat", {"key": self.match.keys[0]}, "s1")
+        self.assertTrue(runner._closing)
+        self.assertNotIn("s1", self.server._game_runners)
+
+    def test_match_ended_notice_closes_the_holder_runner(self):
+        self._call("connect_seat", {"key": self.match.keys[0]}, "s1")
+        self._game("print(1)", "s1")
+        runner = self.server._game_runners["s1"][2]
+        self.server._notify_seat(self.match.seats[0], {
+            "notice": "match_ended", "data": {}})
+        self.assertTrue(runner._closing)
+        self.assertNotIn("s1", self.server._game_runners)
+
+    def test_stop_match_closes_the_runner_before_stopping_processes(self):
+        self._call("connect_seat", {"key": self.match.keys[0]}, "s1")
+        self._game("print(1)", "s1")
+        runner = self.server._game_runners["s1"][2]
+        result = self._call("stop_match",
+                            {"match": self.match.id, "force": False}, "host")
+        self.assertFalse(result["result"].get("isError", False), result)
+        self.assertTrue(runner._closing)
+        self.assertNotIn("s1", self.server._game_runners)
+
+    def test_server_close_closes_seat_gates_and_runners(self):
+        self._call("connect_seat", {"key": self.match.keys[0]}, "s1")
+        self._game("print(1)", "s1")
+        runner = self.server._game_runners["s1"][2]
+        seat = self.registry.seat_of("s1")
+        self.server.close()
+        self.assertTrue(runner._closing)
+        self.assertTrue(seat.write_gate.snapshot()["closed"])
+
+
+class GamePythonControlTest(unittest.TestCase):
+    """The internal run-handle tools and their lifecycle cleanup."""
+
+    def setUp(self):
+        import tempfile as _tempfile
+        self.home = _tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(self.home.cleanup)
+        self.env = patch.dict(os.environ, {"RA2YR_AGENT_HOME": self.home.name})
+        self.env.start()
+        self.addCleanup(self.env.stop)
+        self.server = server_module.MCPServer()
+        self.addCleanup(self.server.close)
+        self.port = object()
+        self.server._port = lambda client=None: self.port
+
+    def _call(self, name, arguments, client="s1", workspace=None):
+        meta = {}
+        if client is not None:
+            meta["ra2yr/client"] = client
+        if workspace is not None:
+            meta["ra2yr/workspace"] = workspace
+        params = {"name": name, "arguments": arguments}
+        if meta:
+            params["_meta"] = meta
+        response = self.server.handle({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": params,
+        })
+        return response["result"]
+
+    def _call_raw(self, name, arguments, *, client="s1", workspace=None):
+        params = {"name": name, "arguments": arguments}
+        meta = {}
+        if client is not None:
+            meta["ra2yr/client"] = client
+        if workspace is not None:
+            meta["ra2yr/workspace"] = workspace
+        if meta:
+            params["_meta"] = meta
+        return self.server.handle({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": params,
+        })["result"]
+
+    def _start(self, code, **extra):
+        result = self._call("game_python_start", {"code": code, **extra})
+        self.assertFalse(result.get("isError"), result)
+        return result["structuredContent"]["run_id"]
+
+    def _wait_eof(self, run_id, client="s1", timeout=5.0):
+        cursor = 0
+        chunks = []
+        deadline = time.monotonic() + timeout
+        last = None
+        while time.monotonic() < deadline:
+            result = self._call("game_python_read",
+                                {"run_id": run_id, "cursor": cursor}, client)
+            self.assertFalse(result.get("isError"), result)
+            last = result["structuredContent"]
+            chunks.extend(last["chunks"])
+            cursor = last["next_cursor"]
+            if last["eof"] and not last["chunks"]:
+                return chunks, last
+            time.sleep(0.02)
+        self.fail(f"run {run_id} did not finish: {last!r}")
+
+    def test_control_tools_dispatch_and_terminal_error_is_data(self):
+        started = self._call("game_python_start",
+                             {"code": "raise ValueError('bad')"})
+        self.assertFalse(started.get("isError"), started)
+        value = started["structuredContent"]
+        self.assertEqual(value["status"], "running")
+        self.assertEqual(value["workspace"],
+                         str(Path(self.home.name) / "state" / "game_python" /
+                             "seats" / "default"))
+        run_id = value["run_id"]
+        chunks, final = self._wait_eof(run_id)
+        self.assertEqual(final["status"], "error")
+        self.assertEqual(final["exception"]["type"], "ValueError")
+        self.assertFalse(final["lost"])
+        current = self._call("game_python_current", {})
+        self.assertFalse(current.get("isError"))
+        self.assertEqual(current["structuredContent"]["run_id"], run_id)
+        self.assertEqual(current["structuredContent"]["status"], "error")
+
+        unknown = self._call("game_python_read", {"run_id": "missing"})
+        self.assertTrue(unknown.get("isError"))
+        self.assertEqual(unknown["structuredContent"]["code"], "run_unknown")
+        self.assertEqual(unknown["structuredContent"]["action"], "stop")
+        missing_current = self._call("game_python_current", {},
+                                     client="another")
+        self.assertFalse(missing_current.get("isError"))
+        self.assertEqual(missing_current["structuredContent"], {"run_id": None})
+
+        # The synchronous compatibility tool still reports a script error as
+        # a failed tool call, unlike the background read.
+        sync = self._call("game_python",
+                          {"code": "raise ValueError('sync-bad')"})
+        self.assertTrue(sync.get("isError"))
+        self.assertEqual(sync["structuredContent"]["status"], "error")
+
+        invalid = self._call("game_python_read",
+                             {"run_id": run_id, "cursor": -1})
+        self.assertTrue(invalid.get("isError"))
+        self.assertEqual(invalid["structuredContent"]["code"],
+                         "invalid_arguments")
+
+    def test_run_active_and_cancel_finish_the_run(self):
+        run_id = self._start("import time; time.sleep(30)")
+        second = self._call("game_python_start", {"code": "print('no')"})
+        self.assertTrue(second.get("isError"))
+        structured = second["structuredContent"]
+        self.assertEqual(structured["code"], "run_active")
+        self.assertTrue(structured["retryable"])
+        self.assertEqual(structured["action"], "wait_or_cancel")
+        self.assertEqual(structured["run_id"], run_id)
+        self.assertIn(run_id, second["content"][0]["text"])
+
+        cancelled = self._call("game_python_cancel",
+                               {"run_id": run_id, "reason": "stop"})
+        self.assertFalse(cancelled.get("isError"))
+        self.assertEqual(cancelled["structuredContent"]["outcome"],
+                         "cancellation-requested")
+        _, final = self._wait_eof(run_id)
+        self.assertEqual(final["status"], "cancelled")
+        self.assertEqual(final["exception"]["type"], "Cancelled")
+        again = self._call("game_python_cancel", {"run_id": run_id})
+        self.assertFalse(again.get("isError"))
+        self.assertEqual(again["structuredContent"]["outcome"],
+                         "already-finished")
+        self.assertEqual(again["structuredContent"]["status"], "cancelled")
+
+        # The seat is free for another run after the worker is replaced.
+        next_id = self._start("print('next')")
+        chunks, final_next = self._wait_eof(next_id)
+        self.assertEqual(final_next["status"], "ok")
+        self.assertIn("next", "".join(c["text"] for c in chunks))
+
+    def test_seat_closed_uses_the_fallback_gate_when_standalone(self):
+        run_id = self._start("print('hold')")
+        self._wait_eof(run_id)
+        runner = self.server._game_runners["s1"][2]
+        self.assertIs(runner._seat_gate, self.server._fallback_gate)
+        self.server._fallback_gate.poison("in-flight write")
+        blocked = self._call("game_python_start", {"code": "print('blocked')"})
+        self.assertTrue(blocked.get("isError"))
+        self.assertEqual(blocked["structuredContent"]["code"], "seat_closed")
+        self.assertEqual(blocked["structuredContent"]["action"], "restart_match")
+
+    def test_close_cancels_the_active_run_and_closes_the_fallback_gate(self):
+        run_id = self._start("import time; time.sleep(30)")
+        runner = self.server._game_runners["s1"][2]
+        self.server.close()
+        self.assertIsNone(runner._active_run)
+        self.assertEqual(runner.current()["run_id"], run_id)
+        self.assertEqual(runner.current()["status"], "cancelled")
+        self.assertTrue(runner._closing)
+        self.assertEqual(self.server._game_runners, {})
+        self.assertTrue(self.server._fallback_gate.snapshot()["closed"])
+
+    def test_runner_is_rebuilt_when_the_workspace_changes(self):
+        first_dir = Path(self.home.name) / "first"
+        second_dir = Path(self.home.name) / "second"
+        first_dir.mkdir()
+        second_dir.mkdir()
+        params = {"name": "game_python_start",
+                  "arguments": {"code": "print('first')"},
+                  "_meta": {"ra2yr/client": "s1",
+                            "ra2yr/workspace": str(first_dir)}}
+        first = self.server.handle({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": params})["result"]
+        self.assertFalse(first.get("isError"), first)
+        old = self.server._game_runners["s1"][2]
+        self._wait_eof(first["structuredContent"]["run_id"])
+        params["arguments"] = {"code": "print('second')"}
+        params["_meta"]["ra2yr/workspace"] = str(second_dir)
+        second = self.server.handle({
+            "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": params})["result"]
+        self.assertFalse(second.get("isError"), second)
+        new = self.server._game_runners["s1"][2]
+        self.assertIsNot(old, new)
+        self.assertTrue(old._closing)
+        self.assertEqual(second["structuredContent"]["workspace"],
+                         str(second_dir))
+        self._wait_eof(second["structuredContent"]["run_id"])
+
+    def test_gate_closed_while_no_runner_yet_returns_seat_closed(self):
+        server = server_module.MCPServer()
+        self.addCleanup(server.close)
+        server._port = lambda client=None: object()
+        server._fallback_gate.close()
+        result = server.handle({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "game_python_start",
+                       "arguments": {"code": "print('x')"},
+                       "_meta": {"ra2yr/client": "s1"}},
+        })["result"]
+        self.assertTrue(result.get("isError"))
+        self.assertEqual(result["structuredContent"]["code"], "seat_closed")
 
 
 class StreamRobustnessTest(unittest.TestCase):

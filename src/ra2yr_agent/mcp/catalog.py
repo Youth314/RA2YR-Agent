@@ -87,6 +87,56 @@ SYSTEM_TOOLS: tuple[dict[str, Any], ...] = (
             "additionalProperties": False,
         }),
     },
+    {
+        "name": "game_python_start",
+        "description": tool_description("game_python_start"),
+        "inputSchema": tool_input_schema("game_python_start", {
+            "type": "object",
+            "properties": {
+                "code": {"type": "string"},
+                "file": {"type": "string"},
+                "reset": {"type": "boolean", "default": False},
+                "exclusive": {"type": "boolean", "default": True},
+                "request_id": {"type": "string", "minLength": 1},
+            },
+            "additionalProperties": False,
+        }),
+    },
+    {
+        "name": "game_python_read",
+        "description": tool_description("game_python_read"),
+        "inputSchema": tool_input_schema("game_python_read", {
+            "type": "object",
+            "properties": {
+                "run_id": {"type": "string", "minLength": 1},
+                "cursor": {"type": "integer", "minimum": 0, "default": 0},
+                "max_bytes": {"type": "integer", "minimum": 1,
+                              "maximum": 262144, "default": 65536},
+            },
+            "required": ["run_id"],
+            "additionalProperties": False,
+        }),
+    },
+    {
+        "name": "game_python_cancel",
+        "description": tool_description("game_python_cancel"),
+        "inputSchema": tool_input_schema("game_python_cancel", {
+            "type": "object",
+            "properties": {
+                "run_id": {"type": "string", "minLength": 1},
+                "reason": {"type": "string"},
+            },
+            "required": ["run_id"],
+            "additionalProperties": False,
+        }),
+    },
+    {
+        "name": "game_python_current",
+        "description": tool_description("game_python_current"),
+        "inputSchema": tool_input_schema("game_python_current", {
+            "type": "object", "properties": {}, "additionalProperties": False,
+        }),
+    },
 )
 
 SYSTEM_NAMES = frozenset(tool["name"] for tool in SYSTEM_TOOLS)
