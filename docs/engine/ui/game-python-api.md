@@ -27,6 +27,7 @@
 - 一个席位同时只有一个活动脚本；再启动一个会得到 `run_active`。后台脚本运行期间，同席位不能启动第二个 `game_python`（包括只读脚本）。
 - DSH 适配器：`timeout_s` 是**前台等待预算**（默认 120，范围 1–600），到期后脚本转为后台作业并返回 job id，不会被杀；`run_in_background=true` 立即返回 job id。用 `job_output`/`job_kill`/`job_list` 收作业。原始同步 `game_python` 工具（非 DSH 客户端）每次调用最多等 30s（可到 120s），超时才终止该席位的 worker。
 - 每个脚本有 30 分钟硬上限；到点杀 worker，`status=timeout`。
+- 活动 run 所在席位的游戏进程停止（关窗口、崩溃、停局）或对局结束会取消该 run：`status=cancelled`，`exception.message` 带原因（如 `the game stopped`）。运行刚开始时游戏本就不在运行（只读文档）不会触发取消。
 - 输出按块流式返回，有界；旧块被淘汰后 `lost=true`，不补偿、不重放。`eof=true` 表示脚本已结束。
 - 取消、硬上限、worker 崩溃和 `reset` 都会丢命名空间；只有 `print` 到 stdout/stderr 的输出被收集，直接写 `sys.__stdout__` 或 fd 1 会破坏 worker 协议。
 - 写命令和写 `ui.*` 需要该席位的**写入租约**；读不加锁。`game.exclusive(timeout=2.0)` 在块内跨多个 `game.*` 调用持有租约，块外每次写各自取放。租约只隔离同一席位的 Python 写者，不冻结游戏；读-决策-写之间状态仍会变化。租约被占用时写回执返回 `reason=seat_busy`（`game.exclusive()` 则抛 `SeatBusy`）；租约被 poison（在途写无法确认结束）后返回 `seat_closed`，需要用户重启对局。

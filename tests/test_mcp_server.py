@@ -314,6 +314,44 @@ class SeatRoutingTest(unittest.TestCase):
         self.assertEqual(result["structuredContent"]["status"], "ok")
         self.assertIn("game-python-api", result["structuredContent"]["stdout"])
 
+    def test_stopping_the_game_cancels_an_active_run(self):
+        self._call("connect_seat", {"key": self.match.keys[0]}, "s1")
+        started = self._call("game_python_start",
+                             {"code": "import time\ntime.sleep(10)"}, "s1")["result"]
+        self.assertFalse(started.get("isError"), started)
+        run_id = started["structuredContent"]["run_id"]
+        for seat in self.match.seats:
+            seat.manager.status = lambda: {"state": "stopped", "game": None}
+        deadline = time.monotonic() + 5
+        value = None
+        while time.monotonic() < deadline:
+            result = self._call("game_python_read",
+                                {"run_id": run_id, "cursor": 0}, "s1")["result"]
+            value = result["structuredContent"]
+            if value["eof"]:
+                break
+            time.sleep(0.05)
+        self.assertEqual(value["status"], "cancelled")
+        self.assertIn("game stopped", value["exception"]["message"])
+
+    def test_a_seatless_runner_has_no_game_probe(self):
+        self._game("print(1)", "nobody")
+        runner = self.server._control_runner("nobody")
+        self.assertIsNotNone(runner)
+        self.assertIsNone(runner._seat_alive)
+
+    def test_a_bound_runner_watches_the_seat_game(self):
+        self._call("connect_seat", {"key": self.match.keys[0]}, "s1")
+        self._game("print(1)", "s1")
+        runner = self.server._control_runner("s1")
+        self.assertIsNotNone(runner)
+        probe = runner._seat_alive
+        self.assertIsNotNone(probe)
+        self.assertTrue(probe())
+        for seat in self.match.seats:
+            seat.manager.status = lambda: {"state": "stopped", "game": None}
+        self.assertFalse(probe())
+
     def test_stale_key_returns_structured_seat_key_invalid(self):
         key = self.match.keys[0]
         self._call("connect_seat", {"key": key}, "s1")

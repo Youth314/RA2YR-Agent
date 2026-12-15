@@ -48,7 +48,7 @@ $RA2YR_AGENT_HOME/state/game_python/seats/<seat>/
 
 MCP 服务把一次脚本执行做成运行句柄：`game_python_start` 立即返回 `run_id`，`game_python_read` 按绝对 `cursor` 增量读取（`chunks[].seq/stream/text`、`next_cursor`、`eof`、`lost`），`game_python_cancel` 取消，`game_python_current` 查询活动或最近终态。一个席位同时只有一个活动运行（否则 `run_active`）；输出有界，被淘汰的旧块以 `lost=true` 标记，不补偿。
 
-DSH 适配器（`dsh-ra2yr-agent/game-python`）把运行句柄接到 `ctx.jobs`，以原本的工具名 `mcp__ra2yr__game_python` 发布给模型：前台等待 `timeout_s`（默认 120，范围 1–600），到期转后台并返回 job id，`run_in_background=true` 立即返回；之后用 DSH 的 `job_output`/`job_kill`/`job_list` 收作业。脚本有 30 分钟硬上限。同步 `game_python` 工具保留给非 DSH 客户端。
+DSH 适配器（`dsh-ra2yr-agent/game-python`）把运行句柄接到 `ctx.jobs`，以原本的工具名 `mcp__ra2yr__game_python` 发布给模型：前台等待 `timeout_s`（默认 120，范围 1–600），到期转后台并返回 job id，`run_in_background=true` 立即返回；之后用 DSH 的 `job_output`/`job_kill`/`job_list` 收作业。脚本有 30 分钟硬上限；所在席位的游戏进程停止或对局结束时，活动脚本会被取消（`status=cancelled`）。同步 `game_python` 工具保留给非 DSH 客户端。
 
 ## API
 

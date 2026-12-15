@@ -30,6 +30,9 @@ from .game_python_spec import WRITE_UI, gate_write, method_table, receipt_write
 #: How long a write waits for another owner's lease before giving up.
 GATE_WAIT_S = 2.0
 
+#: How often an active run checks whether its seat's game is still running.
+SEAT_CHECK_S = 1.0
+
 #: Compatibility cap for the synchronous ``game_python`` tool.
 MAX_TIMEOUT = 120.0
 
@@ -245,6 +248,8 @@ class GamePythonRunner:
                  idle_ttl_s: float = 600.0, events: Any | None = None,
                  client: str | None = None, prepare_layout: bool = True,
                  gate: Any | None = None,
+                 seat_alive: Any | None = None,
+                 seat_check_s: float = SEAT_CHECK_S,
                  max_runtime_s: float = MAX_RUNTIME_S,
                  rpc_timeout_s: float = RPC_TIMEOUT_S,
                  rpc_grace_s: float = RPC_GRACE_S,
@@ -253,6 +258,8 @@ class GamePythonRunner:
                  max_output_chars: int = OUTPUT_LIMIT_CHARS) -> None:
         self._port = port
         self._seat_gate = gate
+        self._seat_alive = seat_alive
+        self._seat_check_s = max(0.05, float(seat_check_s))
         self._events = events
         self._client = client or "<anonymous>"
         self._workspace = Path(workspace)
@@ -1299,12 +1306,15 @@ class GamePythonRunner:
                     self._request_ids.pop(request_id, None)
                 self._dispose_worker(worker)
                 raise GamePythonError("game_python worker is not running")
+            # Snapshot the response while the run is certainly still running;
+            # a very fast script could finish before the supervisor starts.
+            payload = self._start_payload(record)
             thread = threading.Thread(
                 target=self._supervise, args=(record, worker), daemon=True,
                 name=f"game-python-{run_id}")
             record.supervisor = thread
             thread.start()
-            return self._start_payload(record)
+            return payload
 
     def _lookup(self, run_id: str) -> RunRecord:
         with self._lock:
@@ -1523,6 +1533,17 @@ class GamePythonRunner:
         status: str | None = None
         exception: dict[str, Any] | None = None
         dispose = False
+        seat_alive = self._seat_alive
+        seat_seen = False
+        if seat_alive is not None:
+            # A game that was already stopped before the run must not cancel
+            # it (a seatless or pre-start docs run); only a running game that
+            # goes away ends the run.
+            try:
+                seat_seen = bool(seat_alive())
+            except Exception:  # noqa: BLE001 - an unreadable probe is no proof
+                seat_seen = False
+        next_seat_check = time.monotonic() + self._seat_check_s
         try:
             while True:
                 with record.lock:
@@ -1554,6 +1575,26 @@ class GamePythonRunner:
                     with record.lock:
                         killed = record.worker_killed
                         killed_at = record.killed_at
+                if (seat_alive is not None and not killed and not cancel
+                        and not timed_out and not rpc_timed_out
+                        and now >= next_seat_check):
+                    next_seat_check = now + self._seat_check_s
+                    try:
+                        alive_now = seat_alive()
+                    except Exception:  # noqa: BLE001 - an unreadable probe is no proof
+                        alive_now = None
+                    if alive_now:
+                        seat_seen = True
+                    elif alive_now is False and seat_seen:
+                        with record.lock:
+                            record.cancelled = True
+                            if not record.cancel_reason:
+                                record.cancel_reason = "the game stopped"
+                        self._kill_worker(record, worker)
+                        with record.lock:
+                            killed = record.worker_killed
+                            killed_at = record.killed_at
+                        cancel = True
                 rpc_alive = (rpc_active and rpc_thread is not None and
                              rpc_thread.is_alive())
                 if (not killed and rpc_alive and not rpc_timed_out and

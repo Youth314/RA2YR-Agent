@@ -461,6 +461,7 @@ class MCPServer:
         from ra2yr_agent.mcp.game_python import GamePythonRunner, workspace_for
         from ra2yr_agent.paths import AgentHome
 
+        seat = self._registry.seat_of(client) if self._registry is not None else None
         # A session without a seat (or before the match starts) can still run
         # game_python for the read-only documents; game calls then fail at the
         # port, so only the missing-seat errors are swallowed here.
@@ -472,7 +473,6 @@ class MCPServer:
             port = None
         home = AgentHome.from_env(required=False)
         root = home.root if home is not None else Path.home() / ".ra2yr-agent"
-        seat = self._registry.seat_of(client) if self._registry is not None else None
         key = f"seat-{seat.index}" if seat is not None else "default"
         runner_workspace = session_workspace or workspace_for(root, key)
         runner_key = client or "<anonymous>"
@@ -487,12 +487,39 @@ class MCPServer:
                     port, runner_workspace,
                     events=self._events, client=client,
                     prepare_layout=session_workspace is None,
-                    gate=self._gate_for(client)))
+                    gate=self._gate_for(client),
+                    seat_alive=self._seat_alive_probe(client)))
                 self._game_runners[runner_key] = entry
             runner = entry[2]
         if previous is not None:
             previous.close()
         return runner
+
+    def _seat_alive_probe(self, client: str | None):
+        """Probe whether the client's seat still has a game process running.
+
+        ``None`` when the client has no seat: a seatless run only reads docs
+        and has no game to watch.
+        """
+        if self._registry is None or client is None:
+            return None
+        seat = self._registry.seat_of(client)
+        if seat is None:
+            return None
+
+        def alive() -> bool:
+            current = self._registry.seat_of(client)
+            if current is None:
+                return False
+            try:
+                status = current.manager.status()
+            except Exception:  # noqa: BLE001 - an unreadable probe is no proof
+                return True
+            if not isinstance(status, Mapping):
+                return True
+            return status.get("state") in ("running", "starting")
+
+        return alive
 
     def _control_runner(self, client: str | None) -> Any:
         key = client or "<anonymous>"
