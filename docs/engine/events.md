@@ -17,6 +17,8 @@ service->publish_event(event);
 
 `example` 仅用于说明公共发布接口，不是自动生成的游戏事件。事件只承载拥有的数据，不跨线程保留游戏对象裸指针；消费事件后行动仍须检查最新状态。
 
+通用单位掉血、采矿车闲置和指令失败没有原生事件，不在推送范围内；需要这类信息时由调用方通过 `game_python` 主动查询或判断，不在这里轮询状态合成事件，见[职责边界](README.md#职责边界)。
+
 ## 线协议
 
 协议定义在 [core.proto](../../vendor/ra2yrcpp/src/protocol/ra2yrproto/ra2yrproto/core.proto)。每条 WebSocket 二进制消息直接序列化一个 `EventStreamMessage`，不是命令协议的 `Response` 包装。
