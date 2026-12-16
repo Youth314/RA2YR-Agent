@@ -52,7 +52,8 @@ METHODS: tuple[Method, ...] = (
            "独占该席位的写入租约，覆盖块内多个 game.* 调用"),
     Method("docs.list", "docs.list() -> list", "列出可只读查阅的文档"),
     Method("docs.read", "docs.read(name) -> dict", "读取一份文档的全文（只读）"),
-    Method("notify", "notify(message, data=None) -> dict", "主动向模型发通知"),
+    Method("notify", "notify(message, data=None, urgent=False) -> dict",
+           "主动向模型发通知；urgent=True 请求宿主立即提醒"),
     Method("commands.move", "commands.move(unit_ids | group, cell) -> dict", "移动单位；unit_ids 与 group 二选一"),
     Method("commands.force_move", "commands.force_move(unit_ids | group, cell=None, target_id=None) -> dict", "强制移动，目标可为格或对象"),
     Method("commands.attack", "commands.attack(unit_ids | group, target_id) -> dict", "攻击目标；单位或防御建筑可用"),
@@ -211,7 +212,7 @@ def stub_text() -> str:
              "    events: _Events", "    callbacks: _Callbacks",
              "    commands: _Commands", "    groups: _Groups",
              "    ui: _UI",
-             "    def notify(self, message, data=None) -> dict: ...",
+             "    def notify(self, message, data=None, urgent=False) -> dict: ...",
              "    def capabilities(self) -> list[dict]: ...", "",
              "game: _Game"]
     return "\n".join(lines) + "\n"

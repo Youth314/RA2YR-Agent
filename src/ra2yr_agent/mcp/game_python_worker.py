@@ -599,9 +599,10 @@ class Game:
     def exclusive(self, timeout: float = 2.0):
         return Exclusive(self._rpc, timeout)
 
-    def notify(self, message, data=None):
-        return self._rpc.call("notify", {"message": message,
-                                          "data": {} if data is None else data})
+    def notify(self, message, data=None, urgent=False):
+        return self._rpc.call("notify", {
+            "message": message, "data": {} if data is None else data,
+            "urgent": urgent})
 
     def capabilities(self):
         return self._rpc.call("capabilities")

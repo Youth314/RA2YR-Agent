@@ -123,11 +123,15 @@ class EventHub:
             return name in self._muted.get(client, ())
 
     def notify(self, client: str, message: str,
-               data: Mapping[str, Any] | None = None) -> dict[str, Any]:
+               data: Mapping[str, Any] | None = None,
+               urgent: bool = False) -> dict[str, Any]:
         if not isinstance(message, str):
             raise ValueError("message must be a string")
+        if not isinstance(urgent, bool):
+            raise ValueError("urgent must be a boolean")
         envelope = {"notice": "model_notify", "target": client,
-                    "message": message, "data": dict(data or {})}
+                    "message": message, "data": dict(data or {}),
+                    "urgent": urgent}
         self._notify(client, envelope)
         return {"sent": True}
 

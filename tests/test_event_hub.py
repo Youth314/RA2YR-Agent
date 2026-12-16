@@ -157,6 +157,12 @@ class EventHubTests(unittest.TestCase):
         self.hub.notify("a", "hello", {"x": 1})
         self.assertEqual(self.sent[0][1]["notice"], "model_notify")
         self.assertEqual(self.sent[0][1]["message"], "hello")
+        self.assertIs(self.sent[0][1]["urgent"], False)
+        self.hub.notify("a", "now", {"x": 2}, urgent=True)
+        self.assertIs(self.sent[1][1]["urgent"], True)
+        self.assertEqual(self.sent[1][1]["message"], "now")
+        with self.assertRaisesRegex(ValueError, "urgent must be a boolean"):
+            self.hub.notify("a", "bad", urgent="yes")
 
 
 if __name__ == "__main__":
