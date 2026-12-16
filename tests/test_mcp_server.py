@@ -302,6 +302,23 @@ class SeatRoutingTest(unittest.TestCase):
             self.assertEqual(
                 [spec["name"] for spec in self.server._events.list("s1")], ["entry"])
 
+    def test_connect_seat_runs_an_entry_file_that_registers_callbacks(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as workspace:
+            (Path(workspace) / "cb.py").write_text("print('cb')\n",
+                                                   encoding="utf-8")
+            (Path(workspace) / "on_connect_seat.py").write_text(
+                "game.callbacks.register('entry', 'cb.py', "
+                "types=['unit_ready'])\n", encoding="utf-8")
+            result = self._call("connect_seat", {"key": self.match.keys[0]},
+                                "s1", workspace=workspace)["result"]
+            self.assertFalse(result.get("isError", False), result)
+            self.assertEqual(result["structuredContent"]["on_connect_seat"],
+                             {"ran": True, "status": "ok"})
+            self.assertEqual(
+                [spec["name"] for spec in self.server._callbacks.list("s1")],
+                ["entry"])
+
     def test_connect_seat_reports_a_missing_entry_file(self):
         result = self._call("connect_seat", {"key": self.match.keys[0]},
                             "s1")["result"]
@@ -1016,7 +1033,8 @@ class GamePythonControlTest(unittest.TestCase):
 
     def test_control_tools_dispatch_and_terminal_error_is_data(self):
         started = self._call("game_python_start",
-                             {"code": "raise ValueError('bad')"})
+                             {"code": "raise ValueError('bad')",
+                              "request_id": "req-1"})
         self.assertFalse(started.get("isError"), started)
         value = started["structuredContent"]
         self.assertEqual(value["status"], "running")
@@ -1028,7 +1046,8 @@ class GamePythonControlTest(unittest.TestCase):
         self.assertEqual(final["status"], "error")
         self.assertEqual(final["exception"]["type"], "ValueError")
         self.assertFalse(final["lost"])
-        current = self._call("game_python_current", {})
+        current = self._call("game_python_current",
+                             {"request_id": value["request_id"]})
         self.assertFalse(current.get("isError"))
         self.assertEqual(current["structuredContent"]["run_id"], run_id)
         self.assertEqual(current["structuredContent"]["status"], "error")
@@ -1040,7 +1059,7 @@ class GamePythonControlTest(unittest.TestCase):
         missing_current = self._call("game_python_current", {},
                                      client="another")
         self.assertFalse(missing_current.get("isError"))
-        self.assertEqual(missing_current["structuredContent"], {"run_id": None})
+        self.assertEqual(missing_current["structuredContent"], {"runs": []})
 
         # The synchronous compatibility tool still reports a script error as
         # a failed tool call, unlike the background read.
@@ -1055,36 +1074,39 @@ class GamePythonControlTest(unittest.TestCase):
         self.assertEqual(invalid["structuredContent"]["code"],
                          "invalid_arguments")
 
-    def test_run_active_and_cancel_finish_the_run(self):
-        run_id = self._start("import time; time.sleep(30)")
-        second = self._call("game_python_start", {"code": "print('no')"})
-        self.assertTrue(second.get("isError"))
-        structured = second["structuredContent"]
-        self.assertEqual(structured["code"], "run_active")
+    def test_runs_overlap_and_the_run_limit_rejects_the_fifth(self):
+        run_ids = [self._start("import time; time.sleep(30)") for _ in range(4)]
+        fifth = self._call("game_python_start", {"code": "print('no')"})
+        self.assertTrue(fifth.get("isError"))
+        structured = fifth["structuredContent"]
+        self.assertEqual(structured["code"], "run_limit")
         self.assertTrue(structured["retryable"])
         self.assertEqual(structured["action"], "wait_or_cancel")
-        self.assertEqual(structured["run_id"], run_id)
-        self.assertIn(run_id, second["content"][0]["text"])
+        self.assertEqual(set(structured["active_runs"]), set(run_ids))
+        self.assertIn(run_ids[0], fifth["content"][0]["text"])
 
         cancelled = self._call("game_python_cancel",
-                               {"run_id": run_id, "reason": "stop"})
+                               {"run_id": run_ids[0], "reason": "stop"})
         self.assertFalse(cancelled.get("isError"))
         self.assertEqual(cancelled["structuredContent"]["outcome"],
                          "cancellation-requested")
-        _, final = self._wait_eof(run_id)
+        _, final = self._wait_eof(run_ids[0])
         self.assertEqual(final["status"], "cancelled")
         self.assertEqual(final["exception"]["type"], "Cancelled")
-        again = self._call("game_python_cancel", {"run_id": run_id})
+        again = self._call("game_python_cancel", {"run_id": run_ids[0]})
         self.assertFalse(again.get("isError"))
         self.assertEqual(again["structuredContent"]["outcome"],
                          "already-finished")
         self.assertEqual(again["structuredContent"]["status"], "cancelled")
 
-        # The seat is free for another run after the worker is replaced.
+        # A freed slot accepts another run while the others keep running.
         next_id = self._start("print('next')")
         chunks, final_next = self._wait_eof(next_id)
         self.assertEqual(final_next["status"], "ok")
         self.assertIn("next", "".join(c["text"] for c in chunks))
+        for run_id in run_ids[1:]:
+            self._call("game_python_cancel", {"run_id": run_id})
+            self._wait_eof(run_id)
 
     def test_seat_closed_uses_the_fallback_gate_when_standalone(self):
         run_id = self._start("print('hold')")
@@ -1098,12 +1120,16 @@ class GamePythonControlTest(unittest.TestCase):
         self.assertEqual(blocked["structuredContent"]["action"], "restart_match")
 
     def test_close_cancels_the_active_run_and_closes_the_fallback_gate(self):
-        run_id = self._start("import time; time.sleep(30)")
+        started = self._call("game_python_start",
+                             {"code": "import time; time.sleep(30)",
+                              "request_id": "close-me"})
+        run_id = started["structuredContent"]["run_id"]
         runner = self.server._game_runners["s1"][2]
         self.server.close()
-        self.assertIsNone(runner._active_run)
-        self.assertEqual(runner.current()["run_id"], run_id)
-        self.assertEqual(runner.current()["status"], "cancelled")
+        self.assertEqual(runner.current()["runs"], [])
+        current = runner.current(request_id="close-me")
+        self.assertEqual(current["run_id"], run_id)
+        self.assertEqual(current["status"], "cancelled")
         self.assertTrue(runner._closing)
         self.assertEqual(self.server._game_runners, {})
         self.assertTrue(self.server._fallback_gate.snapshot()["closed"])

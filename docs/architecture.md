@@ -38,7 +38,7 @@ flowchart LR
 ## 关键约束
 
 - **MCP 工具面固定 11 个。** `mcp/catalog.py` 的 `LIFECYCLE_TOOLS` 提供 6 个生命周期工具，`SYSTEM_TOOLS` 提供 `game_python` 与 4 个运行控制工具（`game_python_start/read/cancel/current`）；`EnginePort` 只提供游戏能力，不产生工具，`mcp/server.py` 不手工维护工具清单。对战预设只让模型看到 `connect_seat` 和适配器发布的 `game_python`。
-- **游戏操作走 `game_python`。** 模型通过按席位常驻的隔离 worker 调用受控 `game` API 观察、下发命令、管理编组、使用 UI 原语和读取文档；不再发布独立的游戏操作工具。
+- **游戏操作走 `game_python`。** 模型通过每个 run 独立的隔离 worker 调用受控 `game` API 观察、下发命令、管理编组、使用 UI 原语和读取文档；同一席位可并行多个 run 与事件回调；不再发布独立的游戏操作工具。
 - **游戏事件进入会话事件账本。** MCP 把原始游戏事件送入会话级事件记录，模型通过 `game_python` 的 `game.events.*` 订阅或轮询；事件本身不会自动唤醒模型。
 - **工具表固定。** 没有部署级工具开关；6 个生命周期工具只处理对局、席位与目录刷新，由设置页通过 MCP 调用；对战预设只发布 `connect_seat` 与 `game_python`。
 - **连接与游戏生命周期解耦。** 游戏可以重启或替换，命令通道按实例重建，观测缓存随之失效。

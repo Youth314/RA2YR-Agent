@@ -37,7 +37,7 @@ D:\RA2YR\
 - `AGENTS.md`：长期有效的背景、工作方式与规则；初始化时从包内模板生成。
 - `notes/`：跨对局有效的复盘、对手分析与打法。
 - `helpers/`：`game_python` 的 worker 会把它加入 `sys.path`，脚本可以 `from your_module import ...`。
-- `on_connect_seat.py`：每次 `connect_seat` 成功后由服务端自动执行一次的入口文件（同步 run，10 秒超时；模板里是事件订阅示例）。适合在对局开始前写好，用来注册会话级事件订阅或做轻量开局初始化；服务端按会话工作区查找该文件，结果在 `connect_seat` 响应的 `on_connect_seat` 字段。
+- `on_connect_seat.py`：每次 `connect_seat` 成功后由服务端自动执行一次的入口文件（同步 run，10 秒超时；模板里是事件订阅示例）。适合在对局开始前写好，用来注册会话级事件订阅、事件回调或做轻量开局初始化；服务端按会话工作区查找该文件，结果在 `connect_seat` 响应的 `on_connect_seat` 字段。
 - `.ra2yr-workspace.json`：初始化标记与模板版本，不包含路径或对局信息。
 
 ## 与 DSH、game_python 的关系

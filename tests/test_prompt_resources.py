@@ -24,9 +24,9 @@ from ra2yr_agent.mcp.server import MCPServer
 
 
 # Expected published payloads; intentional text/schema edits update these fingerprints.
-TOOLS_SHA256 = "a6f5ddacdc16316af13803489b7f74e984cba3be85f87d333ddbce8dff629957"
-SCHEMA_SHA256 = "05bac5d7d7b7dc9b2cb591f6346073d043a39b5f6219d050a4514fee54459b24"
-INSTRUCTIONS_SHA256 = "e23ad10676c102cf2361af94e57ab3648c51bf736f77b777b99cccc37842d239"
+TOOLS_SHA256 = "8d45e90be812381ab17077d5d7fa5d8f11a0483405a45db89b6db0c20f8111d8"
+SCHEMA_SHA256 = "213d9b48e308e977f0ec4d86726d85a91a6843e9d45a2454f7036387d09f5c0d"
+INSTRUCTIONS_SHA256 = "975f17d83d32da1af5a2be1568e1d23cecae3e90c9aaaa3830eb4a02c1157f24"
 RESOURCE_NAMES = (
     "mcp-instructions.md",
     "tools/lifecycle.json",
@@ -112,7 +112,7 @@ class PromptPayloadTests(unittest.TestCase):
             loader.side_effect = AssertionError("cached resources were read again")
             self.assertEqual(prompts.mcp_instructions(), instructions)
             self.assertEqual(prompts.tool_description("game_python"), description)
-            schema = {"properties": {"code": {}, "file": {}, "timeout_s": {}, "reset": {}}}
+            schema = {"properties": {"code": {}, "file": {}, "timeout_s": {}}}
             self.assertEqual(prompts.tool_input_schema("game_python", schema),
                              prompts.tool_input_schema("game_python", schema))
             self.assertEqual(loader.call_count, calls)
@@ -139,7 +139,7 @@ class PromptPayloadTests(unittest.TestCase):
                 with self.subTest(tool=tool["name"], parameter=name):
                     self.assertRegex(schema["description"], r"[\u4e00-\u9fff]")
                 count += 1
-        self.assertEqual(count, 19)
+        self.assertEqual(count, 18)
 
     def test_non_description_wire_payload_is_unchanged(self):
         def strip_descriptions(value):
@@ -159,8 +159,7 @@ class PromptPayloadTests(unittest.TestCase):
         source = {"type": "object", "properties": {
             "code": {"type": "string", "enum": ["A", "B"]},
             "file": {"type": "string"},
-            "timeout_s": {"type": "number", "default": 30},
-            "reset": {"type": "boolean", "default": False}}, "required": ["code"],
+            "timeout_s": {"type": "number", "default": 30}}, "required": ["code"],
                   "additionalProperties": False}
         original = deepcopy(source)
         first = prompts.tool_input_schema("game_python", source)
@@ -185,7 +184,7 @@ class PromptPayloadTests(unittest.TestCase):
                                  entry["parameters"].update(code=text))
         with fake_resources(overrides):
             schema = prompts.tool_input_schema("game_python", {
-                "properties": {"code": {}, "file": {}, "timeout_s": {}, "reset": {}}})
+                "properties": {"code": {}, "file": {}, "timeout_s": {}}})
             self.assertEqual(schema["properties"]["code"]["description"], text)
 
     def test_no_argument_schema_is_copied_without_adding_properties(self):

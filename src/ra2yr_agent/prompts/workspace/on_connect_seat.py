@@ -6,10 +6,12 @@
 
 - 订阅、静音属于会话，跨 connect_seat 保留；事件账本在绑定时清空，因此这里
   每次重新注册是幂等的（同名订阅覆盖）。
-- 订阅带 wake=True 时，命中事件会以 game_event 通知唤醒模型；这里的回调只
-  负责通知，不替模型执行游戏操作。
+- 订阅带 wake=True 时，命中事件会以 game_event 通知唤醒模型。
+- 也可以用 game.callbacks.register(name, file, ...) 注册工作区里的回调脚本；
+  事件命中时服务端会在独立 worker 中运行它，脚本可用完整的 game API，触发
+  事件在全局变量 event，回调名在 callback。
 - 本文件是同步 run：保持短小。需要长时间运行的流程请等模型收到通知后再调用
-  game_python（每个席位同时只允许一个活动 run）。
+  game_python。
 
 事件名与字段见 game.docs.read("game-python-api") 的“事件与时钟”。
 """

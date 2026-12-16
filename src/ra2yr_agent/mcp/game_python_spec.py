@@ -120,6 +120,10 @@ METHODS: tuple[Method, ...] = (
     Method("events.poll", "events.poll(after_id=0, limit=100, types=None, where=None) -> dict", "按游标读取事件账本，不唤醒"),
     Method("events.mute", "events.mute(name, on=True) -> dict", "静音一个事件或通知名"),
     Method("events.list_mutes", "events.list_mutes() -> list", "列出静音名"),
+    Method("callbacks.register", "callbacks.register(name, file, types=None, where=None, cooldown_frames=0, timeout_s=30) -> dict", "注册事件回调脚本；文件在工作区内"),
+    Method("callbacks.unregister", "callbacks.unregister(name) -> dict", "取消事件回调"),
+    Method("callbacks.list", "callbacks.list() -> list", "列出回调配置与运行状态"),
+    Method("callbacks.last", "callbacks.last(name=None) -> dict", "查看回调最近一次运行"),
     Method("capabilities", "capabilities() -> list[dict]", "返回本工具暴露的方法表"),
 )
 
@@ -198,8 +202,14 @@ def stub_text() -> str:
     "    def poll(self, after_id=0, limit=100, types=None, where=None) -> dict: ...",
     "    def mute(self, name, on=True) -> dict: ...",
     "    def list_mutes(self) -> list: ...", "",
+             "class _Callbacks:",
+             "    def register(self, name, file, types=None, where=None, cooldown_frames=0, timeout_s=30) -> dict: ...",
+             "    def unregister(self, name) -> dict: ...",
+             "    def list(self) -> list: ...",
+             "    def last(self, name=None) -> dict: ...", "",
              "class _Game:", "    observe: _Observe", "    clock: _Clock",
-             "    events: _Events", "    commands: _Commands", "    groups: _Groups",
+             "    events: _Events", "    callbacks: _Callbacks",
+             "    commands: _Commands", "    groups: _Groups",
              "    ui: _UI",
              "    def notify(self, message, data=None) -> dict: ...",
              "    def capabilities(self) -> list[dict]: ...", "",
@@ -215,7 +225,9 @@ def docs_text() -> str:
     lines += ["", "## 规则", "",
               "- `code` 与 `file` 二选一；",
               "- `file` 是工作区相对路径；",
-              "- worker 按席位常驻，命名空间跨调用保留；reset 重启并清空；超时/崩溃/TTL 后自动重启；",
+              "- 每个 run 使用独立 worker，命名空间只在本次运行内有效；",
+              "- 同一席位可并行运行多个脚本（model 上限 4，回调上限 2）；写操作由席位写入租约串行；",
+              "- 事件回调脚本注册时提供 `name` 与 `file`，运行时全局变量 `event` 是触发事件、`callback` 是名称；",
               "- 不提供原始 EnginePort、地址、proto 或 Action。"]
     return "\n".join(lines) + "\n"
 

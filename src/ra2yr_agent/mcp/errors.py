@@ -11,7 +11,8 @@ class ToolError(Exception):
     def __init__(self, code: str, message: str, *, retryable: bool = False,
                  action: str = "stop", match_id: str | None = None,
                  seat_id: str | None = None, seat_index: int | None = None,
-                 run_id: str | None = None) -> None:
+                 run_id: str | None = None,
+                 active_runs: list[str] | None = None) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
@@ -21,6 +22,7 @@ class ToolError(Exception):
         self.seat_id = seat_id
         self.seat_index = seat_index
         self.run_id = run_id
+        self.active_runs = list(active_runs) if active_runs else []
 
     def structured(self) -> dict[str, Any]:
         data: dict[str, Any] = {
@@ -36,6 +38,8 @@ class ToolError(Exception):
             data["seat_index"] = self.seat_index
         if self.run_id:
             data["run_id"] = self.run_id
+        if self.active_runs:
+            data["active_runs"] = list(self.active_runs)
         return data
 
 
@@ -77,9 +81,9 @@ def game_disconnected(message: str, *, match_id: str | None = None,
                      seat_id=seat_id, seat_index=seat_index)
 
 
-def run_active(message: str, *, run_id: str | None = None) -> ToolError:
-    return ToolError("run_active", message, retryable=True,
-                     action="wait_or_cancel", run_id=run_id)
+def run_limit(message: str, *, active_runs: list[str] | None = None) -> ToolError:
+    return ToolError("run_limit", message, retryable=True,
+                     action="wait_or_cancel", active_runs=active_runs)
 
 
 def run_unknown(message: str, *, run_id: str | None = None) -> ToolError:

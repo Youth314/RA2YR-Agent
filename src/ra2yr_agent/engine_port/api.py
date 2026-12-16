@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import math
@@ -113,6 +114,38 @@ _SIDEBAR_TAB_ALIASES = {
 }
 
 
+def _state_locked(method):
+    """Serialize a public EnginePort operation on the projection cache.
+
+    ``wait_frames`` and the frame pump stay outside so waiting for the game
+    never holds the cache lock.
+    """
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self._state_lock:
+            return method(self, *args, **kwargs)
+    return wrapper
+
+
+class _SerializedCommands:
+    """Forward command calls under the port's command-channel lock."""
+
+    def __init__(self, inner: Any, lock: Any) -> None:
+        self._inner = inner
+        self._lock = lock
+
+    def __getattr__(self, name: str) -> Any:
+        attribute = getattr(self._inner, name)
+        if not callable(attribute):
+            return attribute
+
+        def call(*args, **kwargs):
+            with self._lock:
+                return attribute(*args, **kwargs)
+
+        return call
+
+
 def _tab_index(tab: Any) -> int:
     """Accept a manual-facing tab name or the legacy 0..3 index."""
     if isinstance(tab, bool):
@@ -177,6 +210,8 @@ class EnginePort:
         # Production control is a read-modify-write over the same line; tool
         # calls and Actions may arrive from different threads.
         self._production_lock = Lock()
+        self._state_lock = RLock()
+        self._command_lock = RLock()
         self._frame_lock = Condition()
         self._frame_waiters = 0
         self._frame_pump: Thread | None = None
@@ -299,26 +334,31 @@ class EnginePort:
             self._frame_lock.notify_all()
 
     def _game_commands(self) -> RA2YRCppGameCommands:
-        if self._commands is not None:
-            return self._commands
-        if self._link is None:
-            # Injected readers keep owning their own connection lifecycle.
-            self._link = GameLink(self._reader.client)
-            self._reader._async_provider = self._link.channel
-        # A retired channel is replaced, so the command object is per call.
-        return RA2YRCppGameCommands(
-            client=self._reader.client, async_client=self._link.channel())
+        with self._command_lock:
+            if self._commands is not None:
+                return _SerializedCommands(self._commands, self._command_lock)
+            if self._link is None:
+                # Injected readers keep owning their own connection lifecycle.
+                self._link = GameLink(self._reader.client)
+                self._reader._async_provider = self._link.channel
+            # A retired channel is replaced, so the command object is per call.
+            commands = RA2YRCppGameCommands(
+                client=self._reader.client, async_client=self._link.channel())
+            return _SerializedCommands(commands, self._command_lock)
 
+    @_state_locked
     def attach_game(self) -> dict[str, Any]:
         """Bind the command channel to the running game instance, explicitly."""
-        if self._link is None:
-            self._link = GameLink(self._reader.client)
-            self._reader._async_provider = self._link.channel
-        result = self._link.attach()
-        if result["restarted"]:
-            self._forget_match()
-        return {**result, "attached": True}
+        with self._command_lock:
+            if self._link is None:
+                self._link = GameLink(self._reader.client)
+                self._reader._async_provider = self._link.channel
+            result = self._link.attach()
+            if result["restarted"]:
+                self._forget_match()
+            return {**result, "attached": True}
 
+    @_state_locked
     def _forget_match(self) -> None:
         """Drop observations that belong to the instance we just left."""
         self._pool.reset()
@@ -374,6 +414,7 @@ class EnginePort:
         if overlay_types:
             self._overlay_types = overlay_types
 
+    @_state_locked
     def refresh_state(self, *, force: bool = False) -> dict[str, Any]:
         with self._reader_lock:
             result = self._refresh_state(force=force)
@@ -537,16 +578,19 @@ class EnginePort:
         return {"stage": self._game_info.get("stage"), "frame": frame,
                 "refreshed": True}
 
+    @_state_locked
     def get_game_info(self) -> dict[str, Any]:
         """Return phase/frame and public House roster, without private economy."""
         self.refresh_state(force=True)
         return deepcopy(self._game_info)
 
+    @_state_locked
     def get_player_state(self) -> dict[str, Any]:
         """Return the current player's own economy and identity, or player=None."""
         self.refresh_state(force=True)
         return deepcopy(self._player_state)
 
+    @_state_locked
     def list_buildable(
         self, *, include_unavailable: bool = False, kind: str | None = None,
         line: str | None = None, fields: list[str] | None = None,
@@ -566,6 +610,7 @@ class EnginePort:
         result["frame"] = frame
         return result
 
+    @_state_locked
     def get_production_state(self) -> dict[str, Any]:
         """Report the six production lines of the current player."""
         self.refresh_state(force=True)
@@ -575,6 +620,7 @@ class EnginePort:
         return project_production(self._factories, self._objects, self._catalog,
                                   house_pointer=self._house_pointer)
 
+    @_state_locked
     def _require_in_game(self) -> None:
         if (self._game_info.get("stage") is not GameStage.IN_GAME
                 or self._house_pointer == 0):
@@ -616,6 +662,7 @@ class EnginePort:
     def _line_row(self, line: str) -> dict[str, Any]:
         return next(row for row in self._production_rows() if row["line"] == line)
 
+    @_state_locked
     def production_status(self, *, type: str) -> dict[str, Any]:
         """Report one type's real production state across owned factories.
 
@@ -687,6 +734,7 @@ class EnginePort:
         return (entry.get("type_id") in (item.get("type_id"), item.get("type_name"))
                 or entry.get("type_name") in (item.get("type_id"), item.get("type_name")))
 
+    @_state_locked
     def produce(self, *, type: str, count: int = 1) -> dict[str, Any]:
         """Queue one type; units queue up behind the current item, buildings do not."""
         if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= MAX_COUNT:
@@ -726,6 +774,7 @@ class EnginePort:
             "cost_each": item["cost"],
         }
 
+    @_state_locked
     def place_query(self, *, type: str, cells: list[list[int]]) -> dict[str, Any]:
         """Check candidate cells with the engine without placing anything."""
         if not isinstance(cells, (list, tuple)) or not cells:
@@ -780,6 +829,7 @@ class EnginePort:
             "verdicts": verdicts,
         }
 
+    @_state_locked
     def place_building(self, *, type: str, x: int, y: int) -> dict[str, Any]:
         """Place a finished building on the caller-chosen cell."""
         for value, name in ((x, "x"), (y, "y")):
@@ -857,6 +907,7 @@ class EnginePort:
             time.sleep(0.2)
         return False
 
+    @_state_locked
     def control_production(self, *, action: str, line: str) -> dict[str, Any]:
         """Pause, resume, or cancel the item in production on one line."""
         if action not in PRODUCTION_ACTIONS:
@@ -900,6 +951,7 @@ class EnginePort:
                 changed = bool(row["paused"]) == desired
             return {**row, "changed": changed}
 
+    @_state_locked
     def ui_click_cell(self, *, x: int, y: int) -> dict[str, Any]:
         """Dispatch a ground click through the game UI handler at a map cell."""
         for value, name in ((x, "x"), (y, "y")):
@@ -913,6 +965,7 @@ class EnginePort:
             raise ValueError("cell coordinates must fit a signed 16-bit CellStruct")
         return self._game_commands().ui_click_cell(x=x, y=y)
 
+    @_state_locked
     def ui_sequence(self, operations: Sequence[dict[str, Any]]) -> dict[str, Any]:
         """Apply explicit state operations and clicks in one game-loop turn."""
         if not isinstance(operations, (list, tuple)):
@@ -923,10 +976,12 @@ class EnginePort:
         self._require_in_game()
         return self._game_commands().ui_sequence(operations=list(operations))
 
+    @_state_locked
     def ui_set_mode(self, *, mode: str, on: bool) -> dict[str, Any]:
         """Apply one explicit UI mode through the game's own setter."""
         return self.ui_sequence([{"op": "set_mode", "mode": mode, "on": on}])
 
+    @_state_locked
     def ui_beacon_place(self, cell: tuple[int, int]) -> dict[str, Any]:
         """Place one beacon through the game's own placement mode and click."""
         if (not isinstance(cell, tuple) or len(cell) != 2 or
@@ -947,6 +1002,7 @@ class EnginePort:
             {"op": "set_mode", "mode": "beacon", "on": False},
         ])
 
+    @_state_locked
     def ui_beacon_select(self, cell: tuple[int, int]) -> dict[str, Any]:
         """Select a beacon by clicking it with no unit selection."""
         if (not isinstance(cell, tuple) or len(cell) != 2 or
@@ -956,10 +1012,12 @@ class EnginePort:
         self.ui_select()
         return self.ui_sequence([{"op": "click", "cell": cell}])
 
+    @_state_locked
     def ui_beacon_delete(self) -> dict[str, Any]:
         """Delete the currently selected beacon through the game command."""
         return self.ui_command(name="Delete")
 
+    @_state_locked
     def ui_path_loop(self, cell: tuple[int, int]) -> dict[str, Any]:
         """Close the planning path at an existing node cell."""
         if (not isinstance(cell, tuple) or len(cell) != 2 or
@@ -968,6 +1026,7 @@ class EnginePort:
             raise ValueError("cell must be a nonnegative (x, y) tuple")
         return self.ui_sequence([{"op": "path_loop", "cell": cell}])
 
+    @_state_locked
     def ui_commands(self) -> list[str]:
         """List the game command names available to UiCommand."""
         self.refresh_state(force=True)
@@ -976,6 +1035,7 @@ class EnginePort:
         self._require_in_game()
         return self._game_commands().ui_command(name="").get("available", [])
 
+    @_state_locked
     def ui_area_guard(self, *, cell: tuple[int, int]) -> dict[str, Any]:
         """Issue an area-guard click with Ctrl+Alt set for the click."""
         return self.ui_sequence([
@@ -983,6 +1043,7 @@ class EnginePort:
             {"op": "click", "cell": cell},
         ])
 
+    @_state_locked
     def ui_sidebar_cameos(self, *, tab: int | str,
                           all_pages: bool = False) -> list[str]:
         """List the cameos on a sidebar tab as "type:index".
@@ -997,6 +1058,7 @@ class EnginePort:
             tab=tab, item_type=-1, item_index=-1,
             all_pages=bool(all_pages)).get("available", [])
 
+    @_state_locked
     def ui_sidebar_cameo(self, *, tab: int | str, item_type: int,
                          item_index: int, right_click: bool = False,
                          shift: bool = False) -> dict[str, Any]:
@@ -1011,6 +1073,7 @@ class EnginePort:
             tab=tab, item_type=item_type, item_index=item_index,
             right_click=right_click, shift=shift)
 
+    @_state_locked
     def ui_superweapon(self, *, index: int, cell: tuple[int, int],
                        target_id: int | None = None) -> dict[str, Any]:
         """Click a SuperWeaponType target; index is the 0..11 type enum."""
@@ -1028,6 +1091,7 @@ class EnginePort:
         return self._game_commands().ui_superweapon(
             index=index, cell=cell, object_address=address)
 
+    @_state_locked
     def ui_place_building(self, *, type: str,
                           cell: tuple[int, int]) -> dict[str, Any]:
         """Start placement for a completed building and click its cell."""
@@ -1051,6 +1115,7 @@ class EnginePort:
         return self._game_commands().ui_place_building(
             object_address=factory.object, cell=cell)
 
+    @_state_locked
     def ui_sidebar_tab(self, *, tab: int | str) -> dict[str, Any]:
         """Switch the sidebar's active tab through the game UI."""
         tab = _tab_index(tab)
@@ -1060,6 +1125,7 @@ class EnginePort:
         self._require_in_game()
         return self._game_commands().ui_sidebar_tab(tab=tab)
 
+    @_state_locked
     def ui_right_click(self) -> dict[str, Any]:
         """Dispatch a right-click through the game UI handler."""
         self.refresh_state(force=True)
@@ -1068,6 +1134,7 @@ class EnginePort:
         self._require_in_game()
         return self._game_commands().ui_right_click()
 
+    @_state_locked
     def ui_command(self, *, name: str, wwkey: int = 0) -> dict[str, Any]:
         """Execute a named game command through its normal UI path."""
         if not isinstance(name, str) or not name:
@@ -1078,6 +1145,7 @@ class EnginePort:
         self._require_in_game()
         return self._game_commands().ui_command(name=name, wwkey=wwkey)
 
+    @_state_locked
     def ui_select(self, *object_ids: int) -> dict[str, Any]:
         """Apply an exact selection set through the game UI primitives."""
         self.refresh_state(force=True)
@@ -1088,6 +1156,7 @@ class EnginePort:
                      for object_id in object_ids]
         return self._game_commands().ui_select(object_addresses=addresses)
 
+    @_state_locked
     def ui_click_object(self, *, object_id: int,
                         cell: tuple[int, int]) -> dict[str, Any]:
         """Dispatch a left-click on an observed object with an explicit cell."""
@@ -1105,6 +1174,7 @@ class EnginePort:
         return self._game_commands().ui_click_object(
             object_address=address, cell=cell)
 
+    @_state_locked
     def order_units_to_cell(self, *, unit_ids: Sequence[int] | None = None,
                             group: object = None, action: str,
                             x: int, y: int) -> dict[str, Any]:
@@ -1116,6 +1186,7 @@ class EnginePort:
                 raise ValueError(f"{name} must be a nonnegative integer cell index")
         return self._order_units(unit_ids, action, group=group, cell=(x, y))
 
+    @_state_locked
     def order_units_to_target(self, *, unit_ids: Sequence[int] | None = None,
                               group: object = None, action: str,
                               target_id: int) -> dict[str, Any]:
@@ -1126,6 +1197,7 @@ class EnginePort:
             raise ValueError("target_id must be a nonnegative integer")
         return self._order_units(unit_ids, action, group=group, target_id=target_id)
 
+    @_state_locked
     def order_units(self, *, unit_ids: Sequence[int] | None = None,
                     group: object = None, action: str) -> dict[str, Any]:
         """Dispatch stop or deploy without a target; do not await completion."""
@@ -1134,6 +1206,7 @@ class EnginePort:
                 "action must be stop, deploy, unload, guard or scatter")
         return self._order_units(unit_ids, action, group=group)
 
+    @_state_locked
     def _order_units(self, unit_ids: Sequence[int] | None, action: str, *,
                      group: object = None,
                      cell: tuple[int, int] | None = None,
@@ -1247,6 +1320,7 @@ class EnginePort:
         details = ", ".join(f"{item['id']}: {item['reason']}" for item in skipped)
         return f"no unit in this batch can take an order now ({details})"
 
+    @_state_locked
     def set_group(self, *, name: object, unit_ids: Sequence[int]) -> dict[str, Any]:
         """Name a set of local units so later orders can reference it by name."""
         ids = _id_batch(unit_ids, "unit_ids", "unit")
@@ -1260,10 +1334,12 @@ class EnginePort:
         self._groups.set(key, ids)
         return {"group": key, "unit_ids": ids, "submitted": True}
 
+    @_state_locked
     def group_unit_ids(self, name: object) -> list[int]:
         """Members of a session group, in the order they were saved."""
         return [int(member) for member in self._groups.members(name)]
 
+    @_state_locked
     def query_groups(self) -> dict[str, Any]:
         """List session groups; each member reports whether it can take orders now."""
         self.refresh_state()
@@ -1278,11 +1354,13 @@ class EnginePort:
                            "members": rows})
         return {"groups": groups}
 
+    @_state_locked
     def clear_group(self, *, name: object) -> dict[str, Any]:
         """Forget a session group; member units keep their current orders."""
         key = validate_group_name(name)
         return {"group": key, "cleared": self._groups.clear(key)}
 
+    @_state_locked
     def redeploy_building(self, *, building_id: int, x: int, y: int) -> dict[str, Any]:
         """Repack one deployed building and send it to a cell, as a click does."""
         if isinstance(building_id, bool) or not isinstance(building_id, int) or building_id < 0:
@@ -1305,6 +1383,7 @@ class EnginePort:
             self._pool_ready = False
         return {"building_id": building_id, "cell": {"x": x, "y": y}, "submitted": True}
 
+    @_state_locked
     def sell_buildings(self, *, building_ids: Sequence[int]) -> dict[str, Any]:
         """Dispatch one sell order; removal and refund are not awaited."""
         ids = _id_batch(building_ids, "building_ids", "building")
@@ -1322,6 +1401,7 @@ class EnginePort:
             self._pool_ready = False
         return {"action": "sell", "building_ids": ids, "submitted": True}
 
+    @_state_locked
     def set_building_repair(self, *, building_ids: Sequence[int],
                             on: bool) -> dict[str, Any]:
         """Set local buildings' repair state; healing and billing continue after it."""
@@ -1341,6 +1421,7 @@ class EnginePort:
             self._pool_ready = False
         return {"on": on, "building_ids": ids, "submitted": True}
 
+    @_state_locked
     def set_primary_factory(self, *, building_id: int) -> dict[str, Any]:
         """Make one local building its line's primary factory; the engine picks the line."""
         if isinstance(building_id, bool) or not isinstance(building_id, int) or building_id < 0:
@@ -1364,6 +1445,7 @@ class EnginePort:
             self._pool_ready = False
         return {"building_id": building_id, "submitted": True, "changed": True}
 
+    @_state_locked
     def set_rally_point(self, *, building_id: int, x: int, y: int) -> dict[str, Any]:
         """Move one factory's rally point; query_buildings exposes the applied cell as rally_point."""
         if isinstance(building_id, bool) or not isinstance(building_id, int) or building_id < 0:
@@ -1385,6 +1467,7 @@ class EnginePort:
             self._pool_ready = False
         return {"building_id": building_id, "cell": {"x": x, "y": y}, "submitted": True}
 
+    @_state_locked
     def unload_building(self, *, building_id: int) -> dict[str, Any]:
         """Order one local building to release its garrison; nothing is awaited."""
         if isinstance(building_id, bool) or not isinstance(building_id, int) or building_id < 0:
@@ -1401,6 +1484,7 @@ class EnginePort:
             self._pool_ready = False
         return {"building_id": building_id, "submitted": True}
 
+    @_state_locked
     def launch_superweapon(self, *, superweapon: int, x: int,
                            y: int) -> dict[str, Any]:
         """Fire one ready superweapon at a map cell; the engine decides the effect."""
@@ -1434,6 +1518,7 @@ class EnginePort:
         return {"superweapon": superweapon, "cell": {"x": x, "y": y},
                 "submitted": True, "dispatched": dispatched}
 
+    @_state_locked
     def launch_chronosphere(self, *, source_x: int, source_y: int,
                            target_x: int, target_y: int) -> dict[str, Any]:
         """Dispatch both Chronosphere phases in one local game-loop command."""
@@ -1462,11 +1547,13 @@ class EnginePort:
                 "target": {"x": target_x, "y": target_y},
                 "submitted": True, **stages}
 
+    @_state_locked
     def _own_beacons(self) -> list[dict[str, Any]]:
         """Beacons the local player owns, as the last refresh observed them."""
         return [row for row in self._player_state.get("beacons") or ()
                 if row.get("mine")]
 
+    @_state_locked
     def _require_beacon_session(self) -> None:
         """Beacons only make sense where the engine broadcasts them."""
         if self._game_info.get("game_mode") not in MULTIPLAYER_MODES:
@@ -1476,6 +1563,7 @@ class EnginePort:
                 "campaign and skirmish have no other seat to show them",
                 retryable=False)
 
+    @_state_locked
     def _require_beacon_house(self) -> int:
         """The engine stores beacon rows for house indices 0..7 only."""
         house_id = self._player_row().get("house_id")
@@ -1487,6 +1575,7 @@ class EnginePort:
                 retryable=False)
         return house_id
 
+    @_state_locked
     def _resolve_beacon(self, slot: int | None, cell_x: int | None,
                         cell_y: int | None) -> dict[str, Any]:
         """Name one local beacon; the engine only addresses beacons by slot."""
@@ -1520,6 +1609,7 @@ class EnginePort:
                 f"the local player has {len(own)} beacons; pass slot or cell")
         return own[0]
 
+    @_state_locked
     def place_beacon(self, *, cell_x: int, cell_y: int) -> dict[str, Any]:
         """Place one beacon on a map cell and return the slot the engine filled."""
         for value, name in ((cell_x, "cell_x"), (cell_y, "cell_y")):
@@ -1557,6 +1647,7 @@ class EnginePort:
         return {"slot": int(receipt["slot"]), "cell_x": cell_x, "cell_y": cell_y,
                 "submitted": True}
 
+    @_state_locked
     def remove_beacon(self, *, slot: int | None = None, cell_x: int | None = None,
                       cell_y: int | None = None) -> dict[str, Any]:
         """Remove one beacon of the local player and tell the other seats."""
@@ -1575,6 +1666,7 @@ class EnginePort:
         return {"slot": target["slot"], "cell_x": target["cell_x"],
                 "cell_y": target["cell_y"], "submitted": True}
 
+    @_state_locked
     def set_beacon_text(self, *, text: str, slot: int | None = None,
                         cell_x: int | None = None,
                         cell_y: int | None = None) -> dict[str, Any]:
@@ -1603,12 +1695,14 @@ class EnginePort:
         return {"slot": target["slot"], "cell_x": target["cell_x"],
                 "cell_y": target["cell_y"], "text": text, "submitted": True}
 
+    @_state_locked
     def _player_row(self) -> dict[str, Any]:
         for house in self._game_info.get("players", ()):
             if house.get("current_player"):
                 return house
         return {}
 
+    @_state_locked
     def get_map_cells(self, *, x: int, y: int, width: int = 1, height: int = 1,
                       fields: Sequence[str] | None = None) -> dict[str, Any]:
         """Read one map rectangle as the local player sees it now.
@@ -1628,6 +1722,7 @@ class EnginePort:
                                     height=height, fields=names,
                                     overlay_types=self._overlay_types)}
 
+    @_state_locked
     def building_footprint(self, *, id: int) -> dict[str, Any]:
         """Cells the building occupies, from the engine's per-cell object lists."""
         self.refresh_state()
@@ -1645,6 +1740,7 @@ class EnginePort:
                 "cells": cells,
                 "returned": len(cells)}
 
+    @_state_locked
     def query_units(
         self, *, id: int | None = None, type_name: str | None = None,
         owner: int | str | None = None, visible: bool | None = True,
@@ -1657,6 +1753,7 @@ class EnginePort:
         return self._pool.query_units(id=id, type_name=type_name, owner=owner,
                                       visible=visible, fields=fields)
 
+    @_state_locked
     def query_buildings(
         self, *, id: int | None = None, type_name: str | None = None,
         owner: int | str | None = None, visible: bool | None = True,

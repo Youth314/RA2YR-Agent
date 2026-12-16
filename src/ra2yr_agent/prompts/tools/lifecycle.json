@@ -33,21 +33,19 @@
     }
   },
   "game_python": {
-    "description": "在按席位常驻的隔离 worker 中执行 Python，通过受控 game API 观察当前席位、订阅/取消游戏事件、主动 notify，并调用语义命令与 UI 原语。语义命令（commands.*）默认使用，UI 原语（ui.*）仅调试；reset 会重启 worker 并清空命名空间。",
+    "description": "在独立 worker 中执行 Python，通过受控 game API 观察当前席位、订阅/取消游戏事件、注册回调脚本、主动 notify，并调用语义命令与 UI 原语。语义命令（commands.*）默认使用，UI 原语（ui.*）仅调试。每个 run 使用全新 worker，命名空间只在本次运行内有效；同一席位最多并行 4 个 model run，超限返回 run_limit，不排队。",
     "parameters": {
       "code": "要执行的 Python 源码；与 file 二选一。",
       "file": "工作区相对路径的脚本；与 code 二选一。",
-      "timeout_s": "执行超时秒数，范围 1–120，默认 30。",
-      "reset": "重启该席位的 worker，丢弃其中的变量与已导入模块；正常调用复用同一 worker。"
+      "timeout_s": "前台等待预算秒数，范围 1–120，默认 30。"
     }
   },
   "game_python_start": {
-    "description": "启动一个后台 game_python 运行并立即返回 run_id，不等待脚本结束。同一席位同时只允许一个活动运行；已有活动运行时返回 run_active。返回 run_id、status、workspace 与 reset。内部/管理工具，供作业适配器使用。",
+    "description": "启动一个后台 game_python 运行并立即返回 run_id，不等待脚本结束。同一席位可并行多个运行，model 上限 4；超限返回 run_limit 而不是排队。返回 run_id、status、workspace 与 kind。内部/管理工具，供作业适配器使用。",
     "parameters": {
       "code": "要执行的 Python 源码；与 file 二选一。",
       "file": "工作区相对路径的脚本；与 code 二选一。",
-      "reset": "启动前重启该席位的 worker 并清空命名空间；有活动运行时拒绝。默认 false。",
-      "exclusive": "是否在整个运行期间持有席位写入租约；默认 true。",
+      "exclusive": "是否在整个运行期间持有席位写入租约；默认 false，写操作逐次获取租约。",
       "request_id": "客户端幂等键；同一键重复启动返回已有运行而不重复执行。"
     }
   },
@@ -60,14 +58,16 @@
     }
   },
   "game_python_cancel": {
-    "description": "请求取消一个运行中的 game_python 运行：杀掉 worker 进程组并在在途 RPC 处理完后置终态。已终态返回 already-finished；幂等。取消会丢失该 worker 的命名空间。内部/管理工具。",
+    "description": "请求取消一个运行中的 game_python 运行：杀掉 worker 进程组并在在途 RPC 处理完后置终态。已终态返回 already-finished；幂等。取消会终止该 run 的 worker。内部/管理工具。",
     "parameters": {
       "run_id": "运行标识，来自 game_python_start 或 game_python_current。",
       "reason": "取消原因，写入终态信息供读取方展示。"
     }
   },
   "game_python_current": {
-    "description": "查询当前席位最近的运行：有活动运行时返回其信息；否则返回最近保留的终态运行；都没有时 run_id 为 null。用于 start 响应丢失后的恢复。内部/管理工具。",
-    "parameters": {}
+    "description": "列出当前席位的活动运行 runs；给出 request_id 时按其查找运行（含最近保留的终态），找不到时 run_id 为 null、status 为 missing。用于 start 响应丢失后的恢复。内部/管理工具。",
+    "parameters": {
+      "request_id": "启动时使用的幂等键；省略时只列出活动运行。"
+    }
   }
 }

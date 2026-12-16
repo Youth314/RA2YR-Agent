@@ -1,4 +1,4 @@
-"""Isolated worker for one game_python call (P1, per-call process)."""
+"""Isolated worker process for one game_python run."""
 
 from __future__ import annotations
 
@@ -243,6 +243,26 @@ class Events:
 
     def list_mutes(self):
         return self._rpc.call("events.mutes")
+
+
+class Callbacks:
+    def __init__(self, rpc: Rpc) -> None:
+        self._rpc = rpc
+
+    def register(self, name, file, types=None, where=None,
+                 cooldown_frames=0, timeout_s=30):
+        return self._rpc.call("callbacks.register", {
+            "name": name, "file": file, "types": types, "where": where,
+            "cooldown_frames": cooldown_frames, "timeout_s": timeout_s})
+
+    def unregister(self, name):
+        return self._rpc.call("callbacks.unregister", {"name": name})
+
+    def list(self):
+        return self._rpc.call("callbacks.list")
+
+    def last(self, name=None):
+        return self._rpc.call("callbacks.last", {"name": name})
 
 
 def _batch(ids, group, key="unit_ids"):
@@ -568,6 +588,7 @@ class Game:
         self.clock = Clock(rpc)
         self.commands = Commands(rpc)
         self.events = Events(rpc)
+        self.callbacks = Callbacks(rpc)
         self.groups = Groups(rpc)
         self.ui = UI(rpc)
         self.docs = Docs(rpc)
@@ -641,7 +662,6 @@ def main() -> int:
     protocol = _Protocol(sys.__stdout__, sys.__stdin__)
     rpc = Rpc(protocol)
     game = Game(rpc)
-    namespace: dict = {"__name__": "__main__", "game": game}
     # Keep stdout/stderr on emitters between runs so a leftover thread writes
     # a dropped frame instead of corrupting the protocol stream.
     sys.stdout = _Emitter(protocol, None, "stdout")
@@ -664,6 +684,12 @@ def main() -> int:
         user_err = _Emitter(protocol, run_id, "stderr")
         sys.stdout = user_out
         sys.stderr = user_err
+        # A run's namespace lives only in this worker process; callbacks get
+        # the triggering event and their registration name.
+        namespace: dict = {"__name__": "__main__", "game": game}
+        if request.get("callback") is not None:
+            namespace["callback"] = request["callback"]
+            namespace["event"] = request.get("event")
         try:
             source = request.get("code")
             filename = "<game_python>"

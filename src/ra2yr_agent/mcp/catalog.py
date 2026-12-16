@@ -82,7 +82,6 @@ SYSTEM_TOOLS: tuple[dict[str, Any], ...] = (
                 "file": {"type": "string"},
                 "timeout_s": {"type": "number", "minimum": 1, "maximum": 120,
                               "default": 30},
-                "reset": {"type": "boolean", "default": False},
             },
             "additionalProperties": False,
         }),
@@ -95,8 +94,7 @@ SYSTEM_TOOLS: tuple[dict[str, Any], ...] = (
             "properties": {
                 "code": {"type": "string"},
                 "file": {"type": "string"},
-                "reset": {"type": "boolean", "default": False},
-                "exclusive": {"type": "boolean", "default": True},
+                "exclusive": {"type": "boolean", "default": False},
                 "request_id": {"type": "string", "minLength": 1},
             },
             "additionalProperties": False,
@@ -134,7 +132,11 @@ SYSTEM_TOOLS: tuple[dict[str, Any], ...] = (
         "name": "game_python_current",
         "description": tool_description("game_python_current"),
         "inputSchema": tool_input_schema("game_python_current", {
-            "type": "object", "properties": {}, "additionalProperties": False,
+            "type": "object",
+            "properties": {
+                "request_id": {"type": "string", "minLength": 1},
+            },
+            "additionalProperties": False,
         }),
     },
 )

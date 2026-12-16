@@ -82,7 +82,6 @@ interface TerminalPayload {
   status: string
   exception: JsonValue
   workspace: string
-  reset: boolean
   last_call_may_have_submitted: boolean
 }
 
@@ -91,7 +90,6 @@ interface TerminalFallback {
   status: string
   exception: JsonValue
   workspace: string
-  reset: boolean
 }
 
 /** One valid chunk returned by `game_python_read`. */
@@ -106,14 +104,12 @@ interface RunRead {
   exception: JsonValue
   lost: boolean
   workspace: string | undefined
-  reset: boolean | undefined
 }
 
 /** Validated `game_python_start` response. */
 interface StartInfo {
   runId: string
   workspace: string
-  reset: boolean
 }
 
 /** One live polling producer the plugin teardown can stop. */
@@ -127,7 +123,6 @@ interface RunInput {
   sessionId: string
   runId: string
   workspace: string
-  reset: boolean
   active: Set<ActiveRun>
 }
 
@@ -140,7 +135,6 @@ interface ForegroundResult {
   exception: JsonValue
   last_call_may_have_submitted: boolean
   workspace: string
-  reset: boolean
 }
 
 /** Union of the tool's three output shapes. */
@@ -266,13 +260,11 @@ function runResultJson(
   status: string,
   exception: JsonValue,
   workspace: string,
-  reset: boolean,
 ): string {
   return JSON.stringify({
     status,
     exception,
     workspace,
-    reset,
     last_call_may_have_submitted: lastCallMayHaveSubmitted(status, exception),
   } satisfies TerminalPayload)
 }
@@ -282,10 +274,9 @@ function runOutcome(
   status: string,
   exception: JsonValue,
   workspace: string,
-  reset: boolean,
   cancelReason: string | undefined,
 ): JobOutcome {
-  const result = runResultJson(status, exception, workspace, reset)
+  const result = runResultJson(status, exception, workspace)
   switch (status) {
     case 'ok':
       return { status: 'completed', detail: 'ok', result }
@@ -313,7 +304,6 @@ function parseStart(value: unknown): StartInfo {
   return {
     runId,
     workspace: typeof record.workspace === 'string' ? record.workspace : '',
-    reset: record.reset === true,
   }
 }
 
@@ -344,7 +334,6 @@ function parseRead(value: unknown): RunRead {
     exception: jsonValue(record.exception),
     lost: record.lost === true,
     workspace: typeof record.workspace === 'string' ? record.workspace : undefined,
-    reset: typeof record.reset === 'boolean' ? record.reset : undefined,
   }
 }
 
@@ -357,7 +346,6 @@ function parseTerminalPayload(raw: string | undefined, fallback: TerminalFallbac
         const status = typeof value.status === 'string' ? value.status : fallback.status
         const exception = value.exception === undefined ? fallback.exception : jsonValue(value.exception)
         const workspace = typeof value.workspace === 'string' ? value.workspace : fallback.workspace
-        const reset = typeof value.reset === 'boolean' ? value.reset : fallback.reset
         const last = typeof value.last_call_may_have_submitted === 'boolean'
           ? value.last_call_may_have_submitted
           : lastCallMayHaveSubmitted(status, exception)
@@ -365,7 +353,6 @@ function parseTerminalPayload(raw: string | undefined, fallback: TerminalFallbac
           status,
           exception,
           workspace,
-          reset,
           last_call_may_have_submitted: last,
         }
       }
@@ -380,9 +367,9 @@ function parseTerminalPayload(raw: string | undefined, fallback: TerminalFallbac
 }
 
 /** Map a settled job projection to the MCP status vocabulary when no result arrived. */
-function fallbackTerminal(view: JobView, workspace: string, reset: boolean): TerminalFallback {
+function fallbackTerminal(view: JobView, workspace: string): TerminalFallback {
   const status = view.status === 'completed' ? 'ok' : view.status === 'killed' ? 'cancelled' : 'error'
-  return { status, exception: null, workspace, reset }
+  return { status, exception: null, workspace }
 }
 
 /** Model-facing label: explicit description, else the file or the first non-empty code line. */
@@ -506,7 +493,6 @@ function createRunHooks(job: JobHandle, run: RunInput): JobHooks {
   let cursor = 0
   let pendingGap = false
   let workspace = run.workspace
-  let reset = run.reset
 
   const finish = (outcome: JobOutcome): void => {
     if (settled) return
@@ -526,7 +512,7 @@ function createRunHooks(job: JobHandle, run: RunInput): JobHooks {
     if (!cancelRequested) {
       cancelRequested = true
       cancelTimer = setTimeout(() => {
-        finish(runOutcome('cancelled', null, workspace, reset, cancelReason))
+        finish(runOutcome('cancelled', null, workspace, cancelReason))
       }, CANCEL_SETTLE_MS)
     }
     sendCancel(run.connection, run.sessionId, run.runId, reason)
@@ -537,13 +523,13 @@ function createRunHooks(job: JobHandle, run: RunInput): JobHooks {
     dispose: () => {
       if (settled) return
       sendCancel(run.connection, run.sessionId, run.runId, 'plugin teardown')
-      finish(runOutcome('cancelled', null, workspace, reset, 'plugin teardown'))
+      finish(runOutcome('cancelled', null, workspace, 'plugin teardown'))
     },
   }
   run.active.add(entry)
 
   const fail = (message: string): void => {
-    finish(runOutcome('error', { type: 'ReadError', message }, workspace, reset, cancelReason))
+    finish(runOutcome('error', { type: 'ReadError', message }, workspace, cancelReason))
   }
 
   const poll = async (): Promise<void> => {
@@ -558,7 +544,6 @@ function createRunHooks(job: JobHandle, run: RunInput): JobHooks {
         const read = parseRead(resultValue(raw))
         failures = 0
         if (read.workspace !== undefined) workspace = read.workspace
-        if (read.reset !== undefined) reset = read.reset
         if (read.lost) pendingGap = true
         for (const chunk of read.chunks) {
           if (chunk.text.length === 0) continue
@@ -573,7 +558,7 @@ function createRunHooks(job: JobHandle, run: RunInput): JobHooks {
         const previous = cursor
         cursor = read.nextCursor
         if (read.eof && read.chunks.length === 0) {
-          finish(runOutcome(read.status, read.exception, workspace, reset, cancelReason))
+          finish(runOutcome(read.status, read.exception, workspace, cancelReason))
           return
         }
         if (read.eof && read.chunks.length > 0 && cursor <= previous) {
@@ -605,23 +590,25 @@ function createRunHooks(job: JobHandle, run: RunInput): JobHooks {
   return { done, cancel: requestCancel }
 }
 
-/** Recover a start whose response was lost by matching the request id on the current run. */
-async function cancelLostStart(
+/** Recover a start whose response was lost by matching the request id. */
+async function recoverLostStart(
   connection: Ra2yrConnection,
   sessionId: string,
   requestId: string,
-): Promise<void> {
+): Promise<StartInfo | undefined> {
   try {
-    const current = asRecord(resultValue(await connection.callAs(sessionId, 'game_python_current', {})))
+    const current = asRecord(resultValue(await connection.callAs(
+      sessionId, 'game_python_current', { request_id: requestId })))
     const runId = current?.run_id
-    if (typeof runId === 'string' && runId !== '' && current?.request_id === requestId) {
-      await connection.callAs(sessionId, 'game_python_cancel', {
-        run_id: runId,
-        reason: 'game_python start response was lost',
-      })
+    if (typeof runId !== 'string' || runId === '') return undefined
+    const run = asRecord(current?.run)
+    return {
+      runId,
+      workspace: typeof run?.workspace === 'string' ? run.workspace : '',
     }
   } catch {
-    // Best effort: the original start failure is what the model sees.
+    // Without a recovery answer the original start failure is what the model sees.
+    return undefined
   }
 }
 
@@ -660,10 +647,10 @@ function makeGamePythonTool(
       + 'when that budget expires the script keeps running as a background job instead of being killed. '
       + 'Set run_in_background for an immediate job id. Collect background work with job_output, stop it with '
       + 'job_kill, and list it with job_list. Runs have a 30-minute hard cap. Output is bounded and dropped bytes '
-      + 'are marked. Only one script per seat can run at a time; another call fails with run_active. '
-      + 'exclusive (default true) holds the seat write lease across the run; use game.exclusive() for a shorter '
-      + 'cross-RPC critical section. Do not rely on namespace state across calls: timeouts, cancellation and '
-      + 'worker crashes lose it. Provide exactly one of code or file.',
+      + 'are marked. Several scripts can run on one seat at once (at most 4 model runs; more returns run_limit '
+      + 'without queueing). Every run gets a fresh worker, so do not rely on namespace state across calls. '
+      + 'Write operations take the seat write lease per call; exclusive=true (default false) holds it for the '
+      + 'whole run, and game.exclusive() marks a shorter cross-RPC critical section. Provide exactly one of code or file.',
     parameters: {
       code: {
         type: 'string',
@@ -677,17 +664,13 @@ function makeGamePythonTool(
         type: 'number',
         description: 'Foreground wait budget in seconds (default 120, range 1-600). Ignored with run_in_background.',
       },
-      reset: {
-        type: 'boolean',
-        description: 'Restart the worker and clear its namespace before running (default false).',
-      },
       run_in_background: {
         type: 'boolean',
         description: 'Return a background job id immediately instead of waiting (default false).',
       },
       exclusive: {
         type: 'boolean',
-        description: 'Hold the seat write lease for the whole run (default true); false takes it per RPC.',
+        description: 'Hold the seat write lease for the whole run (default false); otherwise each write takes it.',
       },
       description: {
         type: 'string',
@@ -727,7 +710,6 @@ function makeGamePythonTool(
               exception: { type: 'json', required: true },
               last_call_may_have_submitted: { type: 'boolean', required: true },
               workspace: { type: 'string', required: true },
-              reset: { type: 'boolean', required: true },
             },
           },
         ],
@@ -752,8 +734,7 @@ function makeGamePythonTool(
       if (exec.signal.aborted) throw toolAborted()
       const timeoutS = Math.min(MAX_TIMEOUT_S, Math.max(MIN_TIMEOUT_S, args.timeout_s ?? DEFAULT_TIMEOUT_S))
       const timeoutMs = Math.round(timeoutS * 1000)
-      const reset = args.reset ?? false
-      const exclusive = args.exclusive ?? true
+      const exclusive = args.exclusive ?? false
       const background = args.run_in_background === true
       const label = gamePythonLabel(args)
       const requestId = randomUUID()
@@ -761,22 +742,20 @@ function makeGamePythonTool(
       const startArgs = {
         ...(args.code !== undefined ? { code: args.code } : {}),
         ...(args.file !== undefined ? { file: args.file } : {}),
-        reset,
         exclusive,
         request_id: requestId,
       }
 
-      let startValue: unknown
+      let start: StartInfo
       try {
         const result = await connection.call('game_python_start', startArgs, agent, exec.signal)
-        startValue = resultValue(result)
+        start = parseStart(resultValue(result))
       } catch (error: unknown) {
-        if (!(error instanceof ControlError)) {
-          await cancelLostStart(connection, sessionId, requestId)
-        }
-        throw error
+        if (error instanceof ControlError) throw error
+        const recovered = await recoverLostStart(connection, sessionId, requestId)
+        if (recovered === undefined) throw error
+        start = recovered
       }
-      const start = parseStart(startValue)
 
       let jobId: JobId
       try {
@@ -791,7 +770,6 @@ function makeGamePythonTool(
             sessionId,
             runId: start.runId,
             workspace: start.workspace,
-            reset: start.reset,
             active,
           }),
         })
@@ -834,7 +812,7 @@ function makeGamePythonTool(
       const { stdout, stderr } = aggregateChunks(read.chunks)
       const terminal = parseTerminalPayload(
         read.result,
-        fallbackTerminal(view, start.workspace, start.reset),
+        fallbackTerminal(view, start.workspace),
       )
       return {
         kind: 'foreground' as const,
@@ -844,7 +822,6 @@ function makeGamePythonTool(
         exception: terminal.exception,
         last_call_may_have_submitted: terminal.last_call_may_have_submitted,
         workspace: terminal.workspace,
-        reset: terminal.reset,
       }
     },
   })

@@ -16,11 +16,12 @@
 - 坐标是地图格；`unit_ids`、`building_ids` 用 `observe.*` 返回的观测 id。
 - `code` 与 `file` 二选一；复用逻辑写进工作区 `helpers/`，后续用 `file` 调用时可直接 import。
 - 只读写工作区内的文件；不要访问网络、启动子进程、执行系统命令，也不要读取其他席位的数据。
-- 对局结束或游戏进程停止会取消该席位正在跑的后台脚本（`status=cancelled`）；脚本运行期间游戏被关闭时，后台作业也会随之结束，不需要等它跑满。
-- 一个席位同一时间只跑一个脚本；`timeout_s` 是前台等待预算，到期后脚本转后台并返回 job id，用 `job_output`/`job_kill`/`job_list` 收作业；`run_in_background=true` 立即返回。脚本有 30 分钟硬上限；不要写无限循环或长时间阻塞的脚本。
-- 取消、硬上限、worker 崩溃和 `reset` 都会丢命名空间；需要保留的状态写进工作区文件。
+- 对局结束或游戏进程停止会取消该席位正在运行的全部脚本（`status=cancelled`）；脚本运行期间游戏被关闭时，后台作业也会随之结束，不需要等它跑满。
+- 每个 run 使用独立 worker，命名空间不跨调用保留；需要保留的状态写进工作区文件，或使用会话级状态（编组、订阅、回调注册）。
+- 同一席位最多并行 4 个 model 脚本；超限返回 `run_limit`，不会排队。`timeout_s` 是前台等待预算，到期后脚本转后台并返回 job id，用 `job_output`/`job_kill`/`job_list` 收作业；`run_in_background=true` 立即返回。脚本有 30 分钟硬上限；不要写无限循环或长时间阻塞的脚本。
+- 事件回调用 `game.callbacks.register(name, file, ...)` 注册工作区脚本：事件命中时服务端在独立 worker 中运行它，脚本可用完整的 `game` API，触发事件在全局变量 `event`，回调名在 `callback`。同一回调同时 1 个运行、1 个待运行（新事件覆盖旧事件），超时默认 30 秒、上限 5 分钟，失败/超时不影响其他 run；用 `game.callbacks.list()/last()` 查看状态。
 - 输出有界并按块流式返回；被淘汰的旧输出会标记 `lost`，不补偿。结果用 `print` 输出到 stdout；裸表达式不会返回。
-- 写命令和写 `ui.*` 需要该席位的写入租约（读不需要）；跨多个调用的写流程用 `game.exclusive()` 包起来。租约被占用时写回执 `reason=seat_busy`；被 poison 后 `seat_closed`，需要用户重启对局。
+- 写命令和写 `ui.*` 需要该席位的写入租约（读不需要）；单个写调用自动获取租约，跨多个调用的写流程用 `game.exclusive()` 包起来；整段独占用 `exclusive=true`（默认 false）。租约被占用时写回执 `reason=seat_busy`；被 poison 后 `seat_closed`，需要用户重启对局。
 - 异常按结构化结果处理；可能已产生副作用的调用不要自动重试（超时/取消时 `last_call_may_have_submitted` 为 true）。
 
 ## 观测
@@ -28,5 +29,5 @@
 - 观测是快照，跨调用不保证同一帧；未知值不代表零值或否定结论。
 - 对象 ID 只在当前服务实例、当前对局内有效，不要自行构造或跨局沿用。
 - 接受、排队、派发回执不代表效果已经发生；需要时再观测核验。
-- 工作区根目录的 `on_connect_seat.py` 在每次 `connect_seat` 成功后自动执行一次（同步 run，10 秒超时）：适合提前写好，用来注册会话级事件订阅（`game.events.subscribe(..., wake=True)`）或轻量开局设置，保持短小。`events.*` 可在无席位/未开局时调用；订阅与静音跨 `connect_seat` 保留，事件账本在绑定时清空。
+- 工作区根目录的 `on_connect_seat.py` 在每次 `connect_seat` 成功后自动执行一次（同步 run，10 秒超时）：适合提前写好，用来注册会话级事件订阅（`game.events.subscribe(..., wake=True)`）或事件回调（`game.callbacks.register(...)`），保持短小。`events.*` 与 `callbacks.*` 可在无席位/未开局时调用；订阅、静音与回调注册跨 `connect_seat` 保留，事件账本在绑定时清空。
 - 事件通知不是完整状态快照，需要时重新查询当前状态。

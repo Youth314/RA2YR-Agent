@@ -35,7 +35,7 @@ const failed = message => ({ content: [{ type: 'text', text: message }], isError
 /** Build one `game_python_read` response body. */
 function readPayload({
   runId = 'run-1', chunks = [], nextCursor = 0, eof = false, status = 'running',
-  exception = null, lost = false, workspace = '/ws', reset = false,
+  exception = null, lost = false, workspace = '/ws',
 } = {}) {
   return {
     run_id: runId,
@@ -50,7 +50,6 @@ function readPayload({
     exception,
     lost,
     workspace,
-    reset,
   }
 }
 
@@ -305,7 +304,7 @@ test('a foreground run waits, reads its chunks, removes the job and returns the 
   const connection = fakeConnection()
   connection
     .on('game_python_start', () => ok({
-      run_id: 'run-1', status: 'running', workspace: '/ws', reset: false,
+      run_id: 'run-1', status: 'running', workspace: '/ws',
     }))
     .on('game_python_read', (() => {
       let calls = 0
@@ -339,7 +338,6 @@ test('a foreground run waits, reads its chunks, removes the job and returns the 
     exception: null,
     last_call_may_have_submitted: false,
     workspace: '/ws',
-    reset: false,
   })
 
   const startCall = connection.calls.find(call => call.name === 'game_python_start')
@@ -348,10 +346,9 @@ test('a foreground run waits, reads its chunks, removes the job and returns the 
   assert.equal(startCall.agent.id, 'session-a')
   assert.equal(startCall.signal, exec.signal)
   assert.deepEqual(Object.keys(startCall.args).sort(),
-    ['code', 'exclusive', 'request_id', 'reset'])
+    ['code', 'exclusive', 'request_id'])
   assert.equal(startCall.args.code, 'print("hello")')
-  assert.equal(startCall.args.exclusive, true)
-  assert.equal(startCall.args.reset, false)
+  assert.equal(startCall.args.exclusive, false)
   assert.match(startCall.args.request_id, /^[0-9a-f-]{36}$/)
 
   const readCalls = connection.calls.filter(call => call.name === 'game_python_read')
@@ -382,7 +379,7 @@ test('a foreground wait that times out promotes the job instead of killing the r
   let cancelled = false
   connection
     .on('game_python_start', () => ok({
-      run_id: 'run-1', status: 'running', workspace: '/ws', reset: false,
+      run_id: 'run-1', status: 'running', workspace: '/ws',
     }))
     .on('game_python_cancel', () => {
       cancelled = true
@@ -428,7 +425,7 @@ test('aborting a foreground call kills the job, waits for settlement, removes it
   let cancelled = false
   connection
     .on('game_python_start', () => ok({
-      run_id: 'run-1', status: 'running', workspace: '/ws', reset: false,
+      run_id: 'run-1', status: 'running', workspace: '/ws',
     }))
     .on('game_python_cancel', () => {
       cancelled = true
@@ -466,7 +463,7 @@ test('run_in_background returns a job id immediately and keeps the job collectab
   let reads = 0
   connection
     .on('game_python_start', () => ok({
-      run_id: 'run-1', status: 'running', workspace: '/ws', reset: false,
+      run_id: 'run-1', status: 'running', workspace: '/ws',
     }))
     .on('game_python_read', () => {
       reads += 1
@@ -510,7 +507,7 @@ test('polling appends stdout and stderr and performs the final read before resol
   let reads = 0
   connection
     .on('game_python_start', () => ok({
-      run_id: 'run-1', status: 'running', workspace: '/ws', reset: false,
+      run_id: 'run-1', status: 'running', workspace: '/ws',
     }))
     .on('game_python_read', () => {
       reads += 1
@@ -556,7 +553,7 @@ test('lost output marks the first append of a read and carries over until a chun
   let reads = 0
   connection
     .on('game_python_start', () => ok({
-      run_id: 'run-1', status: 'running', workspace: '/ws', reset: false,
+      run_id: 'run-1', status: 'running', workspace: '/ws',
     }))
     .on('game_python_read', () => {
       reads += 1
@@ -607,7 +604,7 @@ test('killing a background job cancels the remote run and settles the job as kil
   let cancelled = false
   connection
     .on('game_python_start', () => ok({
-      run_id: 'run-1', status: 'running', workspace: '/ws', reset: false,
+      run_id: 'run-1', status: 'running', workspace: '/ws',
     }))
     .on('game_python_cancel', () => {
       cancelled = true
@@ -636,7 +633,7 @@ test('killing a background job cancels the remote run and settles the job as kil
   assert.deepEqual(cancelCall.args, { run_id: 'run-1', reason: 'stop now' })
 })
 
-test('a lost start response is recovered through current and the request id, then cancelled', async t => {
+test('a lost start response is recovered through current and the request id', async t => {
   const connection = fakeConnection()
   let startArgs
   connection
@@ -644,29 +641,94 @@ test('a lost start response is recovered through current and the request id, the
       startArgs = args
       throw new Error('socket closed')
     })
-    .on('game_python_current', () => ok({
-      run_id: 'run-9', request_id: startArgs.request_id, status: 'running',
-    }))
-    .on('game_python_cancel', args => ok({
-      run_id: args.run_id, outcome: 'cancellation-requested', status: 'running',
-    }))
+    .on('game_python_current', args => {
+      assert.deepEqual(args, { request_id: startArgs.request_id })
+      return ok({
+        runs: [],
+        run_id: 'run-9', request_id: startArgs.request_id, status: 'running',
+        run: { run_id: 'run-9', workspace: '/recovered' },
+      })
+    })
+    .on('game_python_read', () => ok(readPayload({
+      runId: 'run-9', eof: true, status: 'ok', workspace: '/recovered',
+    })))
+  const jobs = fakeJobs()
+  const mounted = mountTool({ connection, jobs })
+  t.after(() => mounted.dispose())
+
+  const result = await mounted.tool.execute({ code: 'maybe_started()' }, execution())
+  assert.equal(result.kind, 'foreground')
+  assert.equal(result.status, 'ok')
+  assert.equal(result.workspace, '/recovered')
+  assert.equal(jobs.starts.length, 1)
+  const currentCall = connection.calls.find(call => call.name === 'game_python_current')
+  assert.ok(currentCall)
+  assert.equal(currentCall.kind, 'callAs')
+  assert.equal(currentCall.caller, 'session-a')
+  assert.equal(connection.calls.some(call => call.name === 'game_python_cancel'), false)
+  assert.ok(connection.calls.some(call => call.kind === 'callAs'
+    && call.name === 'game_python_read'
+    && call.args.run_id === 'run-9'))
+})
+
+test('an unrecoverable start response fails without creating a job', async t => {
+  const connection = fakeConnection()
+  connection
+    .on('game_python_start', () => { throw new Error('socket closed') })
+    .on('game_python_current', () => ok({ runs: [], request_id: 'x', run_id: null, status: 'missing' }))
   const jobs = fakeJobs()
   const mounted = mountTool({ connection, jobs })
   t.after(() => mounted.dispose())
 
   await assert.rejects(
-    mounted.tool.execute({ code: 'maybe_started()' }, execution()),
+    mounted.tool.execute({ code: 'never_started()' }, execution()),
     /socket closed/)
   assert.equal(jobs.starts.length, 0)
-  const currentCall = connection.calls.find(call => call.name === 'game_python_current')
-  assert.ok(currentCall)
-  assert.equal(currentCall.kind, 'callAs')
-  assert.equal(currentCall.caller, 'session-a')
-  const cancelCall = connection.calls.find(call => call.name === 'game_python_cancel')
-  assert.ok(cancelCall)
-  assert.equal(cancelCall.kind, 'callAs')
-  assert.equal(cancelCall.args.run_id, 'run-9')
-  assert.equal(cancelCall.args.reason, 'game_python start response was lost')
+  assert.equal(connection.calls.some(call => call.name === 'game_python_cancel'), false)
+})
+
+test('run_limit is a control error and is not looked up or retried', async t => {
+  const connection = fakeConnection()
+  connection
+    .on('game_python_start', () => failed('run_limit: 4 model runs are active'))
+  const jobs = fakeJobs()
+  const mounted = mountTool({ connection, jobs })
+  t.after(() => mounted.dispose())
+
+  await assert.rejects(
+    mounted.tool.execute({ code: 'over_limit()' }, execution()),
+    /run_limit/)
+  assert.equal(connection.calls.some(call => call.name === 'game_python_current'), false)
+  assert.equal(jobs.starts.length, 0)
+})
+
+test('two background jobs can be started on the same adapter at once', async t => {
+  const connection = fakeConnection()
+  let started = 0
+  connection
+    .on('game_python_start', () => ok({
+      run_id: `run-${++started}`, status: 'running', workspace: '/ws',
+    }))
+    .on('game_python_read', args => ok(readPayload({
+      runId: args.run_id, eof: true, status: 'ok',
+    })))
+  const jobs = fakeJobs()
+  const mounted = mountTool({ connection, jobs })
+  t.after(() => mounted.dispose())
+
+  const first = await mounted.tool.execute(
+    { code: 'first()', run_in_background: true }, execution())
+  const second = await mounted.tool.execute(
+    { code: 'second()', run_in_background: true }, execution())
+  assert.notEqual(first.jobId, second.jobId)
+  const firstOutcome = await jobs.records.get(first.jobId).hooks.done
+  const secondOutcome = await jobs.records.get(second.jobId).hooks.done
+  assert.equal(firstOutcome.status, 'completed')
+  assert.equal(secondOutcome.status, 'completed')
+  assert.deepEqual(connection.calls
+    .filter(call => call.name === 'game_python_read')
+    .map(call => call.args.run_id)
+    .sort(), ['run-1', 'run-2'])
 })
 
 test('a missing agent and a missing job registry are reported without touching MCP', async t => {
@@ -689,7 +751,7 @@ test('labels fall back to the file or the first non-empty code line and truncate
   const connection = fakeConnection()
   connection
     .on('game_python_start', () => ok({
-      run_id: 'run-1', status: 'running', workspace: '/ws', reset: false,
+      run_id: 'run-1', status: 'running', workspace: '/ws',
     }))
     .on('game_python_read', () => ok(readPayload({ eof: true, status: 'ok' })))
   const jobs = fakeJobs()
@@ -712,11 +774,11 @@ test('labels fall back to the file or the first non-empty code line and truncate
   assert.equal(long, 'x'.repeat(120))
 })
 
-test('reset and exclusive pass through and foreground timeout defaults and bounds apply', async t => {
+test('exclusive passes through and foreground timeout defaults and bounds apply', async t => {
   const connection = fakeConnection()
   connection
     .on('game_python_start', () => ok({
-      run_id: 'run-1', status: 'running', workspace: '/ws', reset: false,
+      run_id: 'run-1', status: 'running', workspace: '/ws',
     }))
     .on('game_python_read', () => ok(readPayload({ eof: true, status: 'ok' })))
   const jobs = fakeJobs()
@@ -724,16 +786,14 @@ test('reset and exclusive pass through and foreground timeout defaults and bound
   t.after(() => mounted.dispose())
 
   await mounted.tool.execute(
-    { code: 'a()', reset: true, exclusive: false, timeout_s: 2 }, execution())
+    { code: 'a()', exclusive: true, timeout_s: 2 }, execution())
   const first = connection.calls.find(call => call.name === 'game_python_start')
-  assert.equal(first.args.reset, true)
-  assert.equal(first.args.exclusive, false)
+  assert.equal(first.args.exclusive, true)
   assert.equal(jobs.waits[0].timeoutMs, 2000)
 
   await mounted.tool.execute({ code: 'b()' }, execution())
   const starts = connection.calls.filter(call => call.name === 'game_python_start')
-  assert.equal(starts[1].args.reset, false)
-  assert.equal(starts[1].args.exclusive, true)
+  assert.equal(starts[1].args.exclusive, false)
   assert.equal(jobs.waits[1].timeoutMs, 120000)
 
   await mounted.tool.execute({ code: 'c()', timeout_s: 900 }, execution())
@@ -751,7 +811,7 @@ test('a read control error fails the job without retrying and a transient call e
   const connection = fakeConnection()
   connection
     .on('game_python_start', () => ok({
-      run_id: 'run-1', status: 'running', workspace: '/ws', reset: false,
+      run_id: 'run-1', status: 'running', workspace: '/ws',
     }))
     .on('game_python_read', () => failed('run_unknown: run disappeared'))
   const jobs = fakeJobs()
@@ -785,7 +845,7 @@ test('a job registration failure cancels the already started run', async t => {
   const connection = fakeConnection()
   connection
     .on('game_python_start', () => ok({
-      run_id: 'run-1', status: 'running', workspace: '/ws', reset: false,
+      run_id: 'run-1', status: 'running', workspace: '/ws',
     }))
     .on('game_python_cancel', args => ok({
       run_id: args.run_id, outcome: 'cancellation-requested', status: 'running',
@@ -810,7 +870,7 @@ test('plugin teardown stops polling, cancels the remote run and settles done', a
   const connection = fakeConnection()
   connection
     .on('game_python_start', () => ok({
-      run_id: 'run-1', status: 'running', workspace: '/ws', reset: false,
+      run_id: 'run-1', status: 'running', workspace: '/ws',
     }))
     .on('game_python_cancel', args => ok({
       run_id: args.run_id, outcome: 'cancellation-requested', status: 'running',
