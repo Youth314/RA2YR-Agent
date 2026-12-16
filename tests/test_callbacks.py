@@ -196,7 +196,7 @@ class ServerCallbackTests(unittest.TestCase):
             "print('cb', callback, event['event'], event['frame'], "
             "event['data'].get('line'))\n"
             "open('seen.txt', 'a').write(event['event'] + '\\n')\n"
-            "game.notify('callback ran', {'callback': callback})\n")
+            "game.notify('callback ran', {'callback': callback}, urgent=True)\n")
         self.register("cb.py", types=["unit_ready"])
         self.server._callbacks.handle("s1", {
             "event": "unit_ready", "frame": 7,
@@ -210,6 +210,7 @@ class ServerCallbackTests(unittest.TestCase):
         notices = [item for item in self.notifications
                    if item.get("notice") == "model_notify"]
         self.assertEqual(notices[0]["message"], "callback ran")
+        self.assertIs(notices[0]["urgent"], True)
         listed = self.server._game_python(
             {"code": "print(game.callbacks.list())"}, "s1",
             str(self.workspace))

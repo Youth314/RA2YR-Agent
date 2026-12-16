@@ -1099,7 +1099,8 @@ class GamePythonRunner:
             if self._events is None:
                 raise GamePythonError("event notifications are unavailable")
             return self._events.notify(
-                self._client, str(params["message"]), params.get("data"))
+                self._client, str(params["message"]), params.get("data"),
+                urgent=params.get("urgent", False))
         if method == "capabilities":
             return method_table()
         raise GamePythonError(f"unknown RPC method: {method}")

@@ -286,10 +286,15 @@ class RunnerTests(unittest.TestCase):
                 FakePort(), Path(home),
                 events=EventHub(lambda c, e: sent.append((c, e))), client="x")
             self.addCleanup(runner.close)
-            result = runner.run(code='print(game.notify("hello", {"x": 1}))',
-                                file=None, timeout_s=10)
+            result = runner.run(
+                code='print(game.notify("hello", {"x": 1}))\n'
+                     'print(game.notify("urgent", {"x": 2}, urgent=True))',
+                file=None, timeout_s=10)
             self.assertEqual(result["status"], "ok")
             self.assertEqual(sent[0][1]["message"], "hello")
+            self.assertIs(sent[0][1]["urgent"], False)
+            self.assertEqual(sent[1][1]["message"], "urgent")
+            self.assertIs(sent[1][1]["urgent"], True)
 
     def test_event_poll_reads_the_ledger_without_waking(self):
         from ra2yr_agent.mcp.events import EventHub
@@ -589,6 +594,10 @@ class SpecTests(unittest.TestCase):
         self.assertNotIn("orders.move", names)
         self.assertNotIn("buildings.rally", names)
         self.assertIn("game: _Game", stub_text())
+        self.assertIn("notify(message, data=None, urgent=False) -> dict",
+                      {item["signature"] for item in method_table()})
+        self.assertIn("def notify(self, message, data=None, urgent=False)",
+                      stub_text())
 
 
 class SeatParallelTests(unittest.TestCase):

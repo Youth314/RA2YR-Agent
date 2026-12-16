@@ -19,7 +19,7 @@
 - 对局结束或游戏进程停止会取消该席位正在运行的全部脚本（`status=cancelled`）；脚本运行期间游戏被关闭时，后台作业也会随之结束，不需要等它跑满。
 - 每个 run 使用独立 worker，命名空间不跨调用保留；需要保留的状态写进工作区文件，或使用会话级状态（编组、订阅、回调注册）。
 - 同一席位最多并行 4 个 model 脚本；超限返回 `run_limit`，不会排队。`timeout_s` 是前台等待预算，到期后脚本转后台并返回 job id，用 `job_output`/`job_kill`/`job_list` 收作业；`run_in_background=true` 立即返回。脚本有 30 分钟硬上限；不要写无限循环或长时间阻塞的脚本。
-- 事件回调用 `game.callbacks.register(name, file, ...)` 注册工作区脚本：事件命中时服务端在独立 worker 中运行它，脚本可用完整的 `game` API，触发事件在全局变量 `event`，回调名在 `callback`。同一回调同时 1 个运行、1 个待运行（新事件覆盖旧事件），超时默认 30 秒、上限 5 分钟，失败/超时不影响其他 run；用 `game.callbacks.list()/last()` 查看状态。事件订阅与回调注册应在 `connect_seat` 前完成：把注册语句保存在工作区脚本中，准备阶段用 `game_python(file=...)` 执行；注册跨 `connect_seat` 保留，但只在当前 MCP 进程内按会话保存，MCP 重启或新会话后需要重跑该脚本。
+- 事件回调用 `game.callbacks.register(name, file, ...)` 注册工作区脚本：事件命中时服务端在独立 worker 中运行它，脚本可用完整的 `game` API，触发事件在全局变量 `event`，回调名在 `callback`。同一回调同时 1 个运行、1 个待运行（新事件覆盖旧事件），超时默认 30 秒、上限 5 分钟，失败/超时不影响其他 run；用 `game.callbacks.list()/last()` 查看状态。回调内可调用 `game.notify(message, data=None, urgent=False)` 唤醒模型；普通通知在模型空闲时唤醒、忙碌时按宿主策略排队，`urgent=True` 请求宿主立即中断当前回合并投递，可能打断工具调用，仅用于真正紧急的事件。事件订阅与回调注册应在 `connect_seat` 前完成：把注册语句保存在工作区脚本中，准备阶段用 `game_python(file=...)` 执行；注册跨 `connect_seat` 保留，但只在当前 MCP 进程内按会话保存，MCP 重启或新会话后需要重跑该脚本。
 - 输出有界并按块流式返回；被淘汰的旧输出会标记 `lost`，不补偿。结果用 `print` 输出到 stdout；裸表达式不会返回。
 - 写命令和写 `ui.*` 需要该席位的写入租约（读不需要）；单个写调用自动获取租约，跨多个调用的写流程用 `game.exclusive()` 包起来；整段独占用 `exclusive=true`（默认 false）。租约被占用时写回执 `reason=seat_busy`；被 poison 后 `seat_closed`，需要用户重启对局。
 - 异常按结构化结果处理；可能已产生副作用的调用不要自动重试（超时/取消时 `last_call_may_have_submitted` 为 true）。

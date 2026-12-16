@@ -41,11 +41,11 @@
 - `docs.read(name) -> dict`：读取一份文档的全文（只读，没有写接口）
 - `capabilities() -> list[dict]`：返回本工具暴露的方法表
 - `exclusive(timeout=2.0) -> contextmanager`：独占该席位的写入租约，覆盖块内多个 `game.*` 调用；拿不到时抛 `SeatBusy`
-- `notify(message, data=None) -> dict`：主动向模型发通知
+- `notify(message, data=None, urgent=False) -> dict`：主动向模型发通知。普通通知在模型空闲时唤醒模型，忙碌时按宿主策略排队或送入；`urgent=True` 请求宿主立即提醒（当前 DSH 宿主会取消当前模型回合并立即投递，可能打断进行中的工具调用），只用于真正紧急的事件；通知发送后不等待模型处理。
 
 ## 事件回调
 
-- `callbacks.register(name, file, types=None, where=None, cooldown_frames=0, timeout_s=30) -> dict`：注册会话级事件回调。`file` 是工作区内已存在的脚本；`types`/`where`/`cooldown_frames` 的匹配规则与 `events.subscribe` 相同。事件命中时服务端在独立 worker 中运行脚本，脚本可用完整的 `game` API（写操作走席位写入租约、可 `game.notify`），触发事件在全局变量 `event`（`{event, frame, data, interrupt}`），回调名在全局变量 `callback`。默认超时 30 秒、硬上限 5 分钟。
+- `callbacks.register(name, file, types=None, where=None, cooldown_frames=0, timeout_s=30) -> dict`：注册会话级事件回调。`file` 是工作区内已存在的脚本；`types`/`where`/`cooldown_frames` 的匹配规则与 `events.subscribe` 相同。事件命中时服务端在独立 worker 中运行脚本，脚本可用完整的 `game` API（写操作走席位写入租约、可 `game.notify` 唤醒模型，必要时传 `urgent=True`），触发事件在全局变量 `event`（`{event, frame, data, interrupt}`），回调名在全局变量 `callback`。默认超时 30 秒、硬上限 5 分钟。
 - `callbacks.unregister(name) -> dict`：取消回调。
 - `callbacks.list() -> list`：列出回调配置及 `running`/`pending`/`run_id`/`dropped`/`replaced`/`last` 状态。
 - `callbacks.last(name=None) -> dict`：查看一个或全部回调最近一次运行的事件、`run_id`、`status`、`exception` 与起止时间。
