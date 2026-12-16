@@ -5,7 +5,10 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace ra2yrproto {
 class GameEvent;
@@ -77,8 +80,14 @@ class WebsocketServer {
   /// Add a recently accepted connection to internal connection list.
   void add_connection(connection_hdl h);
 
+  /// Copy accepted connection ids and timestamps without waiting for the IO
+  /// thread. Command handlers may run on another thread.
+  std::vector<std::pair<unsigned int, double>> connection_snapshot() const;
+
   WebsocketServer::Options opts;
   std::map<unsigned int, SocketEntry> ws_conns;
+  mutable std::mutex connection_snapshot_mutex;
+  std::map<unsigned int, double> connection_timestamps;
   ra2yrcpp::asio_utils::IOService* service_;
   Callbacks cb_;
   class server_impl;

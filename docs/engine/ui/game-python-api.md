@@ -25,7 +25,7 @@
 ## 运行、超时与写入租约
 
 - 每个 run 使用独立 worker，命名空间只在本次 run 内有效；需要保留的状态写进工作区文件或会话级状态（编组、订阅、回调注册）。
-- 同一席位可并行运行多个脚本：model run（`game_python` / `game_python_start`）最多 4 个，回调 run 最多 2 个；model 超限返回 `run_limit`，不排队。不同 run 之间共享引擎状态，用写入租约（见下）协调写操作。
+- 同一席位可并行运行多个脚本：model run（`game_python` / `game_python_start`）最多 4 个，回调 run 最多 2 个；model 超限返回 `run_limit`，不排队。不同 run 之间共享引擎状态，服务端按席位串行化对引擎的即时读取和命令调用；`clock.wait_frames` 的显式等待不占该串行锁，因此一个 run 等帧时其他 run 仍可读或写。写入租约（见下）继续协调多个写流程。
 - DSH 适配器：`timeout_s` 是**前台等待预算**（默认 120，范围 1–600），到期后脚本转为后台作业并返回 job id，不会被杀；`run_in_background=true` 立即返回 job id。用 `job_output`/`job_kill`/`job_list` 收作业。原始同步 `game_python` 工具（非 DSH 客户端）每次调用最多等 30s（可到 120s），超时才终止该 run 的 worker。
 - 每个 model 脚本有 30 分钟硬上限；到点杀 worker，`status=timeout`。
 - 活动 run 所在席位的游戏进程停止（关窗口、崩溃、停局）或对局结束会取消全部活动 run：`status=cancelled`，`exception.message` 带原因（如 `the game stopped`）。运行刚开始时游戏本就不在运行（只读文档）不会触发取消。

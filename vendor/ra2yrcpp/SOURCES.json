@@ -37570,19 +37570,19 @@
       "reason": "Serialize initial and asynchronous handlers before publishing results, and record dispatch, queue and completion boundaries; Add finish_domain/completed-state handling and predicate-aware result flushing for UI sequences."
     },
     "tests/test_instrumentation_service.cpp": {
-      "sha256": "ec6e6753e6faa5ae1b30ea2da08352e26dce1294153d2486db5dcab56a2d20b9",
+      "sha256": "ceeecc8067debf883f68c5382f2a7b844f209c1e1869705473a722cc02ccaea3",
       "mode": "100644",
-      "reason": "Regress asynchronous receipt and error handoff races"
+      "reason": "Regress asynchronous receipt and error handoff races; prove GetSystemState cannot deadlock while the IO thread is blocked"
     },
     "src/websocket_server.hpp": {
-      "sha256": "c4b512946ea9e080ada496c983f291219d294a7534860395de2b3826dd3a6eb3",
+      "sha256": "82b749508214205e4112642ce0494311c2491377675dbc82ef79c773f22ada3b",
       "mode": "100644",
-      "reason": "Report a stable service instance id so clients can rebind after a game restart"
+      "reason": "Report a stable service instance id so clients can rebind after a game restart; snapshot live connection metadata so GetSystemState does not wait for the IO thread while that thread accepts or closes a connection"
     },
     "src/websocket_server.cpp": {
-      "sha256": "11e2e3a290a9e4ea32b8931a4a2e6aa422cdde2b2734d30d63ffbde6cfbcd57e",
+      "sha256": "83a4d73f6aacb870a32e189ecacd51126e8cd595c75bfb1f936c7bcb2f010c5c",
       "mode": "100644",
-      "reason": "Report a stable service instance id so clients can rebind after a game restart"
+      "reason": "Report a stable service instance id so clients can rebind after a game restart; snapshot live connection metadata so GetSystemState does not wait for the IO thread while that thread accepts or closes a connection"
     },
     "src/instrumentation_service.hpp": {
       "sha256": "25bb4a89290eb1a9c522686426e305d888740c1abc23e391086279e19541422c",
@@ -37631,8 +37631,8 @@
     },
     "src/commands_builtin.cpp": {
       "mode": "100644",
-      "sha256": "3f7cb6a2012bae1c653884b5c115202c85bd33e44a140a832c200260a9a27248",
-      "reason": "Report a stable service instance id so clients can rebind after a game restart"
+      "sha256": "4eb37a198a890d498c282a5276634307ff6414a62588aeb3a4e7fb0120762006",
+      "reason": "Report a stable service instance id so clients can rebind after a game restart; snapshot live connection metadata so GetSystemState does not wait for the IO thread while that thread accepts or closes a connection"
     },
     "src/match_events.hpp": {
       "sha256": "0c0ed40a5c589a7dc1609ee427ce1873bae18ea0de5e32e71da7501d8523a226",

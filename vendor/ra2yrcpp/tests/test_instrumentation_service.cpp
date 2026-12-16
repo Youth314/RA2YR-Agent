@@ -38,6 +38,7 @@
 #include <regex>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace ra2yrcpp;
@@ -152,6 +153,49 @@ TEST_F(NewCommandsTest, BasicCommandTest) {
   ASSERT_EQ(resp.code(), ra2yrproto::ResponseCode::OK);
   auto cmds = client->poll_blocking(5.0s);
   ASSERT_EQ(cmds.result().results().size(), 1);
+}
+
+TEST_F(IServiceTest, GetSystemStateSurvivesBlockedIOThread) {
+  constexpr u64 queue_id = 424242;
+  I->cmd_manager().execute_create_queue(queue_id, cfg::RESULT_QUEUE_SIZE);
+
+  std::atomic_bool io_blocked{false};
+  std::atomic_bool io_done{false};
+  std::atomic_bool release_io{false};
+  I->ws_server_->service_->post(
+      [&]() {
+        io_blocked.store(true);
+        while (!release_io.load()) {
+          std::this_thread::sleep_for(1ms);
+        }
+        io_done.store(true);
+      },
+      false);
+  for (int i = 0; i < 1000 && !io_blocked.load(); ++i) {
+    std::this_thread::sleep_for(1ms);
+  }
+  ASSERT_TRUE(io_blocked.load());
+
+  auto command = ra2yrcpp::create_command(
+      ra2yrproto::commands::GetSystemState());
+  command.set_blocking(true);
+  auto payload = ra2yrcpp::to_vecu8(command);
+  bool is_json = false;
+  auto response = std::async(std::launch::async, [&]() {
+    return I->process_request(static_cast<int>(queue_id), &payload, &is_json);
+  });
+  const auto status = response.wait_for(1s);
+  if (status != std::future_status::ready) {
+    release_io.store(true);
+    (void)response.wait();
+  }
+  ASSERT_EQ(status, std::future_status::ready);
+  ASSERT_EQ(response.get().code(), ra2yrproto::ResponseCode::OK);
+  release_io.store(true);
+  for (int i = 0; i < 1000 && !io_done.load(); ++i) {
+    std::this_thread::sleep_for(1ms);
+  }
+  ASSERT_TRUE(io_done.load());
 }
 
 TEST_F(IServiceTest, TestHTTPRequest) {

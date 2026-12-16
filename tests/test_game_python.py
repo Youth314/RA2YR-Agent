@@ -1055,6 +1055,63 @@ class AsyncRunnerTests(unittest.TestCase):
             self.assertEqual(result["status"], "ok", result)
             self.assertIn("done", result["stdout"])
 
+    def test_parallel_runs_do_not_overlap_seat_state_calls(self):
+        class SerializedPort(FakePort):
+            def __init__(self):
+                self._state_lock = threading.RLock()
+                self._probe = threading.Lock()
+                self.active = 0
+                self.overlap = False
+
+            def get_game_info(self):
+                with self._probe:
+                    self.active += 1
+                    if self.active > 1:
+                        self.overlap = True
+                time.sleep(0.05)
+                with self._probe:
+                    self.active -= 1
+                return {"stage": 2}
+
+        port = SerializedPort()
+        with tempfile.TemporaryDirectory() as home:
+            runner = GamePythonRunner(port, Path(home))
+            self.addCleanup(runner.close)
+            first = runner.start(code="game.observe.game_info()", file=None)
+            second = runner.start(code="game.observe.game_info()", file=None)
+            _, final_first = self._drain(runner, first["run_id"])
+            _, final_second = self._drain(runner, second["run_id"])
+            self.assertEqual(final_first["status"], "ok")
+            self.assertEqual(final_second["status"], "ok")
+            self.assertFalse(port.overlap)
+
+    def test_clock_wait_does_not_hold_the_seat_state_lock(self):
+        class WaitingPort(FakePort):
+            def __init__(self):
+                self._state_lock = threading.RLock()
+                self.wait_started = threading.Event()
+                self.release = threading.Event()
+
+            def wait_frames(self, count, timeout=None):
+                self.wait_started.set()
+                self.release.wait(5)
+                return count
+
+        port = WaitingPort()
+        with tempfile.TemporaryDirectory() as home:
+            runner = GamePythonRunner(port, Path(home))
+            self.addCleanup(runner.close)
+            self.addCleanup(port.release.set)
+            waiting = runner.start(
+                code="game.clock.wait_frames(1, timeout=5)", file=None)
+            self.assertTrue(port.wait_started.wait(2))
+            reading = runner.start(code="game.observe.game_info()", file=None)
+            _, final_read = self._drain(runner, reading["run_id"], timeout=3)
+            self.assertEqual(final_read["status"], "ok")
+            port.release.set()
+            _, final_wait = self._drain(runner, waiting["run_id"])
+            self.assertEqual(final_wait["status"], "ok")
+
     def test_cancelling_a_blocked_read_does_not_poison_the_seat(self):
         from ra2yr_agent.seat_lease import SeatWriteGate
 

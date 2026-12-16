@@ -440,7 +440,16 @@ class GamePythonRunner:
                 else:
                     lease_here = True
         try:
-            value = self._dispatch(record, method, params)
+            if (method in self._PORTLESS_METHODS or
+                    method == "clock.wait_frames"):
+                guard = nullcontext()
+            else:
+                # EnginePort is an ordered, single-threaded interface. Parallel
+                # runs may each block in wait_frames, but their state and command
+                # calls must not overlap on the shared seat.
+                guard = self._state_guard()
+            with guard:
+                value = self._dispatch(record, method, params)
             return self._normalize_write(value) if is_write else value
         except Exception as error:
             translated = self._translate_error(error, read_only=not is_write)
