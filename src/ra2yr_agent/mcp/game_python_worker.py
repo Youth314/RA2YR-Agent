@@ -2,35 +2,161 @@
 
 from __future__ import annotations
 
-import builtins
-import contextlib
-import io
 import json
 import os
-import select
+import platform
 import sys
+import threading
 import traceback
 
 from pathlib import Path
 
+#: Output frames carry at most this many characters; larger writes are split.
+MAX_OUTPUT_CHARS = 64 * 1024
+
+
+class SeatBusy(RuntimeError):
+    """Another owner holds the seat's write lease."""
+
+    def __init__(self, holder, since) -> None:
+        self.holder = holder
+        self.since = since
+        super().__init__(f"seat write lease is held by {holder} since {since:.1f}")
+
+
+class Exclusive:
+    """``game.exclusive()`` block: hold the seat's write lease across calls."""
+
+    def __init__(self, rpc, timeout: float = 2.0) -> None:
+        self._rpc = rpc
+        self._timeout = timeout
+        self._held = False
+
+    def __enter__(self):
+        result = self._rpc.call("seat.acquire",
+                                {"timeout": float(self._timeout)}) or {}
+        if not result.get("acquired"):
+            if result.get("closed"):
+                raise RuntimeError(
+                    f"seat write lease is closed: {result.get('reason', '')}")
+            raise SeatBusy(str(result.get("holder", "?")),
+                           float(result.get("since", 0.0)))
+        self._held = True
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        if self._held:
+            self._held = False
+            try:
+                self._rpc.call("seat.release", {})
+            except Exception:  # the parent may already be gone
+                pass
+        return False
+
+
+class _Protocol:
+    """Serialized worker-to-parent frames and per-run output sequencing."""
+
+    def __init__(self, out, inp) -> None:
+        self._out = out
+        self._in = inp
+        self._lock = threading.RLock()
+        self._run_id = None
+        self._seq = 0
+
+    @property
+    def input(self):
+        return self._in
+
+    def send(self, frame: dict) -> None:
+        with self._lock:
+            self._write(frame)
+
+    def _write(self, frame: dict) -> None:
+        self._out.write(json.dumps(frame, ensure_ascii=True) + "\n")
+        self._out.flush()
+
+    def start_run(self, run_id) -> None:
+        with self._lock:
+            self._run_id = run_id
+            self._seq = 0
+
+    def emit(self, run_id, stream: str, text: str) -> None:
+        if not text:
+            return
+        with self._lock:
+            if self._run_id != run_id:
+                # Output from a previous run (or a leftover thread) is dropped.
+                return
+            for start in range(0, len(text), MAX_OUTPUT_CHARS):
+                chunk = text[start:start + MAX_OUTPUT_CHARS]
+                if not chunk:
+                    continue
+                self._seq += 1
+                self._write({"type": "output", "run_id": run_id,
+                             "seq": self._seq, "stream": stream,
+                             "text": chunk})
+
+    def finish_run(self, run_id, result: dict) -> None:
+        # Emit the result under the same lock as output so no output frame can
+        # cross it, and drop anything written after the run has ended.
+        with self._lock:
+            if self._run_id == run_id:
+                self._run_id = None
+            self._write(result)
+
+
+class _Emitter:
+    """Thread-safe text sink that forwards writes as output frames."""
+
+    encoding = "utf-8"
+    errors = "strict"
+
+    def __init__(self, protocol: _Protocol, run_id, stream: str) -> None:
+        self._protocol = protocol
+        self._run_id = run_id
+        self._stream = stream
+
+    @property
+    def closed(self) -> bool:
+        return False
+
+    def write(self, text) -> int:
+        if not isinstance(text, str):
+            text = str(text)
+        if text:
+            self._protocol.emit(self._run_id, self._stream, text)
+        return len(text)
+
+    def writelines(self, lines) -> None:
+        for line in lines:
+            self.write(line)
+
+    def flush(self) -> None:
+        return None
+
+    def isatty(self) -> bool:
+        return False
+
+    def writable(self) -> bool:
+        return True
+
+    def readable(self) -> bool:
+        return False
+
 
 class Rpc:
-    def __init__(self) -> None:
+    def __init__(self, protocol: _Protocol) -> None:
+        self._protocol = protocol
         self._next = 0
-        self._out = sys.__stdout__
-        self._in = sys.__stdin__
-        self.timeout: float | None = None
+        self._out = protocol
+        self._in = protocol.input
 
     def call(self, method: str, params: dict | None = None):
         self._next += 1
         request = {"type": "rpc", "id": self._next, "method": method,
                    "params": params or {}}
-        self._out.write(json.dumps(request) + "\n")
-        self._out.flush()
-        if self.timeout is not None:
-            ready, _, _ = select.select([self._in], [], [], max(0.1, self.timeout))
-            if not ready:
-                raise RuntimeError("game_python RPC timed out")
+        self._protocol.send(request)
         line = self._in.readline()
         if not line:
             raise RuntimeError("parent closed the RPC channel")
@@ -449,6 +575,9 @@ class Game:
             self.debug = Debug(rpc)
         self._rpc = rpc
 
+    def exclusive(self, timeout: float = 2.0):
+        return Exclusive(self._rpc, timeout)
+
     def notify(self, message, data=None):
         return self._rpc.call("notify", {"message": message,
                                           "data": {} if data is None else data})
@@ -488,9 +617,16 @@ def main() -> int:
         if path.is_dir():
             sys.path.insert(0, str(path))
     _install_audit_hook(workspace)
-    rpc = Rpc()
+    protocol = _Protocol(sys.__stdout__, sys.__stdin__)
+    rpc = Rpc(protocol)
     game = Game(rpc)
     namespace: dict = {"__name__": "__main__", "game": game}
+    # Keep stdout/stderr on emitters between runs so a leftover thread writes
+    # a dropped frame instead of corrupting the protocol stream.
+    sys.stdout = _Emitter(protocol, None, "stdout")
+    sys.stderr = _Emitter(protocol, None, "stderr")
+    protocol.send({"type": "ready", "pid": os.getpid(),
+                   "python": platform.python_version()})
 
     while True:
         line = sys.__stdin__.readline()
@@ -500,10 +636,13 @@ def main() -> int:
         if request.get("type") != "run":
             continue
         run_id = request.get("run_id")
-        user_out, user_err = io.StringIO(), io.StringIO()
         payload = {"type": "result", "run_id": run_id, "ok": True,
-                   "stdout": "", "stderr": "", "exception": None}
-        rpc.timeout = request.get("rpc_timeout")
+                   "exception": None}
+        protocol.start_run(run_id)
+        user_out = _Emitter(protocol, run_id, "stdout")
+        user_err = _Emitter(protocol, run_id, "stderr")
+        sys.stdout = user_out
+        sys.stderr = user_err
         try:
             source = request.get("code")
             filename = "<game_python>"
@@ -511,19 +650,16 @@ def main() -> int:
                 filename = str(workspace / request["file"])
                 source = Path(filename).read_text(encoding="utf-8")
             namespace["__file__"] = filename
-            with contextlib.redirect_stdout(user_out), \
-                    contextlib.redirect_stderr(user_err):
-                exec(compile(source or "", filename, "exec"), namespace)
+            exec(compile(source or "", filename, "exec"), namespace)
         except BaseException as error:  # noqa: BLE001 - report to the model
             payload.update(ok=False, exception={
                 "type": type(error).__name__,
                 "message": str(error),
                 "traceback": traceback.format_exc(),
             })
-        payload["stdout"] = user_out.getvalue()
-        payload["stderr"] = user_err.getvalue()
-        sys.__stdout__.write(json.dumps(payload) + "\n")
-        sys.__stdout__.flush()
+        user_out.flush()
+        user_err.flush()
+        protocol.finish_run(run_id, payload)
     return 0
 
 if __name__ == "__main__":

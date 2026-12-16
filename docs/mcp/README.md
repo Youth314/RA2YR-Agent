@@ -1,15 +1,16 @@
 # MCP 服务
 
-stdio MCP 服务发布固定 7 个工具：6 个生命周期工具与 `game_python`。游戏操作统一通过 [`game_python`](game-python.md) 的隔离 worker 调用受控 `game` API；不再发布独立的游戏操作工具，也没有部署级工具开关。
+stdio MCP 服务发布固定 11 个工具：6 个生命周期工具、`game_python`，以及 4 个内部运行控制工具（`game_python_start`、`game_python_read`、`game_python_cancel`、`game_python_current`）。游戏操作统一通过 [`game_python`](game-python.md) 的隔离 worker 调用受控 `game` API；不再发布独立的游戏操作工具，也没有部署级工具开关。
 
-生命周期工具由 [catalog.py](../../src/ra2yr_agent/mcp/catalog.py) 的 `LIFECYCLE_TOOLS` 维护，`game_python` 由 `SYSTEM_TOOLS` 维护；`EnginePort` 只被调用，本身不产生工具。MCP 服务仍定义 6 个生命周期工具，因为 DSH 插件面板（由人操作）通过 MCP 驱动注册、启停、列对局与读钥匙；对战 Agent 预设只发布 `connect_seat` 与 `game_python`。能力语义、返回结构和错误约定见 [game_python API](../engine/ui/game-python-api.md)，传输层行为见本页。
+生命周期工具由 [catalog.py](../../src/ra2yr_agent/mcp/catalog.py) 的 `LIFECYCLE_TOOLS` 维护，`game_python` 与 4 个运行控制工具由 `SYSTEM_TOOLS` 维护；`EnginePort` 只被调用，本身不产生工具。MCP 服务仍定义 6 个生命周期工具，因为 DSH 插件面板（由人操作）通过 MCP 驱动注册、启停、列对局与读钥匙；对战 Agent 预设只发布 `connect_seat`，`game_python` 由 DSH 适配器以同名工具发布（见 [game_python 工具](game-python.md)）。能力语义、返回结构和错误约定见 [game_python API](../engine/ui/game-python-api.md)，传输层行为见本页。
 
 ## 工具来源
 
 | 来源 | 说明 |
 | --- | --- |
 | 生命周期工具 | 6 个：`register_match`、`get_seat_keys`、`list_matches`、`start_match`、`stop_match`、`connect_seat`；始终注册，其中只有 `connect_seat` 发布给对战预设 |
-| `game_python` | 按席位常驻 worker 执行 Python；发布给对战预设，默认在所有会话可见 |
+| `game_python` | 按席位常驻 worker 执行 Python；DSH 预设由适配器发布同名工具；非 DSH 客户端用本服务的同步版本 |
+| 运行控制工具 | 4 个：`game_python_start`、`game_python_read`、`game_python_cancel`、`game_python_current`；供 DSH 适配器管理工作台后台作业，不发布给对战预设 |
 
 参数与位置见[游戏进程生命周期接口](../runtime/game-process.md)与 [game_python 工具](game-python.md)。
 
@@ -19,7 +20,8 @@ stdio MCP 服务发布固定 7 个工具：6 个生命周期工具与 `game_pyth
 - 成功结果的 `content[0].text` 是压缩 JSON；record 结果另带同值的 `structuredContent`，list/scalar 结果只保证文本。
 - 未知工具、未知参数与缺少必填参数直接报工具错误，不静默忽略。
 - 工具调用失败统一为 `isError: true`，`content[0].text` 给可读原因；这不是任务执行结果。
-- `game_python` 的脚本异常或超时也在结构化结果的 `status` 中体现，失败时 `isError: true`；脚本异常不自动重试。
+- 同步 `game_python` 的脚本异常或超时也在结构化结果的 `status` 中体现，失败时 `isError: true`；脚本异常不自动重试。
+- 运行控制工具的控制错误（`run_active`、`run_unknown`、`seat_closed`、参数错误）为 `isError: true`；而 `game_python_read` 返回的脚本终态（`status` 为 `error`/`timeout`/`cancelled`）是数据，不是控制调用失败。
 - 服务源码改动后需重启 MCP 子进程，客户端才会看到新的工具。
 - 标准输入关闭（客户端退出）与前台 Ctrl+C 都是正常停止：进程安静退出，运行循环在退出前关闭引擎端口与 worker，不打印 traceback。
 

@@ -9,6 +9,7 @@ from pathlib import Path
 
 from ra2yr_agent.mcp.matches import MatchError, MatchRegistry, read_instance
 from ra2yr_agent.runtime.instance import GameProcessError
+from ra2yr_agent.seat_lease import SeatWriteGate
 
 
 def _instance(root: Path, name: str, seat: int, port: int,
@@ -387,6 +388,60 @@ class MatchLifecycleTest(unittest.TestCase):
         self.assertTrue(all(seat.binding.holder is None and not seat.binding.key_hash
                             and not seat.binding.revoked
                             and not seat.binding.acquired_at for seat in match.seats))
+
+
+class SeatWriteGateLifecycleTests(unittest.TestCase):
+    """The per-seat write gate is created with the seat and closed by retire."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.root, ignore_errors=True))
+        _instance(self.root, "a", 0, 14521)
+
+    def test_a_seat_owns_a_write_gate(self):
+        registry = MatchRegistry(manager_factory=lambda target: None)
+        match = registry.create([self.root / "a"])
+        gate = match.seats[0].write_gate
+        self.assertIsInstance(gate, SeatWriteGate)
+        self.assertFalse(gate.snapshot()["closed"])
+        gate.acquire("run:x")
+        self.assertEqual(gate.snapshot()["owner"], "run:x")
+
+    def test_retire_closes_each_seats_gate(self):
+        registry = MatchRegistry(manager_factory=lambda target: None)
+        match = registry.create([self.root / "a"])
+        gate = match.seats[0].write_gate
+        gate.acquire("run:x")
+        registry.retire(match)
+        self.assertTrue(gate.snapshot()["closed"])
+        self.assertEqual(gate.snapshot()["owner"], "run:x")
+        gate.release_all("run:x")
+        with self.assertRaises(Exception):
+            gate.acquire("run:y")
+
+    def test_stop_with_uncertain_processes_keeps_the_gate_open(self):
+        class UnknownManager(FakeManager):
+            def status(self):
+                return {"state": "unknown", "game": None}
+
+        registry = MatchRegistry(manager_factory=UnknownManager)
+        match = registry.create([self.root / "a"])
+        match.running = True
+        gate = match.seats[0].write_gate
+        result = registry.stop(match.id)
+        self.assertEqual(result["seats"][0]["state"], "error")
+        self.assertIs(registry.get(match.id), match)
+        self.assertFalse(gate.snapshot()["closed"])
+
+    def test_replacing_a_match_creates_a_fresh_gate(self):
+        registry = MatchRegistry(manager_factory=lambda target: None)
+        old = registry.create([self.root / "a"])
+        old_gate = old.seats[0].write_gate
+        registry.retire(old)
+        new = registry.create([self.root / "a"])
+        self.assertIsNot(new.seats[0].write_gate, old_gate)
+        self.assertTrue(old_gate.snapshot()["closed"])
+        self.assertFalse(new.seats[0].write_gate.snapshot()["closed"])
 
 
 class KeyLifecycleTest(unittest.TestCase):

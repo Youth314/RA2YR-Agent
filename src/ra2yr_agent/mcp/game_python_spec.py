@@ -7,6 +7,39 @@ from dataclasses import dataclass
 from typing import Any
 
 
+#: UI primitives that write.  Read-only ui.* (``ui.sidebar_cameos``) stays out.
+WRITE_UI: frozenset[str] = frozenset({
+    "ui.select", "ui.click", "ui.click_object", "ui.set_mode", "ui.command",
+    "ui.sidebar_tab", "ui.sidebar_cameo", "ui.right_click",
+    "ui.superweapon", "ui.superweapon_click", "ui.beacon_place",
+    "ui.beacon_select", "ui.beacon_delete", "ui.path_loop", "ui.area_guard",
+    "ui.sequence",
+})
+
+#: Legacy/debug writes reachable through the same dispatcher.  They are gated
+#: like commands but keep their original return structure.
+_LEGACY_WRITES: frozenset[str] = frozenset({
+    "orders.move", "orders.attack_move", "orders.attack", "orders.guard",
+    "orders.stop", "orders.deploy", "orders.scatter",
+    "production.produce", "production.control", "production.place",
+    "buildings.redeploy", "buildings.unload", "buildings.primary",
+    "buildings.rally",
+    "superweapon.launch", "superweapon.chronosphere",
+    "beacons.place", "beacons.remove", "beacons.text",
+})
+
+
+def gate_write(method: str) -> bool:
+    """True when a call must hold its seat's write lease."""
+    return (method.startswith("commands.") or method in WRITE_UI
+            or method in _LEGACY_WRITES)
+
+
+def receipt_write(method: str) -> bool:
+    """True when the public result is the normalized write receipt."""
+    return method.startswith("commands.") or method in WRITE_UI
+
+
 @dataclass(frozen=True)
 class Method:
     name: str
@@ -15,6 +48,8 @@ class Method:
 
 
 METHODS: tuple[Method, ...] = (
+    Method("exclusive", "exclusive(timeout=2.0) -> context manager",
+           "独占该席位的写入租约，覆盖块内多个 game.* 调用"),
     Method("docs.list", "docs.list() -> list", "列出可只读查阅的文档"),
     Method("docs.read", "docs.read(name) -> dict", "读取一份文档的全文（只读）"),
     Method("notify", "notify(message, data=None) -> dict", "主动向模型发通知"),

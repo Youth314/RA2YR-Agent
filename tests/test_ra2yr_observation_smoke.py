@@ -138,7 +138,9 @@ class ObservationSmokeTest(unittest.TestCase):
                          {"tools": {"listChanged": True}, "logging": {}})
         self.assertEqual([tool["name"] for tool in responses[1]["result"]["tools"]],
                          ["register_match", "get_seat_keys", "list_matches", "start_match",
-                          "stop_match", "connect_seat", "game_python"])
+                          "stop_match", "connect_seat", "game_python",
+                          "game_python_start", "game_python_read",
+                          "game_python_cancel", "game_python_current"])
         self.assertEqual(responses[2]["result"], {})
         self.assertTrue(responses[3]["result"]["isError"])
         self.assertIn("unknown tool", responses[3]["result"]["content"][0]["text"])
@@ -222,7 +224,9 @@ class ObservationSmokeTest(unittest.TestCase):
         tools = server.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         self.assertEqual([tool["name"] for tool in tools["result"]["tools"]],
                          ["register_match", "get_seat_keys", "list_matches", "start_match",
-                          "stop_match", "connect_seat", "game_python"])
+                          "stop_match", "connect_seat", "game_python",
+                          "game_python_start", "game_python_read",
+                          "game_python_cancel", "game_python_current"])
         called = server.handle(
             {
                 "jsonrpc": "2.0",

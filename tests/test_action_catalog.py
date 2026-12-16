@@ -16,12 +16,14 @@ class CatalogTests(unittest.TestCase):
         catalog = build_catalog()
         names = [tool["name"] for tool in catalog.tools]
         self.assertEqual(names, [tool["name"] for tool in (*LIFECYCLE_TOOLS, *SYSTEM_TOOLS)])
-        self.assertEqual(len(catalog.tools), 7)
+        self.assertEqual(len(catalog.tools), 11)
         self.assertEqual(catalog.lifecycle, LIFECYCLE_NAMES)
         self.assertEqual(catalog.system, SYSTEM_NAMES)
         self.assertEqual(sorted(names), [
-            "connect_seat", "game_python", "get_seat_keys", "list_matches",
-            "register_match", "start_match", "stop_match"])
+            "connect_seat", "game_python", "game_python_cancel",
+            "game_python_current", "game_python_read", "game_python_start",
+            "get_seat_keys", "list_matches", "register_match", "start_match",
+            "stop_match"])
 
     def test_every_tool_has_a_description_and_object_schema(self):
         for tool in build_catalog().tools:

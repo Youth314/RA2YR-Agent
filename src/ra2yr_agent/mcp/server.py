@@ -18,11 +18,13 @@ from ra2yr_agent.mcp.catalog import ToolCatalog, build_catalog
 from ra2yr_agent.mcp.event_catalog import event_perception
 from ra2yr_agent.mcp.events import EventHub
 from ra2yr_agent.mcp.errors import (ToolError, game_disconnected, match_ended,
+                                   run_active, run_unknown, seat_closed,
                                    seat_key_invalid, seat_not_bound, seat_taken_over,
                                    seat_unknown)
 from ra2yr_agent.mcp.matches import MatchError
 from ra2yr_agent.mcp.router import SessionRouter
 from ra2yr_agent.prompts import mcp_instructions
+from ra2yr_agent.seat_lease import SeatWriteGate
 from ra2yr_agent.runtime import GameProcessError
 
 
@@ -66,6 +68,7 @@ class MCPServer:
         self._event_ports: set[int] = set()
         self._event_clients: dict[int, str] = {}
         self._router = SessionRouter(name="ra2yr")
+        self._fallback_gate = SeatWriteGate()
 
     @staticmethod
     def _client(params: Mapping[str, Any]) -> str | None:
@@ -103,8 +106,11 @@ class MCPServer:
         if holder is not None and not (
                 isinstance(notice, str) and self._events.is_muted(holder, notice)):
             self._notify({**envelope, "target": holder, "match": match_id})
-        if envelope.get("notice") == "match_ended" and self._registry is not None:
-            self._registry.mark_ended(seat)
+        if envelope.get("notice") == "match_ended":
+            if holder is not None:
+                self._drop_game_python(holder)
+            if self._registry is not None:
+                self._registry.mark_ended(seat)
 
     def _seat_context(self, client: str | None) -> dict[str, Any]:
         """Identity fields shared by seat errors, from the binding or its displacement."""
@@ -161,20 +167,6 @@ class MCPServer:
         game = status.get("game") if isinstance(status, Mapping) else None
         return (isinstance(status, Mapping) and status.get("state") == "running"
                 and isinstance(game, Mapping) and bool(game.get("engine_ready")))
-
-    def _require_game(self, client: str | None) -> None:
-        """Stop gameplay tool calls before they touch a non-running engine."""
-        seat = self._bound_seat(client)
-        if seat is None or self._seat_engine_ready(seat):
-            return
-        # Keep the error on the same structured surface as game boundary
-        # errors: the model should ask the user to start the match and wait for
-        # in_game, not treat a stopped game as a disconnected transport.
-        raise ToolError(
-            "not_in_game",
-            "这个席位还没有正在运行的对局；请让用户在设置页启动对局，"
-            "等待游戏进入 in_game 后再调用游戏工具。",
-            retryable=True, action="wait_for_start", **self._seat_context(client))
 
     def _seat_port(self, client: str | None) -> Any:
         seat = self._bound_seat(client)
@@ -352,8 +344,14 @@ class MCPServer:
         meta = params.get("_meta", {})
         workspace = meta.get(WORKSPACE_META) if isinstance(meta, Mapping) else None
         try:
-            value = (self._game_python(arguments, client, workspace)
-                     if system else self._lifecycle(name, arguments, client))
+            if system:
+                if name == "game_python":
+                    value = self._game_python(arguments, client, workspace)
+                else:
+                    value = self._game_python_control(
+                        name, arguments, client, workspace)
+            else:
+                value = self._lifecycle(name, arguments, client)
         except ToolError as exc:
             return self._tool_error(exc)
         except MatchError as exc:
@@ -370,7 +368,10 @@ class MCPServer:
         except Exception as error:  # noqa: BLE001 - keep the stream alive
             logging.getLogger(__name__).exception("game process operation failed")
             return self._tool_error(f"game process operation failed: {type(error).__name__}")
-        failed = isinstance(value, Mapping) and value.get("status") in {"error", "timeout"}
+        # Only the synchronous compatibility tool reports a failed script as a
+        # failed call; a background run's terminal status is data from read.
+        failed = (name == "game_python" and isinstance(value, Mapping)
+                  and value.get("status") in {"error", "timeout"})
         result = {
             "content": [{"type": "text", "text": json.dumps(value, ensure_ascii=False, separators=(",", ":"))}],
             "isError": failed,
@@ -383,14 +384,36 @@ class MCPServer:
 
     def close(self) -> None:
         """Stop workers and event subscriptions; safe to call twice."""
-        try:
-            self._router.close()
-        except Exception:
-            pass
         with self._game_runners_guard:
             runners, self._game_runners = list(self._game_runners.values()), {}
         for _port, _workspace, runner in runners:
             runner.close()
+        try:
+            self._router.close()
+        except Exception:
+            pass
+        if self._registry is not None:
+            try:
+                seats = self._registry.seats()
+            except Exception:  # noqa: BLE001 - a partial registry still closes
+                seats = []
+            for seat in seats:
+                gate = getattr(seat, "write_gate", None)
+                close_gate = getattr(gate, "close", None)
+                if callable(close_gate):
+                    try:
+                        close_gate()
+                    except Exception:  # noqa: BLE001 - best effort shutdown
+                        pass
+        self._fallback_gate.close()
+
+    def _gate_for(self, client: str | None) -> SeatWriteGate:
+        """The seat's write lease, or the server's fallback without a registry."""
+        if self._registry is not None:
+            seat = self._registry.seat_of(client)
+            if seat is not None:
+                return seat.write_gate
+        return self._fallback_gate
 
     def _drop_game_python(self, client: str | None) -> None:
         key = client or "<anonymous>"
@@ -401,19 +424,126 @@ class MCPServer:
         if hasattr(self, "_events"):
             self._events.clear(key)
 
+    def _drop_game_python_for_seats(self, seats: Any) -> None:
+        """Close each seat holder's runner; cancels any active run."""
+        for seat in seats:
+            holder = getattr(getattr(seat, "binding", None), "holder", None)
+            if holder is not None:
+                self._drop_game_python(holder)
+
+    def _drop_game_python_for_match(self, match: Any) -> None:
+        self._drop_game_python_for_seats(getattr(match, "seats", ()))
+
     def _seat_lock(self, client: str | None) -> RLock:
         key = client or "<anonymous>"
         with self._seat_locks_guard:
             return self._seat_locks.setdefault(key, RLock())
+
+    @staticmethod
+    def _session_workspace(workspace: str | None) -> Path | None:
+        if workspace is None:
+            return None
+        if not isinstance(workspace, str) or workspace == "":
+            raise ToolError("invalid_arguments",
+                            "session workspace must be a non-empty path",
+                            retryable=False, action="fix_arguments")
+        candidate = Path(workspace)
+        if not candidate.is_absolute() or not candidate.is_dir():
+            raise ToolError(
+                "invalid_arguments",
+                "session workspace must be an existing absolute directory",
+                retryable=False, action="fix_arguments")
+        return candidate
+
+    def _runner_for(self, client: str | None,
+                    session_workspace: Path | None) -> Any:
+        """Find or replace this client's runner; caller holds the seat lock."""
+        from ra2yr_agent.mcp.game_python import GamePythonRunner, workspace_for
+        from ra2yr_agent.paths import AgentHome
+
+        seat = self._registry.seat_of(client) if self._registry is not None else None
+        # A session without a seat (or before the match starts) can still run
+        # game_python for the read-only documents; game calls then fail at the
+        # port, so only the missing-seat errors are swallowed here.
+        try:
+            port = self._port(client)
+        except ToolError as error:
+            if error.code not in ("seat_unknown", "seat_not_bound"):
+                raise
+            port = None
+        home = AgentHome.from_env(required=False)
+        root = home.root if home is not None else Path.home() / ".ra2yr-agent"
+        key = f"seat-{seat.index}" if seat is not None else "default"
+        runner_workspace = session_workspace or workspace_for(root, key)
+        runner_key = client or "<anonymous>"
+        previous = None
+        with self._game_runners_guard:
+            entry = self._game_runners.get(runner_key)
+            if (entry is None or entry[0] is not port
+                    or entry[1] != runner_workspace):
+                if entry is not None:
+                    previous = entry[2]
+                entry = (port, runner_workspace, GamePythonRunner(
+                    port, runner_workspace,
+                    events=self._events, client=client,
+                    prepare_layout=session_workspace is None,
+                    gate=self._gate_for(client),
+                    seat_alive=self._seat_alive_probe(client)))
+                self._game_runners[runner_key] = entry
+            runner = entry[2]
+        if previous is not None:
+            previous.close()
+        return runner
+
+    def _seat_alive_probe(self, client: str | None):
+        """Probe whether the client's seat still has a game process running.
+
+        ``None`` when the client has no seat: a seatless run only reads docs
+        and has no game to watch.
+        """
+        if self._registry is None or client is None:
+            return None
+        seat = self._registry.seat_of(client)
+        if seat is None:
+            return None
+
+        def alive() -> bool:
+            current = self._registry.seat_of(client)
+            if current is None:
+                return False
+            try:
+                status = current.manager.status()
+            except Exception:  # noqa: BLE001 - an unreadable probe is no proof
+                return True
+            if not isinstance(status, Mapping):
+                return True
+            return status.get("state") in ("running", "starting")
+
+        return alive
+
+    def _control_runner(self, client: str | None) -> Any:
+        key = client or "<anonymous>"
+        with self._game_runners_guard:
+            entry = self._game_runners.get(key)
+        return entry[2] if entry is not None else None
+
+    @staticmethod
+    def _required_text(arguments: Mapping[str, Any], name: str) -> str:
+        value = arguments.get(name)
+        if not isinstance(value, str) or not value:
+            raise ToolError("invalid_arguments",
+                            f"{name} must be a nonempty string",
+                            retryable=False, action="fix_arguments")
+        return value
 
     def _game_python(self, arguments: Mapping[str, Any],
                      client: str | None = None,
                      workspace: str | None = None) -> dict[str, Any]:
         """Execute model code in an isolated worker with read-only game access."""
         from ra2yr_agent.mcp.game_python import (GamePythonError,
-                                                 GamePythonRunner,
-                                                 workspace_for)
-        from ra2yr_agent.paths import AgentHome
+                                                 RunnerClosedError,
+                                                 RunActiveError)
+        from ra2yr_agent.seat_lease import SeatClosedError
 
         code = arguments.get("code")
         file = arguments.get("file")
@@ -427,51 +557,128 @@ class MCPServer:
         if file is not None and not isinstance(file, str):
             raise ToolError("invalid_arguments", "file must be a string",
                             retryable=False, action="fix_arguments")
-        session_workspace: Path | None = None
-        if workspace is not None:
-            if not isinstance(workspace, str) or workspace == "":
-                raise ToolError("invalid_arguments",
-                                "session workspace must be a non-empty path",
-                                retryable=False, action="fix_arguments")
-            candidate = Path(workspace)
-            if not candidate.is_absolute() or not candidate.is_dir():
-                raise ToolError(
-                    "invalid_arguments",
-                    "session workspace must be an existing absolute directory",
-                    retryable=False, action="fix_arguments")
-            session_workspace = candidate
+        session_workspace = self._session_workspace(workspace)
         with self._seat_lock(client):
-            self._require_game(client)
-            port = self._port(client)
-            home = AgentHome.from_env(required=False)
-            root = home.root if home is not None else Path.home() / ".ra2yr-agent"
-            seat = self._registry.seat_of(client) if self._registry is not None else None
-            key = f"seat-{seat.index}" if seat is not None else "default"
-            runner_workspace = session_workspace or workspace_for(root, key)
+            runner = self._runner_for(client, session_workspace)
             timeout = arguments.get("timeout_s", 30)
-            runner_key = client or "<anonymous>"
-            with self._game_runners_guard:
-                entry = self._game_runners.get(runner_key)
-                if (entry is None or entry[0] is not port
-                        or entry[1] != runner_workspace):
-                    if entry is not None:
-                        entry[2].close()
-                    entry = (port, runner_workspace, GamePythonRunner(
-                        port, runner_workspace,
-                        events=self._events, client=client,
-                        prepare_layout=session_workspace is None))
-                    self._game_runners[runner_key] = entry
-                runner = entry[2]
             try:
                 return runner.run(
                     code=code, file=file, timeout_s=float(timeout),
                     reset=bool(arguments.get("reset", False)))
             except TimeoutError as error:
                 raise ToolError("timeout", str(error), retryable=False,
-                                action="stop", **self._seat_context(client)) from error
+                                action="stop",
+                                **self._seat_context(client)) from error
+            except RunActiveError as error:
+                raise run_active(
+                    f"该席位已有运行中的 game_python: {error.run_id}",
+                    run_id=error.run_id) from error
+            except SeatClosedError as error:
+                raise seat_closed(
+                    f"该席位的写入租约已关闭，需要重新开始对局: {error}",
+                    **self._seat_context(client)) from error
+            except RunnerClosedError as error:
+                raise seat_closed(str(error), **self._seat_context(client)) from error
             except (ValueError, GamePythonError) as error:
                 raise ToolError("invalid_arguments", str(error), retryable=False,
-                                action="fix_arguments", **self._seat_context(client)) from error
+                                action="fix_arguments",
+                                **self._seat_context(client)) from error
+
+    def _game_python_control(self, name: str, arguments: Mapping[str, Any],
+                             client: str | None,
+                             workspace: str | None) -> dict[str, Any]:
+        """Internal run-handle tools used by the job adapter, not the model."""
+        from ra2yr_agent.mcp.game_python import (DEFAULT_READ_BYTES,
+                                                 GamePythonError, RunnerClosedError,
+                                                 RunActiveError, RunUnknownError)
+        from ra2yr_agent.seat_lease import SeatClosedError
+
+        if name == "game_python_start":
+            code = arguments.get("code")
+            file = arguments.get("file")
+            if (code is None) == (file is None):
+                raise ToolError("invalid_arguments",
+                                "exactly one of code or file is required",
+                                retryable=False, action="fix_arguments")
+            if code is not None and not isinstance(code, str):
+                raise ToolError("invalid_arguments", "code must be a string",
+                                retryable=False, action="fix_arguments")
+            if file is not None and not isinstance(file, str):
+                raise ToolError("invalid_arguments", "file must be a string",
+                                retryable=False, action="fix_arguments")
+            reset = arguments.get("reset", False)
+            exclusive = arguments.get("exclusive", True)
+            if not isinstance(reset, bool) or not isinstance(exclusive, bool):
+                raise ToolError("invalid_arguments",
+                                "reset and exclusive must be booleans",
+                                retryable=False, action="fix_arguments")
+            request_id = arguments.get("request_id")
+            if request_id is not None and (
+                    not isinstance(request_id, str) or not request_id):
+                raise ToolError("invalid_arguments",
+                                "request_id must be a nonempty string",
+                                retryable=False, action="fix_arguments")
+            session_workspace = self._session_workspace(workspace)
+            with self._seat_lock(client):
+                runner = self._runner_for(client, session_workspace)
+                try:
+                    return runner.start(
+                        code=code, file=file, reset=reset,
+                        exclusive=exclusive, request_id=request_id)
+                except RunActiveError as error:
+                    raise run_active(
+                        f"该席位已有运行中的 game_python: {error.run_id}；"
+                        "先读取或取消它", run_id=error.run_id) from error
+                except SeatClosedError as error:
+                    raise seat_closed(
+                        f"该席位的写入租约已关闭，需要重新开始对局: {error}",
+                        **self._seat_context(client)) from error
+                except RunnerClosedError as error:
+                    raise seat_closed(str(error),
+                                      **self._seat_context(client)) from error
+                except (ValueError, GamePythonError) as error:
+                    raise ToolError("invalid_arguments", str(error),
+                                    retryable=False,
+                                    action="fix_arguments") from error
+        runner = self._control_runner(client)
+        if name == "game_python_current":
+            return runner.current() if runner is not None else {"run_id": None}
+        if name == "game_python_read":
+            run_id = self._required_text(arguments, "run_id")
+            if runner is None:
+                raise run_unknown(f"unknown game_python run: {run_id}",
+                                  run_id=run_id)
+            try:
+                return runner.read(
+                    run_id, arguments.get("cursor", 0),
+                    arguments.get("max_bytes", DEFAULT_READ_BYTES))
+            except RunUnknownError as error:
+                raise run_unknown(str(error), run_id=run_id) from error
+            except ValueError as error:
+                raise ToolError("invalid_arguments", str(error),
+                                retryable=False,
+                                action="fix_arguments") from error
+        if name == "game_python_cancel":
+            run_id = self._required_text(arguments, "run_id")
+            reason = arguments.get("reason")
+            if reason is not None and not isinstance(reason, str):
+                raise ToolError("invalid_arguments",
+                                "reason must be a string",
+                                retryable=False, action="fix_arguments")
+            if runner is None:
+                raise run_unknown(f"unknown game_python run: {run_id}",
+                                  run_id=run_id)
+            try:
+                return runner.cancel(run_id, reason)
+            except RunUnknownError as error:
+                raise run_unknown(str(error), run_id=run_id) from error
+            except ValueError as error:
+                raise ToolError("invalid_arguments", str(error),
+                                retryable=False,
+                                action="fix_arguments") from error
+        raise ToolError("invalid_arguments", f"unknown control tool: {name}",
+                        retryable=False, action="fix_arguments")
+
     def _lifecycle(self, name: str, arguments: Mapping[str, Any],
                    client: str | None = None) -> dict[str, Any]:
         if name == "connect_seat":
@@ -535,11 +742,13 @@ class MCPServer:
             elif was_running:
                 # A stopped match is retired; re-registering starts a fresh one
                 # so keys cannot be reused across two match runs.
+                self._drop_game_python_for_match(match)
                 self._registry.retire(match)
                 match = None
             else:
                 change = self._registry.reconcile(match)
                 if change.configuration:
+                    self._drop_game_python_for_match(match)
                     self._registry.retire(match)
                     match = None
                     changed = True
@@ -553,6 +762,7 @@ class MCPServer:
                     if self._registry.has_running_instances(other):
                         raise GameProcessError(
                             f"目录仍属于运行中的对局 {other.id}；先结束整场对局再复用")
+                    self._drop_game_python_for_match(other)
                     self._registry.retire(other)
             try:
                 match = self._registry.create(directories,
@@ -653,6 +863,8 @@ class MCPServer:
             force = arguments.get("force", False)
             if not isinstance(force, bool):
                 raise ValueError("force must be a boolean")
+            match = self._registry.get(match_id)
+            self._drop_game_python_for_match(match)
             return self._registry.stop(match_id, force=force)
         raise GameProcessError(f"unknown lifecycle tool: {name}")
 

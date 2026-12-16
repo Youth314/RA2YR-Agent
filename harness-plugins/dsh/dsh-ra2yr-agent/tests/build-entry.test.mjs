@@ -105,6 +105,11 @@ test('checked-in build configuration contains only checkout-relative resolution 
       assert.match(path, /^(vendor|packages|node_modules)\//)
     }
   }
-  const { scripts } = JSON.parse(readFileSync(join(plugin, 'package.json'), 'utf8'))
-  assert.deepEqual(scripts, Object.fromEntries(['build', 'typecheck', 'test'].map(name => [name, `node build.mjs ${name}`])))
+  const pkg = JSON.parse(readFileSync(join(plugin, 'package.json'), 'utf8'))
+  assert.deepEqual(pkg.scripts, Object.fromEntries(['build', 'typecheck', 'test'].map(name => [name, `node build.mjs ${name}`])))
+  assert.deepEqual(pkg.exports['./game-python'], {
+    types: './lib/game-python.d.ts',
+    default: './lib/game-python.js',
+  })
+  assert.ok(pkg.peerDependencies['@deepseek-ai/dsh-jobs'])
 })
