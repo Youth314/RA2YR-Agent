@@ -2,9 +2,9 @@
 
 ## 职责与接入
 
-RA2YRCpp 通过同一监听端口的独立 WebSocket 路径 `/events` 主动推送事件；原命令连接与 HTTP 请求协议不变。此路径只接收服务端推送，不创建命令结果队列，客户端发送应用消息会被关闭，普通 HTTP 请求返回 426。Python 使用独立接收线程，不轮询状态、不与命令 socket 竞争读取；EnginePort 和 MCP 的使用方式见[事件发送](../actions/interfaces.md#事件与通知)。
+RA2YRCpp 通过同一监听端口的独立 WebSocket 路径 `/events` 主动推送事件；原命令连接与 HTTP 请求协议不变。此路径只接收服务端推送，不创建命令结果队列，客户端发送应用消息会被关闭，普通 HTTP 请求返回 426。Python 使用独立接收线程，不轮询状态、不与命令 socket 竞争读取；EnginePort 和 MCP 的使用方式见 [game_python API](ui/game-python-api.md#事件与时钟) 与 [MCP 服务](../mcp/README.md)。
 
-游戏侧事件进入 EnginePort 的事件流；可信 Python 使用者可通过 `EnginePort.subscribe_events` 接收原始事件。MCP 服务只把登记在 `actions/` 中的事件处理 Action 接入通知路径，是否通知模型由该 Action 决定。当前游戏侧事件包括[工厂产物完成](#工厂产物完成)、[低电力与资金暂停](#低电力与资金暂停)、[己方遭袭与建筑损失](#己方遭袭与建筑损失)、[技能就绪](#技能就绪)、[技能发射](#技能发射)、[雷达事件](#雷达事件)、[己方单位损失](#己方单位损失)、[玩家失败](#玩家失败)和[对局生命周期](#对局生命周期)。C++ hook 调用 `InstrumentationService::publish_event(const ra2yrproto::GameEvent&)`；发布者负责正确的帧号、所属玩家过滤、业务去重和可 JSON 表达的有限数据。不得把内部全图情报不加过滤地公开给模型。`publish_event` 返回 `true` 只表示进入本地队列，不表示任何订阅者已经收到。各事件 hook 的二进制位置、签名和安装约束见[实现边界](event-hooks.md)。
+游戏侧事件进入 EnginePort 的事件流；可信 Python 使用者可通过 `EnginePort.subscribe_events` 接收原始事件。MCP 服务把每个席位的原始事件送入会话级事件账本，模型通过 `game_python` 的 `game.events.subscribe` 订阅或 `game.events.poll` 读取；事件本身不会自动通知模型。当前游戏侧事件包括[工厂产物完成](#工厂产物完成)、[低电力与资金不足](#低电力与资金不足)、[己方遭袭与建筑损失](#己方遭袭与建筑损失)、[技能就绪](#技能就绪)、[技能发射](#技能发射)、[雷达事件](#雷达事件)、[己方单位损失](#己方单位损失)、[玩家失败](#玩家失败)、[对局生命周期](#对局生命周期)和 [P0 EVA 源事件](#p0-eva-源事件)。C++ hook 调用 `InstrumentationService::publish_event(const ra2yrproto::GameEvent&)`；发布者负责正确的帧号、所属玩家过滤、业务去重和可 JSON 表达的有限数据。不得把内部全图情报不加过滤地公开给模型。`publish_event` 返回 `true` 只表示进入本地队列，不表示任何订阅者已经收到。各事件 hook 的二进制位置、签名和安装约束见[实现边界](event-hooks.md)。
 
 ```cpp
 ra2yrproto::GameEvent event;
@@ -26,7 +26,7 @@ service->publish_event(event);
 | `stream_id` | 本次服务实例的身份，不是对局 ID；同一服务内切局仍需业务源管理自己的局次 |
 | `sequence` | 发布的事件序号；合法事件即使因队列满被丢弃也占用序号 |
 | `hello` | 首包，`protocol_version=1`，其序号为订阅时最新发布序号 |
-| `event` | `GameEvent`：名称 `event`、源帧号 `frame`、对象数据 `data`、投递偏好 `interrupt`；EnginePort 原样交给订阅者，MCP 仅由对应 Action 决定通知名称、字段和 `urgent` |
+| `event` | `GameEvent`：名称 `event`、源帧号 `frame`、对象数据 `data`、投递偏好 `interrupt`；EnginePort 原样交给订阅者，MCP 把原始信封写入会话事件账本 |
 | `gap` | 明确告知丢失条数 `dropped`，序号为对应缺口末端 |
 
 每次连接先发 `hello` 再发后续事件；新订阅者不会收到 hello 序号以前尚在队列中的记录。事件按序发送，不提供历史重放、逐条确认或 exactly-once 保证。首次订阅需要调用方自行建立状态基线，不能把连接成功解释为已收到之前的事实。
@@ -52,26 +52,22 @@ service->publish_event(event);
 
 `line` 优先以当前玩家该产线的主工厂指针判定，建筑在指针不匹配时回退到类型 `BuildCat`；建筑取 `structures` 或 `defense`，单位取 `infantry`、`vehicles`、`naval` 或 `aircraft`。`house_id` 是当前所属 House 的数组编号，不是内存地址。
 
-这层映射是唯一的通知来源：`actions/events.py` 的 `building_ready` 处理器收到 `building_ready_to_place` 后调用 `notify_agent`，`unit_ready` 处理器做同样的转换；禁用对应的 Action 即不再产生该类通知。
+这两类事件只写入原始事件流与会话账本；模型需要感知时通过 `game_python` 的 `game.events.subscribe` 订阅，不会产生默认通知。
 
 事件只包含自有数据副本，不暴露工厂或产物指针，也不提供可操作对象 ID。正常完成分支本身只执行一次，不因产物继续等待、查询状态或放置失败而重复发出；没有跨读档的全局去重表，也不保证补报通过 `SetObject`、存档恢复或订阅前已经完成的产物。连接或队列丢失沿用通用流的缺口提示，不自动重放这类业务事件。
 
 实现位置、受检二进制指纹、原指令签名和安装边界见[工厂产物完成 hook](event-hooks.md#工厂产物完成)。清空完成产品并复位进度的函数不是进入待放置的转换点；本事件不钩取该函数、EVA 播报或雷达提醒。
 
-## 低电力与资金暂停
+## 低电力与资金不足
 
-这四个事件只在状态变化时入队；进入对局后的第一帧只建立基线，不补报既有状态。
+这两个事件只由 `HouseClass::AI` 的原生 EVA 条件触发，不是状态差分；`insufficient_funds` 在低资金期间只发一次边沿，资金恢复后重新武装。
 
 | 事件 | 触发 | `data` |
 | --- | --- | --- |
-| `low_power` | 本机供电低于耗电 | `house_id`、`power_output`、`power_drain`、`low_power=true` |
-| `power_restored` | 由低电力恢复正常 | 同上，`low_power=false` |
-| `production_out_of_funds` | 本机某条产线因资金不足暂停 | `house_id`、`line`、`paused=true`，产品已知时附 `type_id`、`type_name` |
-| `production_funds_restored` | 该产线恢复生产 | 同上，`paused=false` |
+| `low_power` | 原生低电力 EVA 条件成立且一次性门控未触发 | `house_id`、`power_output`、`power_drain` |
+| `insufficient_funds` | 原生资金不足 EVA 条件成立：本地玩家、可用资金 <100、工厂数 >0 | `house_id`、`money`、`factory_count` |
 
-低电力判定与 `get_player_state` 的 `power` 字段同源（`PowerOutput < PowerDrain` 且耗电非零），描述供需不足，不等于所有断电特效。`production_out_of_funds` 对应工厂 `OnHold`，即引擎在资金不足时自动暂停、资金恢复后继续，与 `get_production_state` 的 `on_hold` 同源；它不是余额阈值判断，阈值与提醒方式由订阅事件的 Action 决定。该事件只对应工厂产线，不表示建筑维修因资金停止。
-
-两个方向的通知分别由 `low_power` 与 `production_out_of_funds` 处理器产生，都按非紧急投递；禁用对应 Action 即不再通知模型。
+EVA key 只作为 `perception`：`low_power` → `EVA_LowPower`，`insufficient_funds` → `EVA_InsufficientFunds`。不发布电力恢复、资金恢复或工厂 `OnHold` 状态事件。
 
 ## 己方遭袭与建筑损失
 
@@ -115,7 +111,7 @@ hook 地址、安装器实际校验的完整签名字节和寄存器约定见[�
 
 `superweapon_launched` 表示**任意玩家**进入了超级武器的原生效果分发入口。载荷与就绪事件相同：`house_id`、`type`、`id`。钩子位于 `SuperClass::Launch` 的入口、具体类型判定之前，因此不能单独证明通过就绪检查、扣除充能或效果成功；这些结论必须由后续观测确认。
 
-此事件源覆盖所有玩家。超时空源点选择（type 3）和目标阶段（type 4）分别产生一条分发通知，不应把第一条解释成已经完成传送。
+此事件源覆盖所有玩家。超时空 type 3 只是源点选择，可取消，不发布 `superweapon_launched`；type 4 是目标/确认阶段，才发布一条分发通知。
 
 `superweapon_launched` 本身不带目标位置；超武的目标格由雷达事件 `radar_event`（type 13）发布，因为引擎在发射/落点时已经把该格放到玩家雷达上。需要判断落点时读 `radar_event`，不要把发射事件当作命中确认。
 
@@ -123,7 +119,7 @@ hook 地址、安装器实际校验的完整签名字节和寄存器约定见[�
 
 ## 己方单位损失
 
-`unit_lost` 接入原生本地 `UnitLost` 雷达/EVA 提醒分支，额外要求单位的 Owner 严格等于当前玩家。只复制 `house_id`、`type_id`、`type_name`、`kind`（`infantry`、`vehicle`、`aircraft`，其中舰船归为 `vehicle`）以及损失位置的 `cell_x`、`cell_y`；不发送指针、可操作对象 ID 或攻击者。对应 `unit_lost` Action 以非紧急通知投递这些字段。
+`unit_lost` 接入原生本地 `UnitLost` 雷达/EVA 提醒分支，额外要求单位的 Owner 严格等于当前玩家。只复制 `house_id`、`type_id`、`type_name`、`kind`（`infantry`、`vehicle`、`aircraft`，其中舰船归为 `vehicle`）以及损失位置的 `cell_x`、`cell_y`；不发送指针、可操作对象 ID 或攻击者。
 
 它表示原生损失提醒的**尝试**，不是完整死亡审计：原生分支排除 `Spawned` 子单位，不覆盖建筑，也不承诺每类销毁路径都经过此分支。hook 位于雷达距离/重复抑制之前，因此事件不保证随后真的出现雷达动画或声音。对象离开观察池、进入运输工具、视野消失、出售或部署均不会由本实现自行推断为损失；不得据此计算精确伤亡总数。
 
@@ -148,7 +144,7 @@ hook 地址、签名字节和类型读取细节见[单位损失 hook](event-hook
 
 `data` 为 `type`、`cell_x`、`cell_y` 和可读的 `name`。`type` 是引擎枚举值，`name` 是上表的名字；未知类型不带 `name`。
 
-`actions/default/events.py` 的 `superweapon_activated` 处理器只把 type 13 转成模型通知，字段为 `cell_x`、`cell_y`；其他雷达类型仍只进入原始事件流。`superweapon_launched` 仍不带目标格。
+所有雷达类型都进入原始事件流；type 13 的事件载荷带 `cell_x`、`cell_y`，是超武目标格的来源。`superweapon_launched` 仍不带目标格。
 
 投递范围按类型不同：8（载具在维修厂修好）和 14（桥修复）只发给完成操作的玩家，12 只发给敌方，13 发给所有玩家，9 和 10 在双方都发（渗透方与被渗透方、占领方与被占领方同帧收到）；11 只发给同阵营，放信标的人自己也不收。占领中立或科技建筑不会产生 10，游戏只播 EVA，需要另查建筑归属确认结果。以上范围是实机观测结果，消费方不应假设所有雷达事件都会送到每个客户端。
 
@@ -158,13 +154,13 @@ hook 地址、签名字节和类型读取细节见[单位损失 hook](event-hook
 
 ## 玩家失败
 
-`player_defeated` 表示一个 House 经过原生 `AcceptDefeat` 写入败北状态，是公开的玩家结果而非单位情报。`data` 只含 `house_id` 和布尔值 `is_local`；`player_defeated` Action 对所有此类事实通知模型，只有 `is_local=true` 才标记紧急。其他玩家败北不等于本机失败，也不等于整局已经退出。
+`player_defeated` 表示一个 House 经过原生 `AcceptDefeat` 写入败北状态，是公开的玩家结果而非单位情报。`data` 只含 `house_id` 和布尔值 `is_local`；其他玩家败北不等于本机失败，也不等于整局已经退出。
 
 原指令执行后的状态核验、按局次去重和安装器签名保护见[玩家失败 hook](event-hooks.md#玩家失败)。读档、重附着或订阅前已败北的玩家不补报，应查询公开状态建立基线。
 
 ## 对局生命周期
 
-`match_lifecycle` Action 处理以下三种事件，只有 `match_ended` 为紧急通知。进程启动、WebSocket 连接和重新附着本身不产生对局事件。
+对局生命周期发布以下三种事件。进程启动、WebSocket 连接和重新附着本身不产生对局事件。
 
 | 事件 | 原生边界 | `data` |
 | --- | --- | --- |
@@ -176,7 +172,7 @@ hook 地址、签名字节和类型读取细节见[单位损失 hook](event-hook
 
 引擎会在胜利展示倒计时结束后、退出场景之前清掉 `IsWinner`，所以退出帧单独读标志只能得到 `unknown`。服务端因此每帧采样一次本机 House 的 `IsWinner`、`IsLoser`/`Defeated` 以及放弃标志（`IsGiverUpper`/`IsResigner`），记住第一次确定的结果，退出时发布。新局开始时清空。玩家主动退出而未分胜负、或只加载未进入游戏，仍然没有结果。
 
-结算画面的统计在场景退出之后才由结算界面生成，不包含在 `match_ended` 中，也不作为独立事件发布。需要在结算表生成后调用 `get_game_info`，读取返回的 `match_scores` 快照；字段和数据不可用时的行为见[对局信息接口](../actions/interfaces.md#get_game_info)。
+结算画面的统计在场景退出之后才由结算界面生成，不包含在 `match_ended` 中，也不作为独立事件发布。需要在结算表生成后调用 `game.observe.game_info()`，读取返回的 `match_scores` 快照；字段和数据不可用时的行为见 [game_python API](ui/game-python-api.md#观察)。
 
 `match_ended` 表示离开场景，不是胜负刚判定时的通知；玩家败北可更早独立到达。
 
@@ -191,6 +187,38 @@ Python 验证 hello 版本、流身份、事件序号和帧大小。握手/首�
 | `event_stream_gap` | 服务端报告丢失或接收器发现序号缺口；`data` 包含 `stream_id` 和 `dropped` |
 | `event_stream_resync_required` | 已经建立过流后再次连接成功，连续性不再保证；包含前后流身份及游标 |
 
-这两类不是游戏事实，`frame=0`、`interrupt=false`。默认**只写 warning 日志，不通知模型**——它们说明信息可能不完整，正确反应是重新查询状态。需要提示模型时，可以另写一个 Action 订阅这两个名字。重连不能恢复已经丢失的短暂事实，也不会伪造完成通知。
+这两类不是游戏事实，`frame=0`、`interrupt=false`。它们写入事件账本并只写 warning 日志，**不自动通知模型**——它们说明信息可能不完整，正确反应是重新查询状态。需要提示模型时，可在 `game_python` 中用 `game.events.subscribe` 订阅这两个名字。重连不能恢复已经丢失的短暂事实，也不会伪造完成通知。
 
 MCP 不在初始化时启动接收：席位在 `connect_seat` 时启动（首次使用该席位工具时启动），stdin 结束时停止并回收；独立 Python 使用者需显式 `close()`。需要重新构建 DLL 和 Python 绑定才能使用新协议，旧游戏副本不会因仓库源码修改而自动更新；构建、部署边界见[游戏侧运行环境](../runtime/README.md)。
+
+## P0 EVA 源事件
+
+EVA 来源与 canonical 映射见 [EVA 来源](eva-sources.md)。P0 新增事件只描述上游事实，EVA 作为 `perception` 元数据，不 hook `VoxClass`。
+
+| 事件 | 触发 | `data` |
+| --- | --- | --- |
+| `match_outcome` | 本机首次确定胜负，早于退出场景 | `house_id,result` |
+| `building_captured` | 工程车占领，旧/新主之一是本地 | `old_house_id,new_house_id,type_id,type_name,cell_x,cell_y,role,tech_building` |
+| `building_infiltrated` | 渗透通知被本地雷达接受，owner 或渗透者是本地 | `owner_house_id,infiltrator_house_id,type_id,type_name,cell_x,cell_y,role,effect`（effect 见下表） |
+| `superweapon_detected` | 敌方超武建筑完工/被本地发现 | `owner_house_id,type_id,type_name,cell_x,cell_y,sw_type,list_index` |
+| `building_sold` | 本地建筑完成出售 | `type_id,type_name,cell_x,cell_y` |
+| `unit_promoted` | 本地单位晋升老兵/精英 | `house_id,type_id,type_name,cell_x,cell_y,rank` |
+
+`building_infiltrated.effect` 按引擎自己的渗透分支（`FUN_004571e0` 读的建筑类型标志）分类，不按 `type_id` 列表：
+
+| `effect` | 判据 | 引擎效果 |
+| --- | --- | --- |
+| `radar` | `Radar` | 重置该玩家黑幕，已探索视野变黑；永久失去这一次已探索的视野，之后可重新探索 |
+| `power` | `PowerBonus > 0` | 电力破坏 |
+| `cash` | `Storage > 0` | 资金被盗（减半） |
+| `infantry_veteran` | 兵营标志（`GDIBarracks`/`NODBarracks`/`YuriBarracks`） | 之后生产的步兵出厂即老兵；不叠加；工程师、狗等不可升级单位不受影响 |
+| `vehicle_veteran` | `WeaponsFactory` | 之后生产的载具出厂即老兵（含直升机等）；不叠加 |
+| `unlock` | 作战实验室（`GATECH`/`NATECH`/`YATECH`） | 解锁该玩家的隐藏单位 |
+| `superweapon` | `SuperWeapon`/`SuperWeapon2` | 超武充能重置 |
+| `unknown` | 其他 | 无（复制中心、维修厂、指挥中心等不可被渗透） |
+
+`perception` 按 `role` 与 `effect` 选 EVA key：`radar`→`EVA_RadarSabotaged`/`EVA_BuildingInfRadarSabotaged`，`power`→`EVA_PowerSabotaged`/`EVA_EnemyBasePoweredDown`，`cash`→`EVA_CashStolen`/`EVA_BuildingInfCashStolen`，`infantry_veteran`/`vehicle_veteran`/`unlock`→`EVA_TechnologyStolen`/`EVA_NewTechnologyAcquired`，其余回落到 `EVA_BuildingInfiltrated`。`unlock` 的 EVA key 尚未实机核对。
+
+`superweapon_launched` 对超时空只发布 Type 4（目标/确认阶段）；Type 3 只是源点选择，可取消，不再作为发射事件。需要准备动作时另设 `superweapon_targeting`，不默认通知。
+
+`radar_event` 仍保留全部原始雷达记录；上述语义事件不替代雷达流，消费方按 canonical 源选择，避免同一事实重复通知。P0 实机验收步骤见 [EVA P0 源事件测试用例](eva-p0-tests.md)。

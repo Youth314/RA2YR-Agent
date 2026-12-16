@@ -43,13 +43,12 @@ const toolNames = preset => {
   return [...match[1].matchAll(/^ {16}- ([a-z_]+)$/gm)].map(result => result[1])
 }
 
-test('agent-facing MCP list is the migrated surface', () => {
+test('agent-facing MCP list is connect_seat and game_python', () => {
   const names = toolNames('preset-ra2yr')
-  assert.deepEqual(names.slice(0, 2), ['connect_seat', 'game_python'])
-  assert.deepEqual(names, ['connect_seat', 'game_python',
-    'list_actions', 'stop_action'])
+  assert.deepEqual(names, ['connect_seat', 'game_python'])
   for (const name of ['register_match', 'get_seat_keys', 'list_matches', 'start_match',
-    'stop_match', 'produce', 'place_building', 'query_units', 'order_units']) {
+    'stop_match', 'list_actions', 'stop_action', 'produce', 'place_building',
+    'query_units', 'order_units']) {
     assert.equal(names.includes(name), false, `agent must not see ${name}`)
   }
 })

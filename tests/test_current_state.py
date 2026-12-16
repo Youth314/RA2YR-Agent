@@ -14,10 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from ra2yr_agent.engine.observations import QueryValidationError
 from ra2yr_agent.engine.object_pool import UNIT_FIELDS
 from ra2yr_agent.engine.state import type_name, type_name_zh
-from ra2yr_agent.mcp.presentation import readable_value
 from ra2yr_agent.engine.unit_names import UNIT_NAMES_ZH
 from ra2yr_agent.engine_port import EnginePort, GameStage, Mission, Veterancy
-from ra2yr_agent.mcp.server import MCPServer
 
 
 def house(pointer=100, index=0, current=True, **kwargs):
@@ -82,7 +80,7 @@ class CurrentStateTests(unittest.TestCase):
         self.assertEqual(building["owner_house_id"], 1)
         self.assertFalse(building["is_mine"])
         self.assertEqual(building["garrison"], {"current": None, "maximum": None})
-        text = json.dumps(readable_value(result))
+        text = json.dumps(result, default=str)
         self.assertNotIn("987654", text)
         self.assertNotIn("pointer", text)
         self.assertNotIn("900", text)
@@ -421,31 +419,6 @@ class CurrentStateTests(unittest.TestCase):
         self.assertEqual(row["type_name"], "Mod Tank")
         self.assertIsNone(row["type_name_zh"])
 
-    def test_mcp_readable_enums_and_errors(self):
-        reader = Reader()
-        server = MCPServer(EnginePort(reader))
-
-        def call(name, arguments):
-            return server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                                  "params": {"name": name, "arguments": arguments}})["result"]
-
-        result = call("get_player_state", {})
-        self.assertFalse(result["isError"])
-        self.assertEqual(result["structuredContent"]["stage"], {"value": 2, "name": "IN_GAME"})
-        result = call("query_units", {"fields": ["*"]})
-        content = result["structuredContent"]
-        self.assertEqual(content["units"][0]["mission"], {"value": 2, "name": "MOVE"})
-        self.assertEqual(content["units"][0]["type_name"], "GI")
-        self.assertEqual(content["units"][0]["type_name_zh"], "美国大兵")
-        self.assertEqual(json.loads(result["content"][0]["text"]), content)
-        for name, arguments in (("refresh_state", {"force": 1}),
-                                ("get_game_info", {"limit": 1}),
-                                ("get_player_state", {"owner_id": 0}),
-                                ("query_units", []), ("get_current_state", {})):
-            with self.subTest(name=name, arguments=arguments):
-                self.assertTrue(call(name, arguments)["isError"])
-        reader.state.houses = []
-        self.assertTrue(call("get_player_state", {})["isError"])
 
 
 if __name__ == "__main__":

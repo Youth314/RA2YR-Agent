@@ -12,8 +12,6 @@ from test_current_state import Reader, unit
 from ra2yr_agent.engine_port import ActionError, EnginePort
 from ra2yr_agent.engine.ra2yrcpp.client import RA2YRCppError
 from ra2yr_agent.engine.ra2yrcpp.commands import RA2YRCppGameCommands
-from ra2yr_agent.mcp.catalog import build_catalog
-from ra2yr_agent.mcp.server import MCPServer
 from test_async_client import PROTO, requires_proto, FakeConnection, ack, poll
 from ra2yr_agent.engine.ra2yrcpp.async_client import RA2YRCppAsyncClient
 
@@ -251,15 +249,6 @@ class UnitOrderTests(unittest.TestCase):
             self.port.sell_buildings(building_ids=[mine])
         self.assertEqual(self.commands.calls, [])
 
-    def test_mcp_exposes_sell_buildings_as_its_own_tool(self):
-        mine = self._own_building()
-        server = MCPServer(self.port)
-        result = server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                                "params": {"name": "sell_buildings",
-                                           "arguments": {"building_ids": [mine]}}})
-        self.assertTrue(result["result"]["structuredContent"]["submitted"])
-        self.assertEqual(result["result"]["structuredContent"]["action"], "sell")
-
     def test_repair_state_is_explicit_never_a_toggle(self):
         mine = self._own_building()
         for on in (True, False, True):
@@ -278,20 +267,6 @@ class UnitOrderTests(unittest.TestCase):
             with self.subTest(ids=ids), self.assertRaises(ValueError):
                 self.port.set_building_repair(building_ids=ids, on=True)
         self.assertEqual(self.commands.repairs, [])
-
-    def test_mcp_exposes_repair_with_an_explicit_state(self):
-        mine = self._own_building()
-        server = MCPServer(self.port)
-        def call(**arguments):
-            return server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                                  "params": {"name": "set_building_repair",
-                                             "arguments": arguments}})["result"]
-        result = call(building_ids=[mine], on=True)
-        self.assertEqual(result["structuredContent"],
-                         {"on": True, "building_ids": [mine], "submitted": True})
-        self.assertTrue(call(building_ids=[mine])["isError"])
-        self.assertTrue(call(building_ids=[mine], on=True, action="toggle")["isError"])
-
 
     def test_primary_factory_targets_one_owned_building(self):
         mine = self._own_building()
@@ -313,15 +288,6 @@ class UnitOrderTests(unittest.TestCase):
         self.assertEqual(self.port.set_primary_factory(building_id=mine),
                          {"building_id": mine, "submitted": True, "changed": False})
         self.assertEqual(self.commands.primaries, [])
-
-    def test_mcp_exposes_primary_factory(self):
-        mine = self._own_building()
-        server = MCPServer(self.port)
-        result = server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                                "params": {"name": "set_primary_factory",
-                                           "arguments": {"building_id": mine}}})["result"]
-        self.assertTrue(result["structuredContent"]["submitted"])
-
 
     def test_rally_point_needs_an_owned_building_inside_the_map(self):
         mine = self._own_building()
@@ -358,27 +324,6 @@ class UnitOrderTests(unittest.TestCase):
         for bad in (self.own, self.building, 999999, True, -1):
             with self.subTest(building_id=bad), self.assertRaises(ValueError):
                 self.port.unload_building(building_id=bad)
-
-    def test_mcp_uses_the_same_port_methods_and_rejects_missing_or_extra_fields(self):
-        server = MCPServer(self.port)
-        def call(name, **args):
-            return server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                                  "params": {"name": name, "arguments": args}})["result"]
-        result = call("order_units", unit_ids=[self.own], action="stop")
-        self.assertTrue(result["structuredContent"]["submitted"])
-        self.assertTrue(call("order_units", unit_ids=[self.own])["isError"])
-        self.assertTrue(call("order_units", unit_ids=[self.own], action="stop", x=1)["isError"])
-        self.assertTrue(call("order_units", unit_ids=[self.enemy], action="stop")["isError"])
-        # Common receipt cautions defer to each tool's declared result semantics.
-        instruction = server.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize",
-                                     "params": {"protocolVersion": "2025-06-18"}})
-        self.assertIn("观测是快照", instruction["result"]["instructions"])
-        self.assertIn("派发回执不代表效果已经发生", instruction["result"]["instructions"])
-        for name in ("order_units", "order_units_to_target", "order_units_to_cell"):
-            tool = next(t for t in build_catalog().tools if t["name"] == name)
-            self.assertFalse(tool["inputSchema"]["additionalProperties"])
-            self.assertNotIn("fire-and-forget", tool["description"])
-
 
 @requires_proto
 class WireTests(unittest.TestCase):

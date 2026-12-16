@@ -60,7 +60,7 @@ dsh plugin add "$PWD/harness-plugins/dsh/dsh-ra2yr-agent" --profile web
 5. 点「启动对局」启动本局所有实例；起局只启动游戏进程，不要求席位已连接，席位可以稍后 `connect_seat`；游戏工具本身仍要求先绑定席位；
 6. 自然结束需收到所有席位的 `match_ended` 并确认所有进程已退出；若实例仍运行，在面板点「停止对局」或「强制停止」。显式停止也只有在所有实例确认停止后才清理席位钥匙和绑定。重新准备过目录或注册状态异常时，点「重置注册」：面板会结束所有已注册对局、作废旧密钥，并按当前配置重新注册。需要换人时，把该席位当前钥匙交给新会话，由它 `connect_seat` 接管。
 
-对局生命周期由设置页在 profile 根连接上直接调用，不经过 agent 工具；因此玩家会话看不到也不需要 `register_match`、`start_match`、`stop_match`、`get_seat_keys` 或 `list_matches`。
+对局生命周期由设置页在 profile 根连接上通过 MCP 调用，不经过 agent 工具；因此玩家会话看不到也不需要 `register_match`、`start_match`、`stop_match`、`get_seat_keys` 或 `list_matches`。
 
 `get_seat_keys` 始终返回每个席位当前有效的钥匙，不轮换、不改变持有者；连接成功后会换发新钥匙，旧钥匙立即失效。成功接管后绑定持续有效，普通游戏工具调用无需重复 `connect_seat`；同一会话用新钥匙再次接管自己的席位会再次轮换钥匙，但不会产生接管通知。被其他会话接管的旧持有者在下一次调用时得到 `seat_taken_over`；同一场对局里一个会话只控制一个席位。单席位结束不会清除其他席位的授权；本局所有席位结束且进程全停后才清理整场凭证与绑定。
 
@@ -68,8 +68,8 @@ dsh plugin add "$PWD/harness-plugins/dsh/dsh-ra2yr-agent" --profile web
 
 「RA2YR 对战」（`id: ra2yr`）是唯一的游戏预设。它挂载 persona、compaction、`agent-instructions`、`tool-fs`、`tool-fs-search`、`tool-bash`、`tool-jobs`、`tool-web` 和本包 `tools` 行：
 
-- `tools` 只发布 `connect_seat`、`game_python`，以及迁移期仍保留的旧 Action 工具；注册、启动、停止、列对局与读钥匙这些对局管理工具不发布。
-- 联网检索由预设自己挂载的 `tool-web` 提供，发布 `web_search` 与 `web_fetch`；它们复用 profile 的 `web` 服务与搜索 provider，不经过本 MCP，也不受游戏 Action 开关控制。
+- `tools` 只发布 `connect_seat` 和 `game_python`；注册、启动、停止、列对局与读钥匙这 5 个对局管理工具仍定义在 MCP 服务中，但只由设置页通过 profile 根连接调用，不发布给玩家会话。
+- 联网检索由预设自己挂载的 `tool-web` 提供，发布 `web_search` 与 `web_fetch`；它们复用 profile 的 `web` 服务与搜索 provider，不经过本 MCP。
 - 会话拥有自己的长期工作区（DSH 会话工作目录）。工作区里的 `AGENTS.md` 作为基线上下文进入请求，`notes/` 与 `helpers/` 分别保存长期经验和可复用 Python。
 - 文件沙箱保持启用：`sandbox-policy` 按会话 cwd 解析 `workspace-write` 根，bash 与文件工具被限制在该工作区内；需要超出工作区的写操作由 DSH 审批策略处理。
 - 不再有主持预设、`spawn_player`、`send_message`/子代理控制工具，也不再有共享学习仓库；学习与维护由人在 DSH 里完成。
@@ -102,11 +102,11 @@ python3 -m unittest discover -s tests -p 'test_ra2yr_observation_smoke.py' -v
 
 ### DSH 内发现与实机读取
 
-连接成功后，工具带有 `mcp__ra2yr__` 前缀，例如 `mcp__ra2yr__query_units`、`mcp__ra2yr__order_units_to_cell`。`ra2yr` 来自配置的 `serverName`，不是远端服务自报名称。工具语义与参数以 [EnginePort 游戏接口](../engine/README.md)和[游戏进程生命周期接口](../runtime/game-process.md)为准；服务源码变更后需重启 MCP 子进程并重新发现工具，已有进程不会自动获得新接口。
+连接成功后，工具带有 `mcp__ra2yr__` 前缀，例如 `mcp__ra2yr__connect_seat`、`mcp__ra2yr__game_python`。`ra2yr` 来自配置的 `serverName`，不是远端服务自报名称。工具语义与参数以 [game_python API](../engine/ui/game-python-api.md)和[游戏进程生命周期接口](../runtime/game-process.md)为准；服务源码变更后需重启 MCP 子进程并重新发现工具，已有进程不会自动获得新接口。
 
 在游戏服务就绪后，让模型执行：
 
-> 调用 ra2yr 的游戏信息、己方状态、己方单位和建筑查询，只读取信息。告诉我对局阶段、国家、资金、电力及己方单位和建筑摘要，注明各次观测帧号。
+> 用 `game_python` 调用 `game.observe.game_info()`、`game.observe.player_state()`、`game.observe.units()` 和 `game.observe.buildings()`，只读取信息。告诉我对局阶段、国家、资金、电力及己方单位和建筑摘要，注明各次观测帧号。
 
 确认实际发生工具调用，返回没有错误，再与游戏画面对照。连续调用可能跨帧；同帧只复用完整转换及对象池更新，仍需读取游戏状态探测帧号。接口字段、未知值和可见性限制以 [EnginePort 说明](../engine/README.md)为准。
 
@@ -114,7 +114,7 @@ python3 -m unittest discover -s tests -p 'test_ra2yr_observation_smoke.py' -v
 
 重启 Host 后新建两个会话，一个选「RA2YR 对战」，一个保持默认预设，分别核对：
 
-1. 对战会话只包含 `connect_seat`、`game_python`、迁移期 Action 工具，以及工作区文件、文件检索、bash、后台任务与联网检索工具；默认预设会话不包含游戏工具。
+1. 对战会话只包含 `connect_seat`、`game_python`，以及工作区文件、文件检索、bash、后台任务与联网检索工具；默认预设会话不包含游戏工具。
 2. 对战会话保留 identity、persona、游戏说明、工作区的 `AGENTS.md` 与 web 工具说明，不包含 CodeGraph、GitHub MCP 或 MCP resources 段落；默认预设保持原样。
 3. 在对战会话开始对话后，会话日志里最新一条 `request/header` 记录的工具集与第 1 条一致；工具可见性以实际请求为准，不以界面上出现的配置为准。
 
@@ -129,6 +129,6 @@ python3 -m unittest discover -s tests -p 'test_ra2yr_observation_smoke.py' -v
 - stdout 必须只包含 MCP JSON-RPC；调试信息使用 stderr。不要在启动命令前后加入会向 stdout 打印提示的 shell 包装。
 - DSH 默认可重连失去连接的 MCP 服务。Python 进程重启会重建对象池，之前记录的对象 ID 不可跨进程沿用，应重新查询。
 
-内置游戏工具仍采用预设显式名单；`game_python` 是脚本入口，`code`/`file` 由受控 worker 执行，不接受绕过工作的路径。生产、放置、产线控制和单位命令会改变当前对局。
+游戏工具仍采用预设显式名单；`game_python` 是脚本入口，`code`/`file` 由受控 worker 执行，不接受绕过工作区的路径。生产、放置、产线控制和单位命令会改变当前对局。
 
 服务端事件由 [dsh-ra2yr-agent](../../harness-plugins/dsh/dsh-ra2yr-agent/README.md) 接收：它取代官方 mcp-client 连到同一个服务，把 `notifications/message` 按队列策略投递给游戏会话。投递策略与配置项见该包的 README 与 `cordis.patch.yml`。

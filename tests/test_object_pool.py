@@ -11,7 +11,6 @@ from test_current_state import Reader, house, unit
 from ra2yr_agent.engine.observations import QueryValidationError
 from ra2yr_agent.engine.object_pool import ObjectPool
 from ra2yr_agent.engine_port import EnginePort
-from ra2yr_agent.mcp.server import MCPServer
 
 
 class ObjectPoolTests(unittest.TestCase):
@@ -313,24 +312,6 @@ class ObjectPoolTests(unittest.TestCase):
         reader.state.objects[0].unique_id = 999
         row = engine.query_units()["units"][0]
         self.assertNotEqual(row["id"], original_id)
-
-    def test_mcp_refreshes_once_per_query_and_serializes_readable_enums(self):
-        reader, engine = self.make_engine()
-        server = MCPServer(engine_port=engine)
-        for frame in (42, 43):
-            reader.state.current_frame = frame
-            response = server.handle({
-                "jsonrpc": "2.0", "id": frame, "method": "tools/call",
-                "params": {"name": "query_units", "arguments": {"fields": ["*"]}},
-            })
-            self.assertFalse(response["result"]["isError"])
-            data = json.loads(response["result"]["content"][0]["text"])
-            self.assertEqual(data["frame"], frame)
-            self.assertEqual(data["returned"], 1)
-            self.assertEqual(data["units"][0]["mission"], {"value": 2, "name": "MOVE"})
-            self.assertEqual(response["result"]["structuredContent"], data)
-        self.assertEqual(reader.calls, ["game_state", "map_data", "object_diff"] * 2)
-
 
 class ObjectDiffPoolTests(unittest.TestCase):
     @staticmethod

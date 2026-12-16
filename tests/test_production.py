@@ -173,7 +173,7 @@ class PortCommandTests(unittest.TestCase):
     def test_units_queue_with_a_single_call(self):
         port, commands = self.make_port()
         result = port.produce(type="GI", count=3)
-        self.assertEqual(result["confirmed"], 3)
+        self.assertEqual(result["enqueued"], 3)
         self.assertEqual(result["line"], "infantry")
         self.assertEqual(commands.calls[0]["action"], "produce")
         self.assertEqual(commands.calls[0]["pointer"], 901)
@@ -258,6 +258,13 @@ class PortCommandTests(unittest.TestCase):
         }
         with self.assertRaisesRegex(ValueError, "proximity=False"):
             port.place_building(type="GAPOWR", x=1, y=2)
+
+    def test_list_buildable_fields_selects_item_fields(self):
+        port, _ = self.make_port()
+        result = port.list_buildable(fields=["type_id", "line"])
+        self.assertEqual(set(result["items"][0]), {"type_id", "line"})
+        with self.assertRaisesRegex(ValueError, "unknown buildable fields"):
+            port.list_buildable(fields=["id"])
 
     def test_place_query_returns_legal_cells_and_verdicts(self):
         types = catalog((900, "GAPOWR", "Allied Power Plant"))

@@ -1,4 +1,4 @@
-"""Notices (Action -> host) and game events (engine -> Actions) stay separate."""
+"""Engine notices and raw game events stay separate."""
 from __future__ import annotations
 
 import io
@@ -10,10 +10,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from test_current_state import Reader
-from ra2yr_agent.actions import ACTION_NAMES
-from ra2yr_agent.actions.default.events import ACTIONS as EVENT_ACTIONS, BUILDING_READY
 from ra2yr_agent.engine.ra2yrcpp.events import RADAR_EVENT_NAMES, RadarEventFilter
-from ra2yr_agent.mcp.config import ToolSettings
 from ra2yr_agent.engine_port import EnginePort
 from ra2yr_agent.mcp.catalog import build_catalog
 from ra2yr_agent.mcp.server import MCPServer
@@ -134,173 +131,6 @@ class SubscribeEventsTests(unittest.TestCase):
         self.assertEqual(sent, [])
 
 
-class BuildingReadyActionTests(unittest.TestCase):
-    def test_the_catalog_turns_a_game_event_into_a_notice(self):
-        sent = []
-        port = EnginePort(Reader(), notice_sink=sent.append)
-        catalog = build_catalog()
-        catalog.install(port)
-        try:
-            port._deliver_event({"event": BUILDING_READY, "frame": 4321,
-                                 "data": {"type_id": "GAPOWR",
-                                          "type_name": "Allied Power Plant",
-                                          "line": "structures", "house_id": 0,
-                                          "unrelated": "dropped"},
-                                 "interrupt": False})
-            port._deliver_event({"event": "something_else", "frame": 1,
-                                 "data": {}, "interrupt": False})
-        finally:
-            catalog.close()
-        self.assertEqual(len(sent), 1)
-        self.assertEqual(sent[0]["notice"], BUILDING_READY)
-        self.assertEqual(sent[0]["frame"], 4321)
-        self.assertEqual(sent[0]["data"]["type_id"], "GAPOWR")
-        self.assertEqual(sent[0]["data"]["house_id"], 0)
-        self.assertIsInstance(sent[0]["data"]["house_id"], int)
-        self.assertNotIn("unrelated", sent[0]["data"])
-
-    def test_after_close_no_further_notice_is_produced(self):
-        sent = []
-        port = EnginePort(Reader(), notice_sink=sent.append)
-        catalog = build_catalog()
-        catalog.install(port)
-        catalog.close()
-        port._deliver_event({"event": BUILDING_READY, "frame": 1, "data": {},
-                             "interrupt": False})
-        self.assertEqual(sent, [])
-
-
-class EventActionTests(unittest.TestCase):
-    def install(self, disabled=()):
-        self.sent = []
-        port = EnginePort(Reader(), notice_sink=self.sent.append)
-        self.addCleanup(port.close)
-        settings = ToolSettings(enabled=ACTION_NAMES - set(disabled),
-                                disabled=frozenset(disabled), source="test")
-        catalog = build_catalog(settings)
-        catalog.install(port)
-        self.addCleanup(catalog.close)
-        return port, catalog
-
-    def deliver(self, port, name, data):
-        port._deliver_event({"event": name, "frame": 4321, "data": data,
-                             "interrupt": True})
-
-    def test_notice_fields_and_urgency_are_action_policy(self):
-        cases = [
-            ("unit_lost", {"house_id": 2.0, "type_id": "MTNK",
-                           "type_name": "Grizzly Tank", "kind": "unit",
-                           "cell_x": 12.0, "cell_y": 30.0}, False),
-            ("player_defeated", {"house_id": 2.0, "is_local": True}, True),
-            ("player_defeated", {"house_id": 3.0, "is_local": False}, False),
-            ("player_defeated", {"house_id": 3.0}, False),
-            ("player_defeated", {"is_local": "true"}, False),
-            ("player_defeated", {"is_local": 1}, False),
-            ("unit_ready", {"house_id": 2.0, "type_id": "MTNK",
-                            "type_name": "Grizzly Tank", "line": "vehicles"}, False),
-            ("low_power", {"house_id": 2.0, "low_power": True,
-                           "power_output": 100.0, "power_drain": 150.0}, False),
-            ("power_restored", {"house_id": 2.0, "low_power": False,
-                                "power_output": 300.0, "power_drain": 150.0}, False),
-            ("production_out_of_funds", {"house_id": 2.0, "line": "vehicles", "paused": True,
-                                   "type_id": "MTNK", "type_name": "Grizzly Tank"}, False),
-            ("production_funds_restored", {"house_id": 2.0, "line": "vehicles", "paused": False,
-                                    "type_id": "MTNK", "type_name": "Grizzly Tank"}, False),
-            ("building_under_attack", {"house_id": 2.0, "type_id": "GAPOWR",
-                                       "type_name": "Allied Power Plant",
-                                       "cell_x": 12.0, "cell_y": 30.0}, False),
-            ("harvester_under_attack", {"house_id": 2.0, "type_id": "CMIN",
-                                        "type_name": "War Miner", "kind": "vehicle",
-                                        "cell_x": 4.0, "cell_y": 9.0}, False),
-            ("building_destroyed", {"house_id": 2.0, "type_id": "GAPOWR",
-                                    "type_name": "Allied Power Plant",
-                                    "cell_x": 12.0, "cell_y": 30.0}, False),
-            ("superweapon_ready", {"house_id": 2.0, "type": 10.0, "id": "ForceShieldSpecial"},
-             False),
-            ("superweapon_launched", {"house_id": 3.0, "type": 0.0, "id": "NukeSpecial"},
-             False),
-        ]
-        for name in ("match_loading", "match_started", "match_ended"):
-            cases.append((name, {"match_id": 7.0, "stage": name,
-                                 "house_id": 2.0, "result": "victory"},
-                          name == "match_ended"))
-        port, _ = self.install()
-        for name, payload, urgent in cases:
-            with self.subTest(event=name, payload=payload):
-                self.deliver(port, name, {**payload, "unrelated": "dropped",
-                                          "pointer_self": 123, "line": "vehicles"})
-                notice = self.sent[-1]
-                self.assertEqual(notice["notice"], name)
-                self.assertEqual(notice["frame"], 4321)
-                self.assertEqual(notice["data"], payload)
-                self.assertIs(notice["urgent"], urgent)
-                for key in ("house_id", "match_id", "cell_x", "cell_y", "type"):
-                    if key in payload:
-                        self.assertIsInstance(notice["data"][key], int)
-        self.assertEqual(len(self.sent), len(cases))
-
-    def test_missing_fields_and_non_mapping_payloads_still_notify(self):
-        port, _ = self.install()
-        for action in EVENT_ACTIONS:
-            if action.name == "superweapon_activated":
-                # This handler needs type 13; its payload contract is covered below.
-                continue
-            for name in action.events:
-                for payload in ({}, None, [], "invalid"):
-                    with self.subTest(event=name, payload=payload):
-                        self.deliver(port, name, payload)
-                        self.assertEqual(self.sent[-1]["data"], {})
-                        self.assertEqual(self.sent[-1]["notice"], name)
-                        self.assertIs(self.sent[-1]["urgent"], name == "match_ended")
-
-    def test_superweapon_activated_notice_carries_target_cell(self):
-        port, _ = self.install()
-        self.deliver(port, "radar_event", {"type": 13.0, "cell_x": 12.0,
-                                           "cell_y": 30.0,
-                                           "name": "superweapon_activated"})
-        self.assertEqual(len(self.sent), 1)
-        self.assertEqual(self.sent[0]["notice"], "superweapon_activated")
-        self.assertEqual(self.sent[0]["data"],
-                         {"cell_x": 12, "cell_y": 30})
-        self.assertEqual(self.sent[0]["frame"], 4321)
-        self.deliver(port, "radar_event", {"type": 12.0, "cell_x": 1.0,
-                                           "cell_y": 2.0, "name": "superweapon_detected"})
-        self.assertEqual(len(self.sent), 1)
-        port, _ = self.install(disabled=("superweapon_activated",))
-        self.deliver(port, "radar_event", {"type": 13.0, "cell_x": 12.0,
-                                           "cell_y": 30.0})
-        self.assertEqual(self.sent, [])
-
-    def test_each_disabled_action_stops_only_its_own_notices(self):
-        for disabled in EVENT_ACTIONS:
-            with self.subTest(action=disabled.name):
-                port, _ = self.install(disabled=(disabled.name,))
-                expected = []
-                for action in EVENT_ACTIONS:
-                    if action.name == "superweapon_activated":
-                        continue
-                    for name in action.events:
-                        self.deliver(port, name, {})
-                        if action is not disabled:
-                            expected.append(name)
-                self.assertEqual([item["notice"] for item in self.sent], expected)
-
-    def test_unknown_events_are_ignored(self):
-        port, _ = self.install()
-        for name in ("unknown", "match_lifecycle", "building_ready"):
-            self.deliver(port, name, {})
-        self.assertEqual(self.sent, [])
-
-    def test_close_unsubscribes_all_event_actions(self):
-        port, catalog = self.install()
-        catalog.close()
-        catalog.close()
-        for action in EVENT_ACTIONS:
-            for name in action.events:
-                self.deliver(port, name, {})
-        self.assertEqual(self.sent, [])
-
-
 class RadarEventTests(unittest.TestCase):
     """The native hook fires before the engine suppresses repeats, so the decode
     layer names each type and collapses the burst the player never saw."""
@@ -393,7 +223,7 @@ class McpNoticeTests(unittest.TestCase):
     def frames(self, stream):
         return [json.loads(line) for line in stream.getvalue().splitlines() if line]
 
-    def test_an_action_notice_reaches_the_client(self):
+    def test_a_game_notice_reaches_the_client(self):
         server, stream = self.server()
         port = server._port()
         port.notify_agent(notice="building_ready", data={"line": "structures"})

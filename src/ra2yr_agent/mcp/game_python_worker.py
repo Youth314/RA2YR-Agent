@@ -7,6 +7,7 @@ import contextlib
 import io
 import json
 import os
+import select
 import sys
 import traceback
 
@@ -18,6 +19,7 @@ class Rpc:
         self._next = 0
         self._out = sys.__stdout__
         self._in = sys.__stdin__
+        self.timeout: float | None = None
 
     def call(self, method: str, params: dict | None = None):
         self._next += 1
@@ -25,6 +27,10 @@ class Rpc:
                    "params": params or {}}
         self._out.write(json.dumps(request) + "\n")
         self._out.flush()
+        if self.timeout is not None:
+            ready, _, _ = select.select([self._in], [], [], max(0.1, self.timeout))
+            if not ready:
+                raise RuntimeError("game_python RPC timed out")
         line = self._in.readline()
         if not line:
             raise RuntimeError("parent closed the RPC channel")
@@ -89,10 +95,16 @@ class Events:
     def __init__(self, rpc: Rpc) -> None:
         self._rpc = rpc
 
-    def subscribe(self, name, types=None, where=None, cooldown_frames=0):
+    def subscribe(self, name, types=None, where=None, cooldown_frames=0,
+                  wake=True):
         return self._rpc.call("events.subscribe", {
             "name": name, "types": types, "where": where,
-            "cooldown_frames": cooldown_frames})
+            "cooldown_frames": cooldown_frames, "wake": wake})
+
+    def poll(self, after_id=0, limit=100, types=None, where=None):
+        return self._rpc.call("events.poll", {
+            "after_id": after_id, "limit": limit,
+            "types": types, "where": where})
 
     def unsubscribe(self, name):
         return self._rpc.call("events.unsubscribe", {"name": name})
@@ -100,53 +112,65 @@ class Events:
     def list(self):
         return self._rpc.call("events.list")
 
+    def mute(self, name, on=True):
+        return self._rpc.call("events.mute", {"name": name, "on": on})
+
+    def list_mutes(self):
+        return self._rpc.call("events.mutes")
+
+
+def _batch(ids, group, key="unit_ids"):
+    """Explicit public IDs or one session group name; the worker resolves it."""
+    if (ids is None) == (group is None):
+        raise ValueError("provide exactly one of unit_ids or group")
+    if group is not None:
+        return {"group": str(group)}
+    return {key: list(ids)}
+
 
 class Commands:
     def __init__(self, rpc: Rpc) -> None:
         self._rpc = rpc
 
-    def move(self, unit_ids, cell):
-        return self._rpc.call("commands.move", {"unit_ids": list(unit_ids),
-                                                 "cell": list(cell)})
+    def move(self, unit_ids=None, cell=None, group=None):
+        return self._rpc.call("commands.move", _batch(unit_ids, group) | {
+            "cell": list(cell)})
 
-    def force_move(self, objects, cell=None, target_id=None):
-        return self._rpc.call("commands.force_move", {
-            "object_ids": list(objects),
+    def force_move(self, objects=None, cell=None, target_id=None, group=None):
+        return self._rpc.call("commands.force_move", _batch(objects, group, "object_ids") | {
             "cell": None if cell is None else list(cell),
             "target_id": target_id})
 
-    def attack(self, objects, target_id):
-        return self._rpc.call("commands.attack", {"object_ids": list(objects),
-                                                   "target_id": target_id})
+    def attack(self, objects=None, target_id=None, group=None):
+        return self._rpc.call("commands.attack", _batch(objects, group, "object_ids") | {
+            "target_id": target_id})
 
-    def force_attack(self, objects, cell=None, target_id=None):
-        return self._rpc.call("commands.force_attack", {
-            "object_ids": list(objects),
+    def force_attack(self, objects=None, cell=None, target_id=None, group=None):
+        return self._rpc.call("commands.force_attack", _batch(objects, group, "object_ids") | {
             "cell": None if cell is None else list(cell),
             "target_id": target_id})
 
-    def attack_move(self, unit_ids, cell):
-        return self._rpc.call("commands.attack_move", {
-            "unit_ids": list(unit_ids), "cell": list(cell)})
+    def attack_move(self, unit_ids=None, cell=None, group=None):
+        return self._rpc.call("commands.attack_move", _batch(unit_ids, group) | {
+            "cell": list(cell)})
 
-    def guard(self, unit_ids, cell=None, target_id=None):
-        return self._rpc.call("commands.guard", {
-            "unit_ids": list(unit_ids),
+    def guard(self, unit_ids=None, cell=None, target_id=None, group=None):
+        return self._rpc.call("commands.guard", _batch(unit_ids, group) | {
             "cell": None if cell is None else list(cell),
             "target_id": target_id})
 
-    def stop(self, objects):
-        return self._rpc.call("commands.stop", {"object_ids": list(objects)})
+    def stop(self, objects=None, group=None):
+        return self._rpc.call("commands.stop", _batch(objects, group, "object_ids"))
 
-    def deploy(self, objects):
-        return self._rpc.call("commands.deploy", {"object_ids": list(objects)})
+    def deploy(self, objects=None, group=None):
+        return self._rpc.call("commands.deploy", _batch(objects, group, "object_ids"))
 
-    def scatter(self, objects):
-        return self._rpc.call("commands.scatter", {"object_ids": list(objects)})
+    def scatter(self, objects=None, group=None):
+        return self._rpc.call("commands.scatter", _batch(objects, group, "object_ids"))
 
-    def enter(self, unit_ids, target_id):
-        return self._rpc.call("commands.enter", {"unit_ids": list(unit_ids),
-                                                  "target_id": target_id})
+    def enter(self, unit_ids=None, target_id=None, group=None):
+        return self._rpc.call("commands.enter", _batch(unit_ids, group) | {
+            "target_id": target_id})
 
     def repair(self, building_ids, on=True):
         return self._rpc.call("commands.repair", {
@@ -176,9 +200,12 @@ class Commands:
     def resume(self, type):
         return self._rpc.call("commands.resume", {"type": type})
 
-    def cancel(self, type, all=False):
-        return self._rpc.call("commands.cancel", {"type": type,
-                                                   "all": bool(all)})
+    def cancel(self, type):
+        return self._rpc.call("commands.cancel", {"type": type})
+
+    def dequeue(self, type, count=1):
+        return self._rpc.call("commands.dequeue", {"type": type,
+                                                    "count": int(count)})
 
     def place(self, type, cell):
         return self._rpc.call("commands.place", {"type": type,
@@ -206,10 +233,9 @@ class Commands:
             "text": text, "slot": slot,
             "cell": None if cell is None else list(cell)})
 
-    def path(self, unit_ids, points, loop=False):
-        return self._rpc.call("commands.path", {
-            "unit_ids": list(unit_ids), "points": list(points),
-            "loop": bool(loop)})
+    def path(self, unit_ids=None, points=None, loop=False, group=None):
+        return self._rpc.call("commands.path", _batch(unit_ids, group) | {
+            "points": list(points), "loop": bool(loop)})
 
 
 class Orders:
@@ -477,6 +503,7 @@ def main() -> int:
         user_out, user_err = io.StringIO(), io.StringIO()
         payload = {"type": "result", "run_id": run_id, "ok": True,
                    "stdout": "", "stderr": "", "exception": None}
+        rpc.timeout = request.get("rpc_timeout")
         try:
             source = request.get("code")
             filename = "<game_python>"

@@ -11,8 +11,6 @@ import unittest
 from unittest.mock import call, patch
 
 from scripts import release, setup
-from ra2yr_agent.actions import ACTION_NAMES
-from ra2yr_agent.mcp.config import load_settings
 from ra2yr_agent.paths import AREAS, AgentHome, HOME_ENV
 
 
@@ -44,9 +42,7 @@ class SetupTests(unittest.TestCase):
             "artifacts_dir": str(self.base / "artifacts"),
             "windows_python": "python.exe",
         }), encoding="utf-8")
-        actions = self.base / "actions.json"
-        actions.write_text('{"default": false, "tools": {}}\n', encoding="utf-8")
-        return game, actions
+        return game
 
     def test_init_creates_all_areas_and_templates(self):
         self.assertFalse(self.home.root.exists())
@@ -60,24 +56,15 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(game["windows_python"], "python.exe")
         for key in ("source_dir", "spawner_archive", "map_file"):
             self.assertIn(key, game)
-        self.assertEqual(json.loads(self.config("actions.local.json").read_text()),
-                         {"default": True, "tools": {}})
-
-    def test_init_enables_every_builtin_action(self):
-        self.assertEqual(self.main("init"), 0)
-        settings = load_settings(self.config("actions.local.json"))
-        self.assertTrue(ACTION_NAMES)
-        self.assertEqual(settings.enabled, ACTION_NAMES)
-        self.assertEqual(settings.disabled, frozenset())
+        self.assertFalse(self.config("actions.local.json").exists())
 
     def test_second_init_preserves_existing_configuration_bytes(self):
         self.assertEqual(self.main("init"), 0)
-        expected = {"game-runtime.local.json": b"user-owned game data\n",
-                    "actions.local.json": b'{"default":false}\n'}
+        expected = {"game-runtime.local.json": b"user-owned game data\n"}
         for name, data in expected.items():
             self.config(name).write_bytes(data)
         self.assertEqual(self.main("init"), 0)
-        self.assertEqual(self.stdout.getvalue().count("preserved "), 2)
+        self.assertEqual(self.stdout.getvalue().count("preserved "), 1)
         for name, data in expected.items():
             self.assertEqual(self.config(name).read_bytes(), data)
 
@@ -127,7 +114,7 @@ class SetupTests(unittest.TestCase):
         self.home.directory("config", create=True)
         outside = self.base / "keep.json"
         outside.write_bytes(b"keep")
-        for name in ("game-runtime.local.json", "actions.local.json"):
+        for name in ("game-runtime.local.json",):
             with self.subTest(name=name):
                 alias = self.home.root / "config" / name
                 alias.symlink_to(outside)
@@ -140,66 +127,45 @@ class SetupTests(unittest.TestCase):
                     alias.unlink()
 
     def test_import_requires_explicit_confirmation(self):
-        game, actions = self.import_sources()
-        before = {p: p.read_bytes() for p in (game, actions)}
-        for option, source in (("--import-config", game), ("--import-actions", actions)):
-            with self.subTest(option=option):
-                self.assertNotEqual(self.main("init", option, str(source)), 0)
-                self.assertIn("--confirm-import", self.stderr.getvalue())
-                self.assertFalse(self.home.root.exists())
-        self.assertEqual({p: p.read_bytes() for p in before}, before)
+        game = self.import_sources()
+        before = game.read_bytes()
+        self.assertNotEqual(self.main("init", "--import-config", str(game)), 0)
+        self.assertIn("--confirm-import", self.stderr.getvalue())
+        self.assertFalse(self.home.root.exists())
+        self.assertEqual(game.read_bytes(), before)
 
     def test_confirmed_import_copies_exact_bytes_and_preserves_sources(self):
-        game, actions = self.import_sources()
-        before = {p: p.read_bytes() for p in (game, actions)}
+        game = self.import_sources()
+        before = game.read_bytes()
         self.assertEqual(self.main("init", "--import-config", str(game),
-                                   "--import-actions", str(actions), "--confirm-import"), 0)
-        for source, name in ((game, "game-runtime.local.json"), (actions, "actions.local.json")):
-            self.assertEqual(self.config(name).read_bytes(), before[source])
-            self.assertEqual(source.read_bytes(), before[source])
-
-    def test_import_actions_validates_against_packaged_actions_only(self):
-        # A stray home learning tree must never be loaded by the importer.
-        other = self.base / "unrelated-home" / "learning" / "actions"
-        other.mkdir(parents=True)
-        (other / "broken.py").write_text("raise RuntimeError('unrelated HOME must not be loaded')\n")
-        actions = self.base / "actions.json"
-        actions.write_text('{"default": true, "tools": {}}')
-        with patch.dict(os.environ, {HOME_ENV: str(other.parents[1])}):
-            self.assertEqual(self.main("--home", str(self.home.root), "init", "--import-actions",
-                                       str(actions), "--confirm-import"), 0)
-        self.assertEqual(self.config("actions.local.json").read_bytes(), actions.read_bytes())
+                                   "--confirm-import"), 0)
+        self.assertEqual(self.config("game-runtime.local.json").read_bytes(), before)
+        self.assertEqual(game.read_bytes(), before)
 
     def test_import_never_overwrites_existing_files(self):
-        game, actions = self.import_sources()
-        for name, option, source in (("game-runtime.local.json", "--import-config", game),
-                                     ("actions.local.json", "--import-actions", actions)):
-            with self.subTest(name=name):
-                home = AgentHome(self.base / name)
-                destination = home.file("config", name, create_parent=True)
-                destination.write_bytes(b"user data")
-                self.assertNotEqual(self.main("--home", str(home.root), "init", option,
-                                              str(source), "--confirm-import"), 0)
-                self.assertEqual(destination.read_bytes(), b"user data")
-                self.assertEqual(list(home.root.iterdir()), [destination.parent])
-                self.assertEqual(list(destination.parent.iterdir()), [destination])
+        game = self.import_sources()
+        name, option, source = "game-runtime.local.json", "--import-config", game
+        home = AgentHome(self.base / name)
+        destination = home.file("config", name, create_parent=True)
+        destination.write_bytes(b"user data")
+        self.assertNotEqual(self.main("--home", str(home.root), "init", option,
+                                      str(source), "--confirm-import"), 0)
+        self.assertEqual(destination.read_bytes(), b"user data")
+        self.assertEqual(list(home.root.iterdir()), [destination.parent])
+        self.assertEqual(list(destination.parent.iterdir()), [destination])
 
     def test_invalid_imports_do_not_partially_initialize(self):
-        game, actions = self.import_sources()
+        game = self.import_sources()
         valid_game = game.read_bytes()
-        cases = ((game, b"{"), (game, b"[]"), (game, b"{}"),
-                 (actions, b"{"), (actions, b"[]"),
-                 (actions, b'{"default":"yes"}'),
-                 (actions, b'{"tools":{"not-a-real-action":true}}'))
-        for source, data in cases:
-            with self.subTest(source=source.name, data=data):
-                game.write_bytes(valid_game)
-                actions.write_bytes(b'{"default":true}')
-                source.write_bytes(data)
+        cases = (b"{", b"[]", b"{}")
+        for data in cases:
+            with self.subTest(data=data):
+                game.write_bytes(data)
                 self.assertNotEqual(self.main("init", "--import-config", str(game),
-                                              "--import-actions", str(actions), "--confirm-import"), 0)
+                                              "--confirm-import"), 0)
                 self.assertFalse(self.home.root.exists())
-                self.assertEqual(source.read_bytes(), data)
+                self.assertEqual(game.read_bytes(), data)
+        game.write_bytes(valid_game)
         self.assertNotEqual(self.main("init", "--import-config", str(self.base / "missing"),
                                       "--confirm-import"), 0)
         self.assertFalse(self.home.root.exists())
@@ -207,7 +173,6 @@ class SetupTests(unittest.TestCase):
     def test_environment_pins_paths_and_preserves_unrelated_variables(self):
         expected = {HOME_ENV: str(self.home.root),
                     "RA2YR_GAME_CONFIG": str(self.config("game-runtime.local.json")),
-                    "RA2YR_ACTIONS_CONFIG": str(self.config("actions.local.json")),
                     "RA2YR_AGENT_ROOT": str(setup.ROOT), "RA2YR_PYTHON": sys.executable}
         inherited = {key: "stale" for key in expected}
         inherited.update(UNRELATED="keep", PATH="custom-path", HOME="user-home")
@@ -226,7 +191,7 @@ class SetupTests(unittest.TestCase):
                                 capture_output=True, text=True, check=True)
         actual = json.loads(result.stdout)
         expected = setup.environment(AgentHome(root))
-        for key in (HOME_ENV, "RA2YR_GAME_CONFIG", "RA2YR_ACTIONS_CONFIG", "RA2YR_AGENT_ROOT", "RA2YR_PYTHON"):
+        for key in (HOME_ENV, "RA2YR_GAME_CONFIG", "RA2YR_AGENT_ROOT", "RA2YR_PYTHON"):
             self.assertEqual(actual[key], expected[key])
         self.assertFalse((self.base / "INJECTED").exists())
 
@@ -242,7 +207,7 @@ class SetupTests(unittest.TestCase):
             expected = setup.environment(self.home)
         child = json.loads(output.read_text())
         self.assertEqual(child["cwd"], str(setup.ROOT))
-        for key in (HOME_ENV, "RA2YR_GAME_CONFIG", "RA2YR_ACTIONS_CONFIG", "RA2YR_AGENT_ROOT", "RA2YR_PYTHON", "SETUP_TEST_KEEP"):
+        for key in (HOME_ENV, "RA2YR_GAME_CONFIG", "RA2YR_AGENT_ROOT", "RA2YR_PYTHON", "SETUP_TEST_KEEP"):
             self.assertEqual(child["env"][key], expected[key])
         self.assertEqual(child["args"], ["literal space ' ; $(false)"])
 
@@ -338,7 +303,7 @@ class SetupTests(unittest.TestCase):
             self.assertFalse(setup.windows_python_exists("missing-python.exe"))
 
     def test_prepare_checks_game_archive_map_and_artifact_inputs(self):
-        game, _ = self.import_sources()
+        game = self.import_sources()
         document = json.loads(game.read_text())
         source = Path(document["source_dir"])
         source.mkdir()
@@ -527,7 +492,7 @@ class SetupTests(unittest.TestCase):
         self.assertNotIn("instances_root", document)
         payload = json.loads(self.stdout.getvalue())
         self.assertTrue(payload["ok"])
-        self.assertEqual([item["action"] for item in payload["messages"]], ["created", "created"])
+        self.assertEqual([item["action"] for item in payload["messages"]], ["created"])
 
     def test_init_rejects_relative_and_conflicting_settings_before_writing(self):
         self.assertNotEqual(self.main("init", "--source-dir", "relative"), 0)
@@ -536,7 +501,7 @@ class SetupTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             setup._apply_settings({}, {"target_dir": str(self.base / "a"),
                                       "instances_root": str(self.base / "b")})
-        game, _ = self.import_sources()
+        game = self.import_sources()
         self.assertNotEqual(self.main("init", "--import-config", str(game), "--confirm-import",
                                       "--source-dir", str(self.base / "source")), 0)
         self.assertIn("cannot be combined", self.stderr.getvalue())

@@ -10,7 +10,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from test_current_state import Reader
 from ra2yr_agent.engine.map import footprint_cells
 from ra2yr_agent.engine_port import EnginePort
-from ra2yr_agent.mcp.server import MCPServer
 
 
 def cell(land_type=0, shrouded=False, **kwargs):
@@ -171,18 +170,6 @@ class MapCellTests(TestCase):
         with self.assertRaisesRegex(ValueError, "no active match"):
             self.call(x=0, y=0)
 
-    def test_mcp_tool_rejects_bad_rectangles_before_the_game(self):
-        server = MCPServer(self.port)
-        def call(**arguments):
-            return server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                                  "params": {"name": "get_map_cells",
-                                             "arguments": arguments}})["result"]
-        self.assertTrue(call(x=0)["isError"])
-        self.assertTrue(call(x=0, y=0, width=65)["isError"])
-        self.assertTrue(call(x=0, y=0, extra=1)["isError"])
-        ok = call(x=2, y=3)["structuredContent"]
-        self.assertEqual(ok["returned"], 1)
-        self.assertEqual(ok["cells"][0]["land_type"], {"value": 2, "name": "WATER"})
 
 
 if __name__ == "__main__":

@@ -471,84 +471,6 @@ bool product_type(const TechnoClass* product, ra2::abi::ABIGameMD* abi,
   return true;
 }
 
-/// Publishes power and production-funds changes of the local player.
-///
-/// Runs once per game-loop iteration from the existing GameLoopBegin hook: the
-/// comparison costs two integers, and only transitions reach the event queue.
-void publish_economy_transitions(GameDataYR* data, const HouseClass* player) {
-  if (data == nullptr || !valid_house(player) || Unsorted::CurrentFrame < 0) {
-    return;
-  }
-  // Same rule as HouseClass::HasLowPower: demand without enough output.
-  const bool low = player->PowerDrain != 0 && player->PowerOutput < player->PowerDrain;
-  if (!data->economy_known) {
-    data->economy_known = true;
-    data->low_power = low;
-  } else if (low != data->low_power) {
-    data->low_power = low;
-    ra2yrproto::GameEvent event;
-    event.set_event(low ? "low_power" : "power_restored");
-    event.set_frame(Unsorted::CurrentFrame);
-    auto* fields = event.mutable_data()->mutable_fields();
-    (*fields)["house_id"].set_number_value(player->ArrayIndex);
-    (*fields)["power_output"].set_number_value(player->PowerOutput);
-    (*fields)["power_drain"].set_number_value(player->PowerDrain);
-    (*fields)["low_power"].set_bool_value(low);
-    publish_game_event(event);
-  }
-
-  auto* abi = &data->abi;
-  auto* factories = FactoryClass::Array.get();
-  if (factories == nullptr) {
-    return;
-  }
-  for (int index = 0; index < factories->Count; ++index) {
-    const auto* factory = factories->Items[index];
-    if (factory == nullptr || factory->Owner != player) {
-      continue;
-    }
-    const int key = static_cast<int>(reinterpret_cast<uintptr_t>(factory));
-    const bool held = factory->OnHold;
-    auto previous = data->production_on_hold.find(key);
-    if (previous == data->production_on_hold.end()) {
-      // First sighting is a baseline, never a transition.
-      data->production_on_hold[key] = held;
-      continue;
-    }
-    if (previous->second == held) {
-      continue;
-    }
-    previous->second = held;
-    ra2yrproto::GameEvent event;
-    event.set_event(held ? "production_out_of_funds" : "production_funds_restored");
-    event.set_frame(Unsorted::CurrentFrame);
-    auto* fields = event.mutable_data()->mutable_fields();
-    (*fields)["house_id"].set_number_value(player->ArrayIndex);
-    (*fields)["paused"].set_bool_value(held);
-    if (const char* line = production_line(player, factory)) {
-      (*fields)["line"].set_string_value(line);
-    }
-    std::string type_id;
-    std::string type_name;
-    if (product_type(factory->Object, abi, &type_id, &type_name)) {
-      (*fields)["type_id"].set_string_value(type_id);
-      (*fields)["type_name"].set_string_value(type_name);
-    } else {
-      // The held item may already be gone; the line is still the useful fact.
-      const auto* queued = factory->QueuedObjects.Count > 0
-                               ? factory->QueuedObjects.Items[0]
-                               : nullptr;
-      if (queued != nullptr) {
-        (*fields)["type_id"].set_string_value(
-            std::string(queued->ID, strnlen(queued->ID, sizeof(queued->ID))));
-        (*fields)["type_name"].set_string_value(
-            std::string(queued->Name, strnlen(queued->Name, sizeof(queued->Name))));
-      }
-    }
-    publish_game_event(event);
-  }
-}
-
 namespace {
 
 //: Outcome the game decided while the match was still running. The engine clears
@@ -561,15 +483,30 @@ void reset_match_outcome() {
   g_match_outcome = MatchOutcome::pending;
 }
 
+void publish_match_outcome(const HouseClass* player, const char* result) {
+  if (!valid_house(player) || result == nullptr) {
+    return;
+  }
+  ra2yrproto::GameEvent event;
+  event.set_event("match_outcome");
+  event.set_frame(Unsorted::CurrentFrame);
+  auto* fields = event.mutable_data()->mutable_fields();
+  (*fields)["house_id"].set_number_value(player->ArrayIndex);
+  (*fields)["result"].set_string_value(result);
+  publish_game_event(event);
+}
+
 void sample_match_outcome(HouseClass* player) {
   if (!valid_house(player) || g_match_outcome != MatchOutcome::pending) {
     return;
   }
   if (player->IsWinner) {
     g_match_outcome = MatchOutcome::won;
+    publish_match_outcome(player, "won");
   } else if (player->IsLoser || player->Defeated || player->IsGiverUpper ||
              player->IsResigner) {
     g_match_outcome = MatchOutcome::lost;
+    publish_match_outcome(player, "lost");
   }
 }
 
@@ -587,6 +524,7 @@ const char* match_outcome_name(MatchOutcome outcome) {
 }  // namespace
 
 void prepare_match(MainData* main) {
+  trace("match.prepare");
   auto* data = main->data();
   reset_match_outcome();
   // The command queue and recording sinks live for the entire service lifetime.
@@ -599,17 +537,117 @@ void prepare_match(MainData* main) {
   data->sv.Clear();
   data->ctx = std::make_unique<ra2::StateContext>(&data->abi, &data->sv);
   data->defeated_houses.clear();
-  data->economy_known = false;
-  data->low_power = false;
-  data->production_on_hold.clear();
   data->building_attacked_at.clear();
   data->harvester_attacked_at.clear();
   data->buildings_destroyed.clear();
+  data->insufficient_funds_announced = false;
 }
 
 }  // namespace
 
+u32 __cdecl ra2yrcpp::hooks_yr::insufficient_funds(X86Regs* regs) noexcept {
+  trace("hook insufficient_funds",
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esi),
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esp));
+  // 0x4F8B74 is after the native HouseClass::AI money check; EAX still holds
+  // Available_Money and ESI is the local House. Avoid calling Available_Money
+  // from this early AI path.
+  try {
+    if (regs == nullptr) {
+      return 0U;
+    }
+    auto* data = MainData::get().data();
+    if (data == nullptr || data->match_events.stage != MatchEvents::Stage::ingame) {
+      return 0U;
+    }
+    const auto* owner = reinterpret_cast<const HouseClass*>(regs->esi);
+    if (!valid_house(owner) || owner != HouseClass::CurrentPlayer.get()) {
+      return 0U;
+    }
+    const int money = static_cast<int>(regs->eax);
+    if (money >= 100) {
+      data->insufficient_funds_announced = false;
+      return 0U;
+    }
+    int factory_count = 0;
+    auto* factories = FactoryClass::Array.get();
+    if (factories != nullptr) {
+      for (int index = 0; index < factories->Count; ++index) {
+        const auto* factory = factories->Items[index];
+        if (factory != nullptr && factory->Owner == owner) {
+          ++factory_count;
+        }
+      }
+    }
+    if (factory_count <= 0) {
+      data->insufficient_funds_announced = false;
+      return 0U;
+    }
+    if (data->insufficient_funds_announced) {
+      return 0U;
+    }
+    data->insufficient_funds_announced = true;
+    ra2yrproto::GameEvent event;
+    event.set_event("insufficient_funds");
+    event.set_frame(Unsorted::CurrentFrame);
+    auto* fields = event.mutable_data()->mutable_fields();
+    (*fields)["house_id"].set_number_value(owner->ArrayIndex);
+    (*fields)["money"].set_number_value(money);
+    (*fields)["factory_count"].set_number_value(factory_count);
+    publish_game_event(event);
+  } catch (...) {
+    OutputDebugStringA("ra2yrcpp: insufficient_funds callback failed\n");
+  }
+  return 0U;
+}
+
+u32 __cdecl ra2yrcpp::hooks_yr::low_power(X86Regs* regs) noexcept {
+  trace("hook low_power",
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esi),
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esp));
+  // 0x4F8D02 is the native one-shot low-power gate in HouseClass::AI. ESI is
+  // the local House; 0xA8F040 is the engine's already-announced latch.
+  try {
+    if (regs == nullptr) {
+      return 0U;
+    }
+    auto* data = MainData::get().data();
+    if (data == nullptr || data->match_events.stage != MatchEvents::Stage::ingame) {
+      return 0U;
+    }
+    const auto* owner = reinterpret_cast<const HouseClass*>(regs->esi);
+    if (!valid_house(owner) || owner != HouseClass::CurrentPlayer.get()) {
+      return 0U;
+    }
+    const auto* announced = reinterpret_cast<const int*>(0xA8F040);
+    if (announced == nullptr || *announced != 0 ||
+        owner->PowerDrain == 0 || owner->PowerOutput >= owner->PowerDrain) {
+      return 0U;
+    }
+    ra2yrproto::GameEvent event;
+    event.set_event("low_power");
+    event.set_frame(Unsorted::CurrentFrame);
+    auto* fields = event.mutable_data()->mutable_fields();
+    (*fields)["house_id"].set_number_value(owner->ArrayIndex);
+    (*fields)["power_output"].set_number_value(owner->PowerOutput);
+    (*fields)["power_drain"].set_number_value(owner->PowerDrain);
+    publish_game_event(event);
+  } catch (...) {
+    OutputDebugStringA("ra2yrcpp: low_power callback failed\n");
+  }
+  return 0U;
+}
+
 u32 __cdecl ra2yrcpp::hooks_yr::unit_lost(X86Regs* regs) noexcept {
+  trace("hook unit_lost",
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esi),
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esp));
   // The native local UnitLost branch, immediately before RadarEvent::Create.
   // Original push ecx / mov ecx,7 have executed; ESI retains the dying techno.
   try {
@@ -666,6 +704,11 @@ u32 __cdecl ra2yrcpp::hooks_yr::unit_lost(X86Regs* regs) noexcept {
 }
 
 u32 __cdecl ra2yrcpp::hooks_yr::player_defeated(X86Regs* regs) noexcept {
+  trace("hook player_defeated",
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esi),
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esp));
   // AcceptDefeat has just stored Defeated=true at [ESI+0x1F5].
   try {
     if (regs == nullptr) {
@@ -752,6 +795,11 @@ bool publishable_radar_event(int type) {
 }  // namespace
 
 u32 __cdecl ra2yrcpp::hooks_yr::building_under_attack(X86Regs* regs) noexcept {
+  trace("hook building_under_attack",
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esi),
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esp));
   // 0x4F93E0 is HouseClass::BuildingUnderAttack. Its eight-byte prologue loads
   // the building argument into ESI; ECX still holds the notified house. No
   // attacker argument exists, so nothing about the enemy can leak here.
@@ -793,6 +841,11 @@ u32 __cdecl ra2yrcpp::hooks_yr::building_under_attack(X86Regs* regs) noexcept {
 }
 
 u32 __cdecl ra2yrcpp::hooks_yr::harvester_under_attack(X86Regs* regs) noexcept {
+  trace("hook harvester_under_attack",
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esi),
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esp));
   // 0x7384DC sits inside the damage path after the engine's own checks: the
   // object is a harvester and its owner is the current player. ESI is that unit.
   try {
@@ -834,8 +887,333 @@ u32 __cdecl ra2yrcpp::hooks_yr::harvester_under_attack(X86Regs* regs) noexcept {
 
 
 
+
+
+u32 __cdecl ra2yrcpp::hooks_yr::building_captured(X86Regs* regs) noexcept {
+  trace("hook building_captured",
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esi),
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esp));
+  // 0x4483FB is BuildingClass::ChangeOwner after the announce/human gate.
+  // ESI is the building, EBX is the new owner, [ESI+0x21c] is the old owner.
+  try {
+    if (regs == nullptr) {
+      return 0U;
+    }
+    auto* data = MainData::get().data();
+    if (data == nullptr || data->match_events.stage != MatchEvents::Stage::ingame) {
+      return 0U;
+    }
+    const auto* building = reinterpret_cast<const BuildingClass*>(regs->esi);
+    auto* new_owner = reinterpret_cast<HouseClass*>(regs->ebx);
+    if (building == nullptr || !valid_house(new_owner)) {
+      return 0U;
+    }
+    const auto* old_owner = building->Owner;
+    const auto* current = HouseClass::CurrentPlayer.get();
+    if (!valid_house(old_owner) || !valid_house(current) ||
+        (old_owner != current && new_owner != current)) {
+      return 0U;
+    }
+    const auto* type = building->Type;
+    if (type == nullptr) {
+      return 0U;
+    }
+    ra2yrproto::GameEvent event;
+    event.set_event("building_captured");
+    event.set_frame(Unsorted::CurrentFrame);
+    auto* fields = event.mutable_data()->mutable_fields();
+    (*fields)["old_house_id"].set_number_value(old_owner->ArrayIndex);
+    (*fields)["new_house_id"].set_number_value(new_owner->ArrayIndex);
+    (*fields)["type_id"].set_string_value(
+        std::string(type->ID, strnlen(type->ID, sizeof(type->ID))));
+    (*fields)["type_name"].set_string_value(
+        std::string(type->Name, strnlen(type->Name, sizeof(type->Name))));
+    (*fields)["cell_x"].set_number_value(to_cell(building->Location.X));
+    (*fields)["cell_y"].set_number_value(to_cell(building->Location.Y));
+    (*fields)["tech_building"].set_bool_value(type->NeedsEngineer);
+    (*fields)["role"].set_string_value(
+        old_owner == current ? "old_owner" : "new_owner");
+    publish_game_event(event);
+  } catch (...) {
+    OutputDebugStringA("ra2yrcpp: building_captured callback failed\n");
+  }
+  return 0U;
+}
+
+
+namespace {
+
+// The engine's infiltration routine (FUN_004571e0) branches on the building
+// type flags itself: Radar, PowerBonus, Storage and SuperWeapon decide which
+// effect it applies, so classification follows those flags instead of a
+// type-id table. A battle lab has no such flag, so it stays an id check.
+const char* infiltration_effect(const BuildingTypeClass* type) {
+  if (type == nullptr || type->ID == nullptr) {
+    return "unknown";
+  }
+  if (type->Radar) {
+    // Radar towers, the Allied Air Force Command and Yuri's Psychic Sensor
+    // reset the owner's shroud: the explored map turns black again.
+    return "radar";
+  }
+  if (type->PowerBonus > 0) {
+    return "power";
+  }
+  if (type->Storage > 0) {
+    return "cash";
+  }
+  if (type->GDIBarracks || type->NODBarracks || type->YuriBarracks) {
+    // Every infantry produced from now on leaves the barracks at veteran.
+    return "infantry_veteran";
+  }
+  if (type->WeaponsFactory) {
+    // Every vehicle produced from now on leaves the factory at veteran.
+    return "vehicle_veteran";
+  }
+  const std::string id(type->ID, strnlen(type->ID, sizeof(type->ID)));
+  if (id == "GATECH" || id == "NATECH" || id == "YATECH") {
+    // A battle lab unlocks its owner's hidden units.
+    return "unlock";
+  }
+  if (type->SuperWeapon >= 0 || type->SuperWeapon2 >= 0) {
+    return "superweapon";
+  }
+  return "unknown";
+}
+
+}  // namespace
+
+u32 __cdecl ra2yrcpp::hooks_yr::building_infiltrated(X86Regs* regs) noexcept {
+  trace("hook building_infiltrated",
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->edi),
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esp));
+  // 0x457234 is after RadarEventClass::Create(9) accepted the local
+  // notification. EBP is the building; EDI is the infiltrator HouseClass*.
+  try {
+    if (regs == nullptr || (regs->eax & 0xFF) == 0) {
+      return 0U;
+    }
+    auto* data = MainData::get().data();
+    if (data == nullptr || data->match_events.stage != MatchEvents::Stage::ingame) {
+      return 0U;
+    }
+    const auto* building = reinterpret_cast<const BuildingClass*>(regs->ebp);
+    auto* infiltrator = reinterpret_cast<HouseClass*>(regs->edi);
+    if (building == nullptr || !valid_house(building->Owner) ||
+        !valid_house(infiltrator)) {
+      return 0U;
+    }
+    const auto* current = HouseClass::CurrentPlayer.get();
+    if (!valid_house(current) ||
+        (building->Owner != current && infiltrator != current)) {
+      return 0U;
+    }
+    const auto* type = building->Type;
+    if (type == nullptr) {
+      return 0U;
+    }
+    ra2yrproto::GameEvent event;
+    event.set_event("building_infiltrated");
+    event.set_frame(Unsorted::CurrentFrame);
+    auto* fields = event.mutable_data()->mutable_fields();
+    (*fields)["owner_house_id"].set_number_value(building->Owner->ArrayIndex);
+    (*fields)["infiltrator_house_id"].set_number_value(infiltrator->ArrayIndex);
+    (*fields)["type_id"].set_string_value(
+        std::string(type->ID, strnlen(type->ID, sizeof(type->ID))));
+    (*fields)["type_name"].set_string_value(
+        std::string(type->Name, strnlen(type->Name, sizeof(type->Name))));
+    (*fields)["cell_x"].set_number_value(to_cell(building->Location.X));
+    (*fields)["cell_y"].set_number_value(to_cell(building->Location.Y));
+    (*fields)["role"].set_string_value(
+        building->Owner == current ? "owner" : "infiltrator");
+    (*fields)["effect"].set_string_value(infiltration_effect(type));
+    publish_game_event(event);
+  } catch (...) {
+    OutputDebugStringA("ra2yrcpp: building_infiltrated callback failed\n");
+  }
+  return 0U;
+}
+
+u32 __cdecl ra2yrcpp::hooks_yr::superweapon_detected(X86Regs* regs) noexcept {
+  trace("hook superweapon_detected",
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->ebp),
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esp));
+  // 0x4468AD is the superweapon-detection block of
+  // BuildingClass::OnConstructionComplete. EBP is the building.
+  try {
+    if (regs == nullptr) {
+      return 0U;
+    }
+    auto* data = MainData::get().data();
+    if (data == nullptr || data->match_events.stage != MatchEvents::Stage::ingame) {
+      return 0U;
+    }
+    const auto* building = reinterpret_cast<const BuildingClass*>(regs->ebp);
+    if (building == nullptr) {
+      return 0U;
+    }
+    const auto* type = building->Type;
+    // Most buildings (including the initial Construction Yard) do not have a
+    // superweapon. Reject them before touching ownership or alliance helpers;
+    // this path runs for every completed building.
+    if (type == nullptr || type->SuperWeapon < 0 || type->SuperWeapon > 11) {
+      return 0U;
+    }
+    if (!valid_house(building->Owner)) {
+      return 0U;
+    }
+    const auto* current = HouseClass::CurrentPlayer.get();
+    if (!valid_house(current) || building->Owner == current ||
+        current->IsAlliedWith(building->Owner)) {
+      return 0U;
+    }
+    ra2yrproto::GameEvent event;
+    event.set_event("superweapon_detected");
+    event.set_frame(Unsorted::CurrentFrame);
+    auto* fields = event.mutable_data()->mutable_fields();
+    (*fields)["owner_house_id"].set_number_value(building->Owner->ArrayIndex);
+    (*fields)["type_id"].set_string_value(
+        std::string(type->ID, strnlen(type->ID, sizeof(type->ID))));
+    (*fields)["type_name"].set_string_value(
+        std::string(type->Name, strnlen(type->Name, sizeof(type->Name))));
+    (*fields)["cell_x"].set_number_value(to_cell(building->Location.X));
+    (*fields)["cell_y"].set_number_value(to_cell(building->Location.Y));
+    (*fields)["sw_type"].set_number_value(type->SuperWeapon);
+    (*fields)["list_index"].set_number_value(type->SuperWeapon);
+    publish_game_event(event);
+  } catch (...) {
+    OutputDebugStringA("ra2yrcpp: superweapon_detected callback failed\n");
+  }
+  return 0U;
+}
+
+u32 __cdecl ra2yrcpp::hooks_yr::building_sold(X86Regs* regs) noexcept {
+  trace("hook building_sold",
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->ebp),
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esp));
+  // 0x449CDB is the local completed-sale branch immediately before the native
+  // EVA_StructureSold call. EBP is the building.
+  try {
+    if (regs == nullptr) {
+      return 0U;
+    }
+    auto* data = MainData::get().data();
+    const auto* building = reinterpret_cast<const BuildingClass*>(regs->ebp);
+    if (building == nullptr || !publishable(data, building->Owner)) {
+      return 0U;
+    }
+    const auto* type = building->Type;
+    if (type == nullptr) {
+      return 0U;
+    }
+    ra2yrproto::GameEvent event;
+    event.set_event("building_sold");
+    event.set_frame(Unsorted::CurrentFrame);
+    auto* fields = event.mutable_data()->mutable_fields();
+    (*fields)["type_id"].set_string_value(
+        std::string(type->ID, strnlen(type->ID, sizeof(type->ID))));
+    (*fields)["type_name"].set_string_value(
+        std::string(type->Name, strnlen(type->Name, sizeof(type->Name))));
+    (*fields)["cell_x"].set_number_value(to_cell(building->Location.X));
+    (*fields)["cell_y"].set_number_value(to_cell(building->Location.Y));
+    publish_game_event(event);
+  } catch (...) {
+    OutputDebugStringA("ra2yrcpp: building_sold callback failed\n");
+  }
+  return 0U;
+}
+
+
+namespace {
+
+void publish_unit_promoted(X86Regs* regs, const char* rank) {
+  if (regs == nullptr) {
+    return;
+  }
+  auto* data = MainData::get().data();
+  const auto* unit = reinterpret_cast<const TechnoClass*>(regs->esi);
+  if (unit == nullptr || !publishable(data, unit->Owner)) {
+    return;
+  }
+  const TechnoTypeClass* type = nullptr;
+  auto* abi = &data->abi;
+  switch (ra2::abi::AbstractClass_WhatAmI::call(
+      abi, reinterpret_cast<AbstractClass*>(const_cast<TechnoClass*>(unit)))) {
+    case AbstractType::Unit:
+      type = static_cast<const UnitClass*>(unit)->Type;
+      break;
+    case AbstractType::Infantry:
+      type = static_cast<const InfantryClass*>(unit)->Type;
+      break;
+    case AbstractType::Aircraft:
+      type = static_cast<const AircraftClass*>(unit)->Type;
+      break;
+    default:
+      return;
+  }
+  if (type == nullptr) {
+    return;
+  }
+  ra2yrproto::GameEvent event;
+  event.set_event("unit_promoted");
+  event.set_frame(Unsorted::CurrentFrame);
+  auto* fields = event.mutable_data()->mutable_fields();
+  (*fields)["house_id"].set_number_value(unit->Owner->ArrayIndex);
+  (*fields)["type_id"].set_string_value(
+      std::string(type->ID, strnlen(type->ID, sizeof(type->ID))));
+  (*fields)["type_name"].set_string_value(
+      std::string(type->Name, strnlen(type->Name, sizeof(type->Name))));
+  (*fields)["cell_x"].set_number_value(to_cell(unit->Location.X));
+  (*fields)["cell_y"].set_number_value(to_cell(unit->Location.Y));
+  (*fields)["rank"].set_string_value(rank);
+  publish_game_event(event);
+}
+
+}  // namespace
+
+u32 __cdecl ra2yrcpp::hooks_yr::unit_promoted_veteran(X86Regs* regs) noexcept {
+  trace("hook unit_promoted_veteran",
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esi),
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esp));
+  try {
+    publish_unit_promoted(regs, "veteran");
+  } catch (...) {
+    OutputDebugStringA("ra2yrcpp: unit_promoted_veteran callback failed\n");
+  }
+  return 0U;
+}
+
+u32 __cdecl ra2yrcpp::hooks_yr::unit_promoted_elite(X86Regs* regs) noexcept {
+  trace("hook unit_promoted_elite",
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esi),
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esp));
+  try {
+    publish_unit_promoted(regs, "elite");
+  } catch (...) {
+    OutputDebugStringA("ra2yrcpp: unit_promoted_elite callback failed\n");
+  }
+  return 0U;
+}
+
 u32 __cdecl ra2yrcpp::hooks_yr::superweapon_launched(
     X86Regs* regs) noexcept {
+  trace("hook superweapon_launched",
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->ecx),
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esp));
   // 0x6CC390 is SuperClass::Launch, the per-type effect dispatcher every launch
   // goes through. ECX is the SuperClass. The target cell is deliberately not
   // published: a player only learns where a super landed once it takes effect.
@@ -865,6 +1243,12 @@ u32 __cdecl ra2yrcpp::hooks_yr::superweapon_launched(
     (*fields)["house_id"].set_number_value(owner->ArrayIndex);
     (*fields)["type"].set_number_value(
         static_cast<int>(type->Type));
+    const int type_index = static_cast<int>(type->Type);
+    // Type 3 is only source-cell selection; it can be cancelled and is not a
+    // confirmed launch. Type 4 is the target/commit stage.
+    if (type_index == 3) {
+      return 0U;
+    }
     (*fields)["id"].set_string_value(
         std::string(type->ID, strnlen(type->ID, sizeof(type->ID))));
     publish_game_event(event);
@@ -875,6 +1259,11 @@ u32 __cdecl ra2yrcpp::hooks_yr::superweapon_launched(
 }
 
 u32 __cdecl ra2yrcpp::hooks_yr::superweapon_ready(X86Regs* regs) noexcept {
+  trace("hook superweapon_ready",
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esi),
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esp));
   // 0x6CBDD7 runs after the engine's own "is this our player" gate and before
   // the per-type announcement dispatch. ESI is the SuperClass and EAX holds the
   // superweapon type, so the readiness transition is already decided here.
@@ -907,6 +1296,11 @@ u32 __cdecl ra2yrcpp::hooks_yr::superweapon_ready(X86Regs* regs) noexcept {
 }
 
 u32 __cdecl ra2yrcpp::hooks_yr::building_destroyed(X86Regs* regs) noexcept {
+  trace("hook building_destroyed",
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esi),
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esp));
   // 0x441F60 is BuildingClass::AfterDestruction, whose only caller chain runs
   // after a building is removed. Selling and capture keep positive health, so
   // the health test below is what separates destruction from removal.
@@ -948,6 +1342,11 @@ u32 __cdecl ra2yrcpp::hooks_yr::building_destroyed(X86Regs* regs) noexcept {
 }
 
 u32 __cdecl ra2yrcpp::hooks_yr::radar_event_created(X86Regs* regs) noexcept {
+  trace("hook radar_event_created",
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->ecx),
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esp));
   // 0x65FA70 is RadarEventClass::Create(RadarEventType, CellStruct), the only
   // funnel every radar notification the player sees goes through. The trampoline
   // already ran the prologue, so ECX still holds the type and EBP is the frame
@@ -982,6 +1381,11 @@ u32 __cdecl ra2yrcpp::hooks_yr::radar_event_created(X86Regs* regs) noexcept {
 
 u32 __cdecl ra2yrcpp::hooks_yr::factory_product_completed(
     X86Regs* regs) noexcept {
+  trace("hook factory_product_completed",
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esi),
+        regs == nullptr ? 0U
+                       : static_cast<unsigned long long>(regs->esp));
   // 0x4C9C34 is the normal tick's one-shot completion branch. Our trampoline
   // executes its seven-byte Balance=0 store first, then resumes at 0x4C9C3B.
   // ESI (not ECX) still identifies the factory, which retains its product.
@@ -1141,6 +1545,7 @@ DEFINE_HOOK(0x72dfb0, ExitGameLoop, 0x6) {
         result = match_outcome_name(g_match_outcome);
       }
       publish_match_event("match_ended", "exited", result);
+      trace("match.exit");
       StateSave::get()->finish_recording();
       SaveTrafficData::get()->finish_recording();
     }
@@ -1159,6 +1564,19 @@ DEFINE_HOOK(0x55de4f, GameLoopBegin, 0x7) {
   auto [mut, M] = MainData::acquire();
   bool started = false;
 
+  // Bracket the crash point even when no event hook fires: one trace line
+  // about every two seconds of game time.
+  if (const auto beat = static_cast<unsigned>(Unsorted::CurrentFrame);
+      beat != 0U && beat % 60U == 0U) {
+    unsigned probe = 0U;
+    trace("frame", beat, reinterpret_cast<std::uintptr_t>(&probe));
+  }
+  if (stack_pointer_outside()) {
+    unsigned probe = 0U;
+    trace("esp.outside", Unsorted::CurrentFrame,
+          reinterpret_cast<std::uintptr_t>(&probe));
+  }
+
   try {
     auto* data = M->data();
     const auto needs_prepare = data->match_events.stage == MatchEvents::Stage::idle;
@@ -1174,7 +1592,9 @@ DEFINE_HOOK(0x55de4f, GameLoopBegin, 0x7) {
   }
 
   // Save state
-  StateSave::get()->execute();
+  if (!state_save_disabled()) {
+    StateSave::get()->execute();
+  }
   GameCommandData::get()->start_work();
   if (started) {
     try {
@@ -1187,7 +1607,6 @@ DEFINE_HOOK(0x55de4f, GameLoopBegin, 0x7) {
     auto* data = M->data();
     if (data->match_events.stage == MatchEvents::Stage::ingame) {
       sample_match_outcome(HouseClass::CurrentPlayer.get());
-      publish_economy_transitions(data, HouseClass::CurrentPlayer.get());
     }
   } catch (...) {
     OutputDebugStringA("ra2yrcpp: economy event callback failed\n");

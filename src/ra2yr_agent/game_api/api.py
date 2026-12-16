@@ -22,6 +22,14 @@ class IdentityExpired(GameAPIError):
     """An object id could not be resolved to a live object address."""
 
 
+class NoUsableMembers(GameAPIError):
+    """No requested object survived dispatch; no UI write was sent."""
+
+    def __init__(self, dropped: Sequence[int] = ()) -> None:
+        super().__init__("all selected objects are no longer available")
+        self.dropped = tuple(dropped)
+
+
 class StepFailed(GameAPIError):
     """A UI sequence stopped at a specific step."""
 

@@ -89,10 +89,6 @@
               tools:
                 - connect_seat
                 - game_python
-                # Action lifecycle, not gameplay: the event Action host still
-                # runs in the server and needs inspection/stop controls.
-                - list_actions
-                - stop_action
 
     - id: ra2yr-agent
       name: 'dsh-ra2yr-agent'

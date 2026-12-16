@@ -77,6 +77,13 @@ class FakePort:
         self.last_order = (unit_ids, action, x, y)
         return {"order": action}
 
+    def group_unit_ids(self, name):
+        self.group_calls = getattr(self, "group_calls", []) + [name]
+        groups = getattr(self, "groups", {})
+        if name not in groups:
+            raise ValueError(f"unknown group: {name}")
+        return list(groups[name])
+
     def order_units_to_target(self, *, unit_ids, action, target_id):
         self.last_order = (unit_ids, action, target_id)
         return {"order": action}
@@ -177,7 +184,7 @@ class SidebarPort(FakePort):
         return {"type_id": "MTNK", "type_name": "MTNK", "line": "vehicles",
                 "abstract_type": 1, "array_index": 2}
 
-    def ui_sidebar_cameos(self, *, tab):
+    def ui_sidebar_cameos(self, *, tab, all_pages=False):
         return ["1:2"] if tab == 3 else []
 
     def production_status(self, *, type):
@@ -281,6 +288,37 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(result["status"], "ok")
             self.assertEqual(sent[0][1]["message"], "hello")
 
+    def test_event_poll_reads_the_ledger_without_waking(self):
+        from ra2yr_agent.mcp.events import EventHub
+        sent = []
+        with tempfile.TemporaryDirectory() as home:
+            hub = EventHub(lambda c, e: sent.append((c, e)))
+            hub.handle("x", {"event": "unit_seen", "frame": 3,
+                             "data": {"owner": 1}})
+            runner = GamePythonRunner(
+                FakePort(), Path(home), events=hub, client="x")
+            self.addCleanup(runner.close)
+            result = runner.run(
+                code="print(game.events.poll(after_id=0, limit=10))",
+                file=None, timeout_s=10)
+            self.assertEqual(result["status"], "ok")
+            self.assertIn("unit_seen", result["stdout"])
+            self.assertEqual(sent, [])
+
+    def test_event_mute_through_worker(self):
+        from ra2yr_agent.mcp.events import EventHub
+        with tempfile.TemporaryDirectory() as home:
+            hub = EventHub(lambda client, envelope: None)
+            runner = GamePythonRunner(
+                FakePort(), Path(home), events=hub, client="x")
+            self.addCleanup(runner.close)
+            result = runner.run(
+                code=("print(game.events.mute('unit_seen'))\n"
+                      "print(game.events.list_mutes())"),
+                file=None, timeout_s=10)
+            self.assertEqual(result["status"], "ok")
+            self.assertIn("unit_seen", result["stdout"])
+
     def test_ui_facade(self):
         port = FakePort()
         with tempfile.TemporaryDirectory() as home:
@@ -301,7 +339,8 @@ class RunnerTests(unittest.TestCase):
                 code="print(game.commands.produce('MTNK', 2))",
                 file=None, timeout_s=10)
             self.assertEqual(result["status"], "ok")
-            self.assertIn("'observed': 2", result["stdout"])
+            self.assertIn("'submitted': 'all'", result["stdout"])
+            self.assertIn("'requested': 2", result["stdout"])
             self.assertEqual(len(port.cameo_clicks), 2)
 
     def test_place_reports_the_engine_decision(self):
@@ -311,17 +350,41 @@ class RunnerTests(unittest.TestCase):
                 code="print(game.commands.place('GADEPT', (1, 2)))",
                 file=None, timeout_s=10)
             self.assertEqual(result["status"], "ok")
-            self.assertIn("'placed': True", result["stdout"])
+            self.assertIn("'submitted': 'all'", result["stdout"])
+            self.assertIn("'cell': {'x': 1, 'y': 2}", result["stdout"])
             self.assertEqual(port.right_clicks, 1)
-            port.place_ok = False
-            port.ready = True
+
+    def test_unit_order_accepts_a_session_group(self):
+        port = FakePort()
+        port.groups = {"alpha": [7, 8]}
+        with tempfile.TemporaryDirectory() as home:
             result = GamePythonRunner(port, Path(home)).run(
-                code="print(game.commands.place('GADEPT', (1, 2)))",
+                code="print(game.commands.move(group='alpha', cell=(10, 20)))",
                 file=None, timeout_s=10)
             self.assertEqual(result["status"], "ok")
-            self.assertIn("'placed': False", result["stdout"])
-            self.assertIn("'outcome': 'rejected'", result["stdout"])
-            self.assertIn("can_place=False", result["stdout"])
+            self.assertIn("'submitted': 'all'", result["stdout"])
+            self.assertEqual(port.group_calls, ["alpha"])
+
+    def test_unit_order_rejects_both_sources_at_once(self):
+        port = FakePort()
+        with tempfile.TemporaryDirectory() as home:
+            result = GamePythonRunner(port, Path(home)).run(
+                code="print(game.commands.move([1], (10, 20), group='alpha'))",
+                file=None, timeout_s=10)
+            self.assertEqual(result["status"], "error")
+            self.assertIn("exactly one of unit_ids or group",
+                          result["exception"]["message"])
+
+    def test_write_receipt_has_five_fields(self):
+        port = FakePort()
+        with tempfile.TemporaryDirectory() as home:
+            result = GamePythonRunner(port, Path(home)).run(
+                code="print(game.commands.move([1], (10, 20)))",
+                file=None, timeout_s=10)
+            self.assertEqual(result["status"], "ok")
+            for key in ("'submitted'", "'executed'", "'changed'",
+                        "'reason'", "'dropped'", "'details'"):
+                self.assertIn(key, result["stdout"])
 
     def test_commands_reset_before_dispatch(self):
         port = FakePort()

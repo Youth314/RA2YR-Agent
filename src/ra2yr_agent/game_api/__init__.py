@@ -6,6 +6,7 @@ from .api import (
     GameAPIError,
     IdentityExpired,
     IdentityResolver,
+    NoUsableMembers,
     PathLoop,
     Receipt,
     SequenceReceipt,
@@ -19,7 +20,7 @@ from .api import (
 
 __all__ = [
     "Click", "GameAPI", "GameAPIError", "IdentityExpired",
-    "IdentityResolver", "PathLoop", "Receipt", "SequenceReceipt",
+    "IdentityResolver", "NoUsableMembers", "PathLoop", "Receipt", "SequenceReceipt",
     "SetModifiers", "SetMode", "SetSelection", "StepFailed",
     "SubmittedUnknown", "Wait",
 ]

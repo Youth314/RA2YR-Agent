@@ -18,6 +18,9 @@ CODES = frozenset({
     "no_usable_units",
     "cell_unavailable",
     "command_failed",
+    "not_ready",
+    "not_charged",
+    "not_in_production",
 })
 
 NEXT_ACTION = {
@@ -32,6 +35,9 @@ NEXT_ACTION = {
     "no_usable_units": "query_units",
     "cell_unavailable": "place_query",
     "command_failed": "stop",
+    "not_ready": "wait",
+    "not_charged": "wait",
+    "not_in_production": "query_production",
 }
 
 

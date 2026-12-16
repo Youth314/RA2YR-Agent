@@ -12,7 +12,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from test_current_state import Reader, house
 from test_unit_orders import Commands
 from ra2yr_agent.engine_port import ActionError, EnginePort
-from ra2yr_agent.mcp.server import MCPServer
 
 
 def beacon(slot, cell_x, cell_y, *, mine=True, allied=True, owner=0,
@@ -54,13 +53,6 @@ class BeaconTestBase(unittest.TestCase):
         self.reader.state.beacons = []
         self.commands = BeaconCommands()
         self.port = EnginePort(self.reader, self.commands)
-
-    def server_call(self, name, **arguments):
-        server = MCPServer(engine_port=self.port)
-        return server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                              "params": {"name": name,
-                                         "arguments": arguments}})["result"]
-
 
 class BeaconStateTests(BeaconTestBase):
     def test_player_state_lists_own_and_allied_beacons_only(self):
@@ -280,52 +272,6 @@ class SetBeaconTextTests(BeaconTestBase):
         self.assertEqual(self.commands.beacon_calls, [])
 
 
-class BeaconActionTests(BeaconTestBase):
-    def test_remove_all_removes_each_own_slot_in_order(self):
-        self.reader.state.beacons = [
-            beacon(2, 5, 6), beacon(0, 1, 2),
-            beacon(1, 3, 4, mine=False, owner=1),
-        ]
-        result = apply_action(self.port, "remove_all_beacons", {})
-        self.assertEqual(result["count"], 2)
-        self.assertEqual([row["slot"] for row in result["removed"]], [0, 2])
-        self.assertEqual(self.commands.beacon_calls,
-                         [("remove", {"slot": 0}), ("remove", {"slot": 2})])
-
-    def test_remove_all_without_own_beacons_is_empty_not_an_error(self):
-        self.reader.state.beacons = [beacon(0, 1, 2, mine=False, owner=1)]
-        result = apply_action(self.port, "remove_all_beacons", {})
-        self.assertEqual(result, {"removed": [], "count": 0})
-        self.assertEqual(self.commands.beacon_calls, [])
-
-    def test_beacon_locator_validation_runs_before_the_game(self):
-        result = self.server_call("remove_beacon", slot=0, cell_x=1, cell_y=2)
-        self.assertTrue(result["isError"])
-        self.assertEqual(result["structuredContent"]["code"], "invalid_arguments")
-        self.assertEqual(self.commands.beacon_calls, [])
-
-    def test_not_multiplayer_reaches_the_model_with_its_code(self):
-        self.reader.state.game_mode = 5
-        result = self.server_call("place_beacon", cell_x=1, cell_y=2)
-        self.assertTrue(result["isError"])
-        self.assertEqual(result["structuredContent"]["code"], "not_multiplayer")
-        self.assertFalse(result["structuredContent"]["retryable"])
-
-    def test_place_beacon_schema_requires_both_coordinates(self):
-        result = self.server_call("place_beacon", cell_x=1)
-        self.assertTrue(result["isError"])
-        self.assertEqual(result["structuredContent"]["code"], "invalid_arguments")
-        self.assertEqual(self.commands.beacon_calls, [])
-
-
-def apply_action(port, name, arguments):
-    """Run one built-in Action the way the tool host does."""
-    from ra2yr_agent.actions import by_name
-
-    action = by_name()[name]
-    if action.validate is not None:
-        action.validate(arguments)
-    return action.invoke(port, arguments)
 
 
 if __name__ == "__main__":

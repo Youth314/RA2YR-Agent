@@ -173,7 +173,6 @@ class EnginePort:
         self._groups = GroupRegistry()
         self._closed = False
         self._connection = "unknown"
-        self._action_host: Any | None = None
         self._reader_lock = RLock()
         # Production control is a read-modify-write over the same line; tool
         # calls and Actions may arrive from different threads.
@@ -195,20 +194,6 @@ class EnginePort:
     def frame(self) -> int:
         """The latest frame any read has observed for this seat."""
         return self._frame
-
-    @property
-    def actions(self) -> Any | None:
-        """The seat's Action host, when a runtime is attached."""
-        return self._action_host
-
-    def attach_action_host(self, host: Any | None) -> None:
-        """Attach or detach the per-seat Action manager."""
-        if host is not None:
-            missing = [name for name in ("start", "stop", "list", "get")
-                       if not callable(getattr(host, name, None))]
-            if missing:
-                raise ValueError(f"action host is missing: {', '.join(missing)}")
-        self._action_host = host
 
     def current_frame(self) -> dict[str, Any]:
         """Read the live frame without projecting objects or the map."""
@@ -564,7 +549,7 @@ class EnginePort:
 
     def list_buildable(
         self, *, include_unavailable: bool = False, kind: str | None = None,
-        line: str | None = None,
+        line: str | None = None, fields: list[str] | None = None,
     ) -> dict[str, Any]:
         """Return the types the engine lets the local player build now."""
         if not isinstance(include_unavailable, bool):
@@ -577,7 +562,7 @@ class EnginePort:
         frame = self._frame
         with self._reader_lock:
             response = self._reader.list_buildable(include_unavailable=include_unavailable)
-        result = project_buildable(response, kind=kind, line=line)
+        result = project_buildable(response, kind=kind, line=line, fields=fields)
         result["frame"] = frame
         return result
 
@@ -598,30 +583,35 @@ class EnginePort:
                 "no active match; wait for in_game before issuing commands",
                 retryable=True)
 
-    def _resolve_type(self, requested: str) -> dict[str, Any]:
+    def _find_type(self, requested: str) -> dict[str, Any] | None:
         """Look the type up in the engine's own buildable list.
 
         The list omits permanently unbuildable types even with
         ``include_unavailable``; a missing entry therefore cannot distinguish a
-        wrong name from unmet prerequisites or tech level.
+        wrong name from unmet prerequisites or tech level, so callers that poll
+        decide for themselves whether a miss is an error.
         """
         with self._reader_lock:
             response = self._reader.list_buildable(include_unavailable=True)
         matches = select_type(readable_entries(response), requested,
                               fields=(TYPE_ID, TYPE_NAME))
-        if not matches:
-            raise ValueError(
-                f'"{requested}" is not in this player\'s current buildable list; '
-                "check the name, or whether its prerequisites and tech level are "
-                "met; list_buildable(include_unavailable=true) omits permanently "
-                "unbuildable types")
         if len(matches) > 1:
             candidates = ", ".join(
                 sorted(str(item.get(TYPE_ID) or item.get(TYPE_NAME))
                        for item in matches))
             raise ValueError(
                 f'type "{requested}" is ambiguous ({candidates}); use a type_id')
-        return matches[0]
+        return matches[0] if matches else None
+
+    def _resolve_type(self, requested: str) -> dict[str, Any]:
+        item = self._find_type(requested)
+        if item is None:
+            raise ValueError(
+                f'"{requested}" is not in this player\'s current buildable list; '
+                "check the name, or whether its prerequisites and tech level are "
+                "met; list_buildable(include_unavailable=true) omits permanently "
+                "unbuildable types")
+        return item
 
     def _line_row(self, line: str) -> dict[str, Any]:
         return next(row for row in self._production_rows() if row["line"] == line)
@@ -633,7 +623,15 @@ class EnginePort:
         the house's primary-factory pointers, so it can hide an active line.
         This scan uses the factories' current/queued types directly.
         """
-        item = self._resolve_type(type)
+        item = self._find_type(type)
+        if item is None:
+            # A poll must not break on a typo or a permanently unbuildable
+            # type; the row says the type is not listed and nothing is running.
+            return {"type": type, "type_id": None, "line": None,
+                    "has_factory": False, "current": None,
+                    "factory_current": None, "is_current": False,
+                    "queued": 0, "total": 0, "paused": False,
+                    "on_hold": False, "ready_to_place": False, "listed": False}
         self.refresh_state(force=True)
         matches = []
         for factory in self._factories:
@@ -658,7 +656,7 @@ class EnginePort:
                     "has_factory": False, "current": None,
                     "factory_current": None, "is_current": False,
                     "queued": 0, "total": 0, "paused": False,
-                    "on_hold": False, "ready_to_place": False}
+                    "on_hold": False, "ready_to_place": False, "listed": True}
         factory, current_entry, current, queued = next(
             (match for match in matches if match[2] is not None), matches[0])
         total = sum((1 if match[2] is not None else 0) + match[3]
@@ -681,6 +679,7 @@ class EnginePort:
             "paused": bool(getattr(factory, "is_suspended", False) and not ready),
             "on_hold": bool(getattr(factory, "on_hold", False)),
             "ready_to_place": ready,
+            "listed": True,
         }
 
     @staticmethod
@@ -723,7 +722,7 @@ class EnginePort:
             "type_id": item["type_id"],
             "type_name": item["type_name"],
             "requested": count,
-            "confirmed": int(response.accepted),
+            "enqueued": int(response.accepted),
             "cost_each": item["cost"],
         }
 
@@ -984,13 +983,19 @@ class EnginePort:
             {"op": "click", "cell": cell},
         ])
 
-    def ui_sidebar_cameos(self, *, tab: int | str) -> list[str]:
-        """List the cameos on a sidebar tab as "type:index"."""
+    def ui_sidebar_cameos(self, *, tab: int | str,
+                          all_pages: bool = False) -> list[str]:
+        """List the cameos on a sidebar tab as "type:index".
+
+        ``all_pages`` lists every build entry of the tab instead of only the
+        page it is scrolled to, which is what a lookup by type needs.
+        """
         tab = _tab_index(tab)
         self.refresh_state(force=True)
         self._require_in_game()
         return self._game_commands().ui_sidebar_cameo(
-            tab=tab, item_type=-1, item_index=-1).get("available", [])
+            tab=tab, item_type=-1, item_index=-1,
+            all_pages=bool(all_pages)).get("available", [])
 
     def ui_sidebar_cameo(self, *, tab: int | str, item_type: int,
                          item_index: int, right_click: bool = False,
@@ -1254,6 +1259,10 @@ class EnginePort:
             self._pool.resolve_address(id, kind="units", owned=True)
         self._groups.set(key, ids)
         return {"group": key, "unit_ids": ids, "submitted": True}
+
+    def group_unit_ids(self, name: object) -> list[int]:
+        """Members of a session group, in the order they were saved."""
+        return [int(member) for member in self._groups.members(name)]
 
     def query_groups(self) -> dict[str, Any]:
         """List session groups; each member reports whether it can take orders now."""
@@ -1721,17 +1730,13 @@ class EnginePort:
             client, self._event_client = self._event_client, None
         with self._frame_lock:
             self._frame_lock.notify_all()
-        host, self._action_host = self._action_host, None
         if client is not None:
             client.close()
-        if host is not None:
-            close_host = getattr(host, "close", None)
-            if callable(close_host):
-                close_host()
 
     def notify_agent(self, *, notice: str, data: dict[str, Any] | None = None,
-                     urgent: bool = False, frame: int | None = None) -> dict[str, Any]:
-        """Ask the host to make the model aware of something an Action observed.
+                     urgent: bool = False, frame: int | None = None,
+                     perception: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+        """Ask the host to make the model aware of something a caller observed.
 
         This is a transport primitive, not a match watcher: it keeps no history,
         decides nothing about when something happened, and does not wake anyone
@@ -1751,9 +1756,15 @@ class EnginePort:
         if frame is not None and (isinstance(frame, bool) or not isinstance(frame, int)
                                   or not 0 <= frame <= (1 << 64) - 1):
             raise ValueError("frame must be an unsigned 64-bit integer")
+        if perception is not None and (
+                not isinstance(perception, list) or
+                any(not isinstance(item, dict) for item in perception)):
+            raise ValueError("perception must be a list of objects")
         envelope = {"notice": name, "frame": int(self._frame) if frame is None else frame,
                     "data": deepcopy(data) if data is not None else None,
                     "urgent": urgent}
+        if perception:
+            envelope["perception"] = deepcopy(perception)
         try:
             json.dumps(envelope, ensure_ascii=False)
         except (TypeError, ValueError) as exc:

@@ -37547,8 +37547,8 @@
       "reason": "Declare the production control commands"
     },
     "src/commands_game.cpp": {
-      "sha256": "f6e957457c5da844c90415ab0320dbc05c07f7b94169e5943016ab1a3c15d186",
-      "reason": "Pass target objects through for attack/capture/repair, dispatch guard as Area_Guard, stop as the idle event, attack_ground on a cell, protect a friendly target, repack a building through its cell-click slot, enqueue multiplayer repair as a standard REPAIR OutList event using verified UniqueID/Abstract RTTI, preserve explicit single-player repair, enqueue multiplayer superweapon launch as a standard SPECIAL_PLACE OutList event while keeping direct single-player dispatch, queue the two Chronosphere stages as ordered SPECIAL_PLACE events in multiplayer, and name the out-of-map destination error, and place, remove and retitle beacons through the manager's select-then-act path, and report per-source rejections for partial unit order batches; Schedule all UI write commands through a service-level UI queue with total deadlines, per-tick budgets, operation limits, domain outcomes, and thread-safe connection-close cancellation. Skip the network Primary event when the building is already the line's primary factory; that event toggles, and unsetting it leaves production inconsistent. Pass the live FactoryClass pointer to the placement begin, then dispatch the placement cell through DecideAction/LeftUp so an invalid footprint is rejected instead of force-placed. Reuse an active placement mode when the type matches and keep it after an invalid click, matching the player. Clear residual sidebar modes before a superweapon launch. Keep the stage-2 superweapon index armed for Chronosphere UI composition. Resolve UI selection/click targets by engine UniqueID at execution; reset the superweapon slot on every ui_superweapon exit",
+      "sha256": "14243abea5987b4e54e0736da5b71b8b36b74a571d831f1a92fec05511139e77",
+      "reason": "Pass target objects through for attack/capture/repair, dispatch guard as Area_Guard, stop as the idle event, attack_ground on a cell, protect a friendly target, repack a building through its cell-click slot, enqueue multiplayer repair as a standard REPAIR OutList event using verified UniqueID/Abstract RTTI, preserve explicit single-player repair, enqueue multiplayer superweapon launch as a standard SPECIAL_PLACE OutList event while keeping direct single-player dispatch, queue the two Chronosphere stages as ordered SPECIAL_PLACE events in multiplayer, and name the out-of-map destination error, and place, remove and retitle beacons through the manager's select-then-act path, and report per-source rejections for partial unit order batches; Schedule all UI write commands through a service-level UI queue with total deadlines, per-tick budgets, operation limits, domain outcomes, and thread-safe connection-close cancellation. Skip the network Primary event when the building is already the line's primary factory; that event toggles, and unsetting it leaves production inconsistent. Pass the live FactoryClass pointer to the placement begin, then dispatch the placement cell through DecideAction/LeftUp so an invalid footprint is rejected instead of force-placed. Reuse an active placement mode when the type matches and keep it after an invalid click, matching the player. Clear residual sidebar modes before a superweapon launch. Keep the stage-2 superweapon index armed for Chronosphere UI composition. Resolve UI selection/click targets by engine UniqueID at execution; reset the superweapon slot on every ui_superweapon exit; classify infiltration effects by the engine type flags instead of a type-id list; refresh the click-cell 0x1181 placement flag before the UI click",
       "mode": "100644"
     },
     "src/ra2/state_context.cpp": {
@@ -37561,7 +37561,7 @@
       "reason": "Define repair toggle parity and object target identity for offline regression"
     },
     "src/protocol/ra2yrproto/ra2yrproto/commands_game.proto": {
-      "sha256": "cb90e500801e9e9d5863091ff25105116428f486182c34559cc79acbd490f962",
+      "sha256": "313595a5666769b41cf42567cb160bb28681b2b49ce4f62f6136d7cbf74d6453",
       "reason": "Add two-cell Chronosphere command with explicit stage receipts and record the single-player direct or multiplayer enqueue semantics for both superweapon and Chronosphere receipts, and add the beacon place, remove and set-text commands, and add partial unit-order rejection results. Let a superweapon click leave the stage-2 index armed for Chronosphere composition. Carry engine UniqueID internally and allow UI operations to reference it"
     },
     "src/command/command_manager.hpp": {
@@ -37600,17 +37600,17 @@
       "reason": "Report a stable service instance id so clients can rebind after a game restart, and carry an optional command trace id"
     },
     "src/hooks_yr.cpp": {
-      "sha256": "4afd27e83b56f6ddf3d7ec311b2a4179de2186f8cfca32053444f1ef0472fcff",
+      "sha256": "04732caf4f2711dfc50661458b27cc13d81e533c96a12b059fee318d9a7c1b82",
       "mode": "100644",
-      "reason": "Latch the match outcome every frame so match_ended can report won/lost, expose the score screen totals with the state snapshot, carry the loss cell in unit_lost, reset the map parse cache when a scenario changes, and publish radar_event from RadarEventClass::Create for the notifications without a dedicated event, and export the session game mode and beacon rows with each snapshot. Compute engine-side object visibility including building footprints. Add the visible-object ObjectDiff cache and StorageValue field"
+      "reason": "Latch the match outcome every frame so match_ended can report won/lost, expose the score screen totals with the state snapshot, carry the loss cell in unit_lost, reset the map parse cache when a scenario changes, and publish radar_event from RadarEventClass::Create for the notifications without a dedicated event, and export the session game mode and beacon rows with each snapshot. Compute engine-side object visibility including building footprints. Add the visible-object ObjectDiff cache and StorageValue field. Write a flushed crash-breadcrumb trace at each event hook, lifecycle boundary and every 60 frames"
     },
     "src/hooks_yr.hpp": {
-      "sha256": "7c704b568affc94644e9727670236d8ffb84098ee992783b3621dadb488fdb8b",
+      "sha256": "f54984e100971eceecd53afe1044f2786ba884ca9412cfea12a09834cb3589d5",
       "mode": "100644",
       "reason": "Declare event hooks and per-match transition state, and pass the game frame into gameloop callbacks for stage logging, and declare the radar-event hook callback; Retain the command shared_ptr before enqueueing game-loop work and clear pending on early failure."
     },
     "src/ra2yrcpp.cpp": {
-      "sha256": "a02d509bb22640ba6362bddcaf3cc3de95344df81aa7ebacac883e236a447978",
+      "sha256": "b0800832369c37ab46c46b141761c0dd96cea7456b015181fb3cdafb4cddf02f",
       "mode": "100644",
       "reason": "Keep the hook list in step with the hooks that exist, and install the radar-event hook"
     },

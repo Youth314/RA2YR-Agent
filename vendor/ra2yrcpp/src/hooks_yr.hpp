@@ -16,6 +16,12 @@
 
 #include <cstddef>
 
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <fstream>
+
+#include <intrin.h>
 #include <functional>
 #include <map>
 #include <memory>
@@ -31,9 +37,60 @@ namespace ra2yrcpp::hooks_yr {
 
 using gpb::RepeatedPtrField;
 
+/// Append one flushed breadcrumb line to the trace file.
+///
+/// The trace exists so a hard process crash still shows the last callback that
+/// ran: the regular log is buffered and loses its tail when the process dies.
+/// One line is written and flushed per event, which is cheap enough for the
+/// low-frequency hooks and keeps the file consistent without a flush thread.
+inline void trace(const char* what, unsigned long long detail = 0U,
+                  unsigned long long extra = 0U) {
+  static std::FILE* handle = std::fopen("ra2yrcpp-trace.log", "a");
+  if (handle == nullptr) {
+    return;
+  }
+  const auto stamp = static_cast<unsigned long long>(
+      std::chrono::high_resolution_clock::now().time_since_epoch().count());
+  std::fprintf(handle, "%llu %s %llu %llu\n", stamp, what, detail, extra);
+  std::fflush(handle);
+}
+
+/// Diagnostic switches: an empty marker file in the game directory turns a
+/// subsystem off so a crash can be attributed to it without a rebuild. The
+/// answer is cached on first use; creating the marker later has no effect.
+inline bool event_hooks_disabled() {
+  static const bool disabled =
+      std::ifstream("ra2yrcpp-no-event-hooks").good();
+  return disabled;
+}
+
+inline bool superweapon_hook_disabled() {
+  static const bool disabled =
+      std::ifstream("ra2yrcpp-no-superweapon-hook").good();
+  return disabled;
+}
+
+inline bool state_save_disabled() {
+  static const bool disabled = std::ifstream("ra2yrcpp-no-state-save").good();
+  return disabled;
+}
+
+/// True when the calling thread's stack pointer no longer lies inside the
+/// stack the thread was created with. A hook trampoline or a smashed frame
+/// shows up here one frame before the wild jump.
+inline bool stack_pointer_outside() {
+  unsigned probe = 0U;
+  const auto sp = static_cast<unsigned>(reinterpret_cast<std::uintptr_t>(&probe));
+  const unsigned base = static_cast<unsigned>(__readfsdword(0x4));
+  const unsigned limit = static_cast<unsigned>(__readfsdword(0x8));
+  return limit != 0U && base != 0U && (sp < limit || sp >= base);
+}
+
 // Self-loader only: installed explicitly after validating the original bytes.
 // Do not expose this as Syringe metadata; Syringe cannot apply that guard.
 u32 __cdecl factory_product_completed(X86Regs* regs) noexcept;
+u32 __cdecl insufficient_funds(X86Regs* regs) noexcept;
+u32 __cdecl low_power(X86Regs* regs) noexcept;
 u32 __cdecl unit_lost(X86Regs* regs) noexcept;
 u32 __cdecl player_defeated(X86Regs* regs) noexcept;
 u32 __cdecl building_under_attack(X86Regs* regs) noexcept;
@@ -42,6 +99,12 @@ u32 __cdecl building_destroyed(X86Regs* regs) noexcept;
 u32 __cdecl superweapon_ready(X86Regs* regs) noexcept;
 u32 __cdecl superweapon_launched(X86Regs* regs) noexcept;
 u32 __cdecl radar_event_created(X86Regs* regs) noexcept;
+u32 __cdecl building_captured(X86Regs* regs) noexcept;
+u32 __cdecl building_infiltrated(X86Regs* regs) noexcept;
+u32 __cdecl superweapon_detected(X86Regs* regs) noexcept;
+u32 __cdecl building_sold(X86Regs* regs) noexcept;
+u32 __cdecl unit_promoted_veteran(X86Regs* regs) noexcept;
+u32 __cdecl unit_promoted_elite(X86Regs* regs) noexcept;
 
 // Service-lifetime resources; scenario-specific state is reset at boundaries.
 class ServiceData {
@@ -67,18 +130,15 @@ struct GameDataYR {
   MatchEvents match_events;
   // AcceptDefeat may be called more than once for the same house.
   std::vector<int> defeated_houses;
-  // Economy transitions. The first in-game frame only records a baseline, so a
-  // match that already starts short of power is not reported as a change.
-  bool economy_known{false};
-  bool low_power{false};
-  // Factory address -> production held for lack of funds, as last published.
-  std::map<int, bool> production_on_hold;
   // Object address -> last frame an attack event was published for it. Attack
   // notifications repeat every hit, so each object gets a quiet window.
   std::map<int, int> building_attacked_at;
   std::map<int, int> harvester_attacked_at;
   // Buildings already reported as destroyed; one event per object per match.
   std::map<int, bool> buildings_destroyed;
+  // Native insufficient-funds condition is level-triggered; publish one edge
+  // per low-funds period so a full AI tick cannot flood the event queue.
+  bool insufficient_funds_announced{false};
 };
 
 /// Singleton
@@ -149,7 +209,14 @@ void get_gameloop_command(const ra2yrcpp::command::ISCommand<T>* Q,
       if (*cancelled) {
         throw std::runtime_error("scenario ended before command dispatch");
       }
-      fn(ctx);
+      trace("cmd.begin", static_cast<unsigned long long>(Unsorted::CurrentFrame));
+      try {
+        fn(ctx);
+      } catch (...) {
+        trace("cmd.error", static_cast<unsigned long long>(Unsorted::CurrentFrame));
+        throw;
+      }
+      trace("cmd.end", static_cast<unsigned long long>(Unsorted::CurrentFrame));
     });
     ctx->put_work([shared, cancelled](bool cancel) {
       *cancelled = cancel;

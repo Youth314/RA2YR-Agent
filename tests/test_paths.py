@@ -119,27 +119,20 @@ class AgentHomeTests(unittest.TestCase):
     def test_config_home_precedence_without_creation(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "home"
-            self.assertEqual(config_path("actions.local.json", env={"RA2YR_AGENT_HOME": str(root)}),
-                             root / "config/actions.local.json")
+            self.assertEqual(config_path("game-runtime.local.json", env={"RA2YR_AGENT_HOME": str(root)}),
+                             root / "config/game-runtime.local.json")
             self.assertFalse(root.exists())
-            self.assertEqual(config_path("actions.local.json", env={}).parent.name, "config")
+            self.assertEqual(config_path("game-runtime.local.json", env={}).parent.name, "config")
 
 
 class ConfigDiscoveryTests(unittest.TestCase):
     def test_home_defaults_and_explicit_config_override(self):
         from ra2yr_agent.runtime.instance import default_config_path
-        from ra2yr_agent.mcp.config import load_settings
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp) / "home"
             with patch.dict(os.environ, {"RA2YR_AGENT_HOME": str(home)}, clear=True):
                 self.assertEqual(default_config_path(), home / "config/game-runtime.local.json")
-                self.assertIsNone(load_settings().source)
                 self.assertFalse(home.exists())
-                (home / "config").mkdir(parents=True)
-                actions = home / "config/actions.local.json"
-                actions.write_text('{"default": false}', encoding="utf-8")
-                self.assertEqual(load_settings().source, str(actions))
-                self.assertFalse(load_settings().enabled)
                 with patch.dict(os.environ, {"RA2YR_GAME_CONFIG": str(home / "explicit.json")}):
                     self.assertEqual(default_config_path(), home / "explicit.json")
 

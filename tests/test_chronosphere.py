@@ -8,7 +8,6 @@ from test_async_client import PROTO, requires_proto
 from ra2yr_agent.engine_port import EnginePort, GameStage
 from ra2yr_agent.engine.ra2yrcpp.client import RA2YRCppError
 from ra2yr_agent.engine.ra2yrcpp.commands import RA2YRCppGameCommands
-from ra2yr_agent.mcp.server import MCPServer
 
 
 class Commands:

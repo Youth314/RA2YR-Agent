@@ -2,6 +2,7 @@ import unittest
 
 from ra2yr_agent.game_api import (
     Click,
+    NoUsableMembers,
     PathLoop,
     SequenceReceipt,
     SetMode,
@@ -173,18 +174,16 @@ class GameCommandTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.commands.repair([10, 10])
 
-    def test_failed_repair_tries_mode_off(self):
+    def test_failed_repair_does_not_replay_or_cleanup(self):
         class FailingAPI(FakeAPI):
             def sequence(self, *operations):
                 self.calls.append(operations)
-                if len(self.calls) == 1:
-                    raise RuntimeError("click failed")
-                return SequenceReceipt(True, "ok", -1, len(operations), "")
+                raise RuntimeError("click failed")
         api = FailingAPI()
         commands = GameCommands(api, FakeObjects())
         with self.assertRaises(RuntimeError):
             commands.repair([10])
-        self.assertEqual(api.calls[-1], (SetMode("repair", False),))
+        self.assertEqual(len(api.calls), 1)
 
     def test_order_drops_missing_members_before_dispatch(self):
         class Objects(FakeObjects):
@@ -195,42 +194,7 @@ class GameCommandTests(unittest.TestCase):
         receipt = GameCommands(api, Objects()).move([1, 2], (10, 20))
         self.assertEqual(api.calls[-1], (SetSelection((1,)), Click((10, 20))))
         self.assertEqual(receipt.dropped, (2,))
-        self.assertEqual(receipt.outcome, "partial")
-
-    def test_order_retries_once_after_execution_race(self):
-        class Objects(FakeObjects):
-            def __init__(self):
-                super().__init__()
-                self.checks = 0
-
-            def validate(self, object_id, *, kind=None, owned=False):
-                if object_id == 2:
-                    self.checks += 1
-                    if self.checks >= 2:
-                        raise ValueError("object is no longer available")
-
-        class OnceAPI(FakeAPI):
-            def sequence(self, *operations):
-                self.calls.append(operations)
-                if len(self.calls) == 1:
-                    raise StepFailed(0, "selected object is no longer available")
-                return SequenceReceipt(True, "ok", -1, len(operations), "")
-
-        api = OnceAPI()
-        receipt = GameCommands(api, Objects()).attack_move([1, 2], (10, 20))
-        self.assertEqual(len(api.calls), 2)
-        self.assertEqual(api.calls[0], (
-            SetSelection((1, 2)),
-            SetModifiers(ctrl=True, shift=True),
-            Click((10, 20)),
-        ))
-        self.assertEqual(api.calls[1], (
-            SetSelection((1,)),
-            SetModifiers(ctrl=True, shift=True),
-            Click((10, 20)),
-        ))
-        self.assertEqual(receipt.dropped, (2,))
-        self.assertEqual(receipt.outcome, "partial")
+        self.assertEqual(receipt.outcome, "ok")
 
     def test_order_rejects_when_all_members_are_gone(self):
         class Objects(FakeObjects):
@@ -238,10 +202,9 @@ class GameCommandTests(unittest.TestCase):
                 raise ValueError("object is no longer available")
 
         api = FakeAPI()
-        receipt = GameCommands(api, Objects()).move([1, 2], (10, 20))
-        self.assertFalse(receipt.submitted)
-        self.assertEqual(receipt.outcome, "rejected")
-        self.assertEqual(receipt.dropped, (1, 2))
+        with self.assertRaises(NoUsableMembers) as caught:
+            GameCommands(api, Objects()).move([1, 2], (10, 20))
+        self.assertEqual(caught.exception.dropped, (1, 2))
         self.assertEqual(api.calls, [])
 
     def test_empty_unit_list_rejected(self):

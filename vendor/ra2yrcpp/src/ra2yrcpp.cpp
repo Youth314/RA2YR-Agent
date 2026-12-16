@@ -98,6 +98,10 @@ static void install_loss_hooks(Main* main) {
 }
 
 static void install_attack_hooks(Main* main) {
+  if (hooks_yr::event_hooks_disabled()) {
+    eprintf("Skipping event hooks: ra2yrcpp-no-event-hooks marker present");
+    return;
+  }
   if (!IsProcessorFeaturePresent(PF_XMMI_INSTRUCTIONS_AVAILABLE)) {
     eprintf("Skipping attack hooks: SSE/FXSAVE unavailable");
     return;
@@ -111,7 +115,7 @@ static void install_attack_hooks(Main* main) {
               entry.size);
       return;
     }
-    unsigned char original[8]{};
+    unsigned char original[32]{};
     if (windows_utils::read_memory(process::get_current_process_handle(), original,
                                   reinterpret_cast<const void*>(entry.address),
                                   entry.size) == 0 ||
@@ -148,9 +152,56 @@ static void install_attack_hooks(Main* main) {
   constexpr unsigned char launch_bytes[]{0x81, 0xEC, 0xD4, 0x01, 0x00, 0x00};
   install({0x6CC390, sizeof(launch_bytes), "SuperWeaponLaunched"},
           hooks_yr::superweapon_launched, launch_bytes);
+
+  // 0x4F8B74: HouseClass::AI funds gate after the native money check.
+  constexpr unsigned char funds_bytes[]{0x8B, 0x96, 0x88, 0x53, 0x00, 0x00};
+  install({0x4F8B74, sizeof(funds_bytes), "InsufficientFunds"},
+          hooks_yr::insufficient_funds, funds_bytes);
+
+  // 0x4F8D02: HouseClass::AI one-shot low-power gate; six whole bytes.
+  constexpr unsigned char power_bytes[]{0x39, 0x2D, 0x40, 0xF0, 0xA8, 0x00};
+  install({0x4F8D02, sizeof(power_bytes), "LowPower"},
+          hooks_yr::low_power, power_bytes);
+
+  // 0x457234: after RadarEventClass::Create(9) accepted the notification.
+  // EBP is the building and EDI is the infiltrator HouseClass*.
+  constexpr unsigned char infiltrated_bytes[]{
+      0x84, 0xC0, 0x74, 0x04, 0x88, 0x5C, 0x24, 0x13};
+  install({0x457234, sizeof(infiltrated_bytes), "BuildingInfiltrated"},
+          hooks_yr::building_infiltrated, infiltrated_bytes);
+
+  // 0x4483FB: ChangeOwner after the announce and human-player gates.
+  constexpr unsigned char captured_bytes[]{0x8B, 0x86, 0x20, 0x05, 0x00, 0x00};
+  install({0x4483FB, sizeof(captured_bytes), "BuildingCaptured"},
+          hooks_yr::building_captured, captured_bytes);
+
+  // 0x4468AD: start of the superweapon-detected block.
+  constexpr unsigned char detected_bytes[]{0x8B, 0x8D, 0x1C, 0x02, 0x00, 0x00};
+  if (!hooks_yr::superweapon_hook_disabled()) {
+    install({0x4468AD, sizeof(detected_bytes), "SuperWeaponDetected"},
+            hooks_yr::superweapon_detected, detected_bytes);
+  }
+
+  // 0x449CDB: local completed sale before EVA_StructureSold.
+  constexpr unsigned char sold_bytes[]{
+      0x6A, 0xFF, 0x83, 0xCA, 0xFF, 0xB9, 0x30, 0x90, 0x81, 0x00};
+  install({0x449CDB, sizeof(sold_bytes), "BuildingSold"},
+          hooks_yr::building_sold, sold_bytes);
+
+  // 0x6FA0C1 / 0x6FA12F: veteran / elite promotion EVA points. ESI is Techno.
+  constexpr unsigned char promoted_bytes[]{
+      0x6A, 0xFF, 0x83, 0xCA, 0xFF, 0xB9, 0x38, 0x31, 0x84, 0x00};
+  install({0x6FA0C1, sizeof(promoted_bytes), "UnitPromotedVeteran"},
+          hooks_yr::unit_promoted_veteran, promoted_bytes);
+  install({0x6FA12F, sizeof(promoted_bytes), "UnitPromotedElite"},
+          hooks_yr::unit_promoted_elite, promoted_bytes);
 }
 
 static void install_radar_event_hook(Main* main) {
+  if (hooks_yr::event_hooks_disabled()) {
+    eprintf("Skipping radar hook: ra2yrcpp-no-event-hooks marker present");
+    return;
+  }
   // 0x65FA70 RadarEventClass::Create: push ebp; mov ebp,esp; and esp,-8;
   // sub esp,0xc; push ebx; push esi; push edi. All twelve bytes are whole
   // instructions without absolute operands, which is what Hook copies. The

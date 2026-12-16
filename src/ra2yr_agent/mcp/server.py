@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import concurrent.futures
 import json
 import logging
 import sys
@@ -14,17 +13,15 @@ from threading import RLock
 from collections.abc import Mapping
 from typing import Any, TextIO
 
-from ra2yr_agent.actions.runtime import ActionRuntime, Trigger
 from ra2yr_agent.engine.ra2yrcpp.client import RA2YRCppError
-from ra2yr_agent.engine_port.errors import ActionError
 from ra2yr_agent.mcp.catalog import ToolCatalog, build_catalog
+from ra2yr_agent.mcp.event_catalog import event_perception
 from ra2yr_agent.mcp.events import EventHub
 from ra2yr_agent.mcp.errors import (ToolError, game_disconnected, match_ended,
                                    seat_key_invalid, seat_not_bound, seat_taken_over,
                                    seat_unknown)
 from ra2yr_agent.mcp.matches import MatchError
 from ra2yr_agent.mcp.router import SessionRouter
-from ra2yr_agent.mcp.presentation import readable_value
 from ra2yr_agent.prompts import mcp_instructions
 from ra2yr_agent.runtime import GameProcessError
 
@@ -60,17 +57,15 @@ class MCPServer:
         self._instructions = mcp_instructions()
         self._events_attached = False
         self._output_lock = RLock()
-        self._runtimes: dict[int, ActionRuntime] = {}
-        self._runtime_lock = RLock()
         self._seat_locks: dict[str, RLock] = {}
         self._seat_locks_guard = RLock()
         self._game_runners: dict[str, Any] = {}
         self._game_runners_guard = RLock()
-        self._events = EventHub(self._notify_client)
+        self._events = EventHub(self._notify_client,
+                                perception=event_perception)
         self._event_ports: set[int] = set()
         self._event_clients: dict[int, str] = {}
         self._router = SessionRouter(name="ra2yr")
-        self.action_timeout = 300.0
 
     @staticmethod
     def _client(params: Mapping[str, Any]) -> str | None:
@@ -104,7 +99,9 @@ class MCPServer:
         """Deliver one seat's notice to its current holder before lifecycle cleanup."""
         match_id = self._registry.match_of(seat) if self._registry is not None else ""
         holder = seat.binding.holder
-        if holder is not None:
+        notice = envelope.get("notice")
+        if holder is not None and not (
+                isinstance(notice, str) and self._events.is_muted(holder, notice)):
             self._notify({**envelope, "target": holder, "match": match_id})
         if envelope.get("notice") == "match_ended" and self._registry is not None:
             self._registry.mark_ended(seat)
@@ -147,7 +144,6 @@ class MCPServer:
         match_id = self._registry.match_of(seat)
         match = self._registry.get(match_id)
         if seat.index in match.ended_seats:
-            self._close_runtime_for(seat)
             raise match_ended(
                 "本席位所在对局已结束；请让用户在设置页重新注册并启动对局，"
                 "之后用新钥匙 connect_seat。",
@@ -166,14 +162,14 @@ class MCPServer:
         return (isinstance(status, Mapping) and status.get("state") == "running"
                 and isinstance(game, Mapping) and bool(game.get("engine_ready")))
 
-    def _require_game_for_action(self, client: str | None) -> None:
-        """Stop gameplay Actions before they touch a non-running engine."""
+    def _require_game(self, client: str | None) -> None:
+        """Stop gameplay tool calls before they touch a non-running engine."""
         seat = self._bound_seat(client)
         if seat is None or self._seat_engine_ready(seat):
             return
-        # Keep the error on the same structured surface as ActionError: the
-        # model should ask the user to start the match and wait for in_game,
-        # not treat a stopped game as a disconnected transport or retry.
+        # Keep the error on the same structured surface as game boundary
+        # errors: the model should ask the user to start the match and wait for
+        # in_game, not treat a stopped game as a disconnected transport.
         raise ToolError(
             "not_in_game",
             "这个席位还没有正在运行的对局；请让用户在设置页启动对局，"
@@ -187,7 +183,6 @@ class MCPServer:
         port = self._registry.engine(seat)
         self._bind_events(port, client)
         port.set_notice_sink(lambda envelope, seat=seat: self._notify_seat(seat, envelope))
-        self._runtime_for(port)
         start = getattr(port, "start_events", None)
         if callable(start):
             start()
@@ -214,8 +209,6 @@ class MCPServer:
         else:
             self._engine_port.set_notice_sink(self._notify)
         if not self._events_attached:
-            # Actions own the decision to notify; the runtime wires them.
-            self._runtime_for(self._engine_port)
             self._events_attached = True
             start = getattr(self._engine_port, "start_events", None)
             if callable(start):
@@ -227,7 +220,7 @@ class MCPServer:
         return self._engine_port
 
     def _notify(self, envelope: dict[str, Any]) -> None:
-        """Write one Action or game-stream notice to the client stream."""
+        """Write one game-stream notice to the client stream."""
         self._write({
             "jsonrpc": "2.0",
             "method": "notifications/message",
@@ -333,15 +326,9 @@ class MCPServer:
 
     def _dispatch_tool(self, params: Mapping[str, Any]) -> dict[str, Any]:
         name = params.get("name")
-        action = self._catalog.action(name) if isinstance(name, str) else None
         lifecycle = isinstance(name, str) and name in self._catalog.lifecycle
-        system = (isinstance(name, str) and
-                  name in getattr(self._catalog, "system", frozenset()))
-        if action is not None and not action.exposes_tool:
-            return self._tool_error("unknown tool")
-        if action is None and not lifecycle and not system:
-            if name in self._catalog.disabled:
-                return self._tool_error(f'tool "{name}" is disabled by configuration')
+        system = isinstance(name, str) and name in self._catalog.system
+        if not lifecycle and not system:
             return self._tool_error("unknown tool")
         definition = next(tool for tool in self._catalog.tools if tool["name"] == name)
         arguments = params.get("arguments", {})
@@ -364,85 +351,25 @@ class MCPServer:
         client = self._client(params)
         meta = params.get("_meta", {})
         workspace = meta.get(WORKSPACE_META) if isinstance(meta, Mapping) else None
-        if action is None:
-            try:
-                value = (self._game_python(arguments, client, workspace)
-                         if system else self._lifecycle(name, arguments, client))
-            except ToolError as exc:
-                return self._tool_error(exc)
-            except MatchError as exc:
-                if name == "connect_seat":
-                    return self._tool_error(seat_key_invalid(str(exc)))
-                return self._tool_error(str(exc))
-            except RA2YRCppError as exc:
-                if isinstance(exc.__cause__, OSError):
-                    return self._tool_error(
-                        game_disconnected(str(exc), **self._seat_context(client)))
-                return self._tool_error(str(exc))
-            except (ValueError, GameProcessError) as exc:
-                return self._tool_error(str(exc))
-            except Exception as error:  # noqa: BLE001 - keep the stream alive
-                logging.getLogger(__name__).exception("game process operation failed")
-                return self._tool_error(f"game process operation failed: {type(error).__name__}")
-        else:
-            port = runtime = future = None
-            try:
-                if action.validate is not None:
-                    action.validate(arguments)
-                if getattr(action, "requires_game", True):
-                    self._require_game_for_action(client)
-                port = self._port(client)
-                runtime = self._runtime_for(port)
-                if getattr(action, "background", False):
-                    value = runtime.start(action.identity, dict(arguments), trigger="tool")
-                else:
-                    future = runtime.invoke(action, Trigger("tool", dict(arguments)))
-                    value = readable_value(future.result(timeout=self.action_timeout))
-                    # A stopped sync Action cannot be interrupted mid-thread; it
-                    # finishes with no value, which must not look like success.
-                    instance_id = getattr(future, "instance_id", None)
-                    if instance_id is not None:
-                        try:
-                            stopped = runtime.get(instance_id)["state"] == "cancelled"
-                        except KeyError:
-                            stopped = False
-                        if stopped:
-                            raise ToolError(
-                                "cancelled", "the action instance was stopped",
-                                retryable=False, action="stop",
-                                **self._seat_context(client))
-            except TimeoutError:
-                if future is not None and getattr(future, "instance_id", None) and runtime is not None:
-                    runtime.stop(future.instance_id)
-                return self._tool_error(f"action {name} did not finish within "
-                                        f"{self.action_timeout:g}s")
-            except concurrent.futures.CancelledError:
-                return self._tool_error(ToolError(
-                    "cancelled", "the action instance was stopped", retryable=False,
-                    action="stop", **self._seat_context(client)))
-            except ToolError as exc:
-                return self._tool_error(exc)
-            except RA2YRCppError as exc:
-                if isinstance(exc.__cause__, OSError):
-                    if port is not None:
-                        self._cancel_runtime_for_port(port)
-                    return self._tool_error(
-                        game_disconnected(str(exc), **self._seat_context(client)))
-                return self._tool_error(ToolError(
-                    "command_failed", str(exc), retryable=False, action="stop",
-                    **self._seat_context(client)))
-            except ActionError as exc:
-                return self._tool_error(ToolError(
-                    exc.code, str(exc), retryable=exc.retryable, action=exc.action,
-                    **self._seat_context(client)))
-            except GameProcessError as exc:
-                return self._tool_error(str(exc))
-            except ValueError as exc:
-                return self._tool_error(ToolError(
-                    "invalid_arguments", str(exc), retryable=False,
-                    action="fix_arguments", **self._seat_context(client)))
-            except Exception:
-                return self._tool_error("game operation failed")
+        try:
+            value = (self._game_python(arguments, client, workspace)
+                     if system else self._lifecycle(name, arguments, client))
+        except ToolError as exc:
+            return self._tool_error(exc)
+        except MatchError as exc:
+            if name == "connect_seat":
+                return self._tool_error(seat_key_invalid(str(exc)))
+            return self._tool_error(str(exc))
+        except RA2YRCppError as exc:
+            if isinstance(exc.__cause__, OSError):
+                return self._tool_error(
+                    game_disconnected(str(exc), **self._seat_context(client)))
+            return self._tool_error(str(exc))
+        except (ValueError, GameProcessError) as exc:
+            return self._tool_error(str(exc))
+        except Exception as error:  # noqa: BLE001 - keep the stream alive
+            logging.getLogger(__name__).exception("game process operation failed")
+            return self._tool_error(f"game process operation failed: {type(error).__name__}")
         failed = isinstance(value, Mapping) and value.get("status") in {"error", "timeout"}
         result = {
             "content": [{"type": "text", "text": json.dumps(value, ensure_ascii=False, separators=(",", ":"))}],
@@ -454,67 +381,8 @@ class MCPServer:
             result["structuredContent"] = value
         return result
 
-    def _runtime_for(self, port: Any) -> ActionRuntime:
-        runtime = getattr(port, "action_runtime", None)
-        if runtime is not None and not runtime._closed:
-            return runtime
-        key = id(port)
-        with self._runtime_lock:
-            runtime = getattr(port, "action_runtime", None)
-            if runtime is not None and not runtime._closed:
-                return runtime
-            runtime = ActionRuntime(port, self._catalog.actions.values())
-            runtime.launch()
-            attach = getattr(port, "attach_action_host", None)
-            if callable(attach):
-                attach(runtime)
-            try:
-                port.action_runtime = runtime
-            except (AttributeError, TypeError):
-                pass
-            self._runtimes[key] = runtime
-            return runtime
-
-    def _drop_runtime(self, port: Any) -> None:
-        """Detach and stop one port's loop; id(port) reuse cannot revive it."""
-        with self._runtime_lock:
-            runtime = getattr(port, "action_runtime", None)
-            if runtime is None:
-                runtime = self._runtimes.pop(id(port), None)
-            else:
-                self._runtimes.pop(id(port), None)
-            try:
-                port.action_runtime = None
-            except (AttributeError, TypeError):
-                pass
-        detach = getattr(port, "attach_action_host", None)
-        if callable(detach):
-            detach(None)
-        if runtime is not None:
-            runtime.close()
-
-    def _cancel_runtime_for_port(self, port: Any) -> None:
-        """Stop this seat's loop after a transport failure; the next call recreates it."""
-        self._drop_runtime(port)
-
-    def _close_runtime_for(self, seat: Any) -> None:
-        """Stop the previous holder's loop before a takeover or after a match ends."""
-        port = getattr(seat, "engine", None)
-        if port is not None:
-            self._drop_runtime(port)
-
-    def _close_runtimes(self) -> None:
-        with self._runtime_lock:
-            runtimes, self._runtimes = list(self._runtimes.values()), {}
-        for runtime in runtimes:
-            port = getattr(runtime, "port", None)
-            detach = getattr(port, "attach_action_host", None)
-            if callable(detach):
-                detach(None)
-            runtime.close()
-
     def close(self) -> None:
-        """Stop action loops and event subscriptions; safe to call twice."""
+        """Stop workers and event subscriptions; safe to call twice."""
         try:
             self._router.close()
         except Exception:
@@ -523,8 +391,6 @@ class MCPServer:
             runners, self._game_runners = list(self._game_runners.values()), {}
         for _port, _workspace, runner in runners:
             runner.close()
-        self._close_runtimes()
-        self._catalog.close()
 
     def _drop_game_python(self, client: str | None) -> None:
         key = client or "<anonymous>"
@@ -575,6 +441,7 @@ class MCPServer:
                     retryable=False, action="fix_arguments")
             session_workspace = candidate
         with self._seat_lock(client):
+            self._require_game(client)
             port = self._port(client)
             home = AgentHome.from_env(required=False)
             root = home.root if home is not None else Path.home() / ".ra2yr-agent"
@@ -786,8 +653,6 @@ class MCPServer:
             force = arguments.get("force", False)
             if not isinstance(force, bool):
                 raise ValueError("force must be a boolean")
-            for seat in self._registry.get(match_id).seats:
-                self._close_runtime_for(seat)
             return self._registry.stop(match_id, force=force)
         raise GameProcessError(f"unknown lifecycle tool: {name}")
 
@@ -825,7 +690,6 @@ class MCPServer:
         seat, _fresh, previous = self._registry.claim(arguments["key"], client)
         if previous is not None:
             self._drop_game_python(previous)
-            self._close_runtime_for(seat)
         # Reclaiming a seat must not reuse the old seat's interpreter state.
         self._drop_game_python(client)
         identity = self._start_seat_stream(seat)
@@ -842,7 +706,6 @@ class MCPServer:
         try:
             port = self._registry.engine(seat)
             port.set_notice_sink(lambda envelope, seat=seat: self._notify_seat(seat, envelope))
-            self._runtime_for(port)
             start = getattr(port, "start_events", None)
             if callable(start):
                 start()

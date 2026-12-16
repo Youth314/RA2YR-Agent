@@ -29,8 +29,7 @@ PLUGIN = ROOT / "harness-plugins/dsh/dsh-ra2yr-agent"
 BUILD_TOOLS = ("git", "cmake", "make", "protoc", "i686-w64-mingw32-g++",
                "i686-w64-mingw32-gcc", "i686-w64-mingw32-ar",
                "i686-w64-mingw32-objdump", "i686-w64-mingw32-windres")
-ENV_KEYS = (HOME_ENV, "RA2YR_GAME_CONFIG", "RA2YR_ACTIONS_CONFIG", "RA2YR_AGENT_ROOT",
-            "RA2YR_PYTHON")
+ENV_KEYS = (HOME_ENV, "RA2YR_GAME_CONFIG", "RA2YR_AGENT_ROOT", "RA2YR_PYTHON")
 PATH_SETTINGS = ("source_dir", "target_dir", "instances_root", "spawner_archive",
                  "map_file", "maps_dir", "artifacts_dir")
 INIT_SETTINGS = (*PATH_SETTINGS, "windows_python")
@@ -40,7 +39,6 @@ def environment(home: AgentHome) -> dict[str, str]:
     """Pin configuration for every stage, rather than inheriting stale overrides."""
     return {**os.environ, HOME_ENV: str(home.root),
             "RA2YR_GAME_CONFIG": str(home.file("config", "game-runtime.local.json")),
-            "RA2YR_ACTIONS_CONFIG": str(home.file("config", "actions.local.json")),
             "RA2YR_AGENT_ROOT": str(ROOT), "RA2YR_PYTHON": sys.executable}
 
 
@@ -65,13 +63,13 @@ def _apply_settings(document: dict, settings: dict[str, str | None]) -> dict:
 
 
 def initialize(home: AgentHome, *, import_config: Path | None = None,
-               import_actions: Path | None = None, confirm_import: bool = False,
+               confirm_import: bool = False,
                settings: dict[str, str | None] | None = None) -> list[tuple[str, Path]]:
     """Create missing files exclusively; never overwrite or silently migrate."""
     settings = settings or {}
     if import_config is not None and any(value is not None for value in settings.values()):
         raise ValueError("--import-config cannot be combined with path settings")
-    imports = {"game-runtime.local.json": import_config, "actions.local.json": import_actions}
+    imports = {"game-runtime.local.json": import_config}
     if any(imports.values()) and not confirm_import:
         raise ValueError("migration requires --confirm-import; source files are never changed")
     # Validate every destination and input before creating any application data.
@@ -93,19 +91,13 @@ def initialize(home: AgentHome, *, import_config: Path | None = None,
                 raise ValueError(f"configuration must be a JSON object: {source}")
             if name == "game-runtime.local.json":
                 prepare_game.read_config(source)
-            else:
-                from ra2yr_agent.actions import ACTION_NAMES
-                from ra2yr_agent.mcp.config import load_settings
-                load_settings(source, known=ACTION_NAMES)
         else:
-            document = {"default": True, "tools": {}}
-            if name.startswith("game-"):
-                document = json.loads((ROOT / "config/game-runtime.example.json").read_text())
-                document.pop("target_dir", None)
-                document["instances_root"] = ""
-                document["artifacts_dir"] = str(ROOT / "build/game-runtime/artifacts")
-                document["windows_python"] = "python.exe"
-                document = _apply_settings(document, settings)
+            document = json.loads((ROOT / "config/game-runtime.example.json").read_text())
+            document.pop("target_dir", None)
+            document["instances_root"] = ""
+            document["artifacts_dir"] = str(ROOT / "build/game-runtime/artifacts")
+            document["windows_python"] = "python.exe"
+            document = _apply_settings(document, settings)
             data = (json.dumps(document, ensure_ascii=False, indent=2) + "\n").encode()
         payloads[name] = data
     for area in sorted(AREAS):
@@ -139,9 +131,9 @@ def run_capture(command: list[str], home: AgentHome,
 
 
 def require_initialized(home: AgentHome) -> None:
-    for name in ("game-runtime.local.json", "actions.local.json"):
-        if not home.file("config", name).is_file():
-            raise ValueError(f"HOME is not initialized; run init first (missing {name})")
+    name = "game-runtime.local.json"
+    if not home.file("config", name).is_file():
+        raise ValueError(f"HOME is not initialized; run init first (missing {name})")
 
 
 def windows_python_exists(value: str) -> bool:
@@ -519,7 +511,6 @@ def parser() -> argparse.ArgumentParser:
     commands = result.add_subparsers(dest="stage", required=True)
     init = commands.add_parser("init", help="create storage and configuration templates; preserve existing files")
     init.add_argument("--import-config", type=Path)
-    init.add_argument("--import-actions", type=Path)
     init.add_argument("--confirm-import", action="store_true")
     init.add_argument("--source-dir", help="Steam game directory (absolute path)")
     shape = init.add_mutually_exclusive_group()
@@ -588,7 +579,6 @@ def main(argv: list[str] | None = None) -> int:
         if args.stage == "init":
             settings = {key: getattr(args, key) for key in INIT_SETTINGS}
             messages = initialize(home, import_config=args.import_config,
-                                  import_actions=args.import_actions,
                                   confirm_import=args.confirm_import, settings=settings)
             if args.json:
                 print(json.dumps({"ok": True,

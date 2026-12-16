@@ -12,9 +12,7 @@ Skills 保存可复用的 Agent 工作流程，例如能力调查、游戏验收
 
 ## 现有 Skills
 
-| Skill | 用途 |
-| --- | --- |
-| [ra2yr-action](ra2yr-action/SKILL.md) | 编写或修改主仓内置 Action：可调用接口入口、返回值与错误约定、收录范围 |
+当前没有内置 Skills。
 
 ## 使用范围
 

@@ -46,7 +46,6 @@
 ## 其他配置
 
 - 显示：`config.display` → `game_display.py` → `ddraw.ini`（窗口化时还接管 `RA2MD.INI` 的 Video 字段；未窗口化时该文件由游戏自己维护）。
-- Action 开关：`config/actions.local.json` → `src/ra2yr_agent/mcp/config.py`。
 - 路径与日志：`RA2YR_AGENT_HOME` 与各子目录见[应用目录](storage.md)。
 
 ## 相关文档

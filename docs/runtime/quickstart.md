@@ -31,7 +31,7 @@ python3 scripts/setup.py --home "$DATA_HOME" init \
   --windows-python "python.exe"
 ```
 
-预期：输出 `created .../game-runtime.local.json` 和 `created .../actions.local.json`；配置已写入上述路径。后续命令沿用同一 shell 中的 `DATA_HOME`。需要多席位时改用 `--instances-root <目录池根路径>`，并阅读[同机多实例](build-and-prepare.md#同机多实例)。
+预期：输出 `created .../game-runtime.local.json`；配置已写入上述路径。后续命令沿用同一 shell 中的 `DATA_HOME`。需要多席位时改用 `--instances-root <目录池根路径>`，并阅读[同机多实例](build-and-prepare.md#同机多实例)。
 
 ## 2. 检查构建环境
 

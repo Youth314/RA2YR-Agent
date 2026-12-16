@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import sys
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -117,8 +118,13 @@ class AsyncClientTests(unittest.TestCase):
 
     def test_unknown_completion_retires_the_connection(self):
         client, _ = self.build([ack()], timeout=5.0)
+        # The patch is process-wide, so background threads (the log writer
+        # samples it) must not consume the scripted values; only this thread's
+        # calls decide whether the deadline passed.
+        main = threading.get_ident()
         clock = iter([0.0] + [999.0] * 8)  # deadline passes before the first poll
-        with patch.object(ac_module.time, "monotonic", side_effect=lambda: next(clock)):
+        monotonic = lambda: next(clock) if threading.get_ident() == main else 999.0
+        with patch.object(ac_module.time, "monotonic", side_effect=monotonic):
             with self.assertRaisesRegex(RA2YRCppError, "completion is unknown"):
                 client.execute(self.request())
         self.assertTrue(client.retired)
