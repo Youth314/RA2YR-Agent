@@ -37600,9 +37600,9 @@
       "reason": "Report a stable service instance id so clients can rebind after a game restart, and carry an optional command trace id"
     },
     "src/hooks_yr.cpp": {
-      "sha256": "44af7cd5b4ec8f3155d4157d0961dd00456158f8bc363cf5d698bb1a2a9633af",
+      "sha256": "ee3501e94d2cb4ecece6d4a22c0832077f97812aa255d29490ada42556b92f59",
       "mode": "100644",
-      "reason": "Latch the match outcome every frame so match_ended can report won/lost, expose the score screen totals with the state snapshot, carry the loss cell in unit_lost, reset the map parse cache when a scenario changes, and publish radar_event from RadarEventClass::Create for the notifications without a dedicated event, and export the session game mode and beacon rows with each snapshot. Compute engine-side object visibility including building footprints. Add the visible-object ObjectDiff cache and StorageValue field. Write a flushed crash-breadcrumb trace at each event hook, lifecycle boundary and every 60 frames. Call HouseClass::IsAlliedWith through the ABI stub from superweapon_detected so the YRpp JMP_THIS inline body cannot rewrite the game stack"
+      "reason": "Latch the match outcome every frame so match_ended can report won/lost, expose the score screen totals with the state snapshot, carry the loss cell in unit_lost, reset the map parse cache when a scenario changes, and publish radar_event from RadarEventClass::Create for the notifications without a dedicated event, and export the session game mode and beacon rows with each snapshot. Compute engine-side object visibility including building footprints. Add the visible-object ObjectDiff cache and StorageValue field. Write a flushed crash-breadcrumb trace at each event hook, lifecycle boundary and every 60 frames. Call HouseClass::IsAlliedWith through the ABI stub from superweapon_detected so the YRpp JMP_THIS inline body cannot rewrite the game stack. Publish superweapon_detected only for the six HUD superweapon slots so support-skill buildings are not reported"
     },
     "src/hooks_yr.hpp": {
       "sha256": "f54984e100971eceecd53afe1044f2786ba884ca9412cfea12a09834cb3589d5",

@@ -33,6 +33,7 @@
 - 取消、硬上限和 worker 崩溃都会终止该 run 的 worker；只有 `print` 到 stdout/stderr 的输出被收集，直接写 `sys.__stdout__` 或 fd 1 会破坏 worker 协议。
 - 写命令和写 `ui.*` 需要该席位的**写入租约**；读不加锁。单个写调用自动取放租约，`game.exclusive(timeout=2.0)` 在块内跨多个 `game.*` 调用持有租约；适配器的 `exclusive=true` 让整个 run 持有租约（默认 `false`）。租约只隔离同一席位的 Python 写者，不冻结游戏；读-决策-写之间状态仍会变化。租约被占用时写回执返回 `reason=seat_busy`（`game.exclusive()` 则抛 `SeatBusy`）；租约被 poison（在途写无法确认结束）后，后续写操作返回 `seat_closed`，读取和事件/回调仍可继续，需要用户重启对局恢复写入。取消 run 时会等待已经开始且可能写入的 RPC 完成或到达其超时，再决定是否 poison。
 - 可能已经产生的副作用不要自动重试：超时/取消时 `last_call_may_have_submitted` 为 true。
+- RPC 调用失败在脚本内抛出 `RpcCallError`（`RuntimeError` 子类），异常带 `method`、`rpc_id`、`error_type`、`code`、`phase`、`may_have_submitted`、`retryable` 属性，消息中也包含这些信息。`phase`：`not_sent` 表示调用未交给游戏，`sent_unknown` 表示请求可能已到达游戏但结果未知，`rejected` 表示引擎明确拒绝。`may_have_submitted=true` 或 `submitted="unknown"` 时不要自动重试；`seat_busy`、`not_sent`、`game_not_running` 可安全重试。运行级 `RpcTimeout` 的 `exception` 也带 `method`、`rpc_id`、`phase`、`may_have_submitted`、`retryable`。
 - 错误区分：没有绑定席位时 `game.*` 报 `no game seat is bound ...`；已绑定但游戏进程不在运行或已崩溃时，读调用报 `game_not_running`，写调用回执 `reason=game_not_running`（连接被重置的写调用仍按 `transport_unknown` 表示可能已提交）。遇到这两种情况都要请用户重新启动对局并重新 `connect_seat`。
 
 ## 文档与能力
@@ -48,7 +49,7 @@
 - `callbacks.register(name, file, types=None, where=None, cooldown_frames=0, timeout_s=30) -> dict`：注册会话级事件回调。`file` 是工作区内已存在的脚本；`types`/`where`/`cooldown_frames` 的匹配规则与 `events.subscribe` 相同。事件命中时服务端在独立 worker 中运行脚本，脚本可用完整的 `game` API（写操作走席位写入租约、可 `game.notify` 唤醒模型，必要时传 `urgent=True`），触发事件在全局变量 `event`（`{event, frame, data, interrupt}`），回调名在全局变量 `callback`。默认超时 30 秒、硬上限 5 分钟。
 - `callbacks.unregister(name) -> dict`：取消回调。
 - `callbacks.list() -> list`：列出回调配置及 `running`/`pending`/`run_id`/`dropped`/`replaced`/`last` 状态。
-- `callbacks.last(name=None) -> dict`：查看一个或全部回调最近一次运行的事件、`run_id`、`status`、`exception` 与起止时间。
+- `callbacks.last(name=None) -> dict`：查看一个或全部回调最近一次运行的事件、`run_id`、`status`、`exception`、起止时间、`duration_ms`、`stdout_tail` 与 `stderr_tail`。两个尾部字段各保留最近 4096 字符，即使运行超时或失败也保存已打印的输出，便于排查；完整输出仍由运行句柄流式读取。
 
 同一回调同时最多 1 个运行、1 个待运行；运行期间到来的新事件覆盖待运行事件（计入 `replaced`）。每个会话最多 8 个待运行回调，超限事件丢弃并计入 `dropped`。回调失败或超时只记在 `last`，不影响其他 run。注册跨 `connect_seat`/换席保留，待运行事件在绑定变化或停局时清空。回调注册可在无席位或对局未开始时调用；事件订阅与回调注册应在 `connect_seat` 前完成，把注册逻辑保存在工作区脚本中，在准备阶段用 `game_python(file=...)` 执行。注册状态只在 MCP 服务进程内按会话保存，MCP 重启或新会话后需要重跑该脚本；回调脚本内容在每次命中时重新读取。
 
@@ -67,6 +68,7 @@
 公开 `id` 是随机不透明句柄，不是引擎 `UniqueID`；对象查询默认使用引擎侧可见对象 diff，断档/重连/帧回退时自动回退全量快照；命令涉及的玩家经济、信标、工厂等元数据仍走全量刷新。
 
 - `observe.buildings(**filters) -> dict`：查询已观测建筑；返回 `buildings` 与 `frame`。filters 同 `observe.units`。建筑行含 `can_be_primary_factory`（该类型是否能领导产线：生产建筑或基地车/建造厂）与 `is_primary_factory`（当前是否已是主工厂）。
+- **可见性语义**：`observe.units` 与 `observe.buildings` 都只返回**当前可见**的对象，不是全知列表或历史账本。对象因迷雾、离开视野或其他原因从结果中消失，只说明当前不可见，不代表被摧毁；服务端不保留历史对象，模型需要历史建筑/单位记录时应在工作区自行保存。确认摧毁以相应事件和后续观察为准，不要把“查询结果里没有”当作摧毁。
 - `observe.game_info() -> dict`：返回 `stage`、`frame`、`game_mode`、`players[]`、`unavailable_fields` 与结算后的 `match_scores`。`stage` 数值：`0`=无对局，`1`=加载中，`2`=对局中（`in_game`），`3`=退出中。玩家项含 `house_id`、`name`、`country_id`、`alive`、`defeated`、`current_player`、`start_credits`、`is_human_player`、`color`、`color_scheme`、`superweapons`；`superweapons` 在玩家行内，不在这层。地图名、地图尺寸与出生点不在其中（`unavailable_fields` 会列出）；地图尺寸用 `observe.map_cells` 返回的 `map` 获取。
 - `observe.player_state() -> dict`：当前玩家的身份、资金、电力与信标（`slot` 用于删除或改字）。
 - `observe.production_state() -> dict`：按侧边栏顺序返回六条产线；`has_factory` 只表示该产线是否设置了主工厂指针，**不是产线可用性**；`current` 是在产物品，`queue` 是后续队列，`ready_to_place` 表示建筑已完工等待放置。该投影按主工厂指针归线，主工厂指针为空时可能漏掉实际产线；`ready_to_place` 也可能比 `building_ready_to_place` 事件晚一帧。需要可靠状态时用 `observe.production_status(type)`。
@@ -165,11 +167,12 @@
 - `events.poll(after_id=0, limit=100, types=None, where=None) -> dict`：读取该席位最近事件，返回 `events`、`latest_id`、`next_after_id`、`first_id`、`gap`、`dropped`；不会唤醒模型。每个席位独立编号，容量有界。
 
   每条记录为 `{id, event, frame, data, interrupt, perception?}`。`perception` 是 `[{"key": "EVA_..."}]` 形式的列表，可以有多条也可以为空，只表示“这条事实对应哪条 EVA 提示”，不是事实来源，也不表示 EVA 已经播放。只有配置了 EVA 映射的事件才带 `perception`：`unit_lost`、`building_under_attack`、`harvester_under_attack`、`player_defeated`、`building_ready_to_place`、`low_power`、`insufficient_funds`、`superweapon_ready`、`superweapon_launched`、`superweapon_detected`、`building_captured`、`building_infiltrated`、`building_sold`、`unit_promoted`、`match_outcome`、`match_ended`。`unit_ready`、`building_destroyed`、`radar_event`、`superweapon_activated`、`match_loading`、`match_started`、`event_stream_gap`、`event_stream_resync_required` 都没有 `perception`。
+- `superweapon_detected` 仅对敌方非盟友的六种 HUD 超武建筑（核弹井 `sw_type=0`、铁幕 `1`、闪电风暴 `2`、超时空 `3`、心灵控制器 `7`、基因突变器 `9`）完工时产生，带 `owner_house_id`、`type_id`、`type_name`、`cell_x`、`cell_y`、`sw_type`、`list_index`。携带支援技能或其它 `SuperWeapon` 槽位的建筑（如科技机场、作战实验室）不产生该事件；超武实际落点仍需看 `radar_event` 或后续状态。
 - `events.mute(name, on=True) -> dict`：按事件名或默认通知名静音；事件仍入账本，只是不产生通知。
 - `events.list_mutes() -> list`：列出静音名。
 - `clock.current_frame() -> dict`：轻量读取引擎当前帧，只读 `Unsorted::CurrentFrame`，不投影对象/地图；用于判断快照陈旧度。
 - connect_seat 入口文件：会话工作区根目录的 `on_connect_seat.py` 在每次 `connect_seat` 成功后由服务端自动执行一次（在该会话的 worker 里，等同 `file="on_connect_seat.py"`，同步 run，10 秒超时；新会话、重绑和换席都会执行）。它用于依赖已绑定席位或对局状态的轻量、幂等初始化；事件订阅与回调注册应在 `connect_seat` 前用工作区脚本完成（见上），同名订阅会覆盖。文件不存在则跳过。结果在 `connect_seat` 响应的 `on_connect_seat` 字段：`{"ran": false}`，或 `{"ran": true, "status": "ok"}` / `{"ran": true, "status": "error", "error": "..."}`；加载失败不影响绑定。它是同步 run，保持短小；长流程等事件唤醒后再用 `game_python` 执行。
-- `clock.wait_frames(count, timeout=None) -> int`：等待帧推进并返回到达的帧号；超时抛异常，不发送游戏操作。长等待务必传 `timeout`，避免在帧源短暂不可用时长时间阻塞；长轮询要显式传 `timeout_s`（DSH 后台作业不受前台等待预算限制）。
+- `clock.wait_frames(count, timeout=None) -> int`：等待帧推进并返回到达的帧号；超时抛 `TimeoutError`，不发送游戏操作。长等待务必传 `timeout`，避免在帧源短暂不可用时长时间阻塞；长轮询要显式传 `timeout_s`（DSH 后台作业不受前台等待预算限制）。等待可能因三种原因抛 `FrameWaitCancelled` 子类：调用方 `cancel` 为 `wait_cancelled`，席位/帧源关闭为 `wait_interrupted`，明确的对局生命周期变化（match 加载/开始/结束或席位重启）重置帧时钟为 `frame_clock_reset`；同一局内的单次帧号回退不会冒充新对局或重置等待目标。
 
 ## 规则
 

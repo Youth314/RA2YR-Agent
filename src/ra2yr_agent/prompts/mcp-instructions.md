@@ -22,11 +22,12 @@
 - 事件回调用 `game.callbacks.register(name, file, ...)` 注册工作区脚本：事件命中时服务端在独立 worker 中运行它，脚本可用完整的 `game` API，触发事件在全局变量 `event`，回调名在 `callback`。同一回调同时 1 个运行、1 个待运行（新事件覆盖旧事件），超时默认 30 秒、上限 5 分钟，失败/超时不影响其他 run；用 `game.callbacks.list()/last()` 查看状态。回调内可调用 `game.notify(message, data=None, urgent=False)` 唤醒模型；普通通知在模型空闲时唤醒、忙碌时按宿主策略排队，`urgent=True` 请求宿主立即中断当前回合并投递，可能打断工具调用，仅用于真正紧急的事件。事件订阅与回调注册应在 `connect_seat` 前完成：把注册语句保存在工作区脚本中，准备阶段用 `game_python(file=...)` 执行；注册跨 `connect_seat` 保留，但只在当前 MCP 进程内按会话保存，MCP 重启或新会话后需要重跑该脚本。
 - 输出有界并按块流式返回；被淘汰的旧输出会标记 `lost`，不补偿。结果用 `print` 输出到 stdout；裸表达式不会返回。
 - 写命令和写 `ui.*` 需要该席位的写入租约（读不需要）；单个写调用自动获取租约，跨多个调用的写流程用 `game.exclusive()` 包起来；整段独占用 `exclusive=true`（默认 false）。租约被占用时写回执 `reason=seat_busy`；被 poison 后 `seat_closed`，需要用户重启对局。
-- 异常按结构化结果处理；可能已产生副作用的调用不要自动重试（超时/取消时 `last_call_may_have_submitted` 为 true）。
+- 异常按结构化结果处理；RPC 异常带有 `method`、`rpc_id`、`code`、`phase`、`may_have_submitted`、`retryable` 等属性。可能已产生副作用的调用不要自动重试（超时/取消时 `last_call_may_have_submitted` 为 true）。
 
 ## 观测
 
 - 观测是快照，跨调用不保证同一帧；未知值不代表零值或否定结论。
+- `observe.units`/`observe.buildings` 只返回当前可见对象；从结果中消失只代表当前不可见，不代表被摧毁。服务端不保存历史，需要历史记录时自己在工作区保存。
 - 对象 ID 只在当前服务实例、当前对局内有效，不要自行构造或跨局沿用。
 - 接受、排队、派发回执不代表效果已经发生；需要时再观测核验。
 - 工作区根目录的 `on_connect_seat.py` 在每次 `connect_seat` 成功后自动执行一次（同步 run，10 秒超时），用于依赖已绑定席位或对局状态的轻量、幂等初始化；事件订阅与回调注册应在 `connect_seat` 前完成（见上）。`events.*` 与 `callbacks.*` 可在无席位/未开局时调用；订阅、静音与回调注册跨 `connect_seat` 保留，事件账本在绑定时清空。

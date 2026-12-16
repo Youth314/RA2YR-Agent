@@ -15,7 +15,8 @@ from typing import Any, TextIO
 
 from ra2yr_agent.engine.ra2yrcpp.client import RA2YRCppError
 from ra2yr_agent.mcp.catalog import ToolCatalog, build_catalog
-from ra2yr_agent.mcp.callbacks import CallbackRegistry
+from ra2yr_agent.mcp.callbacks import (CALLBACK_OUTPUT_TAIL_CHARS,
+                                       CallbackRegistry)
 from ra2yr_agent.mcp.event_catalog import event_perception
 from ra2yr_agent.mcp.events import EventHub
 from ra2yr_agent.mcp.errors import (ToolError, game_disconnected, match_ended,
@@ -585,10 +586,32 @@ class MCPServer:
         if getattr(record, "kind", None) != "callback":
             return
         client = getattr(record, "client", None)
-        if client:
-            self._callbacks.run_finished(
-                client, record.callback, record.run_id, record.status,
-                record.exception)
+        if not client:
+            return
+        with record.lock:
+            chunks = list(record.chunks)
+
+        def tail(stream: str) -> str:
+            parts = []
+            size = 0
+            for chunk in reversed(chunks):
+                if chunk.stream != stream:
+                    continue
+                parts.append(chunk.text)
+                size += len(chunk.text)
+                if size >= CALLBACK_OUTPUT_TAIL_CHARS:
+                    break
+            return "".join(reversed(parts))[-CALLBACK_OUTPUT_TAIL_CHARS:]
+
+        started = getattr(record, "started_at", None)
+        ended = getattr(record, "ended_at", None)
+        duration_ms = ((ended - started) * 1000.0
+                       if isinstance(started, (int, float))
+                       and isinstance(ended, (int, float)) else None)
+        self._callbacks.run_finished(
+            client, record.callback, record.run_id, record.status,
+            record.exception, stdout_tail=tail("stdout"),
+            stderr_tail=tail("stderr"), duration_ms=duration_ms)
 
     def _start_callback_run(self, client: str, name: str, file: str,
                             workspace: Path, event: Mapping[str, Any],

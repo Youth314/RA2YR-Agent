@@ -519,6 +519,31 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(result["status"], "error")
             self.assertEqual(result["exception"]["type"], "ValueError")
 
+    def test_rpc_error_exposes_submission_fields_to_the_script(self):
+        from ra2yr_agent.engine.ra2yrcpp.client import RA2YRCppError
+
+        class TimeoutPort(FakePort):
+            def ui_sidebar_cameo(self, *, tab, item_type, item_index,
+                                 right_click=False, shift=False):
+                raise RA2YRCppError("RA2YRCpp connection timed out")
+
+        with tempfile.TemporaryDirectory() as home:
+            result = GamePythonRunner(TimeoutPort(), Path(home)).run(
+                code=("try:\n"
+                      "    game.ui.sidebar_cameo('vehicles', 1, 2)\n"
+                      "except Exception as error:\n"
+                      "    print(type(error).__name__)\n"
+                      "    print(error.method, error.rpc_id, error.code, error.phase,\n"
+                      "          error.may_have_submitted, error.retryable)\n"
+                      "    print(error)\n"),
+                file=None, timeout_s=10)
+            self.assertEqual(result["status"], "ok", result)
+            stdout = result["stdout"]
+            self.assertIn("RpcCallError", stdout)
+            self.assertIn("ui.sidebar_cameo 1 timeout sent_unknown True False",
+                          stdout)
+            self.assertIn("may_have_submitted=true", stdout)
+
     def test_namespace_does_not_persist_between_runs(self):
         with tempfile.TemporaryDirectory() as home:
             runner = GamePythonRunner(FakePort(), Path(home))
@@ -1253,6 +1278,9 @@ class AsyncRunnerTests(unittest.TestCase):
             _, final = self._drain(runner, started["run_id"], timeout=4)
             self.assertEqual(final["status"], "error")
             self.assertEqual(final["exception"]["type"], "RpcTimeout")
+            self.assertEqual(final["exception"]["method"], "ui.sidebar_cameo")
+            self.assertTrue(final["exception"]["may_have_submitted"])
+            self.assertEqual(final["exception"]["phase"], "sent_unknown")
             snapshot = gate.snapshot()
             self.assertFalse(snapshot["closed"])
             self.assertIsNone(snapshot["owner"])
