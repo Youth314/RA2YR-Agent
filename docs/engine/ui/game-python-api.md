@@ -31,7 +31,7 @@
 - 活动 run 所在席位的游戏进程停止（关窗口、崩溃、停局）或对局结束会取消全部活动 run：`status=cancelled`，`exception.message` 带原因（如 `the game stopped`）。运行刚开始时游戏本就不在运行（只读文档）不会触发取消。
 - 输出按块流式返回，有界；旧块被淘汰后 `lost=true`，不补偿、不重放。`eof=true` 表示脚本已结束。
 - 取消、硬上限和 worker 崩溃都会终止该 run 的 worker；只有 `print` 到 stdout/stderr 的输出被收集，直接写 `sys.__stdout__` 或 fd 1 会破坏 worker 协议。
-- 写命令和写 `ui.*` 需要该席位的**写入租约**；读不加锁。单个写调用自动取放租约，`game.exclusive(timeout=2.0)` 在块内跨多个 `game.*` 调用持有租约；适配器的 `exclusive=true` 让整个 run 持有租约（默认 `false`）。租约只隔离同一席位的 Python 写者，不冻结游戏；读-决策-写之间状态仍会变化。租约被占用时写回执返回 `reason=seat_busy`（`game.exclusive()` 则抛 `SeatBusy`）；租约被 poison（在途写无法确认结束）后返回 `seat_closed`，需要用户重启对局。
+- 写命令和写 `ui.*` 需要该席位的**写入租约**；读不加锁。单个写调用自动取放租约，`game.exclusive(timeout=2.0)` 在块内跨多个 `game.*` 调用持有租约；适配器的 `exclusive=true` 让整个 run 持有租约（默认 `false`）。租约只隔离同一席位的 Python 写者，不冻结游戏；读-决策-写之间状态仍会变化。租约被占用时写回执返回 `reason=seat_busy`（`game.exclusive()` 则抛 `SeatBusy`）；租约被 poison（在途写无法确认结束）后，后续写操作返回 `seat_closed`，读取和事件/回调仍可继续，需要用户重启对局恢复写入。取消 run 时会等待已经开始且可能写入的 RPC 完成或到达其超时，再决定是否 poison。
 - 可能已经产生的副作用不要自动重试：超时/取消时 `last_call_may_have_submitted` 为 true。
 - 错误区分：没有绑定席位时 `game.*` 报 `no game seat is bound ...`；已绑定但游戏进程不在运行或已崩溃时，读调用报 `game_not_running`，写调用回执 `reason=game_not_running`（连接被重置的写调用仍按 `transport_unknown` 表示可能已提交）。遇到这两种情况都要请用户重新启动对局并重新 `connect_seat`。
 

@@ -1131,16 +1131,21 @@ class GamePythonControlTest(unittest.TestCase):
             self._call("game_python_cancel", {"run_id": run_id})
             self._wait_eof(run_id)
 
-    def test_seat_closed_uses_the_fallback_gate_when_standalone(self):
+    def test_seat_closed_uses_the_fallback_gate_for_writes(self):
         run_id = self._start("print('hold')")
         self._wait_eof(run_id)
         runner = self.server._game_runners["s1"][2]
         self.assertIs(runner._seat_gate, self.server._fallback_gate)
         self.server._fallback_gate.poison("in-flight write")
-        blocked = self._call("game_python_start", {"code": "print('blocked')"})
-        self.assertTrue(blocked.get("isError"))
-        self.assertEqual(blocked["structuredContent"]["code"], "seat_closed")
-        self.assertEqual(blocked["structuredContent"]["action"], "restart_match")
+        blocked = self._call(
+            "game_python_start",
+            {"code": "print(game.commands.move([1], (2, 3)))"})
+        self.assertFalse(blocked.get("isError"), blocked)
+        chunks, final = self._wait_eof(
+            blocked["structuredContent"]["run_id"])
+        self.assertEqual(final["status"], "ok")
+        self.assertIn("seat_closed",
+                      "".join(chunk["text"] for chunk in chunks))
 
     def test_close_cancels_the_active_run_and_closes_the_fallback_gate(self):
         started = self._call("game_python_start",
@@ -1185,7 +1190,7 @@ class GamePythonControlTest(unittest.TestCase):
                          str(second_dir))
         self._wait_eof(second["structuredContent"]["run_id"])
 
-    def test_gate_closed_while_no_runner_yet_returns_seat_closed(self):
+    def test_gate_closed_while_no_runner_yet_still_allows_a_run(self):
         server = server_module.MCPServer()
         self.addCleanup(server.close)
         server._port = lambda client=None: object()
@@ -1193,11 +1198,22 @@ class GamePythonControlTest(unittest.TestCase):
         result = server.handle({
             "jsonrpc": "2.0", "id": 1, "method": "tools/call",
             "params": {"name": "game_python_start",
-                       "arguments": {"code": "print('x')"},
+                       "arguments": {"code": "print('read')"},
                        "_meta": {"ra2yr/client": "s1"}},
         })["result"]
-        self.assertTrue(result.get("isError"))
-        self.assertEqual(result["structuredContent"]["code"], "seat_closed")
+        self.assertFalse(result.get("isError"), result)
+        run_id = result["structuredContent"]["run_id"]
+        while True:
+            read = server.handle({
+                "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                "params": {"name": "game_python_read",
+                           "arguments": {"run_id": run_id},
+                           "_meta": {"ra2yr/client": "s1"}},
+            })["result"]["structuredContent"]
+            if read["eof"]:
+                self.assertEqual(read["status"], "ok")
+                break
+            time.sleep(0.02)
 
 
 class StreamRobustnessTest(unittest.TestCase):

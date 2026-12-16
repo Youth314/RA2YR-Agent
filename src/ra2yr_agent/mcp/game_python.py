@@ -1376,10 +1376,6 @@ class GamePythonRunner:
                 if existing is not None:
                     return self._start_payload(existing)
                 self._request_ids.pop(request_id, None)
-            if self._seat_gate is not None:
-                snapshot = self._seat_gate.snapshot()
-                if snapshot.get("closed"):
-                    raise SeatClosedError(str(snapshot.get("reason") or ""))
             active_ids = self._running_ids_locked(kind)
             limit = self._run_limits[kind]
             if len(active_ids) >= limit:
@@ -1850,9 +1846,19 @@ class GamePythonRunner:
                 return
             rpc_thread = record.rpc_thread
             rpc_may_write = record.rpc_may_write
+            rpc_started = record.rpc_started
+            cancelled = record.cancelled
+            closing = record.closing
             deadline = time.monotonic() + self._rpc_grace_s
             if record.killed_at:
                 deadline = min(deadline, record.killed_at + self._rpc_grace_s)
+            if cancelled and not closing and rpc_may_write:
+                # A cancelled run may still have its write RPC in the game.
+                # Let that RPC reach its own completion or timeout instead of
+                # closing the seat five seconds after the worker was killed.
+                deadline = max(
+                    deadline,
+                    rpc_started + self._rpc_timeout_s + self._rpc_grace_s)
         # Only an RPC that can mutate the game requires the seat to be closed
         # when it cannot be confirmed finished. A blocked read (for example
         # clock.wait_frames) can simply be abandoned without poisoning the
