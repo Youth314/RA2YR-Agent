@@ -10,6 +10,7 @@
 
 - `notes/`：跨对局仍然有效的复盘、对手分析、打法与经验。
 - `helpers/`：可复用的 Python 辅助模块，`game_python` 的 worker 会把它加入 `sys.path`，因此可以 `from your_module import ...`。
+- `on_connect_seat.py`：每次 `connect_seat` 成功后服务端都会在 worker 里自动执行一次（同步 run，10 秒超时）。适合在对局开始前写好，用来注册会话级事件订阅（`game.events.subscribe(..., wake=True)`，命中时以 `game_event` 通知唤醒你）或做轻量的开局初始化；订阅、静音跨 `connect_seat` 保留。保持短小，长流程等被唤醒后再用 `game_python` 执行。
 - 其他文件可以按需创建；这是你的长期资产，切换对局时保留。
 
 ## 规则

@@ -20,13 +20,19 @@ sys.path.insert(0, str(ROOT / "src"))
 
 MARKER = ".ra2yr-workspace.json"
 SCHEMA = 1
-TEMPLATE_VERSION = "2026-12-09"
+TEMPLATE_VERSION = "2026-12-15"
 
 
 def template_text() -> str:
     """The packaged AGENTS.md template, kept out of the repo's own instructions."""
     return files("ra2yr_agent.prompts").joinpath(
         "workspace/AGENTS.template.md").read_text(encoding="utf-8")
+
+
+def connect_entry_text() -> str:
+    """The packaged starter for the file connect_seat runs automatically."""
+    return files("ra2yr_agent.prompts").joinpath(
+        "workspace/on_connect_seat.py").read_text(encoding="utf-8")
 
 
 def _entries(directory: Path) -> list[Path]:
@@ -60,6 +66,9 @@ def initialize(directory: Path, *, update: bool = False) -> Path:
     agents = target / "AGENTS.md"
     if not agents.exists():
         agents.write_text(template_text(), encoding="utf-8")
+    connect_entry = target / "on_connect_seat.py"
+    if not connect_entry.exists():
+        connect_entry.write_text(connect_entry_text(), encoding="utf-8")
     marker.write_text(
         json.dumps({"schema": SCHEMA, "template": TEMPLATE_VERSION},
                    ensure_ascii=False, indent=2) + "\n",

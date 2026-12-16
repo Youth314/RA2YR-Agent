@@ -32,6 +32,7 @@
 - 取消、硬上限、worker 崩溃和 `reset` 都会丢命名空间；只有 `print` 到 stdout/stderr 的输出被收集，直接写 `sys.__stdout__` 或 fd 1 会破坏 worker 协议。
 - 写命令和写 `ui.*` 需要该席位的**写入租约**；读不加锁。`game.exclusive(timeout=2.0)` 在块内跨多个 `game.*` 调用持有租约，块外每次写各自取放。租约只隔离同一席位的 Python 写者，不冻结游戏；读-决策-写之间状态仍会变化。租约被占用时写回执返回 `reason=seat_busy`（`game.exclusive()` 则抛 `SeatBusy`）；租约被 poison（在途写无法确认结束）后返回 `seat_closed`，需要用户重启对局。
 - 可能已经产生的副作用不要自动重试：超时/取消时 `last_call_may_have_submitted` 为 true。
+- 错误区分：没有绑定席位时 `game.*` 报 `no game seat is bound ...`；已绑定但游戏进程不在运行或已崩溃时，读调用报 `game_not_running`，写调用回执 `reason=game_not_running`（连接被重置的写调用仍按 `transport_unknown` 表示可能已提交）。遇到这两种情况都要请用户重新启动对局并重新 `connect_seat`。
 
 ## 文档与能力
 
@@ -56,7 +57,7 @@
 公开 `id` 是随机不透明句柄，不是引擎 `UniqueID`；对象查询默认使用引擎侧可见对象 diff，断档/重连/帧回退时自动回退全量快照；命令涉及的玩家经济、信标、工厂等元数据仍走全量刷新。
 
 - `observe.buildings(**filters) -> dict`：查询已观测建筑；返回 `buildings` 与 `frame`。filters 同 `observe.units`。建筑行含 `can_be_primary_factory`（该类型是否能领导产线：生产建筑或基地车/建造厂）与 `is_primary_factory`（当前是否已是主工厂）。
-- `observe.game_info() -> dict`：返回 `stage`、`frame`、`game_mode`、`players[]`、`unavailable_fields` 与结算后的 `match_scores`。玩家项含 `house_id`、`name`、`country_id`、`alive`、`defeated`、`current_player`、`start_credits`、`is_human_player`、`color`、`color_scheme`、`superweapons`；`superweapons` 在玩家行内，不在这层。
+- `observe.game_info() -> dict`：返回 `stage`、`frame`、`game_mode`、`players[]`、`unavailable_fields` 与结算后的 `match_scores`。`stage` 数值：`0`=无对局，`1`=加载中，`2`=对局中（`in_game`），`3`=退出中。玩家项含 `house_id`、`name`、`country_id`、`alive`、`defeated`、`current_player`、`start_credits`、`is_human_player`、`color`、`color_scheme`、`superweapons`；`superweapons` 在玩家行内，不在这层。地图名、地图尺寸与出生点不在其中（`unavailable_fields` 会列出）；地图尺寸用 `observe.map_cells` 返回的 `map` 获取。
 - `observe.player_state() -> dict`：当前玩家的身份、资金、电力与信标（`slot` 用于删除或改字）。
 - `observe.production_state() -> dict`：按侧边栏顺序返回六条产线；`has_factory` 只表示该产线是否设置了主工厂指针，**不是产线可用性**；`current` 是在产物品，`queue` 是后续队列，`ready_to_place` 表示建筑已完工等待放置。该投影按主工厂指针归线，主工厂指针为空时可能漏掉实际产线；`ready_to_place` 也可能比 `building_ready_to_place` 事件晚一帧。需要可靠状态时用 `observe.production_status(type)`。
 - `observe.production_status(type) -> dict`：按类型扫描己方工厂，返回 `current`、`factory_current`、`is_current`、`queued`、`total`、`paused`、`on_hold`、`ready_to_place`、`listed`，不依赖主工厂指针。`paused` 按引擎的 suspended 标志判断，包含“队列存在但 current 为空”的暂停状态。`listed=false` 表示该类型不在本玩家当前的可建造列表中（名字写错、前置/科技等级未满足，或永久不可造）；此时不抛错，其余字段为“没有产线”的空值。类型名有歧义（同时匹配多个 `type_id`）仍然抛错。
@@ -65,7 +66,7 @@
 - `groups.query() -> dict`：列出会话里的编组，每个成员带当前状态（`active` 等），失效成员不会自动移除。
 - `groups.clear(name) -> dict`：删除编组；`cleared=false` 表示原本就没有这个名称。
 
-- `observe.map_cells(x, y, width=1, height=1, fields=None) -> dict`：读取矩形地图区域，一次最多 1024 格；`fields` 省略时返回 `land_type`、`shrouded`、`visible`。
+- `observe.map_cells(x, y, width=1, height=1, fields=None) -> dict`：读取矩形地图区域，一次最多 1024 格；`fields` 省略时返回 `land_type`、`shrouded`、`visible`。结果始终带 `map: {width, height}`（整张地图尺寸，用 `observe.map_cells(0, 0)` 即可取得）。`land_type` 是引擎地形枚举：`0`=clear、`1`=road、`2`=water、`3`=rock、`4`=wall、`5`=tiberium（矿石）、`6`=beach、`7`=rough、`8`=ice、`9`=railroad、`10`=tunnel、`11`=weeds。`shrouded=true` 的格子其余字段为 `None`（未知，不是 0）；需要侦察后再查。
 - `observe.building_footprint(id) -> dict`：返回该建筑实际占用的地图格 `cells`，来自引擎快照的逐格对象链表（含朝向/非对称占地）；只含当前快照可见或已探索的格子。
 - `observe.place_query(type, cells) -> dict`：引擎的放置预检，`cells` 是**点击格**；内部换算成 foundation 左上角再检查。返回 `legal` 候选格和逐格 `verdicts`（`proximity`、`proximity_extra`、`can_place`、整块 `reason` 与整块占地的 `cells`：每格 `green`、`shrouded`、`can_exist`、`reason`）。`legal` 要求三项全真；`cells` 只表示预览色块，不包含 `can_place`；`can_exist` 是引擎逐格 `CanThisExistHere` 判定（对象、覆盖物/墙、斜坡、地形可建）；`proximity=false`（超出建造范围）时不返回 `cells`，`reason` 为 `out_of_range`。一次最多 1024 格；地图外的格子固定三项 false，不会算 legal。它仍是**预检，不是最终保证**：最终以 `commands.place` 的引擎点击结果为准。
 
@@ -148,7 +149,7 @@
 ## 事件与时钟
 
 - `events.subscribe(name, types=None, where=None, cooldown_frames=0, wake=True) -> dict`：`name` 是本地订阅名；`types` 过滤事件名；`where` 按事件 `data` 字段等值过滤；命中后以 `game_event` 通知送达，含 `event`、`frame`、`data`、`interrupt`、`id`。`wake=False` 只更新订阅冷却、不通知，仍可用 `events.poll` 读取。
-  订阅、静音和会话事件账本都在 MCP 服务进程内、按调用会话（DSH 会话标识）保存，不在 `game_python` worker 里：worker 超时、`reset`、空闲回收不清它们；对局结束也不清（但结束后所有调用都会被拒绝）。再次 `connect_seat` 绑定或接管席位时，服务端会关闭该会话的 worker 并清空它的事件订阅、静音与账本，之后需要重新订阅；新会话或服务端进程重启也同样从空订阅开始。订阅不跨重新绑定席位，账本也不补重新绑定前的事件。
+  订阅、静音和会话事件账本都在 MCP 服务进程内、按调用会话（DSH 会话标识）保存，不在 `game_python` worker 里：worker 超时、`reset`、空闲回收不清它们。订阅和静音是会话级的，跨 `connect_seat`、换席与对局保留；事件账本属于具体席位/对局，绑定或换席时清空，不补旧事件。新会话或服务端进程重启从头开始，可用工作区的 `on_connect_seat.py` 恢复订阅。`events.*` 不要求绑定席位或进入对局，可在 `connect_seat` 之前调用。
 - `events.unsubscribe(name) -> dict`：取消订阅
 - `events.list() -> list`：列出当前订阅
 - `events.poll(after_id=0, limit=100, types=None, where=None) -> dict`：读取该席位最近事件，返回 `events`、`latest_id`、`next_after_id`、`first_id`、`gap`、`dropped`；不会唤醒模型。每个席位独立编号，容量有界。
@@ -157,6 +158,7 @@
 - `events.mute(name, on=True) -> dict`：按事件名或默认通知名静音；事件仍入账本，只是不产生通知。
 - `events.list_mutes() -> list`：列出静音名。
 - `clock.current_frame() -> dict`：轻量读取引擎当前帧，只读 `Unsorted::CurrentFrame`，不投影对象/地图；用于判断快照陈旧度。
+- connect_seat 入口文件：会话工作区根目录的 `on_connect_seat.py` 在每次 `connect_seat` 成功后由服务端自动执行一次（在该会话的 worker 里，等同 `file="on_connect_seat.py"`，同步 run，10 秒超时；新会话、重绑和换席都会执行）。它适合在对局开始前写好，用来注册会话级事件订阅（`game.events.subscribe(..., wake=True)`）或做轻量开局设置；同名订阅会覆盖，重复执行幂等。文件不存在则跳过。结果在 `connect_seat` 响应的 `on_connect_seat` 字段：`{"ran": false}`，或 `{"ran": true, "status": "ok"}` / `{"ran": true, "status": "error", "error": "..."}`；加载失败不影响绑定。它是同步 run，保持短小；长流程等事件唤醒后再用 `game_python` 执行。
 - `clock.wait_frames(count, timeout=None) -> int`：等待帧推进并返回到达的帧号；超时抛异常，不发送游戏操作。长等待务必传 `timeout`，避免在帧源短暂不可用时长时间阻塞；长轮询要显式传 `timeout_s`（DSH 后台作业不受前台等待预算限制）。
 
 ## 规则
@@ -167,4 +169,4 @@
 - worker 按席位常驻，命名空间跨调用保留；`reset` 重启并清空；取消/硬上限/崩溃/TTL 后自动重启并丢命名空间；前台等待预算到期只是转后台，不杀 worker；
 - 只读写工作区内的文件；不访问网络、子进程、系统命令或其他席位；
 - 不提供原始 EnginePort、地址、proto 或 Action；
-- `docs.*` 与 `capabilities()` 不依赖席位或对局：未 `connect_seat` 或对局未开始时也能读 API 文档；其他 `game.*` 调用需要已绑定席位并进入 `in_game`，否则抛错（无席位 / `not_in_game`）。
+- `docs.*`、`capabilities()` 与 `events.*` 不依赖席位或对局：未 `connect_seat` 或对局未开始时也能读 API 文档、注册/读取事件订阅；其他 `game.*` 调用需要已绑定席位并进入 `in_game`，否则抛错（无席位 / `not_in_game`）。

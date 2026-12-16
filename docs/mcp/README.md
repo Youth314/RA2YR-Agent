@@ -42,7 +42,7 @@ stdio MCP 服务发布固定 11 个工具：6 个生命周期工具、`game_pyth
 
 ## 进程与连接工具
 
-参数、返回与限制见[游戏进程生命周期接口](../runtime/game-process.md)。
+参数、返回与限制见[游戏进程生命周期接口](../runtime/game-process.md)。席位进程状态由服务端监视器统一轮询并缓存，`list_matches` 与 `connect_seat` 的就绪判断读取同一状态源；检测到席位从运行变为停止时，该席位持有者的后台 `game_python` 运行会被取消。
 
 ## 事件通知
 

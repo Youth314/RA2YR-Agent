@@ -205,10 +205,15 @@ class SeatRoutingTest(unittest.TestCase):
         self.match = self.registry.create([self.root / "a", self.root / "b"])
         self.server = server_module.MCPServer(registry=self.registry)
 
-    def _call(self, name, arguments, client=None):
+    def _call(self, name, arguments, client=None, workspace=None):
         params = {"name": name, "arguments": arguments}
+        meta = {}
         if client is not None:
-            params["_meta"] = {"ra2yr/client": client}
+            meta["ra2yr/client"] = client
+        if workspace is not None:
+            meta["ra2yr/workspace"] = workspace
+        if meta:
+            params["_meta"] = meta
         return self.server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                                    "params": params})
 
@@ -283,6 +288,49 @@ class SeatRoutingTest(unittest.TestCase):
         game_call = self._game("print(game.observe.units())", "s1")["result"]
         self.assertEqual(game_call["structuredContent"]["status"], "error")
 
+    def test_connect_seat_runs_the_workspace_entry_file(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as workspace:
+            (Path(workspace) / "on_connect_seat.py").write_text(
+                "game.events.subscribe('entry', types=['unit_ready'], wake=False)\n",
+                encoding="utf-8")
+            result = self._call("connect_seat", {"key": self.match.keys[0]},
+                                "s1", workspace=workspace)["result"]
+            self.assertFalse(result.get("isError", False), result)
+            entry = result["structuredContent"]["on_connect_seat"]
+            self.assertEqual(entry, {"ran": True, "status": "ok"}, entry)
+            self.assertEqual(
+                [spec["name"] for spec in self.server._events.list("s1")], ["entry"])
+
+    def test_connect_seat_reports_a_missing_entry_file(self):
+        result = self._call("connect_seat", {"key": self.match.keys[0]},
+                            "s1")["result"]
+        self.assertEqual(result["structuredContent"]["on_connect_seat"],
+                         {"ran": False})
+
+    def test_a_failing_entry_file_does_not_block_connect_seat(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as workspace:
+            (Path(workspace) / "on_connect_seat.py").write_text(
+                "raise RuntimeError('entry boom')\n", encoding="utf-8")
+            result = self._call("connect_seat", {"key": self.match.keys[0]},
+                                "s1", workspace=workspace)["result"]
+            self.assertFalse(result.get("isError", False), result)
+            entry = result["structuredContent"]["on_connect_seat"]
+            self.assertEqual(entry["ran"], True)
+            self.assertEqual(entry["status"], "error")
+            self.assertIn("entry boom", entry["error"])
+
+    def test_connect_seat_keeps_subscriptions_but_clears_the_ledger(self):
+        self.server._events.subscribe("s1", name="keep", types=["unit_ready"])
+        self.server._events.handle(
+            "s1", {"event": "unit_ready", "frame": 1, "data": {}})
+        self.assertNotEqual(self.server._events.poll("s1")["events"], [])
+        self._call("connect_seat", {"key": self.match.keys[0]}, "s1")
+        self.assertEqual(self.server._events.poll("s1")["events"], [])
+        self.assertEqual(
+            [spec["name"] for spec in self.server._events.list("s1")], ["keep"])
+
     def test_connect_seat_skips_the_identity_probe_before_start(self):
         for seat in self.match.seats:
             seat.manager.status = lambda: {"state": "stopped", "game": None}
@@ -320,37 +368,45 @@ class SeatRoutingTest(unittest.TestCase):
                              {"code": "import time\ntime.sleep(10)"}, "s1")["result"]
         self.assertFalse(started.get("isError"), started)
         run_id = started["structuredContent"]["run_id"]
+        runner = self.server._control_runner("s1")
+        self.assertIsNotNone(runner)
+        stopped_at = time.monotonic()
         for seat in self.match.seats:
             seat.manager.status = lambda: {"state": "stopped", "game": None}
-        deadline = time.monotonic() + 5
+        deadline = stopped_at + 5
         value = None
         while time.monotonic() < deadline:
-            result = self._call("game_python_read",
-                                {"run_id": run_id, "cursor": 0}, "s1")["result"]
-            value = result["structuredContent"]
+            value = self._call("game_python_read",
+                               {"run_id": run_id, "cursor": 0}, "s1")["result"]
+            if value.get("isError", False):
+                break
+            value = value["structuredContent"]
             if value["eof"]:
                 break
-            time.sleep(0.05)
+            time.sleep(0.02)
+        self.assertFalse(value.get("isError", False), value)
         self.assertEqual(value["status"], "cancelled")
         self.assertIn("game stopped", value["exception"]["message"])
+        # The transition is noticed by the monitor poll, not by the runner.
+        self.assertLess(time.monotonic() - stopped_at, 2.5)
+        self.assertIsNotNone(self.server._control_runner("s1"))
+        # Cancelling kills the worker; the seat itself stays usable.
+        again = self._game("print('usable')", "s1")["result"]
+        self.assertFalse(again.get("isError"), again)
+        self.assertEqual(again["structuredContent"]["status"], "ok")
+        self.assertIn("usable", again["structuredContent"]["stdout"])
 
-    def test_a_seatless_runner_has_no_game_probe(self):
-        self._game("print(1)", "nobody")
-        runner = self.server._control_runner("nobody")
-        self.assertIsNotNone(runner)
-        self.assertIsNone(runner._seat_alive)
-
-    def test_a_bound_runner_watches_the_seat_game(self):
+    def test_an_error_status_does_not_cancel_the_run(self):
         self._call("connect_seat", {"key": self.match.keys[0]}, "s1")
         self._game("print(1)", "s1")
         runner = self.server._control_runner("s1")
         self.assertIsNotNone(runner)
-        probe = runner._seat_alive
-        self.assertIsNotNone(probe)
-        self.assertTrue(probe())
-        for seat in self.match.seats:
-            seat.manager.status = lambda: {"state": "stopped", "game": None}
-        self.assertFalse(probe())
+        seat = self.registry.seat_of("s1")
+        self.server._on_seat_status(
+            seat, {"state": "running", "game": {"game_id": "x"}},
+            {"state": "error", "game": None, "message": "unreadable"})
+        self.assertIs(self.server._control_runner("s1"), runner)
+        self.assertFalse(runner._closing)
 
     def test_stale_key_returns_structured_seat_key_invalid(self):
         key = self.match.keys[0]
@@ -382,7 +438,8 @@ class SeatRoutingTest(unittest.TestCase):
         result = self._state("s1")["result"]
         self.assertTrue(result["isError"])
         self.assertEqual(result["structuredContent"]["status"], "error")
-        self.assertIn("connection refused", result["content"][0]["text"])
+        self.assertIn("game process is not running",
+                      result["content"][0]["text"])
 
     def test_start_match_does_not_need_connected_seats(self):
         match = self.server._registry.matches()[0]
@@ -1126,7 +1183,7 @@ class StreamRobustnessTest(unittest.TestCase):
             system = frozenset()
 
         server._catalog = Catalog()
-        server._lifecycle = lambda name, args, client: calls.append(name) or (_ for _ in ()).throw(
+        server._lifecycle = lambda name, args, client, workspace=None: calls.append(name) or (_ for _ in ()).throw(
             RuntimeError("kaboom"))
 
         source = io.StringIO(

@@ -85,13 +85,20 @@ class EventHub:
                     for spec in self._subs.get(client, {}).values()]
 
     def clear(self, client: str) -> None:
-        """Drop subscriptions and ledger state for a session/match boundary."""
+        """Drop subscriptions, mutes and ledger state for a session."""
         with self._lock:
             self._subs.pop(client, None)
             self._ledgers.pop(client, None)
             self._next_ids.pop(client, None)
             self._dropped.pop(client, None)
             self._muted.pop(client, None)
+
+    def clear_ledger(self, client: str) -> None:
+        """Drop recorded facts and cursors; session subscriptions and mutes stay."""
+        with self._lock:
+            self._ledgers.pop(client, None)
+            self._next_ids.pop(client, None)
+            self._dropped.pop(client, None)
 
     def mute(self, client: str, name: str, *, on: bool = True) -> dict[str, Any]:
         """Mute or unmute one event/notice name for a session."""

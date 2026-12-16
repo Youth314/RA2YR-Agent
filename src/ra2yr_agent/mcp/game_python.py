@@ -30,9 +30,6 @@ from .game_python_spec import WRITE_UI, gate_write, method_table, receipt_write
 #: How long a write waits for another owner's lease before giving up.
 GATE_WAIT_S = 2.0
 
-#: How often an active run checks whether its seat's game is still running.
-SEAT_CHECK_S = 1.0
-
 #: Compatibility cap for the synchronous ``game_python`` tool.
 MAX_TIMEOUT = 120.0
 
@@ -230,7 +227,16 @@ class GamePythonRunner:
     _PORTLESS_METHODS = frozenset({
         "docs.list", "docs.read", "capabilities", "notify",
         "seat.acquire", "seat.release",
+        # Subscriptions live in the server's session event hub, not in the
+        # seat; registering before (or without) a seat is the point.
+        "events.list", "events.subscribe", "events.unsubscribe",
+        "events.poll", "events.mute", "events.mutes",
     })
+
+    @property
+    def workspace(self) -> Path:
+        """The directory this runner treats as the session's file workspace."""
+        return self._workspace
     #: Commands that click the map or depend on cursor/mode state. Sidebar
     #: operations and ui.* primitives must not be reset implicitly.
     _RESET_BEFORE = frozenset({
@@ -248,8 +254,6 @@ class GamePythonRunner:
                  idle_ttl_s: float = 600.0, events: Any | None = None,
                  client: str | None = None, prepare_layout: bool = True,
                  gate: Any | None = None,
-                 seat_alive: Any | None = None,
-                 seat_check_s: float = SEAT_CHECK_S,
                  max_runtime_s: float = MAX_RUNTIME_S,
                  rpc_timeout_s: float = RPC_TIMEOUT_S,
                  rpc_grace_s: float = RPC_GRACE_S,
@@ -258,8 +262,6 @@ class GamePythonRunner:
                  max_output_chars: int = OUTPUT_LIMIT_CHARS) -> None:
         self._port = port
         self._seat_gate = gate
-        self._seat_alive = seat_alive
-        self._seat_check_s = max(0.05, float(seat_check_s))
         self._events = events
         self._client = client or "<anonymous>"
         self._workspace = Path(workspace)
@@ -406,15 +408,38 @@ class GamePythonRunner:
             value = self._dispatch(record, method, params)
             return self._normalize_write(value) if is_write else value
         except Exception as error:
+            translated = self._translate_error(error, read_only=not is_write)
             if is_write:
-                if isinstance(error, GamePythonError):
+                if isinstance(translated, GamePythonError):
                     return receipt(submitted="none", executed="none",
-                                   reason="command_failed", message=str(error))
-                return from_error(error)
-            raise
+                                   reason="command_failed",
+                                   message=str(translated))
+                return from_error(translated)
+            raise translated
         finally:
             if lease_here and gate is not None and owner is not None:
                 gate.release(owner)
+
+    @staticmethod
+    def _translate_error(error: Exception, *, read_only: bool) -> Exception:
+        """Name a stopped or crashed game apart from a missing seat or an RPC fault.
+
+        A refused connection before anything was sent is a fact about the game
+        process; an interrupted write may already have been submitted, so its
+        receipt stays ``transport_unknown``.
+        """
+        from ra2yr_agent.engine.ra2yrcpp.client import (RA2YRCppError,
+                                                         connection_failure_kind)
+        if not isinstance(error, RA2YRCppError):
+            return error
+        kind = connection_failure_kind(error.__cause__ or error)
+        if kind == "refused" or (read_only and kind in ("interrupted", "unavailable")):
+            return ActionError(
+                "game_not_running",
+                "the game process is not running or not reachable (it may have "
+                "closed or crashed); ask the user to restart the match, then connect_seat",
+                retryable=True)
+        return error
 
     def _dispatch(self, record: "RunRecord", method: str, params: Mapping[str, Any]) -> Any:
         if method in self._RESET_BEFORE:
@@ -1533,17 +1558,6 @@ class GamePythonRunner:
         status: str | None = None
         exception: dict[str, Any] | None = None
         dispose = False
-        seat_alive = self._seat_alive
-        seat_seen = False
-        if seat_alive is not None:
-            # A game that was already stopped before the run must not cancel
-            # it (a seatless or pre-start docs run); only a running game that
-            # goes away ends the run.
-            try:
-                seat_seen = bool(seat_alive())
-            except Exception:  # noqa: BLE001 - an unreadable probe is no proof
-                seat_seen = False
-        next_seat_check = time.monotonic() + self._seat_check_s
         try:
             while True:
                 with record.lock:
@@ -1575,26 +1589,6 @@ class GamePythonRunner:
                     with record.lock:
                         killed = record.worker_killed
                         killed_at = record.killed_at
-                if (seat_alive is not None and not killed and not cancel
-                        and not timed_out and not rpc_timed_out
-                        and now >= next_seat_check):
-                    next_seat_check = now + self._seat_check_s
-                    try:
-                        alive_now = seat_alive()
-                    except Exception:  # noqa: BLE001 - an unreadable probe is no proof
-                        alive_now = None
-                    if alive_now:
-                        seat_seen = True
-                    elif alive_now is False and seat_seen:
-                        with record.lock:
-                            record.cancelled = True
-                            if not record.cancel_reason:
-                                record.cancel_reason = "the game stopped"
-                        self._kill_worker(record, worker)
-                        with record.lock:
-                            killed = record.worker_killed
-                            killed_at = record.killed_at
-                        cancel = True
                 rpc_alive = (rpc_active and rpc_thread is not None and
                              rpc_thread.is_alive())
                 if (not killed and rpc_alive and not rpc_timed_out and
@@ -1800,7 +1794,7 @@ class GamePythonRunner:
 
     # -- public lifecycle --------------------------------------------------
 
-    def close(self) -> None:
+    def close(self, *, reason: str | None = None) -> None:
         with self._lock:
             self._closing = True
             record = self._active_run
@@ -1811,7 +1805,7 @@ class GamePythonRunner:
                     record.cancelled = True
                     record.closing = True
                     if not record.cancel_reason:
-                        record.cancel_reason = "runner closed"
+                        record.cancel_reason = reason or "runner closed"
             if worker is not None:
                 self._kill_worker(record, worker)
             if not record.terminal_event.wait(self._rpc_grace_s + 2.0):
