@@ -69,7 +69,7 @@ game.capabilities()
 
 ## 无席位时
 
-`game_python` 不要求先 `connect_seat` 或先开对局：`game.docs.*` 与 `game.capabilities()` 在无席位、无对局时也可用（文档是本地只读文件）。其他 `game.*` 调用在没有绑定席位时返回明确错误，在对局未进入 `in_game` 时由引擎端口拒绝。
+`game_python` 不要求先 `connect_seat` 或先开对局：`game.docs.*`、`game.capabilities()`、`game.events.*`、`game.callbacks.*` 与 `game.notify` 在无席位、无对局时也可用。事件订阅与回调注册应在 `connect_seat` 前完成：把注册语句保存在工作区脚本中，准备阶段用 `game_python(file=...)` 执行一次；注册只在当前 MCP 进程内按会话保存，MCP 重启或新会话后需要重跑脚本。其他 `game.*` 调用在没有绑定席位时返回明确错误，在对局未进入 `in_game` 时由引擎端口拒绝。
 
 ## 限制
 

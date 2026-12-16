@@ -40,8 +40,11 @@ class WorkspaceTests(unittest.TestCase):
             self.assertIn("game.docs.read", text)
             self.assertIn("notes/", text)
             entry = (target / "on_connect_seat.py").read_text(encoding="utf-8")
-            self.assertIn("game.events.subscribe", entry)
-            self.assertIn("wake=True", entry)
+            self.assertNotIn("game.events.subscribe", entry)
+            self.assertIn("connect_seat 前", entry)
+            self.assertIn("MCP 重启", entry)
+            self.assertIn("事件订阅与回调应在", text)
+            self.assertIn("MCP 重启", text)
 
     def test_refuses_a_nonempty_directory(self):
         with tempfile.TemporaryDirectory() as root:

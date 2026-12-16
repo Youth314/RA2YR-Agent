@@ -46,7 +46,7 @@ stdio MCP 服务发布固定 11 个工具：6 个生命周期工具、`game_pyth
 
 ## 事件通知
 
-服务把每个席位的原始游戏事件送入会话级事件账本；模型在 `game_python` 中用 `game.events.subscribe` 订阅、用 `game.events.poll` 按游标读取、用 `game.callbacks.register` 为事件注册工作区脚本（命中时在独立 worker 中运行）、用 `game.notify` 主动通知。命中订阅或主动通知时，服务走 MCP 的 `notifications/message`，`logger` 为 `ra2yr.notices`；事件本身不会自动唤醒模型。事件的产生、字段与覆盖范围见[事件推送](../engine/events.md)。
+服务把每个席位的原始游戏事件送入会话级事件账本；模型在 `game_python` 中用 `game.events.subscribe` 订阅、用 `game.events.poll` 按游标读取、用 `game.callbacks.register` 为事件注册工作区脚本（命中时在独立 worker 中运行）、用 `game.notify` 主动通知。命中订阅或主动通知时，服务走 MCP 的 `notifications/message`，`logger` 为 `ra2yr.notices`；事件本身不会自动唤醒模型。事件订阅与回调注册可在 `connect_seat` 前完成：把注册语句保存在工作区脚本中，准备阶段用 `game_python(file=...)` 执行；注册状态只在当前 MCP 进程内按会话保存，MCP 重启或新会话后需重跑脚本。事件的产生、字段与覆盖范围见[事件推送](../engine/events.md)。
 
 ## 端到端测试
 
