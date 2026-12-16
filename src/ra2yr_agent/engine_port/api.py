@@ -234,8 +234,11 @@ class EnginePort:
         """Read the live frame without projecting objects or the map."""
         with self._reader_lock:
             value = self._reader.read_value("current_frame").data.current_frame
-        frame = int(value)
-        self._set_frame(frame)
+            frame = int(value)
+            # Keep the read and its frame publication ordered against every
+            # other reader, so an older snapshot cannot overwrite a newer one
+            # and look like a new match.
+            self._set_frame(frame)
         return {"frame": frame}
 
     def wait_frames(self, count: int, *, timeout: float | None = None,
@@ -313,14 +316,14 @@ class EnginePort:
         try:
             with self._reader_lock:
                 state = self._reader.read_value("game_state").data.game_state
+                self._connection = "connected"
+                self._set_frame(int(state.current_frame))
         except Exception as error:  # noqa: BLE001 - the pump must survive one bad probe
             self._connection = "disconnected"
             with self._frame_lock:
                 self._frame_probe_error = f"frame probe failed: {error}"
                 self._frame_lock.notify_all()
             return
-        self._connection = "connected"
-        self._set_frame(int(state.current_frame))
         with self._frame_lock:
             self._frame_probe_error = None
             self._frame_lock.notify_all()

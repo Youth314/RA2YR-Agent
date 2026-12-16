@@ -151,19 +151,23 @@ class Rpc:
         self._next = 0
         self._out = protocol
         self._in = protocol.input
+        # The parent accepts one request/response pair at a time. Script
+        # threads must not interleave their frames or read each other's reply.
+        self._call_lock = threading.Lock()
 
     def call(self, method: str, params: dict | None = None):
-        self._next += 1
-        request = {"type": "rpc", "id": self._next, "method": method,
-                   "params": params or {}}
-        self._protocol.send(request)
-        line = self._in.readline()
-        if not line:
-            raise RuntimeError("parent closed the RPC channel")
-        response = json.loads(line)
-        if not response.get("ok"):
-            raise RuntimeError(response.get("error", "RPC failed"))
-        return response.get("result")
+        with self._call_lock:
+            self._next += 1
+            request = {"type": "rpc", "id": self._next, "method": method,
+                       "params": params or {}}
+            self._protocol.send(request)
+            line = self._in.readline()
+            if not line:
+                raise RuntimeError("parent closed the RPC channel")
+            response = json.loads(line)
+            if not response.get("ok"):
+                raise RuntimeError(response.get("error", "RPC failed"))
+            return response.get("result")
 
 
 class Observe:

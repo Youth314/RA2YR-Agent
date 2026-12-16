@@ -140,6 +140,7 @@ class RunRecord:
     cancel_reason: str | None = None
     timed_out: bool = False
     rpc_active: bool = False
+    rpc_may_write: bool = False
     rpc_thread: threading.Thread | None = None
     rpc_started: float = 0.0
     rpc_timed_out: bool = False
@@ -1629,6 +1630,10 @@ class GamePythonRunner:
                 target=self._serve_rpc, args=(record, worker, method, params),
                 daemon=True, name=f"game-python-rpc-{record.run_id}")
             record.rpc_active = True
+            # seat.acquire can still leave the lease held after this run
+            # ends; treat it like a write when finalizing.
+            record.rpc_may_write = (gate_write(method) or
+                                    method == "seat.acquire")
             record.rpc_thread = thread
             record.rpc_started = time.monotonic()
             record.rpc_timed_out = False
@@ -1642,15 +1647,18 @@ class GamePythonRunner:
             reply: dict[str, Any] = {"ok": True, "result": value}
         except Exception as error:  # noqa: BLE001 - report to the worker
             reply = {"ok": False, "error": f"{type(error).__name__}: {error}"}
+        # This RPC is finished; release its slot before the worker can see the
+        # reply and send the next request. Otherwise that request can race the
+        # cleanup and be rejected as a concurrent frame.
+        with record.lock:
+            if record.rpc_thread is threading.current_thread():
+                record.rpc_thread = None
+                record.rpc_active = False
+                record.rpc_may_write = False
         try:
             self._send_frame(worker, reply)
         except Exception:  # noqa: BLE001 - the worker may already be gone
             pass
-        finally:
-            with record.lock:
-                if record.rpc_thread is threading.current_thread():
-                    record.rpc_thread = None
-                    record.rpc_active = False
 
     def _supervise(self, record: RunRecord, worker: _Worker) -> None:
         status: str | None = None
@@ -1832,17 +1840,28 @@ class GamePythonRunner:
             if record.status != "running":
                 return
             rpc_thread = record.rpc_thread
+            rpc_may_write = record.rpc_may_write
             deadline = time.monotonic() + self._rpc_grace_s
             if record.killed_at:
                 deadline = min(deadline, record.killed_at + self._rpc_grace_s)
-        if rpc_thread is not None and rpc_thread.is_alive():
+        # Only an RPC that can mutate the game requires the seat to be closed
+        # when it cannot be confirmed finished. A blocked read (for example
+        # clock.wait_frames) can simply be abandoned without poisoning the
+        # lease for later runs.
+        if (rpc_may_write and rpc_thread is not None and
+                rpc_thread.is_alive()):
             while rpc_thread.is_alive():
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     break
                 rpc_thread.join(min(0.05, remaining))
+        with record.lock:
+            still_active = (
+                rpc_may_write and rpc_thread is not None and
+                record.rpc_thread is rpc_thread and
+                record.rpc_may_write and rpc_thread.is_alive())
         poisoned = False
-        if rpc_thread is not None and rpc_thread.is_alive():
+        if still_active:
             self._poison(record)
             poisoned = True
             if exception is None:

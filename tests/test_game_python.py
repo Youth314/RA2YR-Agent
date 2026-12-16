@@ -1029,6 +1029,65 @@ class AsyncRunnerTests(unittest.TestCase):
             self.assertEqual(final_next["status"], "ok")
             self.assertIn("fresh", "".join(c["text"] for c in chunks))
 
+    def test_back_to_back_rpc_calls_are_not_rejected_as_concurrent(self):
+        with tempfile.TemporaryDirectory() as home:
+            runner = GamePythonRunner(FakePort(), Path(home))
+            self.addCleanup(runner.close)
+            original_send = runner._send_frame
+
+            def slow_send(worker, frame):
+                sent = original_send(worker, frame)
+                # Let the worker consume the reply and issue its next RPC while
+                # the old cleanup would still have marked this one active.
+                if isinstance(frame, dict) and "ok" in frame:
+                    time.sleep(0.02)
+                return sent
+
+            runner._send_frame = slow_send
+            try:
+                result = runner.run(
+                    code=("for _ in range(20):\n"
+                          "    game.observe.game_info()\n"
+                          "print('done')\n"),
+                    file=None, timeout_s=10)
+            finally:
+                runner._send_frame = original_send
+            self.assertEqual(result["status"], "ok", result)
+            self.assertIn("done", result["stdout"])
+
+    def test_cancelling_a_blocked_read_does_not_poison_the_seat(self):
+        from ra2yr_agent.seat_lease import SeatWriteGate
+
+        class BlockingReadPort(FakePort):
+            def __init__(self):
+                self.started = threading.Event()
+                self.release = threading.Event()
+
+            def get_game_info(self):
+                self.started.set()
+                self.release.wait(5)
+                return {"stage": 2}
+
+        gate = SeatWriteGate()
+        port = BlockingReadPort()
+        with tempfile.TemporaryDirectory() as home:
+            runner = GamePythonRunner(port, Path(home), gate=gate,
+                                      rpc_grace_s=0.2)
+            self.addCleanup(runner.close)
+            self.addCleanup(port.release.set)
+            started = runner.start(code="game.observe.game_info()\nprint('done')",
+                                   file=None)
+            self.assertTrue(port.started.wait(2))
+            runner.cancel(started["run_id"], "stop")
+            _, final = self._drain(runner, started["run_id"], timeout=4)
+            self.assertEqual(final["status"], "cancelled")
+            snapshot = gate.snapshot()
+            self.assertFalse(snapshot["closed"])
+            self.assertIsNone(snapshot["owner"])
+            next_run = runner.start(code="print('ok')", file=None)
+            _, final_next = self._drain(runner, next_run["run_id"])
+            self.assertEqual(final_next["status"], "ok")
+
     def test_rpc_timeout_poisons_an_in_flight_write_after_grace(self):
         from ra2yr_agent.seat_lease import SeatClosedError, SeatWriteGate
 

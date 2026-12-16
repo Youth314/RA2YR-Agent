@@ -121,6 +121,50 @@ class FrameClockTest(unittest.TestCase):
         with self.assertRaises(FrameWaitCancelled):
             engine.wait_frames(1, timeout=2)
 
+    def test_older_probe_cannot_publish_after_a_newer_frame(self):
+        class Reader:
+            def __init__(self):
+                self.call = 0
+                self.lock = threading.Lock()
+
+            def read_value(self, name):
+                with self.lock:
+                    self.call += 1
+                    frame = 5 if self.call == 1 else 10
+                return NS(data=NS(game_state=NS(current_frame=frame)))
+
+        engine = port(Reader())
+        original_set_frame = engine._set_frame
+        paused = threading.Event()
+        release = threading.Event()
+        paused_once = False
+
+        def controlled_set_frame(frame):
+            nonlocal paused_once
+            if frame == 5 and not paused_once:
+                paused_once = True
+                paused.set()
+                release.wait(2)
+            original_set_frame(frame)
+
+        engine._set_frame = controlled_set_frame
+        self.addCleanup(release.set)
+        first = threading.Thread(target=engine._probe_frame)
+        first.start()
+        self.assertTrue(paused.wait(2))
+        second = threading.Thread(target=engine._probe_frame)
+        second.start()
+        # Without ordering a stale probe can publish frame 5 after the newer
+        # frame 10 has already been observed.
+        time.sleep(0.1)
+        release.set()
+        first.join(timeout=3)
+        second.join(timeout=3)
+        self.assertFalse(first.is_alive())
+        self.assertFalse(second.is_alive())
+        self.assertEqual(engine.frame, 10)
+        self.assertEqual(engine._frame_generation, 0)
+
     def test_rejects_invalid_arguments(self):
         engine = port(FrameReader())
         with self.assertRaises(ValueError):
