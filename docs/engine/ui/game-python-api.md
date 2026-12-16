@@ -50,7 +50,7 @@
 - `callbacks.list() -> list`：列出回调配置及 `running`/`pending`/`run_id`/`dropped`/`replaced`/`last` 状态。
 - `callbacks.last(name=None) -> dict`：查看一个或全部回调最近一次运行的事件、`run_id`、`status`、`exception` 与起止时间。
 
-同一回调同时最多 1 个运行、1 个待运行；运行期间到来的新事件覆盖待运行事件（计入 `replaced`）。每个会话最多 8 个待运行回调，超限事件丢弃并计入 `dropped`。回调失败或超时只记在 `last`，不影响其他 run。注册跨 `connect_seat`/换席保留，待运行事件在绑定变化或停局时清空。回调注册可在无席位或对局未开始时调用。
+同一回调同时最多 1 个运行、1 个待运行；运行期间到来的新事件覆盖待运行事件（计入 `replaced`）。每个会话最多 8 个待运行回调，超限事件丢弃并计入 `dropped`。回调失败或超时只记在 `last`，不影响其他 run。注册跨 `connect_seat`/换席保留，待运行事件在绑定变化或停局时清空。回调注册可在无席位或对局未开始时调用；事件订阅与回调注册应在 `connect_seat` 前完成，把注册逻辑保存在工作区脚本中，在准备阶段用 `game_python(file=...)` 执行。注册状态只在 MCP 服务进程内按会话保存，MCP 重启或新会话后需要重跑该脚本；回调脚本内容在每次命中时重新读取。
 
 ## 观察
 
@@ -159,7 +159,7 @@
 ## 事件与时钟
 
 - `events.subscribe(name, types=None, where=None, cooldown_frames=0, wake=True) -> dict`：`name` 是本地订阅名；`types` 过滤事件名；`where` 按事件 `data` 字段等值过滤；命中后以 `game_event` 通知送达，含 `event`、`frame`、`data`、`interrupt`、`id`。`wake=False` 只更新订阅冷却、不通知，仍可用 `events.poll` 读取。
-  订阅、静音和会话事件账本都在 MCP 服务进程内、按调用会话（DSH 会话标识）保存，不在 `game_python` worker 里：run 结束、worker 回收不清它们。订阅和静音是会话级的，跨 `connect_seat`、换席与对局保留；事件账本属于具体席位/对局，绑定或换席时清空，不补旧事件。新会话或服务端进程重启从头开始，可用工作区的 `on_connect_seat.py` 恢复订阅。`events.*` 不要求绑定席位或进入对局，可在 `connect_seat` 之前调用。
+  订阅、静音和会话事件账本都在 MCP 服务进程内、按调用会话（DSH 会话标识）保存，不在 `game_python` worker 里：run 结束、worker 回收不清它们。订阅和静音是会话级的，跨 `connect_seat`、换席与对局保留；事件账本属于具体席位/对局，绑定或换席时清空，不补旧事件。新会话或服务端进程重启从头开始，需要重新执行保存了订阅语句的工作区脚本；可在 `connect_seat` 前用 `game_python(file=...)` 执行。`events.*` 不要求绑定席位或进入对局，可在 `connect_seat` 之前调用。
 - `events.unsubscribe(name) -> dict`：取消订阅
 - `events.list() -> list`：列出当前订阅
 - `events.poll(after_id=0, limit=100, types=None, where=None) -> dict`：读取该席位最近事件，返回 `events`、`latest_id`、`next_after_id`、`first_id`、`gap`、`dropped`；不会唤醒模型。每个席位独立编号，容量有界。
@@ -168,7 +168,7 @@
 - `events.mute(name, on=True) -> dict`：按事件名或默认通知名静音；事件仍入账本，只是不产生通知。
 - `events.list_mutes() -> list`：列出静音名。
 - `clock.current_frame() -> dict`：轻量读取引擎当前帧，只读 `Unsorted::CurrentFrame`，不投影对象/地图；用于判断快照陈旧度。
-- connect_seat 入口文件：会话工作区根目录的 `on_connect_seat.py` 在每次 `connect_seat` 成功后由服务端自动执行一次（在该会话的 worker 里，等同 `file="on_connect_seat.py"`，同步 run，10 秒超时；新会话、重绑和换席都会执行）。它适合在对局开始前写好，用来注册会话级事件订阅（`game.events.subscribe(..., wake=True)`）或事件回调（`game.callbacks.register(...)`），也可做轻量开局设置；同名订阅会覆盖，重复执行幂等。文件不存在则跳过。结果在 `connect_seat` 响应的 `on_connect_seat` 字段：`{"ran": false}`，或 `{"ran": true, "status": "ok"}` / `{"ran": true, "status": "error", "error": "..."}`；加载失败不影响绑定。它是同步 run，保持短小；长流程等事件唤醒后再用 `game_python` 执行。
+- connect_seat 入口文件：会话工作区根目录的 `on_connect_seat.py` 在每次 `connect_seat` 成功后由服务端自动执行一次（在该会话的 worker 里，等同 `file="on_connect_seat.py"`，同步 run，10 秒超时；新会话、重绑和换席都会执行）。它用于依赖已绑定席位或对局状态的轻量、幂等初始化；事件订阅与回调注册应在 `connect_seat` 前用工作区脚本完成（见上），同名订阅会覆盖。文件不存在则跳过。结果在 `connect_seat` 响应的 `on_connect_seat` 字段：`{"ran": false}`，或 `{"ran": true, "status": "ok"}` / `{"ran": true, "status": "error", "error": "..."}`；加载失败不影响绑定。它是同步 run，保持短小；长流程等事件唤醒后再用 `game_python` 执行。
 - `clock.wait_frames(count, timeout=None) -> int`：等待帧推进并返回到达的帧号；超时抛异常，不发送游戏操作。长等待务必传 `timeout`，避免在帧源短暂不可用时长时间阻塞；长轮询要显式传 `timeout_s`（DSH 后台作业不受前台等待预算限制）。
 
 ## 规则

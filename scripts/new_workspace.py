@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 MARKER = ".ra2yr-workspace.json"
 SCHEMA = 1
-TEMPLATE_VERSION = "2026-12-15"
+TEMPLATE_VERSION = "2026-12-15.2"
 
 
 def template_text() -> str:

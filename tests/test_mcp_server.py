@@ -319,6 +319,29 @@ class SeatRoutingTest(unittest.TestCase):
                 [spec["name"] for spec in self.server._callbacks.list("s1")],
                 ["entry"])
 
+    def test_callbacks_registered_before_connect_survive_binding(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as workspace:
+            (Path(workspace) / "cb.py").write_text("print('cb')\n", encoding="utf-8")
+            self.assertIsNone(self.registry.seat_of("s1"))
+            result = self._call(
+                "game_python",
+                {"code": "game.callbacks.register('early', 'cb.py', "
+                         "types=['unit_ready'])"},
+                "s1", workspace=workspace)["result"]
+            self.assertFalse(result.get("isError", False), result)
+            self.assertEqual(result["structuredContent"]["status"], "ok", result)
+            self.assertEqual(
+                [spec["name"] for spec in self.server._callbacks.list("s1")],
+                ["early"])
+            connected = self._call(
+                "connect_seat", {"key": self.match.keys[0]}, "s1",
+                workspace=workspace)["result"]
+            self.assertFalse(connected.get("isError", False), connected)
+            self.assertEqual(
+                [spec["name"] for spec in self.server._callbacks.list("s1")],
+                ["early"])
+
     def test_connect_seat_reports_a_missing_entry_file(self):
         result = self._call("connect_seat", {"key": self.match.keys[0]},
                             "s1")["result"]
