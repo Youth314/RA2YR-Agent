@@ -6,6 +6,8 @@
 
 事件 hook 由本项目自加载安装器显式注册，而不是作为可被外部 Syringe 无条件安装的 `.syhks00` 项。安装器先读取目标位置并核对签名字节；不匹配或读取失败时跳过相应事件源并记录告警，不影响其余 hook 和通信服务。
 
+回调调用 YRpp 的内联方法时必须走 `ra2/abi.hpp` 的生成 stub，例如 `HouseClass::IsAlliedWith` 使用 `House_IsAlliedWith`。`JMP_THIS` 内联体会重写调用方栈帧；编译器把它内联进无帧指针的函数时，`mov esp, ebp` 会改用当时的游戏寄存器（如 hook 点上的建筑指针）作为栈指针并破坏后续执行。
+
 遭袭、建筑摧毁、超武、单位损失和败北 hook 需要操作系统启用 SSE/FXSAVE 支持；不满足时安装器跳过相应事件源。工厂完成 hook 独立检查 SSE/FXSAVE。新 hook 的 trampoline 按各自要求保存并恢复浮点、向量、通用寄存器和 flags，避免回调改变原游戏执行状态。
 
 ## 经济条件事件

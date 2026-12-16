@@ -1069,8 +1069,15 @@ u32 __cdecl ra2yrcpp::hooks_yr::superweapon_detected(X86Regs* regs) noexcept {
       return 0U;
     }
     const auto* current = HouseClass::CurrentPlayer.get();
+    // Call the engine function through the ABI stub: YRpp's inline
+    // IsAlliedWith is a JMP_THIS body that rewrites the caller's stack frame
+    // and is unsafe when the compiler inlines it without a frame pointer.
     if (!valid_house(current) || building->Owner == current ||
-        current->IsAlliedWith(building->Owner)) {
+        ra2::abi::House_IsAlliedWith::call(
+            &data->abi,
+            reinterpret_cast<std::uintptr_t>(
+                const_cast<HouseClass*>(current)),
+            building->Owner->ArrayIndex)) {
       return 0U;
     }
     ra2yrproto::GameEvent event;
