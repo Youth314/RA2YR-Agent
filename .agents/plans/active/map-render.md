@@ -34,11 +34,11 @@
 
 ## 检查点
 
-- [ ] Pillow 依赖和 `RasterCanvas` 测试通过
-- [ ] `PaintItem`/`View`/渲染器的坐标、裁切、图层、RGBA、限流和批量绘制测试通过
-- [ ] `observe` 适配器同一帧渲染通过，隐藏对象不泄露
+- [x] Pillow 依赖和 `RasterCanvas` 测试通过
+- [x] `PaintItem`/`View`/渲染器的坐标、裁切、图层、RGBA、限流和批量绘制测试通过
+- [x] `observe` 适配器同一帧渲染通过，隐藏对象不泄露
 - [ ] 静态地图工作区副本和文本适配器通过；坐标核实结果有记录
-- [ ] `PreviewPack` 的 LZO 方案确定并测试通过，或明确延后
+- [x] `PreviewPack` 的 LZO 方案确定并测试通过，或明确延后
 - [ ] 固定输出目录、图片元数据与 `read_image` 路径联调通过
 - [ ] 文档、提示词、全量 CI 和实机验证完成
 
