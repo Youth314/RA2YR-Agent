@@ -175,7 +175,7 @@ print(page)
 
 预期：
 
-- 只对敌方非盟友超武建筑触发；
+- 只对敌方非盟友的六种 HUD 超武建筑（核弹/铁幕/闪电风暴/超时空/心灵控制器/基因突变器）触发；带支持技能或其它 `SuperWeapon` 槽位的建筑（如科技机场、作战实验室）不触发；
 - `owner_house_id/type_id/type_name/cell_x/cell_y/sw_type/list_index`；
 - 当前没有 `sw_id`，不要断言；
 - 雷达 12 的 `radar_event` 不是替代品。

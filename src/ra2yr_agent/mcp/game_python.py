@@ -140,9 +140,12 @@ class RunRecord:
     cancel_reason: str | None = None
     timed_out: bool = False
     rpc_active: bool = False
+    rpc_may_write: bool = False
     rpc_thread: threading.Thread | None = None
     rpc_started: float = 0.0
     rpc_timed_out: bool = False
+    rpc_method: str | None = None
+    rpc_id: Any = None
     worker_killed: bool = False
     killed_at: float = 0.0
     seat_closed: bool = False
@@ -439,7 +442,16 @@ class GamePythonRunner:
                 else:
                     lease_here = True
         try:
-            value = self._dispatch(record, method, params)
+            if (method in self._PORTLESS_METHODS or
+                    method == "clock.wait_frames"):
+                guard = nullcontext()
+            else:
+                # EnginePort is an ordered, single-threaded interface. Parallel
+                # runs may each block in wait_frames, but their state and command
+                # calls must not overlap on the shared seat.
+                guard = self._state_guard()
+            with guard:
+                value = self._dispatch(record, method, params)
             return self._normalize_write(value) if is_write else value
         except Exception as error:
             translated = self._translate_error(error, read_only=not is_write)
@@ -1366,10 +1378,6 @@ class GamePythonRunner:
                 if existing is not None:
                     return self._start_payload(existing)
                 self._request_ids.pop(request_id, None)
-            if self._seat_gate is not None:
-                snapshot = self._seat_gate.snapshot()
-                if snapshot.get("closed"):
-                    raise SeatClosedError(str(snapshot.get("reason") or ""))
             active_ids = self._running_ids_locked(kind)
             limit = self._run_limits[kind]
             if len(active_ids) >= limit:
@@ -1611,7 +1619,12 @@ class GamePythonRunner:
             if record.rpc_timed_out:
                 return "error", record.exception or {
                     "type": "RpcTimeout",
-                    "message": "game_python RPC timed out"}
+                    "message": "game_python RPC timed out",
+                    "method": record.rpc_method,
+                    "rpc_id": record.rpc_id,
+                    "phase": "sent_unknown",
+                    "may_have_submitted": bool(record.rpc_may_write),
+                    "retryable": not record.rpc_may_write}
             return "error", record.exception or {
                 "type": "WorkerExited",
                 "message": "game_python worker exited without a result"}
@@ -1625,32 +1638,111 @@ class GamePythonRunner:
         with record.lock:
             if record.rpc_active:
                 return False
+            rpc_id = frame.get("id")
             thread = threading.Thread(
-                target=self._serve_rpc, args=(record, worker, method, params),
+                target=self._serve_rpc,
+                args=(record, worker, method, params, rpc_id),
                 daemon=True, name=f"game-python-rpc-{record.run_id}")
             record.rpc_active = True
+            # seat.acquire can still leave the lease held after this run
+            # ends; treat it like a write when finalizing.
+            record.rpc_may_write = (gate_write(method) or
+                                    method == "seat.acquire")
+            record.rpc_method = method
+            record.rpc_id = rpc_id
             record.rpc_thread = thread
             record.rpc_started = time.monotonic()
             record.rpc_timed_out = False
         thread.start()
         return True
 
+    @staticmethod
+    def _rpc_error_payload(error: Exception, *, method: str, rpc_id: Any,
+                           is_write: bool) -> dict[str, Any]:
+        """Describe one RPC failure, including whether it may have submitted."""
+        from ra2yr_agent.engine.ra2yrcpp.async_client import (
+            RA2YRCppNotSent, RA2YRCppRejected, RA2YRCppUnknown)
+        from ra2yr_agent.engine.ra2yrcpp.client import (
+            RA2YRCppError, connection_failure_kind)
+
+        code = "rpc_error"
+        phase = "unknown"
+        may_have_submitted = False
+        retryable = False
+        if isinstance(error, ActionError):
+            code = error.code
+            phase = "not_sent"
+            retryable = bool(error.retryable)
+        elif isinstance(error, SeatBusyError):
+            code, phase, retryable = "seat_busy", "not_sent", True
+        elif isinstance(error, SeatClosedError):
+            code, phase = "seat_closed", "not_sent"
+        elif isinstance(error, GamePythonError):
+            code, phase, retryable = "unavailable", "not_sent", True
+        elif isinstance(error, (ValueError, TypeError)):
+            code, phase = "invalid_arguments", "not_sent"
+        elif isinstance(error, RA2YRCppNotSent):
+            code, phase, retryable = "not_sent", "not_sent", True
+        elif isinstance(error, RA2YRCppRejected):
+            code, phase = "rejected", "rejected"
+        elif isinstance(error, RA2YRCppUnknown):
+            code, phase = "transport_unknown", "sent_unknown"
+            may_have_submitted = is_write
+        elif isinstance(error, RA2YRCppError):
+            kind = connection_failure_kind(error.__cause__ or error)
+            if kind == "refused":
+                code, phase, retryable = "connection_refused", "not_sent", True
+            else:
+                code = "timeout" if kind == "timeout" else "transport_error"
+                phase = "sent_unknown"
+                may_have_submitted = is_write
+                retryable = not is_write
+        elif isinstance(error, TimeoutError):
+            code = "timeout"
+            if is_write:
+                phase, may_have_submitted = "sent_unknown", True
+            else:
+                phase, retryable = "not_sent", True
+        else:
+            error_code = getattr(error, "code", None)
+            if isinstance(error_code, str) and error_code:
+                code, phase = error_code, "not_sent"
+            elif is_write:
+                phase, may_have_submitted = "sent_unknown", True
+        if may_have_submitted:
+            retryable = False
+        return {
+            "type": type(error).__name__,
+            "message": str(error),
+            "code": code,
+            "method": method,
+            "rpc_id": rpc_id,
+            "phase": phase,
+            "may_have_submitted": bool(may_have_submitted),
+            "retryable": bool(retryable),
+        }
+
     def _serve_rpc(self, record: RunRecord, worker: _Worker, method: str,
-                   params: Mapping[str, Any]) -> None:
+                   params: Mapping[str, Any], rpc_id: Any = None) -> None:
         try:
             value = self._rpc(record, method, params)
             reply: dict[str, Any] = {"ok": True, "result": value}
         except Exception as error:  # noqa: BLE001 - report to the worker
-            reply = {"ok": False, "error": f"{type(error).__name__}: {error}"}
+            is_write = gate_write(method) or method == "seat.acquire"
+            reply = {"ok": False, "error": self._rpc_error_payload(
+                error, method=method, rpc_id=rpc_id, is_write=is_write)}
+        # This RPC is finished; release its slot before the worker can see the
+        # reply and send the next request. Otherwise that request can race the
+        # cleanup and be rejected as a concurrent frame.
+        with record.lock:
+            if record.rpc_thread is threading.current_thread():
+                record.rpc_thread = None
+                record.rpc_active = False
+                record.rpc_may_write = False
         try:
             self._send_frame(worker, reply)
         except Exception:  # noqa: BLE001 - the worker may already be gone
             pass
-        finally:
-            with record.lock:
-                if record.rpc_thread is threading.current_thread():
-                    record.rpc_thread = None
-                    record.rpc_active = False
 
     def _supervise(self, record: RunRecord, worker: _Worker) -> None:
         status: str | None = None
@@ -1693,11 +1785,18 @@ class GamePythonRunner:
                         now - rpc_started >= self._rpc_timeout_s):
                     with record.lock:
                         record.rpc_timed_out = True
+                        may_write = bool(record.rpc_may_write)
                         if record.exception is None:
                             record.exception = {
                                 "type": "RpcTimeout",
                                 "message": ("game_python RPC exceeded "
-                                            f"{self._rpc_timeout_s:g}s")}
+                                            f"{self._rpc_timeout_s:g}s"),
+                                "method": record.rpc_method,
+                                "rpc_id": record.rpc_id,
+                                "phase": "sent_unknown",
+                                "may_have_submitted": may_write,
+                                "retryable": not may_write,
+                            }
                     self._kill_worker(record, worker)
                     with record.lock:
                         killed = record.worker_killed
@@ -1832,17 +1931,38 @@ class GamePythonRunner:
             if record.status != "running":
                 return
             rpc_thread = record.rpc_thread
+            rpc_may_write = record.rpc_may_write
+            rpc_started = record.rpc_started
+            cancelled = record.cancelled
+            closing = record.closing
             deadline = time.monotonic() + self._rpc_grace_s
             if record.killed_at:
                 deadline = min(deadline, record.killed_at + self._rpc_grace_s)
-        if rpc_thread is not None and rpc_thread.is_alive():
+            if cancelled and not closing and rpc_may_write:
+                # A cancelled run may still have its write RPC in the game.
+                # Let that RPC reach its own completion or timeout instead of
+                # closing the seat five seconds after the worker was killed.
+                deadline = max(
+                    deadline,
+                    rpc_started + self._rpc_timeout_s + self._rpc_grace_s)
+        # Only an RPC that can mutate the game requires the seat to be closed
+        # when it cannot be confirmed finished. A blocked read (for example
+        # clock.wait_frames) can simply be abandoned without poisoning the
+        # lease for later runs.
+        if (rpc_may_write and rpc_thread is not None and
+                rpc_thread.is_alive()):
             while rpc_thread.is_alive():
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     break
                 rpc_thread.join(min(0.05, remaining))
+        with record.lock:
+            still_active = (
+                rpc_may_write and rpc_thread is not None and
+                record.rpc_thread is rpc_thread and
+                record.rpc_may_write and rpc_thread.is_alive())
         poisoned = False
-        if rpc_thread is not None and rpc_thread.is_alive():
+        if still_active:
             self._poison(record)
             poisoned = True
             if exception is None:

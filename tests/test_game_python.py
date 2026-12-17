@@ -519,6 +519,31 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(result["status"], "error")
             self.assertEqual(result["exception"]["type"], "ValueError")
 
+    def test_rpc_error_exposes_submission_fields_to_the_script(self):
+        from ra2yr_agent.engine.ra2yrcpp.client import RA2YRCppError
+
+        class TimeoutPort(FakePort):
+            def ui_sidebar_cameo(self, *, tab, item_type, item_index,
+                                 right_click=False, shift=False):
+                raise RA2YRCppError("RA2YRCpp connection timed out")
+
+        with tempfile.TemporaryDirectory() as home:
+            result = GamePythonRunner(TimeoutPort(), Path(home)).run(
+                code=("try:\n"
+                      "    game.ui.sidebar_cameo('vehicles', 1, 2)\n"
+                      "except Exception as error:\n"
+                      "    print(type(error).__name__)\n"
+                      "    print(error.method, error.rpc_id, error.code, error.phase,\n"
+                      "          error.may_have_submitted, error.retryable)\n"
+                      "    print(error)\n"),
+                file=None, timeout_s=10)
+            self.assertEqual(result["status"], "ok", result)
+            stdout = result["stdout"]
+            self.assertIn("RpcCallError", stdout)
+            self.assertIn("ui.sidebar_cameo 1 timeout sent_unknown True False",
+                          stdout)
+            self.assertIn("may_have_submitted=true", stdout)
+
     def test_namespace_does_not_persist_between_runs(self):
         with tempfile.TemporaryDirectory() as home:
             runner = GamePythonRunner(FakePort(), Path(home))
@@ -1029,8 +1054,124 @@ class AsyncRunnerTests(unittest.TestCase):
             self.assertEqual(final_next["status"], "ok")
             self.assertIn("fresh", "".join(c["text"] for c in chunks))
 
+    def test_back_to_back_rpc_calls_are_not_rejected_as_concurrent(self):
+        with tempfile.TemporaryDirectory() as home:
+            runner = GamePythonRunner(FakePort(), Path(home))
+            self.addCleanup(runner.close)
+            original_send = runner._send_frame
+
+            def slow_send(worker, frame):
+                sent = original_send(worker, frame)
+                # Let the worker consume the reply and issue its next RPC while
+                # the old cleanup would still have marked this one active.
+                if isinstance(frame, dict) and "ok" in frame:
+                    time.sleep(0.02)
+                return sent
+
+            runner._send_frame = slow_send
+            try:
+                result = runner.run(
+                    code=("for _ in range(20):\n"
+                          "    game.observe.game_info()\n"
+                          "print('done')\n"),
+                    file=None, timeout_s=10)
+            finally:
+                runner._send_frame = original_send
+            self.assertEqual(result["status"], "ok", result)
+            self.assertIn("done", result["stdout"])
+
+    def test_parallel_runs_do_not_overlap_seat_state_calls(self):
+        class SerializedPort(FakePort):
+            def __init__(self):
+                self._state_lock = threading.RLock()
+                self._probe = threading.Lock()
+                self.active = 0
+                self.overlap = False
+
+            def get_game_info(self):
+                with self._probe:
+                    self.active += 1
+                    if self.active > 1:
+                        self.overlap = True
+                time.sleep(0.05)
+                with self._probe:
+                    self.active -= 1
+                return {"stage": 2}
+
+        port = SerializedPort()
+        with tempfile.TemporaryDirectory() as home:
+            runner = GamePythonRunner(port, Path(home))
+            self.addCleanup(runner.close)
+            first = runner.start(code="game.observe.game_info()", file=None)
+            second = runner.start(code="game.observe.game_info()", file=None)
+            _, final_first = self._drain(runner, first["run_id"])
+            _, final_second = self._drain(runner, second["run_id"])
+            self.assertEqual(final_first["status"], "ok")
+            self.assertEqual(final_second["status"], "ok")
+            self.assertFalse(port.overlap)
+
+    def test_clock_wait_does_not_hold_the_seat_state_lock(self):
+        class WaitingPort(FakePort):
+            def __init__(self):
+                self._state_lock = threading.RLock()
+                self.wait_started = threading.Event()
+                self.release = threading.Event()
+
+            def wait_frames(self, count, timeout=None):
+                self.wait_started.set()
+                self.release.wait(5)
+                return count
+
+        port = WaitingPort()
+        with tempfile.TemporaryDirectory() as home:
+            runner = GamePythonRunner(port, Path(home))
+            self.addCleanup(runner.close)
+            self.addCleanup(port.release.set)
+            waiting = runner.start(
+                code="game.clock.wait_frames(1, timeout=5)", file=None)
+            self.assertTrue(port.wait_started.wait(2))
+            reading = runner.start(code="game.observe.game_info()", file=None)
+            _, final_read = self._drain(runner, reading["run_id"], timeout=3)
+            self.assertEqual(final_read["status"], "ok")
+            port.release.set()
+            _, final_wait = self._drain(runner, waiting["run_id"])
+            self.assertEqual(final_wait["status"], "ok")
+
+    def test_cancelling_a_blocked_read_does_not_poison_the_seat(self):
+        from ra2yr_agent.seat_lease import SeatWriteGate
+
+        class BlockingReadPort(FakePort):
+            def __init__(self):
+                self.started = threading.Event()
+                self.release = threading.Event()
+
+            def get_game_info(self):
+                self.started.set()
+                self.release.wait(5)
+                return {"stage": 2}
+
+        gate = SeatWriteGate()
+        port = BlockingReadPort()
+        with tempfile.TemporaryDirectory() as home:
+            runner = GamePythonRunner(port, Path(home), gate=gate,
+                                      rpc_grace_s=0.2)
+            self.addCleanup(runner.close)
+            self.addCleanup(port.release.set)
+            started = runner.start(code="game.observe.game_info()\nprint('done')",
+                                   file=None)
+            self.assertTrue(port.started.wait(2))
+            runner.cancel(started["run_id"], "stop")
+            _, final = self._drain(runner, started["run_id"], timeout=4)
+            self.assertEqual(final["status"], "cancelled")
+            snapshot = gate.snapshot()
+            self.assertFalse(snapshot["closed"])
+            self.assertIsNone(snapshot["owner"])
+            next_run = runner.start(code="print('ok')", file=None)
+            _, final_next = self._drain(runner, next_run["run_id"])
+            self.assertEqual(final_next["status"], "ok")
+
     def test_rpc_timeout_poisons_an_in_flight_write_after_grace(self):
-        from ra2yr_agent.seat_lease import SeatClosedError, SeatWriteGate
+        from ra2yr_agent.seat_lease import SeatWriteGate
 
         class BlockPort(FakePort):
             def __init__(self):
@@ -1063,8 +1204,50 @@ class AsyncRunnerTests(unittest.TestCase):
             self.assertTrue(snapshot["closed"])
             self.assertEqual(snapshot["reason"], "in-flight write")
             self.assertEqual(snapshot["owner"], f"run:{started['run_id']}")
-            with self.assertRaises(SeatClosedError):
-                runner.start(code="print('blocked')", file=None)
+            read = runner.start(code="game.observe.game_info()", file=None)
+            _, final_read = self._drain(runner, read["run_id"])
+            self.assertEqual(final_read["status"], "ok")
+            write = runner.start(
+                code="print(game.commands.move([1], (10, 20)))", file=None)
+            chunks, final_write = self._drain(runner, write["run_id"])
+            self.assertEqual(final_write["status"], "ok")
+            self.assertIn("seat_closed",
+                          "".join(chunk["text"] for chunk in chunks))
+
+    def test_cancelling_an_in_flight_write_waits_for_it(self):
+        from ra2yr_agent.seat_lease import SeatWriteGate
+
+        class BlockingWritePort(FakePort):
+            def __init__(self):
+                self.started = threading.Event()
+                self.release = threading.Event()
+
+            def ui_sidebar_cameo(self, *, tab, item_type, item_index,
+                                 right_click=False, shift=False):
+                self.started.set()
+                self.release.wait(5)
+                return {"submitted": True}
+
+        gate = SeatWriteGate()
+        port = BlockingWritePort()
+        with tempfile.TemporaryDirectory() as home:
+            runner = GamePythonRunner(port, Path(home), gate=gate,
+                                      rpc_timeout_s=2.0, rpc_grace_s=0.2)
+            self.addCleanup(runner.close)
+            self.addCleanup(port.release.set)
+            started = runner.start(
+                code="game.ui.sidebar_cameo('vehicles', 1, 2)", file=None)
+            self.assertTrue(port.started.wait(2))
+            runner.cancel(started["run_id"], "stop")
+            threading.Timer(0.5, port.release.set).start()
+            _, final = self._drain(runner, started["run_id"], timeout=5)
+            self.assertEqual(final["status"], "cancelled")
+            snapshot = gate.snapshot()
+            self.assertFalse(snapshot["closed"])
+            self.assertIsNone(snapshot["owner"])
+            read = runner.start(code="game.observe.game_info()", file=None)
+            _, final_read = self._drain(runner, read["run_id"])
+            self.assertEqual(final_read["status"], "ok")
 
     def test_in_flight_rpc_finishing_within_grace_releases_the_gate(self):
         from ra2yr_agent.seat_lease import SeatWriteGate
@@ -1095,6 +1278,9 @@ class AsyncRunnerTests(unittest.TestCase):
             _, final = self._drain(runner, started["run_id"], timeout=4)
             self.assertEqual(final["status"], "error")
             self.assertEqual(final["exception"]["type"], "RpcTimeout")
+            self.assertEqual(final["exception"]["method"], "ui.sidebar_cameo")
+            self.assertTrue(final["exception"]["may_have_submitted"])
+            self.assertEqual(final["exception"]["phase"], "sent_unknown")
             snapshot = gate.snapshot()
             self.assertFalse(snapshot["closed"])
             self.assertIsNone(snapshot["owner"])

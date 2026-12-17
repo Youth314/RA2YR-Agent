@@ -52,7 +52,7 @@ RA2/YR 的 EVA 是本地音频表现，不是可靠事实源。它受队列、�
 | `unit_repaired` | engine_hook | `EVA_UnitRepaired` | `type_id,cell_x,cell_y` | P1 |
 | `building_sold` | engine_hook | `EVA_StructureSold` | `type_id,cell_x,cell_y,refund?` | P0 |
 | `unit_promoted` | engine_hook | `EVA_UnitPromoted` | `type_id,cell_x,cell_y,rank` | P0 |
-| `superweapon_detected` | engine_hook | 6 个 Detected key | `owner_house_id,type_id,cell_x,cell_y,sw_type,sw_id,list_index` | P0 |
+| `superweapon_detected` | engine_hook | 6 个 Detected key | `owner_house_id,type_id,type_name,cell_x,cell_y,sw_type,list_index` | P0 |
 | `building_captured` | engine_hook | 普通占领 + 科技建筑 lost/captured + 6 个 `*Captured` | `old_house_id,new_house_id,type_id,cell_x,cell_y,role,tech_building,capture_eva` | P0 |
 | `building_infiltrated` | engine_hook | 9 个渗透 key | `owner_house_id,infiltrator_house_id,type_id,cell_x,cell_y,role,effect` | P0 |
 | `structure_garrisoned` | engine_hook | `EVA_StructureGarrisoned` | `house_id,type_id,cell_x,cell_y` | P1 |
@@ -150,7 +150,7 @@ Activated（全玩家，`superweapon_launched`）：
 | 9 | `EVA_GeneticMutatorActivated` | |
 | 10/11 | 无 | 力场/心灵探测只有 StartSound |
 
-Detected（`superweapon_detected`，按 `[SuperWeaponTypes]` 列表序号）：
+Detected（`superweapon_detected`，按 `[SuperWeaponTypes]` 列表序号，仅核弹、铁幕、闪电风暴、超时空、心灵控制器、基因突变器六种）：
 
 | 列表序号 | EVA key |
 | --- | --- |
@@ -358,7 +358,7 @@ EVA 只作为感知元数据：
 | `building_captured` | `BuildingClass::ChangeOwner` 0x4483FB 附近 | announce 已过门；需读新/旧主、类型、格子 |
 | `building_infiltrated` | `BuildingClass::Infiltrate` 0x4571E0 入口及效果分支 | 需拿 owner/infiltrator/effect/role |
 | `insufficient_funds` | `HouseClass::AI` 0x4F8B65 | 原生资金不足条件 |
-| `superweapon_detected` | `BuildingClass::OnConstructionComplete` 0x4468AD 附近 | 按 `[SuperWeaponTypes]` 列表序号 |
+| `superweapon_detected` | `BuildingClass::OnConstructionComplete` 0x4468AD 附近 | 按 `BuildingTypeClass::SuperWeapon` 列表序号，仅 0/1/2/3/7/9 六种 |
 | `structure_garrisoned` | `AddGarrisonOccupant` 0x5229AE 附近 | 首次进人 |
 | `structure_abandoned` | `CheckAutoSellOrCivilian` 0x4582D3 附近 | 驻军放弃 |
 | `bridge_repaired` | `InfantryClass::PerCellProcess` 0x519BC4 附近 | 修桥完成 |

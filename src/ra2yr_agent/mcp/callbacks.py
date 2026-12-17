@@ -24,6 +24,9 @@ CALLBACK_MAX_TIMEOUT_S = 300.0
 #: How many callbacks of one session may wait for a worker at once.
 CALLBACK_PENDING_LIMIT = 8
 
+#: Per-stream suffix retained in ``last`` for diagnosing a finished run.
+CALLBACK_OUTPUT_TAIL_CHARS = 4096
+
 #: Retry delay while all callback worker slots are busy.
 _DISPATCH_WAIT_S = 0.1
 
@@ -247,7 +250,9 @@ class CallbackRegistry:
                 self._ensure_dispatcher_locked(client, session)
 
     def run_finished(self, client: str, name: str, run_id: str | None,
-                     status: str, exception: Any = None) -> None:
+                     status: str, exception: Any = None, *,
+                     stdout_tail: str = "", stderr_tail: str = "",
+                     duration_ms: float | None = None) -> None:
         """Record one finished run and let a pending event start next."""
         with self._lock:
             session = self._sessions.get(client)
@@ -262,6 +267,13 @@ class CallbackRegistry:
             spec.starting = False
             spec.run_id = None
             previous = spec.last or {}
+            def tail(value: Any) -> str:
+                text = value if isinstance(value, str) else ""
+                return text[-CALLBACK_OUTPUT_TAIL_CHARS:]
+            elapsed = None
+            if (isinstance(duration_ms, (int, float))
+                    and not isinstance(duration_ms, bool)):
+                elapsed = max(0.0, float(duration_ms))
             spec.last = {
                 "event": previous.get("event"),
                 "frame": previous.get("frame"),
@@ -270,6 +282,9 @@ class CallbackRegistry:
                 "exception": deepcopy(exception),
                 "started_at": previous.get("started_at"),
                 "ended_at": time.time(),
+                "duration_ms": elapsed,
+                "stdout_tail": tail(stdout_tail),
+                "stderr_tail": tail(stderr_tail),
             }
             self._ensure_dispatcher_locked(client, session)
 

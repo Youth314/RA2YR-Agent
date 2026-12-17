@@ -101,6 +101,27 @@ FRAME_POLL_INTERVAL = 0.05
 class FrameWaitCancelled(RuntimeError):
     """The caller cancelled a frame wait before the target frame arrived."""
 
+    code = "wait_cancelled"
+
+    def __init__(self, message: str = "frame wait cancelled") -> None:
+        super().__init__(message)
+
+
+class FrameWaitInterrupted(FrameWaitCancelled):
+    """The frame source was closed while a wait was pending."""
+
+    code = "wait_interrupted"
+
+
+class FrameClockReset(FrameWaitCancelled):
+    """An explicit match lifecycle boundary reset the frame clock."""
+
+    code = "frame_clock_reset"
+
+    def __init__(self, reason: str) -> None:
+        self.reason = reason
+        super().__init__(f"frame clock reset: {reason}")
+
 
 #: Sidebar production tabs, in the order shown by the game. The manual uses
 #: Buildings / Armory / Infantry / Vehicles; the internal line names are
@@ -217,6 +238,7 @@ class EnginePort:
         self._frame_pump: Thread | None = None
         self._frame_pumps = 0
         self._frame_generation = 0
+        self._frame_generation_reason = ""
         self._frame_probe_error: str | None = None
         self.frame_poll_interval = FRAME_POLL_INTERVAL
 
@@ -233,10 +255,26 @@ class EnginePort:
     def current_frame(self) -> dict[str, Any]:
         """Read the live frame without projecting objects or the map."""
         with self._reader_lock:
+            generation = self._frame_read_generation()
             value = self._reader.read_value("current_frame").data.current_frame
-        frame = int(value)
-        self._set_frame(frame)
+            frame = int(value)
+            # Keep the read and its frame publication ordered against every
+            # other reader, so an older snapshot cannot overwrite a newer one
+            # and look like a new match.
+            self._set_frame(frame, generation=generation)
         return {"frame": frame}
+
+    def _frame_read_generation(self) -> int:
+        with self._frame_lock:
+            return self._frame_generation
+
+    def _reset_frame_clock(self, reason: str) -> None:
+        """Start a new frame clock only for an explicit match boundary."""
+        with self._frame_lock:
+            self._frame_generation += 1
+            self._frame_generation_reason = reason
+            self._frame = 0
+            self._frame_lock.notify_all()
 
     def wait_frames(self, count: int, *, timeout: float | None = None,
                     cancel: Any | None = None) -> int:
@@ -263,9 +301,10 @@ class EnginePort:
             while True:
                 with self._frame_lock:
                     if self._closed:
-                        raise RuntimeError("frame clock is closed")
+                        raise FrameWaitInterrupted("frame wait interrupted: frame source closed")
                     if generation != self._frame_generation:
-                        raise FrameWaitCancelled("frame clock reset for a new match")
+                        raise FrameClockReset(
+                            self._frame_generation_reason or "new match")
                     if self._frame >= target:
                         return self._frame
                     if self._frame_probe_error is not None:
@@ -312,26 +351,30 @@ class EnginePort:
         """Read the current frame without touching the projection cache."""
         try:
             with self._reader_lock:
+                generation = self._frame_read_generation()
                 state = self._reader.read_value("game_state").data.game_state
+                self._connection = "connected"
+                self._set_frame(int(state.current_frame), generation=generation)
         except Exception as error:  # noqa: BLE001 - the pump must survive one bad probe
             self._connection = "disconnected"
             with self._frame_lock:
                 self._frame_probe_error = f"frame probe failed: {error}"
                 self._frame_lock.notify_all()
             return
-        self._connection = "connected"
-        self._set_frame(int(state.current_frame))
         with self._frame_lock:
             self._frame_probe_error = None
             self._frame_lock.notify_all()
 
-    def _set_frame(self, frame: int) -> None:
-        """Record a frame; a lower frame starts a new clock generation."""
+    def _set_frame(self, frame: int, *, generation: int | None = None) -> bool:
+        """Publish an advancing frame; regression alone never resets the match."""
         with self._frame_lock:
+            if generation is not None and generation != self._frame_generation:
+                return False
             if frame < self._frame:
-                self._frame_generation += 1
+                return False
             self._frame = frame
             self._frame_lock.notify_all()
+            return True
 
     def _game_commands(self) -> RA2YRCppGameCommands:
         with self._command_lock:
@@ -361,6 +404,7 @@ class EnginePort:
     @_state_locked
     def _forget_match(self) -> None:
         """Drop observations that belong to the instance we just left."""
+        self._reset_frame_clock("seat restarted")
         self._pool.reset()
         self._pool_ready = False
         self._pool_signature = None
@@ -378,9 +422,10 @@ class EnginePort:
         self._map_data = None
         self._map_size = (0, 0)
 
-    def _keep_state(self, state: Any, type_catalog: Any) -> None:
+    def _keep_state(self, state: Any, type_catalog: Any, *,
+                    generation: int | None = None) -> None:
         """Retain what later queries need; addresses stay inside this object."""
-        self._set_frame(int(state.current_frame))
+        self._set_frame(int(state.current_frame), generation=generation)
         self._objects = {obj.pointer_self: obj
                          for obj in getattr(state, "objects", ()) if obj.pointer_self}
         self._factories = getattr(state, "factories", ())
@@ -417,7 +462,8 @@ class EnginePort:
     @_state_locked
     def refresh_state(self, *, force: bool = False) -> dict[str, Any]:
         with self._reader_lock:
-            result = self._refresh_state(force=force)
+            generation = self._frame_read_generation()
+            result = self._refresh_state(force=force, generation=generation)
         with self._frame_lock:
             # A successful state read proves the frame source is alive; a
             # previous pump error must not wedge every later wait.
@@ -425,7 +471,8 @@ class EnginePort:
             self._frame_lock.notify_all()
         return result
 
-    def _refresh_state(self, *, force: bool = False) -> dict[str, Any]:
+    def _refresh_state(self, *, force: bool = False,
+                       generation: int | None = None) -> dict[str, Any]:
         """Probe game state, fully refresh once per observed frame/roster key.
 
         The protocol has no frame-only read. Even a cache hit transfers game
@@ -437,7 +484,7 @@ class EnginePort:
         was_ready = self._pool_ready
         self._pool_ready = False
         if not force and self._last_diff_revision is not None and was_ready:
-            applied = self._try_apply_object_diff()
+            applied = self._try_apply_object_diff(generation=generation)
             if applied is not None:
                 self._pool_ready = True
                 return applied
@@ -447,10 +494,18 @@ class EnginePort:
             self._connection = "disconnected"
             raise
         self._connection = "connected"
+        previous_stage = self._game_info.get("stage")
+        if (previous_stage is not None
+                and int(previous_stage) == int(GameStage.IN_GAME)
+                and int(state.stage) != int(GameStage.IN_GAME)):
+            # Leaving the in-game stage is an explicit match boundary. A
+            # lower frame number alone is never treated as a new match.
+            self._reset_frame_clock("match boundary")
+            generation = self._frame_read_generation()
         # Any successful state read is also a clock read. Without this, a
         # stalled pump leaves wait_frames on an old frame even though observe
         # already sees a newer one.
-        self._set_frame(int(state.current_frame))
+        self._set_frame(int(state.current_frame), generation=generation)
         signature = tuple(sorted((house.self, house.array_index, house.current_player)
                                  for house in state.houses if house.self))
         key = (int(state.stage), state.current_frame, signature)
@@ -501,7 +556,7 @@ class EnginePort:
         self._player_state = player_state
         self._cache_key = key
         self._pool_ready = True
-        self._keep_state(state, type_catalog)
+        self._keep_state(state, type_catalog, generation=generation)
         self._map_data = map_data
         self._map_size = ((int(map_data.width), int(map_data.height))
                           if map_data is not None else (0, 0))
@@ -517,11 +572,15 @@ class EnginePort:
                 pass
         return {"stage": game_info["stage"], "frame": self._pool.frame, "refreshed": True}
 
-    def _try_apply_object_diff(self) -> dict[str, Any] | None:
+    def _try_apply_object_diff(self, *,
+                               generation: int | None = None) -> dict[str, Any] | None:
         """Apply one contiguous ObjectDiff; None means fall back to full."""
         try:
             diff = self._reader.read_value("object_diff").data.object_diff
         except Exception:  # noqa: BLE001 - fall back to full state
+            return None
+        if (generation is not None and
+                generation != self._frame_read_generation()):
             return None
         frame = int(diff.frame)
         revision = int(diff.revision)
@@ -570,7 +629,7 @@ class EnginePort:
                                   preserve_unique_ids=preserve_uids)
         except Exception:  # noqa: BLE001 - pool state must remain consistent
             return None
-        self._set_frame(frame)
+        self._set_frame(frame, generation=generation)
         self._game_info["frame"] = frame
         if self._player_state:
             self._player_state["frame"] = frame
@@ -1800,6 +1859,13 @@ class EnginePort:
 
     def _deliver_event(self, envelope: dict[str, Any]) -> None:
         """Hand one game event to every Action that registered for it."""
+        name = envelope.get("event") if isinstance(envelope, Mapping) else None
+        if name in ("match_loading", "match_started", "match_ended"):
+            self._reset_frame_clock({
+                "match_loading": "new match loading",
+                "match_started": "new match started",
+                "match_ended": "match ended",
+            }[name])
         with self._event_lock:
             handlers = tuple(self._event_handlers)
         for handler in handlers:

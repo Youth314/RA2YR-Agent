@@ -53,7 +53,7 @@ hook 在原指令执行后从 `ESI` 取工厂，筛选当前玩家、非空且�
 | `low_power` | `0x4F8D02` | `39 2D 40 F0 A8 00`（6 字节） | `ESI` 为本地 House；入口在原生低电力一次性门控 |
 | `building_infiltrated` | `0x457234` | `84 C0 74 04 88 5C 24 13`（8 字节） | `EBP` 为建筑、`EDI` 为渗透者 House；入口在 `CreateRadarEvent(9)` 接受之后 |
 | `building_captured` | `0x4483FB` | `8B 86 20 05 00 00`（6 字节） | `ESI` 为建筑、`EBX` 为新主；`[ESI+0x21c]` 为旧主 |
-| `superweapon_detected` | `0x4468AD` | `8B 8D 1C 02 00 00`（6 字节） | `EBP` 为建筑；按 `BuildingTypeClass::SuperWeapon` 列表序号 |
+| `superweapon_detected` | `0x4468AD` | `8B 8D 1C 02 00 00`（6 字节） | `EBP` 为建筑；仅当 `BuildingTypeClass::SuperWeapon` 为六种 HUD 超武之一（0/1/2/3/7/9）时发布 |
 | `building_sold` | `0x449CDB` | `6A FF 83 CA FF B9 30 90 81 00`（10 字节） | `EBP` 为建筑；位于本地完成出售分支 |
 | `unit_promoted_veteran` | `0x6FA0C1` | `6A FF 83 CA FF B9 38 31 84 00`（10 字节） | `ESI` 为 Techno |
 | `unit_promoted_elite` | `0x6FA12F` | 同上（10 字节） | `ESI` 为 Techno |

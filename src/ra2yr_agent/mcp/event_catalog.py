@@ -24,7 +24,7 @@ EVENT_FIELDS: dict[str, tuple[str, ...]] = {
     "match_outcome": ("house_id", "result", "campaign"),
     "building_captured": ("old_house_id", "new_house_id", "type_id", "type_name", "cell_x", "cell_y", "role", "tech_building", "capture_eva"),
     "building_infiltrated": ("owner_house_id", "infiltrator_house_id", "type_id", "type_name", "cell_x", "cell_y", "role", "effect"),
-    "superweapon_detected": ("owner_house_id", "type_id", "type_name", "cell_x", "cell_y", "sw_type", "sw_id", "list_index"),
+    "superweapon_detected": ("owner_house_id", "type_id", "type_name", "cell_x", "cell_y", "sw_type", "list_index"),
     "building_sold": ("type_id", "type_name", "cell_x", "cell_y"),
     "unit_promoted": ("house_id", "type_id", "type_name", "cell_x", "cell_y", "rank"),
 }

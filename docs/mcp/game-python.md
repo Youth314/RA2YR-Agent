@@ -29,6 +29,7 @@
 
 - `status`：`ok` 表示脚本执行完；`error` 表示脚本抛异常，`exception` 带 `type`、`message`、`traceback`；`timeout` 表示本次超时且该 run 的 worker 已被终止。
 - `last_call_may_have_submitted`：超时或 worker 异常退出时为 true，表示最后一次调用可能已经提交，不要自动重试。
+- 脚本内 RPC 调用失败抛 `RpcCallError`（`RuntimeError` 子类），异常带 `method`、`rpc_id`、`error_type`、`code`、`phase`、`may_have_submitted`、`retryable` 属性；运行级 `RpcTimeout` 的 `exception` 也带 `method`、`rpc_id`、`phase`、`may_have_submitted`、`retryable`。`may_have_submitted=true` 时不要自动重试。
 - 工具自身无法执行时（未绑定席位、参数错误等）走 MCP 错误结果 `isError: true`，不会返回上面的 `status`。
 
 ## 工作区

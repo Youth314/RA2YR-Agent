@@ -218,14 +218,24 @@ WebsocketServer::WebsocketServer(WebsocketServer::Options o,
   });
   s.set_close_handler([this](connection_hdl h) {
     server_->events.erase(h);
+    unsigned int closed_id = 0;
+    bool found = false;
     // native_handle may already be invalid at close; identify by ownership.
     for (auto it = ws_conns.begin(); it != ws_conns.end(); ++it) {
       if (!it->second.hdl.owner_before(h) &&
           !h.owner_before(it->second.hdl)) {
-        cb_.close(it->first);
+        closed_id = it->first;
         ws_conns.erase(it);
+        found = true;
         break;
       }
+    }
+    if (found) {
+      {
+        std::lock_guard<std::mutex> lock(connection_snapshot_mutex);
+        connection_timestamps.erase(closed_id);
+      }
+      cb_.close(closed_id);
     }
   });
   s.set_open_handler([this](connection_hdl h) {
@@ -254,7 +264,12 @@ WebsocketServer::WebsocketServer(WebsocketServer::Options o,
     }
   });
   s.set_interrupt_handler([this](connection_hdl h) {
-    ws_conns.erase(server_->get_socket_id(h));
+    const auto socket_id = server_->get_socket_id(h);
+    ws_conns.erase(socket_id);
+    {
+      std::lock_guard<std::mutex> lock(connection_snapshot_mutex);
+      connection_timestamps.erase(socket_id);
+    }
   });
   s.set_http_handler([this](connection_hdl h) {
     auto con = server_->get_con_from_hdl(h);
@@ -351,6 +366,10 @@ void WebsocketServer::shutdown() {
       retired.emplace_back(entry.first, std::move(entry.second.executor));
     }
     ws_conns.clear();
+    {
+      std::lock_guard<std::mutex> lock(connection_snapshot_mutex);
+      connection_timestamps.clear();
+    }
   };
   auto* io = static_cast<lib::asio::io_service*>(service_->get_service());
   if (io->get_executor().running_in_this_thread()) {
@@ -421,9 +440,20 @@ void WebsocketServer::start() {
 }
 
 void WebsocketServer::add_connection(connection_hdl h) {
-  ws_conns[server_->get_socket_id(h)] = {
-      h, util::current_time(), "",
+  const auto socket_id = server_->get_socket_id(h);
+  const auto timestamp = util::current_time();
+  ws_conns[socket_id] = {
+      h, timestamp, "",
       std::make_unique<utility::worker_util<int>>(nullptr, 5)};
+  std::lock_guard<std::mutex> lock(connection_snapshot_mutex);
+  connection_timestamps[socket_id] =
+      duration_t(timestamp.time_since_epoch()).count();
+}
+
+std::vector<std::pair<unsigned int, double>>
+WebsocketServer::connection_snapshot() const {
+  std::lock_guard<std::mutex> lock(connection_snapshot_mutex);
+  return {connection_timestamps.begin(), connection_timestamps.end()};
 }
 
 std::unique_ptr<WebsocketServer> ra2yrcpp::websocket_server::create_server(

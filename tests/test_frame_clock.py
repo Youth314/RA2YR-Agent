@@ -11,7 +11,9 @@ from types import SimpleNamespace as NS
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from ra2yr_agent.engine_port.api import EnginePort, FrameWaitCancelled
+from ra2yr_agent.engine_port.api import (EnginePort, FrameClockReset,
+                                         FrameWaitCancelled,
+                                         FrameWaitInterrupted)
 
 
 class FrameReader:
@@ -80,8 +82,9 @@ class FrameClockTest(unittest.TestCase):
         timer = threading.Timer(0.05, cancel.set)
         timer.start()
         self.addCleanup(timer.cancel)
-        with self.assertRaises(FrameWaitCancelled):
+        with self.assertRaises(FrameWaitCancelled) as caught:
             engine.wait_frames(10_000, cancel=cancel)
+        self.assertEqual(caught.exception.code, "wait_cancelled")
         deadline = time.monotonic() + 1
         while engine._frame_pump is not None and time.monotonic() < deadline:
             time.sleep(0.01)
@@ -105,8 +108,8 @@ class FrameClockTest(unittest.TestCase):
         self.assertEqual(len(seen), 2)
         self.assertLess(seen[0], seen[1])
 
-    def test_a_frame_reset_cancels_the_waiter(self):
-        class Resetting:
+    def test_a_same_generation_frame_regression_does_not_claim_a_new_match(self):
+        class Regressing:
             def __init__(self):
                 self.values = [1, 2, 1, 2, 3]
                 self.lock = threading.Lock()
@@ -116,10 +119,145 @@ class FrameClockTest(unittest.TestCase):
                     value = self.values.pop(0) if self.values else 3
                 return NS(data=NS(game_state=NS(current_frame=value)))
 
-        engine = port(Resetting())
+        engine = port(Regressing())
         engine._frame = 10
-        with self.assertRaises(FrameWaitCancelled):
-            engine.wait_frames(1, timeout=2)
+        with self.assertRaises(TimeoutError):
+            engine.wait_frames(1, timeout=0.15)
+        self.assertEqual(engine.frame, 10)
+        self.assertEqual(engine._frame_generation, 0)
+
+    def test_an_explicit_match_reset_cancels_the_waiter(self):
+        engine = port(FrameReader(step=0))
+        engine._frame = 10
+        errors = []
+
+        def wait():
+            try:
+                engine.wait_frames(1, timeout=2)
+            except Exception as error:  # noqa: BLE001 - surfaced below
+                errors.append(error)
+
+        thread = threading.Thread(target=wait)
+        thread.start()
+        time.sleep(0.05)
+        engine._reset_frame_clock("new match")
+        thread.join(timeout=3)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(len(errors), 1)
+        self.assertIsInstance(errors[0], FrameClockReset)
+        self.assertEqual(errors[0].code, "frame_clock_reset")
+        self.assertEqual(errors[0].reason, "new match")
+        self.assertEqual(engine.frame, 0)
+
+    def test_match_started_event_resets_the_frame_clock(self):
+        engine = port(FrameReader(step=0))
+        engine._frame = 10
+        errors = []
+
+        def wait():
+            try:
+                engine.wait_frames(1, timeout=2)
+            except Exception as error:  # noqa: BLE001 - surfaced below
+                errors.append(error)
+
+        thread = threading.Thread(target=wait)
+        thread.start()
+        time.sleep(0.05)
+        engine._deliver_event({"event": "match_started", "frame": 0,
+                               "data": {}, "interrupt": False})
+        thread.join(timeout=3)
+        self.assertFalse(thread.is_alive())
+        self.assertIsInstance(errors[0], FrameClockReset)
+        self.assertEqual(errors[0].reason, "new match started")
+
+    def test_leaving_in_game_stage_resets_the_waiter(self):
+        from tests.test_current_state import Reader
+
+        reader = Reader()
+        engine = port(reader)
+        engine.refresh_state()
+        engine._frame = 100
+        errors = []
+
+        def wait():
+            try:
+                engine.wait_frames(1, timeout=2)
+            except Exception as error:  # noqa: BLE001 - surfaced below
+                errors.append(error)
+
+        thread = threading.Thread(target=wait)
+        thread.start()
+        time.sleep(0.05)
+        reader.state.stage = 3
+        engine.refresh_state(force=True)
+        thread.join(timeout=3)
+        self.assertFalse(thread.is_alive())
+        self.assertIsInstance(errors[0], FrameClockReset)
+        self.assertEqual(errors[0].reason, "match boundary")
+
+    def test_closing_the_port_interrupts_the_waiter(self):
+        engine = port(FrameReader(step=0))
+        engine._frame = 10
+        errors = []
+
+        def wait():
+            try:
+                engine.wait_frames(1, timeout=2)
+            except Exception as error:  # noqa: BLE001 - surfaced below
+                errors.append(error)
+
+        thread = threading.Thread(target=wait)
+        thread.start()
+        time.sleep(0.05)
+        engine.close()
+        thread.join(timeout=3)
+        self.assertFalse(thread.is_alive())
+        self.assertIsInstance(errors[0], FrameWaitInterrupted)
+        self.assertEqual(errors[0].code, "wait_interrupted")
+
+    def test_older_probe_cannot_publish_after_a_newer_frame(self):
+        class Reader:
+            def __init__(self):
+                self.call = 0
+                self.lock = threading.Lock()
+
+            def read_value(self, name):
+                with self.lock:
+                    self.call += 1
+                    frame = 5 if self.call == 1 else 10
+                return NS(data=NS(game_state=NS(current_frame=frame)))
+
+        engine = port(Reader())
+        original_set_frame = engine._set_frame
+        paused = threading.Event()
+        release = threading.Event()
+        paused_once = False
+
+        def controlled_set_frame(frame, **kwargs):
+            nonlocal paused_once
+            if frame == 5 and not paused_once:
+                paused_once = True
+                paused.set()
+                release.wait(2)
+            original_set_frame(frame, **kwargs)
+
+        engine._set_frame = controlled_set_frame
+        self.addCleanup(release.set)
+        first = threading.Thread(target=engine._probe_frame)
+        first.start()
+        self.assertTrue(paused.wait(2))
+        second = threading.Thread(target=engine._probe_frame)
+        second.start()
+        # Without ordering a stale probe can publish frame 5 after the newer
+        # frame 10 has already been observed.
+        time.sleep(0.1)
+        release.set()
+        first.join(timeout=3)
+        second.join(timeout=3)
+        self.assertFalse(first.is_alive())
+        self.assertFalse(second.is_alive())
+        self.assertEqual(engine.frame, 10)
+        self.assertEqual(engine._frame_generation, 0)
 
     def test_rejects_invalid_arguments(self):
         engine = port(FrameReader())

@@ -145,25 +145,54 @@ class _Emitter:
         return False
 
 
+class RpcCallError(RuntimeError):
+    """One failed worker-to-parent RPC with its submission state."""
+
+    def __init__(self, info: dict, *, method: str, rpc_id: int) -> None:
+        self.info = dict(info)
+        self.error_type = str(info.get("type") or "RpcError")
+        self.code = str(info.get("code") or "rpc_error")
+        self.method = str(info.get("method") or method)
+        self.rpc_id = info.get("rpc_id", rpc_id)
+        self.phase = str(info.get("phase") or "unknown")
+        self.may_have_submitted = bool(info.get("may_have_submitted", False))
+        self.retryable = bool(info.get("retryable", False))
+        message = str(info.get("message") or "RPC failed")
+        super().__init__(
+            f"{self.error_type}: {message} "
+            f"[method={self.method} rpc_id={self.rpc_id} code={self.code} "
+            f"phase={self.phase} "
+            f"may_have_submitted={str(self.may_have_submitted).lower()} "
+            f"retryable={str(self.retryable).lower()}]")
+
+
 class Rpc:
     def __init__(self, protocol: _Protocol) -> None:
         self._protocol = protocol
         self._next = 0
         self._out = protocol
         self._in = protocol.input
+        # The parent accepts one request/response pair at a time. Script
+        # threads must not interleave their frames or read each other's reply.
+        self._call_lock = threading.Lock()
 
     def call(self, method: str, params: dict | None = None):
-        self._next += 1
-        request = {"type": "rpc", "id": self._next, "method": method,
-                   "params": params or {}}
-        self._protocol.send(request)
-        line = self._in.readline()
-        if not line:
-            raise RuntimeError("parent closed the RPC channel")
-        response = json.loads(line)
-        if not response.get("ok"):
-            raise RuntimeError(response.get("error", "RPC failed"))
-        return response.get("result")
+        with self._call_lock:
+            self._next += 1
+            request_id = self._next
+            request = {"type": "rpc", "id": request_id, "method": method,
+                       "params": params or {}}
+            self._protocol.send(request)
+            line = self._in.readline()
+            if not line:
+                raise RuntimeError("parent closed the RPC channel")
+            response = json.loads(line)
+            if not response.get("ok"):
+                error = response.get("error", "RPC failed")
+                if isinstance(error, dict):
+                    raise RpcCallError(error, method=method, rpc_id=request_id)
+                raise RuntimeError(str(error))
+            return response.get("result")
 
 
 class Observe:

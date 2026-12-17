@@ -90,6 +90,26 @@ class RegistryTests(unittest.TestCase):
         time.sleep(0.05)
         self.assertEqual(len(self.started), 2)
 
+    def test_run_finished_keeps_bounded_output_tails(self):
+        self.registry.register("s1", name="c", file="cb.py",
+                               workspace=self.workspace)
+        self.fire(1)
+        self.wait_started(1)
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            if self.registry.last("s1", "c")["last"]["status"] == "running":
+                break
+            time.sleep(0.01)
+        output = "x" * 5000 + "tail"
+        self.registry.run_finished(
+            "s1", "c", "run-1", "timeout", {"type": "Timeout"},
+            stdout_tail=output, stderr_tail="stderr-tail", duration_ms=12.5)
+        last = self.registry.last("s1", "c")["last"]
+        self.assertEqual(len(last["stdout_tail"]), 4096)
+        self.assertTrue(last["stdout_tail"].endswith("tail"))
+        self.assertEqual(last["stderr_tail"], "stderr-tail")
+        self.assertEqual(last["duration_ms"], 12.5)
+
     def test_pending_limit_drops_events_and_counts_them(self):
         release = threading.Event()
         started_count = []
@@ -205,6 +225,9 @@ class ServerCallbackTests(unittest.TestCase):
         self.assertEqual(last["last"]["status"], "ok", last)
         self.assertEqual(last["last"]["event"], "unit_ready")
         self.assertEqual(last["last"]["frame"], 7)
+        self.assertIn("unit_ready", last["last"]["stdout_tail"])
+        self.assertEqual(last["last"]["stderr_tail"], "")
+        self.assertIsInstance(last["last"]["duration_ms"], float)
         seen = (self.workspace / "seen.txt").read_text()
         self.assertEqual(seen, "unit_ready\n")
         notices = [item for item in self.notifications
@@ -234,6 +257,7 @@ class ServerCallbackTests(unittest.TestCase):
 
     def test_callback_timeout_does_not_block_other_runs(self):
         (self.workspace / "slow.py").write_text(
+            "print('before-sleep', flush=True)\n"
             "import time; time.sleep(5)\n")
         self.register("slow.py", timeout_s=0.5)
         self.server._callbacks.handle("s1", {
@@ -245,6 +269,8 @@ class ServerCallbackTests(unittest.TestCase):
         last = self.wait_last()
         self.assertEqual(last["last"]["status"], "timeout", last)
         self.assertEqual(last["last"]["exception"]["type"], "Timeout")
+        self.assertIn("before-sleep", last["last"]["stdout_tail"])
+        self.assertGreaterEqual(last["last"]["duration_ms"], 0.0)
 
     def test_drop_keeps_registrations_and_clears_pending(self):
         (self.workspace / "cb.py").write_text("print('cb')\n")

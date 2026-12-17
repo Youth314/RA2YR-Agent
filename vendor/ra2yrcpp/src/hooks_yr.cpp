@@ -1059,10 +1059,15 @@ u32 __cdecl ra2yrcpp::hooks_yr::superweapon_detected(X86Regs* regs) noexcept {
       return 0U;
     }
     const auto* type = building->Type;
-    // Most buildings (including the initial Construction Yard) do not have a
-    // superweapon. Reject them before touching ownership or alliance helpers;
-    // this path runs for every completed building.
-    if (type == nullptr || type->SuperWeapon < 0 || type->SuperWeapon > 11) {
+    // Only the six HUD superweapons are reported. Buildings whose primary
+    // slot holds a support power or another skill (for example a Tech
+    // Airport or Battle Lab) are not superweapon-detection facts.
+    if (type == nullptr) {
+      return 0U;
+    }
+    const int sw_index = type->SuperWeapon;
+    if (sw_index != 0 && sw_index != 1 && sw_index != 2 && sw_index != 3 &&
+        sw_index != 7 && sw_index != 9) {
       return 0U;
     }
     if (!valid_house(building->Owner)) {

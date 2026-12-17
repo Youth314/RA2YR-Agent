@@ -42,6 +42,15 @@ class EvaSourceContractTests(unittest.TestCase):
         self.assertIn("if (type_index == 3)", HOOKS)
         self.assertIn("Type 3 is only source-cell selection", HOOKS)
 
+    def test_superweapon_detected_is_limited_to_six_hud_superweapons(self):
+        body = HOOKS.split("superweapon_detected(X86Regs* regs)", 1)[1]
+        body = body.split("u32 __cdecl", 1)[0]
+        for index in (0, 1, 2, 3, 7, 9):
+            self.assertIn(f"sw_index != {index}", body)
+        self.assertNotIn("SuperWeapon > 11", body)
+        for index in (4, 5, 6, 8, 10, 11):
+            self.assertNotIn(f"sw_index == {index}", body)
+
     def test_infiltration_effect_follows_engine_type_flags(self):
         # The engine branches on these flags itself, so a superweapon slot on a
         # radar or a lab must not swallow the more specific effect.

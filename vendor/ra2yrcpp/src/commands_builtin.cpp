@@ -34,14 +34,14 @@ ra2yrcpp::commands_builtin::get_commands() {
       get_cmd<ra2yrproto::commands::GetSystemState>([](auto* Q) {
         auto* state = Q->command_data().mutable_state();
         auto* srv = Q->I()->ws_server_.get();
-        srv->service_->post([state, srv]() {
-          for (const auto& [socket_id, c] : srv->ws_conns) {
-            auto* conn = state->add_connections();
-            conn->set_socket_id(socket_id);
-            duration_t dur = c.timestamp.time_since_epoch();
-            conn->set_timestamp(dur.count());
-          }
-        });
+        // Do not wait for the IO thread here: it may be blocked accepting or
+        // closing a connection while waiting for this command worker. The
+        // snapshot keeps the worker independent of that thread.
+        for (const auto& [socket_id, timestamp] : srv->connection_snapshot()) {
+          auto* conn = state->add_connections();
+          conn->set_socket_id(socket_id);
+          conn->set_timestamp(timestamp);
+        }
         auto [l, rq] = Q->I()->cmd_manager().aq_results_queue();
         for (const auto& [k, v] : *rq) {
           state->add_queues()->set_queue_id(k);
