@@ -11,7 +11,8 @@ from pathlib import Path
 from ra2yr_agent.runtime.process import EXE
 from ra2yr_agent.runtime import affinity
 from ra2yr_agent.paths import config_path
-from ra2yr_agent.spawn_schema import SERVICE_PORT_BASE, UDP_PORT_BASE
+from ra2yr_agent.spawn_schema import (SERVICE_PORT_BASE, UDP_PORT_BASE,
+                                      game_speed_level)
 
 CONFIG_ENV = "RA2YR_GAME_CONFIG"
 MANIFEST_NAME = "game-runtime-manifest.json"
@@ -271,8 +272,26 @@ def read_instance(target) -> dict:
     name = data.get("name")
     udp = data.get("udp_port")
     count = data.get("player_count")
+    setup = data.get("match_info")
     return {"seat": seat, "port": port,
             "name": name if isinstance(name, str) and name else f"Player{seat + 1}",
             "udp_port": udp if isinstance(udp, int) and not isinstance(udp, bool) else None,
             "player_count": count if isinstance(count, int) and not isinstance(count, bool) else None,
-            "seats": data.get("seats") if isinstance(data.get("seats"), list) else []}
+            "seats": data.get("seats") if isinstance(data.get("seats"), list) else [],
+            "match_info": _match_info(setup)}
+
+
+def _match_info(setup):
+    """Expose player-facing game speed even from older prepared metadata."""
+    if not isinstance(setup, dict):
+        return None
+    options = setup.get("options")
+    if (isinstance(options, dict) and "game_speed" in options
+            and "game_speed_raw" not in options):
+        raw = options["game_speed"]
+        if isinstance(raw, int) and not isinstance(raw, bool):
+            options = dict(options)
+            options["game_speed_raw"] = raw
+            options["game_speed"] = game_speed_level(raw)
+            setup = {**setup, "options": options}
+    return setup

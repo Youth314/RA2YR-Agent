@@ -251,7 +251,7 @@ class GamePythonRunner:
     RESET_SETTLE_FRAMES = 5
     #: RPCs that answer from the server side and need no game seat.
     _PORTLESS_METHODS = frozenset({
-        "docs.list", "docs.read", "capabilities", "notify",
+        "docs.list", "docs.read", "capabilities", "notify", "match_info",
         "seat.acquire", "seat.release",
         # Subscriptions and callbacks live in the server's session state, not
         # in the seat; registering before (or without) a seat is the point.
@@ -281,7 +281,7 @@ class GamePythonRunner:
     def __init__(self, port: Any, workspace: Path, *,
                  events: Any | None = None, callbacks: Any | None = None,
                  client: str | None = None, prepare_layout: bool = True,
-                 gate: Any | None = None,
+                 gate: Any | None = None, match_info: Any | None = None,
                  max_runtime_s: float = MAX_RUNTIME_S,
                  rpc_timeout_s: float = RPC_TIMEOUT_S,
                  rpc_grace_s: float = RPC_GRACE_S,
@@ -293,6 +293,7 @@ class GamePythonRunner:
                  on_run_end: Any | None = None) -> None:
         self._port = port
         self._seat_gate = gate
+        self._match_info = match_info
         self._events = events
         self._callbacks = callbacks
         self._client = client or "<anonymous>"
@@ -874,6 +875,13 @@ class GamePythonRunner:
             return self._result(self._command_layer().path(
                 self._unit_batch(params, "unit_ids"), list(params["points"]),
                 loop=bool(params.get("loop", False))))
+        if method == "match_info":
+            if self._match_info is None:
+                raise GamePythonError("match information is unavailable")
+            info = self._match_info()
+            if not isinstance(info, Mapping):
+                raise GamePythonError("match information is unavailable")
+            return info
         if method == "docs.list":
             return [{"name": name, "title": title} for name, (title, _path) in DOCS.items()]
         if method == "docs.read":

@@ -166,6 +166,18 @@ class MatchRegistry:
 
         return EnginePort(port=seat.port)
 
+    def match_info(self, seat: Seat) -> dict:
+        """Read this seat's prepared match metadata; report old preparations."""
+        setup = read_instance(seat.target).get("match_info")
+        if not isinstance(setup, dict):
+            raise MatchError(
+                "prepared match information is unavailable; re-prepare the match")
+        local = setup.get("local_seat")
+        if local is not None and local != seat.index:
+            raise MatchError(
+                "prepared match information belongs to another seat; re-prepare the match")
+        return setup
+
     # -- registration ------------------------------------------------------
 
     def create(self, targets, name="", *, match_id=None) -> Match:

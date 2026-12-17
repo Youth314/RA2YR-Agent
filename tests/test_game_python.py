@@ -232,6 +232,17 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(result["status"], "ok")
             self.assertIn("'id': 3", result["stdout"])
 
+    def test_match_info_works_without_a_port(self):
+        with tempfile.TemporaryDirectory() as home:
+            info = {"schema": 1, "match_id": "m", "players": [{"slot": 0}]}
+            runner = GamePythonRunner(None, Path(home), match_info=lambda: info)
+            self.addCleanup(runner.close)
+            result = runner.run(
+                code="import json; print(json.dumps(game.match_info(), sort_keys=True))",
+                file=None, timeout_s=10)
+            self.assertEqual(result["status"], "ok", result)
+            self.assertEqual(json.loads(result["stdout"]), info)
+
     def test_docs_are_listed_and_read_only(self):
         with tempfile.TemporaryDirectory() as home:
             result = GamePythonRunner(FakePort(), Path(home)).run(
@@ -616,6 +627,7 @@ class SpecTests(unittest.TestCase):
         self.assertIn("commands.set_rally", names)
         self.assertIn("commands.fire", names)
         self.assertIn("ui.command", names)
+        self.assertIn("match_info", names)
         self.assertNotIn("orders.move", names)
         self.assertNotIn("buildings.rally", names)
         self.assertIn("game: _Game", stub_text())
@@ -623,6 +635,7 @@ class SpecTests(unittest.TestCase):
                       {item["signature"] for item in method_table()})
         self.assertIn("def notify(self, message, data=None, urgent=False)",
                       stub_text())
+        self.assertIn("def match_info(self) -> dict", stub_text())
 
 
 class SeatParallelTests(unittest.TestCase):

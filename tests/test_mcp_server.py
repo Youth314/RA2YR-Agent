@@ -20,7 +20,9 @@ def _write_seat(target: Path, *, index: int, name: str, names, port: int,
     (target / "game-runtime-manifest.json").write_text(json.dumps({"files": []}))
     (target / "instance.json").write_text(json.dumps({
         "schema": 1, "seat": index, "name": name, "port": port,
-        "udp_port": udp, "seats": list(names), "player_count": len(names)}))
+        "udp_port": udp, "seats": list(names), "player_count": len(names),
+        "match_info": {"schema": 1, "source": "prepared", "local_seat": index,
+                       "options": {}, "players": [], "map": {}}}))
     (target / "ra2yrcpp.json").write_text(json.dumps({"port": port}))
     (target / "spawnmap.ini").write_bytes(b"map")
     (target / "libra2yrcpp.dll").write_bytes(b"dll")
@@ -237,6 +239,21 @@ class SeatRoutingTest(unittest.TestCase):
         again = self._call("connect_seat", {"key": original}, "s2")
         self.assertTrue(again["result"]["isError"])
         self.assertIn("unknown seat key", again["result"]["content"][0]["text"])
+
+    def test_match_info_is_available_before_the_game_starts(self):
+        self._call("connect_seat", {"key": self.match.keys[0]}, "s1")
+        result = self._game(
+            "import json; print(json.dumps(game.match_info()))", "s1")
+        self.assertFalse(result["result"].get("isError", False), result)
+        payload = json.loads(result["result"]["structuredContent"]["stdout"])
+        self.assertEqual(payload["match_id"], self.match.id)
+        self.assertEqual(payload["local_seat"], 0)
+        self.assertEqual(payload["source"], "prepared")
+
+    def test_match_info_requires_a_bound_seat(self):
+        result = self._game("print(game.match_info())", "unknown")
+        self.assertTrue(result["result"]["isError"])
+        self.assertIn("connect_seat", result["result"]["content"][0]["text"])
 
     def test_reconnecting_own_seat_rotates_the_key_silently(self):
         import io

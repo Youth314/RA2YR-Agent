@@ -633,6 +633,9 @@ class Game:
             "message": message, "data": {} if data is None else data,
             "urgent": urgent})
 
+    def match_info(self):
+        return self._rpc.call("match_info")
+
     def capabilities(self):
         return self._rpc.call("capabilities")
 

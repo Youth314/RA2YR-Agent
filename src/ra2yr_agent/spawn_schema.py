@@ -67,6 +67,16 @@ SPAWN_FIELDS: tuple[SpawnField, ...] = (
                low=0, high=2, legacy=True),
 )
 
+#: Raw spawn.ini GameSpeed runs from 0 (fastest) to 6 (slowest); the in-game
+#: speed selection is inverted, from 0 (slowest) to 6 (fastest).
+GAME_SPEED_MAX = 6
+
+
+def game_speed_level(raw):
+    """Convert a raw spawner GameSpeed to the player-facing 0–6 speed level."""
+    return GAME_SPEED_MAX - raw
+
+
 #: Slots one match can describe, the agent included.
 SPAWN_SLOTS = 8
 
@@ -97,6 +107,10 @@ SLOT_KINDS: tuple[tuple[str, str, str, int], ...] = (
 #: Houses in the order the map lists them.
 COUNTRIES = ("美国", "韩国", "法国", "德国", "英国", "利比亚", "伊拉克", "古巴",
              "俄罗斯", "尤里")
+
+#: Game country IDs in the same order; a map's `[Houses]` section wins when present.
+COUNTRY_IDS = ("Americans", "Alliance", "French", "Germans", "British",
+               "Africans", "Arabs", "Confederation", "Russians", "YuriCountry")
 
 #: Lobby colours, matching the game's multiplayer colour list.
 COLORS = ("黄", "红", "蓝", "绿", "橙", "青", "紫", "粉")

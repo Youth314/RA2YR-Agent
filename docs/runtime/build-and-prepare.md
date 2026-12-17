@@ -112,7 +112,7 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 | `ra2yrcppcli.exe`、`addscn.exe` | 官方 CLI 与 loader 制备工具 |
 | `spawnmap.ini`、`spawn.ini` | 测试地图及对局配置；玩家数、资金等可由配置文件指定 |
 | `ra2yrcpp.json` | 探针配置，仅允许本机连接，端口来自配置的 `port` |
-| `instance.json` | 实例自述：`schema`、`seat`、`name`、`port`、`udp_port`、`seats`、`player_count`；对局注册读这个文件，开赛前的一致性校验还会比对 `spawn.ini`、`spawnmap.ini` 与 `libra2yrcpp.dll` |
+| `instance.json` | 实例自述：`schema`、`seat`、`name`、`port`、`udp_port`、`seats`、`player_count`、`match_info`（对局外可读的生效选项、全部参与者和地图摘要）；对局注册读这个文件，`game_python.match_info()` 读取该字段，开赛前的一致性校验还会比对 `spawn.ini`、`spawnmap.ini` 与 `libra2yrcpp.dll` |
 | `_setup/` | 所用上游 patch 脚本、补丁输入与执行日志 |
 | `game-runtime-manifest.json` | 文件角色、链接/复制/生成方式、来源与哈希清单；设置页通过 `--prepare-state` 传入的输入指纹与分段摘要也记在这里 |
 
@@ -123,7 +123,7 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 `spawn.ini` 由准备脚本生成，**不要手工修改**：手改会让下次 `--update` 判定文件被外部改动。要调整对局条件，在运行配置里加 `spawn` 节，然后重新执行 `--update`：
 
 
-只改了 `spawn` 时，可用 `--update --only spawn.ini,ra2yrcpp.json,instance.json` 只重写对局配置与实例自述（席位名或人数变化必须带上 `instance.json`）；设置页在确认其他准备输入未变后自动选择该范围。它跳过整目录校验与拷贝，把其余记录原样保留，但仍校验准备输入与游戏进程。`--only` 接受 `spawn.ini`、`ra2yrcpp.json` 与 `instance.json`；后两者记录服务端口，指定任意一个都会同时重写两个，避免进程探测与工具连接指向不同端口。局部更新会先按当前配置重算地图、显示与未被点名的生成文件，只要与清单不一致就拒绝并提示改用完整 `--update`——换了地图、改了显示或人数都会走到这条路径；启动器与 `_setup` 的变更同样只能完整更新。局部更新不会把未部署的配置写成已生效，记录中的源码与显示身份沿用上次完整更新的结果。
+只改了 `spawn` 时，可用 `--update --only spawn.ini,ra2yrcpp.json,instance.json` 只重写对局配置与实例自述；生效选项、席位名或人数等准备信息变化都会改变 `instance.json`，因此必须把它带上。设置页在确认其他准备输入未变后自动选择该范围。它跳过整目录校验与拷贝，把其余记录原样保留，但仍校验准备输入与游戏进程。`--only` 接受 `spawn.ini`、`ra2yrcpp.json` 与 `instance.json`；后两者记录服务端口，指定任意一个都会同时重写两个，避免进程探测与工具连接指向不同端口。局部更新会先按当前配置重算地图、显示与未被点名的生成文件，只要与清单不一致就拒绝并提示改用完整 `--update`——换了地图、改了显示或人数都会走到这条路径；启动器与 `_setup` 的变更同样只能完整更新。局部更新不会把未部署的配置写成已生效，记录中的源码与显示身份沿用上次完整更新的结果。
 
 ```json
 "spawn": {
@@ -142,21 +142,20 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 | `ai_players` | 0–7 | 1 | 电脑对手数量；0 表示只有本机玩家，适合安静地验证操作 |
 | `ai_difficulty` | 0–2 | 1 | 电脑难度档位：0 困难，1 普通，2 简单 |
 | `credits` | 5000–30000 | 10000 | 起始资金 |
-| `game_speed` | 0–6 | 1 | 游戏速度档位，**数值越大越慢**；0 最快 |
-| `unit_count` | 0–10 | 10 | 起始单位数量 |
+| `game_speed` | 0–6 | 1 | spawn.ini 原始游戏速度档位，**数值越大越慢**；0 最快。`match_info` 中转换为玩家口径 0–6、越大越快，原值在 `game_speed_raw` |
+| `unit_count` | 0–10 | 10 | 开局除基地车外赠送的小队总人数；由该国基础步兵与坦克组成（盟军 GI+灰熊、苏军动员兵+犀牛坦克、尤里：尤里新兵+狂风坦克），两类单位的具体比例未确认 |
 | `tech_level` | 0–10 | 10 | 科技等级上限 |
-| `seed` | 0–2147483647 | 1 | 随机种子，固定后同一局可复现 |
-| `short_game` | 布尔 | `true` | 残局速战：关键建筑被毁即判负 |
-| `bases` | 布尔 | `true` | 开局是否带基地 |
-
-| `mcv_redeploy` | 布尔 | `true` | 基地车可回收；关闭后 `redeploy_building` 会失效 |
+| `seed` | 0–2147483647 | 1 | 随机种子；固定后的完整复现范围未确认 |
+| `short_game` | 布尔 | `true` | 所有建筑被摧毁即判负；不包含驻军的中立建筑、已占领的科技建筑等，具体范围未完全确认 |
+| `bases` | 布尔 | `true` | 开局基地车是否预先展开；具体 `true`/`false` 表现待实机确认 |
+| `mcv_redeploy` | 布尔 | `true` | 基地展开后是否可收起为基地车；开启时选中基地并下达移动命令会收起为基地车 |
 | `build_off_ally` | 布尔 | `true` | 允许在盟友建筑旁建造 |
 | `crates` | 布尔 | `false` | 地图上是否生成箱子 |
-| `multi_engineer` | 布尔 | `true` | 允许多个工程师同时占领同一建筑 |
-| `superweapons` | 布尔 | `true` | 是否启用超级武器 |
-| `harvester_truce` | 布尔 | `false` | 采矿车是否免疫攻击 |
+| `multi_engineer` | 布尔 | `true` | 特殊工程师机制：关闭时单个工程师即可立即占领敌建筑；开启时工程师进入只使建筑掉血，需要多个工程师才能占领；具体细节未确认 |
+| `superweapons` | 布尔 | `true` | 是否启用六种阵营可建造超武（铁幕、核弹、超时空、闪电风暴、基因突变器、心灵控制器）；伞兵、电力护盾等支援技能不在此列 |
+| `harvester_truce` | 布尔 | `false` | 疑似已废弃；原始意图是开启后电脑 AI 不自动攻击矿车，不代表矿车无敌；当前是否生效未确认 |
 | `bridge_destroy` | 布尔 | `true` | 桥梁是否可被摧毁 |
-| `allies_allowed` | 布尔 | `false` | 是否允许结盟 |
+| `allies_allowed` | 布尔 | `false` | 是否允许更改结盟；关闭时既不能结盟，也不能解除已有结盟 |
 
 ### 玩家槽位
 
