@@ -589,6 +589,18 @@ class UI:
         return self._rpc.call("ui.sequence", {"operations": list(operations)})
 
 
+class Map:
+    def __init__(self, rpc: Rpc) -> None:
+        self._rpc = rpc
+
+    def render(self, mode="live", layers=None, bounds=None, cell_size=None,
+               colors=None, items=None, name=None, background=None):
+        return self._rpc.call("map.render", {
+            "mode": mode, "layers": layers, "bounds": bounds,
+            "cell_size": cell_size, "colors": colors, "items": items,
+            "name": name, "background": background})
+
+
 class Docs:
     def __init__(self, rpc: Rpc) -> None:
         self._rpc = rpc
@@ -621,6 +633,7 @@ class Game:
         self.groups = Groups(rpc)
         self.ui = UI(rpc)
         self.docs = Docs(rpc)
+        self.map = Map(rpc)
         if os.environ.get("RA2YR_DEBUG_API") == "1":
             self.debug = Debug(rpc)
         self._rpc = rpc
