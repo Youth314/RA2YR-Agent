@@ -47,7 +47,7 @@
 ## 对局准备信息
 
 - `match_info() -> dict`：读取准备阶段固化的本局信息；绑定席位后即可调用，不要求进入 `in_game`。返回 `schema`、`source`、`match_id`、`local_seat`、`options`、`map`、`players`。数据来自实际准备结果，不是调用时读取当前配置；未绑定席位或没有已注册对局时调用失败。
-- `options` 是生效的本局 spawn 选项，布尔值为 JSON 布尔值，并包含 `seed`；玩家相关的 `name`/`color` 与旧字段 `ai_players`/`ai_difficulty` 不在这层，参与者见 `players`。
+- `options` 是生效的本局 spawn 选项，布尔值为 JSON 布尔值，并包含 `seed`；玩家相关的 `name`/`color` 与旧字段 `ai_players`/`ai_difficulty` 不在这层，参与者见 `players`。`options.game_speed` 使用玩家口径的 0–6 档位（数值越大越快），spawn.ini 原值在 `options.game_speed_raw`（0–6，数值越大越慢）。
 - `map` 包含 `name`、`theater`、`min_players`、`max_players`、`starting_waypoints`、`sha256`（准备后地图文件的实际哈希），缺失值为 `null` 或空列表。地图尺寸与格坐标仍从 `observe.map_cells` 获取。
 - `players` 只列出非空槽位，按准备配置顺序，字段为 `slot`（槽位下标）、`multi_id`（spawner Multi 编号）、`seat_index`（agent 席位下标，电脑为 `null`）、`name`、`type`（`human`/`computer`）、`is_local`、`country`（0–9）、`country_id`、`team`（初始队伍；之后可能因结盟变化）、`color`（lobby 颜色下标）、`start_waypoint`、`difficulty`（仅电脑：0=困难、1=普通、2=简单；人类为 `null`）、`house_id`。`human` 表示准备配置中的人类席位，不区分真人或其他 agent；电脑名字由游戏生成，准备阶段为 `null`，进入对局后从 `game_info()` 获取；`start_waypoint` 若不在 `map.starting_waypoints` 中，spawner 会省略该位置并由游戏自行选择；`house_id` 当前为 `null`，进局后以 `game_info()` 的玩家行为准。
 

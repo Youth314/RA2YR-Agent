@@ -119,6 +119,16 @@ class MatchRegistryTest(unittest.TestCase):
         with self.assertRaisesRegex(MatchError, "not a prepared game directory"):
             read_instance(empty)
 
+    def test_legacy_match_info_game_speed_is_normalized_on_read(self):
+        target = _instance(self.root, "legacy", 0, 14521)
+        path = target / "instance.json"
+        record = json.loads(path.read_text())
+        record["match_info"] = {"options": {"game_speed": 1}}
+        path.write_text(json.dumps(record))
+        info = read_instance(target)
+        self.assertEqual(info["match_info"]["options"],
+                         {"game_speed": 5, "game_speed_raw": 1})
+
     def test_the_engine_is_created_once_and_reused_after_a_restart(self):
         _instance(self.root, "a", 0, 14521)
         match = self.registry.create([self.root / "a"])

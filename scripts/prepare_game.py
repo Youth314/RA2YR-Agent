@@ -29,7 +29,8 @@ from ra2yr_agent.runtime import affinity
 from ra2yr_agent.runtime import platform as runtime_platform
 from ra2yr_agent.runtime.instance import (DEFAULT_SERVICE_PORT, DEFAULT_UDP_PORT,
                                           match_instances, default_config_path)
-from ra2yr_agent.spawn_schema import COUNTRY_IDS, KIND_BOOL, KIND_INT, SPAWN_FIELDS
+from ra2yr_agent.spawn_schema import (COUNTRY_IDS, KIND_BOOL, KIND_INT, SPAWN_FIELDS,
+                                      game_speed_level)
 
 UPSTREAM = ROOT / "vendor/ra2yrcpp"
 SPAWNER_ARCHIVE_SHA256 = "a6d4a85cca7d5c56d864c5a36d9283214d66fb7b5e7ca47b0b65b2078a6bb95f"
@@ -825,6 +826,11 @@ def match_options(config):
         value = settings[field.name]
         if field.kind == KIND_BOOL:
             value = value == "True"
+        if field.name == "game_speed":
+            # The spawner's GameSpeed is inverted from the in-game speed selection.
+            options["game_speed"] = game_speed_level(value)
+            options["game_speed_raw"] = value
+            continue
         options[field.name] = value
     return options
 

@@ -1409,7 +1409,7 @@ class MatchInfoTests(unittest.TestCase):
 
     def test_effective_options_and_all_participants(self):
         config = {"seat": 1, "spawn": {
-            "credits": 15000, "short_game": False, "seed": 7,
+            "credits": 15000, "game_speed": 1, "short_game": False, "seed": 7,
             "players": [
                 {"type": "agent", "name": "Alpha", "country": 0, "color": 0,
                  "team": 1, "start": 0},
@@ -1425,6 +1425,8 @@ class MatchInfoTests(unittest.TestCase):
                          (1, "prepared", 1))
         self.assertEqual(info["options"]["credits"], 15000)
         self.assertEqual(info["options"]["seed"], 7)
+        self.assertEqual((info["options"]["game_speed"],
+                          info["options"]["game_speed_raw"]), (5, 1))
         self.assertIs(info["options"]["short_game"], False)
         self.assertNotIn("name", info["options"])
         self.assertNotIn("color", info["options"])
@@ -1449,6 +1451,14 @@ class MatchInfoTests(unittest.TestCase):
             "min_players": 2, "max_players": 4,
             "starting_waypoints": [0, 1],
             "sha256": hashlib.sha256(self.MAP).hexdigest()})
+
+    def test_game_speed_is_exposed_in_player_order(self):
+        for raw, level in ((0, 6), (1, 5), (5, 1), (6, 0)):
+            with self.subTest(raw=raw):
+                options = prepare_game.match_info(
+                    {"spawn": {"game_speed": raw}})["options"]
+                self.assertEqual((options["game_speed"],
+                                  options["game_speed_raw"]), (level, raw))
 
     def test_instance_record_carries_the_same_match_info(self):
         config = {"seat": 0, "port": 14521}

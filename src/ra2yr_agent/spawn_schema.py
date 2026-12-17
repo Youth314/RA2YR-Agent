@@ -67,6 +67,16 @@ SPAWN_FIELDS: tuple[SpawnField, ...] = (
                low=0, high=2, legacy=True),
 )
 
+#: Raw spawn.ini GameSpeed runs from 0 (fastest) to 6 (slowest); the in-game
+#: speed selection is inverted, from 0 (slowest) to 6 (fastest).
+GAME_SPEED_MAX = 6
+
+
+def game_speed_level(raw):
+    """Convert a raw spawner GameSpeed to the player-facing 0–6 speed level."""
+    return GAME_SPEED_MAX - raw
+
+
 #: Slots one match can describe, the agent included.
 SPAWN_SLOTS = 8
 
