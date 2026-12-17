@@ -1,6 +1,6 @@
 # 开发说明
 
-仓库提供游戏侧构建、准备脚本及标准库离线测试，运行条件见[游戏侧运行环境](runtime/README.md)。GitHub Actions 工作流运行计划收尾、vendor 完整性、文档链接、离线测试和 PR 差异空白检查，详情见[贡献指南](../CONTRIBUTING.md#合并条件)。
+仓库提供游戏侧构建、准备脚本及离线测试；地图渲染使用 Pillow，运行条件见[游戏侧运行环境](runtime/README.md)。GitHub Actions 工作流运行计划收尾、vendor 完整性、文档链接、离线测试和 PR 差异空白检查，详情见[贡献指南](../CONTRIBUTING.md#合并条件)。
 
 ## 工作入口
 
@@ -21,7 +21,7 @@
 - 部署预检与验收：`python3 scripts/setup.py doctor --stage build --json`、`python3 scripts/setup.py doctor --stage prepare --json` 与 `python3 scripts/setup.py verify --json`。
 - release 包：`python3 scripts/release.py package` 生成 zip，`python3 scripts/release.py verify --archive <zip>` 校验；安装后用 `doctor --stage artifacts --json` 验收。
 
-离线脚本测试从仓库根目录执行 `python3 -m unittest discover -s tests -v`，使用 Python 3.11 及以上版本，不启动游戏。生命周期与命令队列回归测试在检测到 `c++` 编译器时编译并运行标准 C++17 测试（含退出/入队并发）；缺少编译器时明确跳过该项，其余测试仍运行。
+离线脚本测试使用 Python 3.11 及以上版本，不启动游戏。运行前需在测试所用 Python 环境安装 `pyproject.toml` 声明的依赖 `Pillow>=11`（例如在虚拟环境或允许包安装的环境中执行 `python3 -m pip install -e .`），再从仓库根目录执行 `python3 -m unittest discover -s tests -v`。生命周期与命令队列回归测试在检测到 `c++` 编译器时编译并运行标准 C++17 测试（含退出/入队并发）；缺少编译器时明确跳过该项，其余测试仍运行。
 
 端到端测试启动真实对局与游戏进程，见[端到端测试](mcp/e2e-testing.md)；`python3 scripts/e2e_match.py --dry-run` 只验证 MCP 握手与工具清单，不启动游戏。
 

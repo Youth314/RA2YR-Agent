@@ -6,7 +6,7 @@
 
 | 输入 | 获取及要求 |
 | --- | --- |
-| 项目源码 | 普通 Git clone 已包含 vendor 快照，无需初始化 submodule；MCP、准备与运行脚本使用标准库，要求 Python 3.11 以上；loader patch 使用 Windows Python，需要 `iced_x86` |
+| 项目源码 | 普通 Git clone 已包含 vendor 快照，无需初始化 submodule；MCP、准备与运行脚本主体使用标准库，要求 Python 3.11 以上；地图渲染需要运行 MCP 的 Python 环境安装 `Pillow>=11`；loader patch 使用 Windows Python，需要 `iced_x86` |
 | 游戏本体 | 请自行安装 Steam 游戏，并确认 `gamemd.exe`、`BINKW32.DLL`、`Blowfish.dll`、`RA2MD.INI` 和 MIX 资源；文件存在只说明输入初步齐全，不证明发行版兼容 |
 | WSL 构建工具 | Git、CMake、make、原生 protoc **3.21.12**、MinGW i686 的 gcc/g++/ar/objdump/windres、目标 zlib 头文件和静态库、MinGW runtime；目标 protobuf 从 vendor 构建 |
 | Windows 互操作 | WSL interop、`wslpath`、Windows PowerShell、可从 WSL 调用的 Windows Python（安装 `iced_x86`）；WSL 下使用默认系统盘 PowerShell 路径，原生 Windows 从 PATH 查找 |

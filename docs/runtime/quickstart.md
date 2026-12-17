@@ -8,7 +8,7 @@
 | --- | --- |
 | 游戏 | Windows 上合法安装 Steam《红色警戒 2：尤里的复仇》；确认 `gamemd.exe`、`BINKW32.DLL`、`Blowfish.dll`、`RA2MD.INI` 和 MIX 资源存在 |
 | WSL | WSL2 与 Windows interop；网络模式能把 WSL 的 `127.0.0.1` 转发到 Windows |
-| Python | WSL 中 Python 3.11 及以上；MCP 与准备脚本不依赖第三方运行时包 |
+| Python | WSL 中 Python 3.11 及以上；MCP 与准备脚本主体使用标准库，地图渲染需要运行 MCP 的 Python 环境安装 `Pillow>=11` |
 | 构建工具 | Git、CMake、make、protoc **3.21.12**、MinGW i686 工具链、目标 zlib 和 MinGW runtime；安装方式见[部署指引](setup.md#输入与依赖) |
 | Windows Python | 可从 WSL 调用；安装 `iced_x86`，用于运行上游 loader patch 工具 |
 | spawner | `yr-patches.zip`；SHA-256 必须为 `a6d4a85cca7d5c56d864c5a36d9283214d66fb7b5e7ca47b0b65b2078a6bb95f` |
@@ -83,6 +83,8 @@ MCP 服务从仓库根目录启动：
 ```bash
 python3 scripts/setup.py --home "$DATA_HOME" run -- python3 scripts/run_mcp.py
 ```
+
+使用 `game.map.render` 前，运行 MCP 服务的 Python 环境需要安装 `Pillow>=11`（依赖声明在仓库根目录 `pyproject.toml`）；没有 Pillow 时其他功能仍可用，地图渲染会返回不可用错误。
 
 该进程通过 stdio 与 MCP 客户端通信，不要在前面加会向 stdout 打印提示的 shell 包装。DSH 接入、profile 安装和工具可见性验收见[DSH 插件](../plugin/README.md)。
 

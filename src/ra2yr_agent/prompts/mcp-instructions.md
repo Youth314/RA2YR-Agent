@@ -11,6 +11,7 @@
 
 - 通过 `game` 门面调用文档中的 API；不要猜测不存在的方法，也不要访问端口、地址或协议。
 - 文档用 `game.docs.read("game-python-api")` 只读查询；未 `connect_seat` 时能用 `game.docs.*`、`game.capabilities()`、`game.events.*`、`game.callbacks.*` 与 `game.notify`，其他 API 需要已绑定席位。绑定席位后、进入 `in_game` 前可用 `game.match_info()` 读取本局准备信息；`options.game_speed` 是玩家口径（数值越大越快），spawn.ini 原值在 `game_speed_raw`；其余游戏状态与操作 API 需要进入 `in_game`。
+- 地图图像用 `game.map.render(...)` 生成 PNG，返回工作区相对路径，再用 `read_image` 查看；实时模式取同一帧的可见地图格与对象，静态模式在绑定席位后、进入 `in_game` 前提取准备地图的 `preview`。图像规格、图层颜色、输出限制与静态地图限制见 `game.docs.read("map-render")`；不要自己逐格调用绘图接口。
 - 写操作分两层：`commands.*` 是语义层，默认使用，内部走 UI 决策入口；`ui.*` 是原语层，只做选择/点击/模式/命令，调试时使用，日常不要用它替代 `commands.*`。
 - 旧的 `orders.*`/`production.*`/`buildings.*`/`beacons.*`/`superweapon.*` 默认不暴露；不要假设它们存在，也不要用旧路径做 UI 语义验证。
 - 坐标是地图格；`unit_ids`、`building_ids` 用 `observe.*` 返回的观测 id。

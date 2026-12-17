@@ -8,7 +8,7 @@ release 提供交叉编译好的 Windows 引擎与显示产物，适合不想安
 | --- | --- |
 | 仓库 | 普通 clone；运行脚本和 vendor patch 工具来自 checkout |
 | release | 与当前 main 对应的 `ra2yr-agent-<版本>-win32.zip` |
-| Python | WSL 中 Python 3.11 及以上；原生 Windows 运行时仍在验收中 |
+| Python | WSL 中 Python 3.11 及以上；原生 Windows 运行时仍在验收中；使用地图渲染时，运行 MCP 的 Python 环境需安装 `Pillow>=11` |
 | 游戏输入 | 按[外部输入](inputs.md#外部输入)准备游戏目录、地图、spawner 与 Windows Python |
 
 ## 安装

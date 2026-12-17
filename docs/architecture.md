@@ -33,6 +33,7 @@ flowchart LR
 | [mcp/](mcp/README.md) | 传输、固定工具表、事件账本与 game_python 执行 | `src/ra2yr_agent/mcp/` |
 | [plugin/](plugin/README.md) | 把 MCP 服务接入 Harness，投递事件 | `harness-plugins/dsh/` |
 | [runtime/](runtime/README.md) | 构建、准备、启动、窗口化、进程清理 | `scripts/`、`src/ra2yr_agent/runtime/` |
+| [地图图像渲染](engine/ui/map-render.md) | 地图场景、样式、Pillow 光栅化与工作区输出 | `src/ra2yr_agent/map_render/` |
 | — | 游戏内原生 hook 与事件源 | `vendor/ra2yrcpp/`（固定快照，本地改动登记在 `SOURCES.json`） |
 
 ## 关键约束
@@ -42,7 +43,7 @@ flowchart LR
 - **游戏事件进入会话事件账本。** MCP 把原始游戏事件送入会话级事件记录，模型通过 `game_python` 的 `game.events.*` 订阅或轮询；事件本身不会自动唤醒模型。
 - **工具表固定。** 没有部署级工具开关；6 个生命周期工具只处理对局、席位与目录刷新，由设置页通过 MCP 调用；对战预设只发布 `connect_seat` 与 `game_python`。
 - **连接与游戏生命周期解耦。** 游戏可以重启或替换，命令通道按实例重建，观测缓存随之失效。
-- **依赖按职责划分。** `mcp` 调用 `engine_port`、`runtime` 与 `engine`；`engine` 与 `runtime` 互不依赖。
+- **依赖按职责划分。** `mcp` 调用 `engine_port`、`runtime`、`engine` 与地图渲染服务；`engine` 与 `runtime` 互不依赖。`map_render` 的通用模型、样式和渲染器不读游戏或地图解析；Pillow 只在服务端光栅化/预览路径使用，不进入 `game_python` worker。
 - **一个实例是一个席位。** 每个游戏进程是真实玩家，`CurrentPlayer` 就是该席位；需要多人时增加实例，而不是在一个进程里伪造多个玩家。
 - **控制权归会话，不归连接。** 连接只依赖目录与端口；钥匙决定哪个会话控制哪个席位，换绑会让旧钥匙立即失效。
 
@@ -50,7 +51,7 @@ flowchart LR
 
 | 路径 | 内容 |
 | --- | --- |
-| `src/ra2yr_agent/` | Python 包：engine、engine_port、game_api、game_commands、mcp、runtime |
+| `src/ra2yr_agent/` | Python 包：engine、engine_port、game_api、game_commands、map_render、mcp、runtime |
 | `harness-plugins/dsh/` | DSH 插件包，独立安装 |
 | `scripts/` | 构建、准备、启动、文档生成等入口 |
 | `vendor/ra2yrcpp/` | 固定版本的引擎源码快照与本地改动登记 |
