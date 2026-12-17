@@ -1,5 +1,6 @@
 """Path and file safety checks without Windows or game resources."""
 from contextlib import contextmanager, ExitStack, redirect_stderr, redirect_stdout
+import hashlib
 import io
 import json
 import os
@@ -1033,18 +1034,20 @@ class PrepareSafetyTests(unittest.TestCase):
                 guard.reset_mock()
 
                 with patch.object(prepare_game, "verify_existing") as verify:
-                    prepare_game.update(config, only={"spawn.ini"})
+                    prepare_game.update(config, only={"spawn.ini", "instance.json"})
 
                 guard.assert_called_once_with(target)
                 verify.assert_not_called()
                 after = self._snapshot(target)
                 self.assertEqual(before.keys(), after.keys())
                 self.assertEqual({name for name in before if before[name] != after[name]},
-                                 {"spawn.ini", prepare_game.RECORD_NAME})
+                                 {"spawn.ini", "instance.json", prepare_game.RECORD_NAME})
                 self.assertIn(b"Credits=12345\r\n", after["spawn.ini"])
                 record_after = prepare_game.read_record(target)
-                unchanged = lambda record: [entry for entry in record["files"]
-                                            if entry["file"] != "spawn.ini"]
+                unchanged = lambda record: {
+                    entry["file"]: entry for entry in record["files"]
+                    if entry["file"] != "spawn.ini"
+                    and entry["file"] not in {"instance.json", "ra2yrcpp.json"}}
                 self.assertEqual(unchanged(record_before), unchanged(record_after))
                 spawn_entry = next(entry for entry in record_after["files"]
                                    if entry["file"] == "spawn.ini")
@@ -1094,7 +1097,7 @@ class PrepareSafetyTests(unittest.TestCase):
                 # A scoped update only rewrites the runtime files, so the record
                 # must keep describing the sources and display actually on disk.
                 config["spawn"] = {"credits": 20000}
-                prepare_game.update(config, only={"spawn.ini"})
+                prepare_game.update(config, only={"spawn.ini", "instance.json"})
                 after = prepare_game.read_record(target)
                 for key in ("display", "source_dir", "source_revision", "source_fingerprint",
                             "spawner_archive_sha256"):
@@ -1395,6 +1398,64 @@ class SpawnSettingsTests(unittest.TestCase):
         ini = prepare_game.spawn_config({"spawn": {"ai_players": 0, "game_speed": 2}})
         self.assertIn("AIPlayers=0", ini)
         self.assertIn("GameSpeed=2", ini)
+
+
+class MatchInfoTests(unittest.TestCase):
+    MAP = (b"[Basic]\nName=Test Map\nMinPlayer=2\nMaxPlayer=4\n"
+           b"[Map]\nTheater=NEWURBAN\n"
+           b"[Header]\nNumberStartingPoints=2\n"
+           b"[Waypoints]\n0=64110\n1=80034\n"
+           b"[Houses]\n0=Americans\n1=Alliance\n2=French\n")
+
+    def test_effective_options_and_all_participants(self):
+        config = {"seat": 1, "spawn": {
+            "credits": 15000, "short_game": False, "seed": 7,
+            "players": [
+                {"type": "agent", "name": "Alpha", "country": 0, "color": 0,
+                 "team": 1, "start": 0},
+                {"type": "empty"},
+                {"type": "computer", "country": 2, "color": 3, "team": 2,
+                 "start": 1, "difficulty": 2},
+                {"type": "agent", "name": "Beta", "country": 1, "color": 2,
+                 "team": 0, "start": 2},
+            ],
+        }}
+        info = prepare_game.match_info(config, self.MAP)
+        self.assertEqual((info["schema"], info["source"], info["local_seat"]),
+                         (1, "prepared", 1))
+        self.assertEqual(info["options"]["credits"], 15000)
+        self.assertEqual(info["options"]["seed"], 7)
+        self.assertIs(info["options"]["short_game"], False)
+        self.assertNotIn("name", info["options"])
+        self.assertNotIn("color", info["options"])
+        self.assertNotIn("ai_players", info["options"])
+
+        self.assertEqual(sorted(row["slot"] for row in info["players"]), [0, 2, 3])
+        self.assertEqual(
+            [(row["slot"], row["multi_id"], row["seat_index"], row["type"],
+              row["name"], row["is_local"]) for row in info["players"]],
+            [(0, 1, 0, "human", "Alpha", False),
+             (2, 2, None, "computer", None, False),
+             (3, 3, 1, "human", "Beta", True)])
+        self.assertEqual(
+            [(row["country"], row["country_id"], row["team"], row["color"],
+              row["start_waypoint"], row["difficulty"], row["house_id"])
+             for row in info["players"]],
+            [(0, "Americans", 1, 0, 0, None, None),
+             (2, "French", 2, 3, 1, 2, None),
+             (1, "Alliance", 0, 2, 2, None, None)])
+        self.assertEqual(info["map"], {
+            "name": "Test Map", "theater": "NEWURBAN",
+            "min_players": 2, "max_players": 4,
+            "starting_waypoints": [0, 1],
+            "sha256": hashlib.sha256(self.MAP).hexdigest()})
+
+    def test_instance_record_carries_the_same_match_info(self):
+        config = {"seat": 0, "port": 14521}
+        record = prepare_game.instance_config(config, self.MAP)
+        self.assertEqual(record["match_info"], prepare_game.match_info(config, self.MAP))
+        self.assertEqual(record["match_info"]["players"][0]["multi_id"], 1)
+        self.assertEqual(record["player_count"], 1)
 
 
 class MutexSkipTests(unittest.TestCase):

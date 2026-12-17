@@ -98,6 +98,10 @@ SLOT_KINDS: tuple[tuple[str, str, str, int], ...] = (
 COUNTRIES = ("美国", "韩国", "法国", "德国", "英国", "利比亚", "伊拉克", "古巴",
              "俄罗斯", "尤里")
 
+#: Game country IDs in the same order; a map's `[Houses]` section wins when present.
+COUNTRY_IDS = ("Americans", "Alliance", "French", "Germans", "British",
+               "Africans", "Arabs", "Confederation", "Russians", "YuriCountry")
+
 #: Lobby colours, matching the game's multiplayer colour list.
 COLORS = ("黄", "红", "蓝", "绿", "橙", "青", "紫", "粉")
 

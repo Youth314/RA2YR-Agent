@@ -112,7 +112,7 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 | `ra2yrcppcli.exe`、`addscn.exe` | 官方 CLI 与 loader 制备工具 |
 | `spawnmap.ini`、`spawn.ini` | 测试地图及对局配置；玩家数、资金等可由配置文件指定 |
 | `ra2yrcpp.json` | 探针配置，仅允许本机连接，端口来自配置的 `port` |
-| `instance.json` | 实例自述：`schema`、`seat`、`name`、`port`、`udp_port`、`seats`、`player_count`；对局注册读这个文件，开赛前的一致性校验还会比对 `spawn.ini`、`spawnmap.ini` 与 `libra2yrcpp.dll` |
+| `instance.json` | 实例自述：`schema`、`seat`、`name`、`port`、`udp_port`、`seats`、`player_count`、`match_info`（对局外可读的生效选项、全部参与者和地图摘要）；对局注册读这个文件，`game_python.match_info()` 读取该字段，开赛前的一致性校验还会比对 `spawn.ini`、`spawnmap.ini` 与 `libra2yrcpp.dll` |
 | `_setup/` | 所用上游 patch 脚本、补丁输入与执行日志 |
 | `game-runtime-manifest.json` | 文件角色、链接/复制/生成方式、来源与哈希清单；设置页通过 `--prepare-state` 传入的输入指纹与分段摘要也记在这里 |
 
@@ -123,7 +123,7 @@ python3 scripts/prepare_game.py --config config/game-runtime.local.json --update
 `spawn.ini` 由准备脚本生成，**不要手工修改**：手改会让下次 `--update` 判定文件被外部改动。要调整对局条件，在运行配置里加 `spawn` 节，然后重新执行 `--update`：
 
 
-只改了 `spawn` 时，可用 `--update --only spawn.ini,ra2yrcpp.json,instance.json` 只重写对局配置与实例自述（席位名或人数变化必须带上 `instance.json`）；设置页在确认其他准备输入未变后自动选择该范围。它跳过整目录校验与拷贝，把其余记录原样保留，但仍校验准备输入与游戏进程。`--only` 接受 `spawn.ini`、`ra2yrcpp.json` 与 `instance.json`；后两者记录服务端口，指定任意一个都会同时重写两个，避免进程探测与工具连接指向不同端口。局部更新会先按当前配置重算地图、显示与未被点名的生成文件，只要与清单不一致就拒绝并提示改用完整 `--update`——换了地图、改了显示或人数都会走到这条路径；启动器与 `_setup` 的变更同样只能完整更新。局部更新不会把未部署的配置写成已生效，记录中的源码与显示身份沿用上次完整更新的结果。
+只改了 `spawn` 时，可用 `--update --only spawn.ini,ra2yrcpp.json,instance.json` 只重写对局配置与实例自述；生效选项、席位名或人数等准备信息变化都会改变 `instance.json`，因此必须把它带上。设置页在确认其他准备输入未变后自动选择该范围。它跳过整目录校验与拷贝，把其余记录原样保留，但仍校验准备输入与游戏进程。`--only` 接受 `spawn.ini`、`ra2yrcpp.json` 与 `instance.json`；后两者记录服务端口，指定任意一个都会同时重写两个，避免进程探测与工具连接指向不同端口。局部更新会先按当前配置重算地图、显示与未被点名的生成文件，只要与清单不一致就拒绝并提示改用完整 `--update`——换了地图、改了显示或人数都会走到这条路径；启动器与 `_setup` 的变更同样只能完整更新。局部更新不会把未部署的配置写成已生效，记录中的源码与显示身份沿用上次完整更新的结果。
 
 ```json
 "spawn": {

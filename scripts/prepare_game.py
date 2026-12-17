@@ -29,7 +29,7 @@ from ra2yr_agent.runtime import affinity
 from ra2yr_agent.runtime import platform as runtime_platform
 from ra2yr_agent.runtime.instance import (DEFAULT_SERVICE_PORT, DEFAULT_UDP_PORT,
                                           match_instances, default_config_path)
-from ra2yr_agent.spawn_schema import KIND_BOOL, KIND_INT, SPAWN_FIELDS
+from ra2yr_agent.spawn_schema import COUNTRY_IDS, KIND_BOOL, KIND_INT, SPAWN_FIELDS
 
 UPSTREAM = ROOT / "vendor/ra2yrcpp"
 SPAWNER_ARCHIVE_SHA256 = "a6d4a85cca7d5c56d864c5a36d9283214d66fb7b5e7ca47b0b65b2078a6bb95f"
@@ -811,7 +811,149 @@ def instance_configs(config):
     return configs
 
 
-def instance_config(config):
+#: Spawn settings that describe seats or legacy single-player shape.
+_MATCH_OPTION_EXCLUDE = frozenset({"name", "color", "ai_players", "ai_difficulty"})
+
+
+def match_options(config):
+    """The match-wide spawn options, with booleans returned as booleans."""
+    settings = spawn_settings(config)
+    options = {}
+    for field in SPAWN_FIELDS:
+        if field.name in _MATCH_OPTION_EXCLUDE:
+            continue
+        value = settings[field.name]
+        if field.kind == KIND_BOOL:
+            value = value == "True"
+        options[field.name] = value
+    return options
+
+
+def _map_text(map_bytes):
+    """Decode map INI text; official maps may use UTF-8, GBK or legacy bytes."""
+    for encoding in ("utf-8-sig", "gb18030", "latin-1"):
+        try:
+            return map_bytes.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return map_bytes.decode("latin-1", errors="replace")
+
+
+def _map_sections(map_bytes):
+    """The map's text sections, preserving duplicate keys in file order."""
+    sections = {}
+    section = None
+    for raw in _map_text(map_bytes).splitlines():
+        line = raw.strip()
+        if not line or line.startswith((";", "#")):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            section = line[1:-1].strip().lower()
+            continue
+        if section is None or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        sections.setdefault(section, []).append((key.strip().lower(), value.strip()))
+    return sections
+
+
+def map_country_ids(map_bytes):
+    """Country IDs for numeric spawn country slots, using `[Houses]` when present."""
+    ids = [None] * len(COUNTRY_IDS)
+    for key, value in _map_sections(map_bytes).get("houses", ()):
+        try:
+            index = int(key)
+        except ValueError:
+            continue
+        if 0 <= index < len(ids) and value:
+            ids[index] = value
+    for index, fallback in enumerate(COUNTRY_IDS):
+        if ids[index] is None:
+            ids[index] = fallback
+    return tuple(ids)
+
+
+def map_summary(map_bytes):
+    """Basic map facts available before entering the game."""
+    sections = _map_sections(map_bytes) if map_bytes else {}
+    basic = dict(sections.get("basic", ()))
+    map_section = dict(sections.get("map", ()))
+
+    def integer(value):
+        try:
+            number = int(value)
+        except (TypeError, ValueError):
+            return None
+        return number if number >= 0 else None
+
+    return {
+        "name": basic.get("name") or None,
+        "theater": map_section.get("theater") or None,
+        "min_players": integer(basic.get("minplayer")),
+        "max_players": integer(basic.get("maxplayer")),
+        "starting_waypoints": starting_waypoints(map_bytes),
+        "sha256": hashlib.sha256(map_bytes).hexdigest() if map_bytes else None,
+    }
+
+
+def match_players(config, country_ids=COUNTRY_IDS):
+    """Every non-empty participant, including computer slots."""
+    settings = spawn_settings(config)
+    players = spawn_players(config)
+    agents = seat_agents(players)
+    ids = slot_ids(players)
+    local_seat = config.get("seat", 0)
+    rows = []
+    agent_index = 0
+    for slot_index, slot in enumerate(players):
+        if slot["type"] == SLOT_EMPTY:
+            continue
+        if slot["type"] == SLOT_AGENT:
+            index = agent_index
+            agent_index += 1
+            name = seat_name(settings, agents, index)
+            kind = "human"
+            seat_index = index
+            is_local = index == local_seat
+            difficulty = None
+        else:
+            name = None
+            kind = "computer"
+            seat_index = None
+            is_local = False
+            difficulty = slot["difficulty"]
+        country = slot["country"]
+        rows.append({
+            "slot": slot_index,
+            "multi_id": ids[slot_index],
+            "seat_index": seat_index,
+            "name": name,
+            "type": kind,
+            "is_local": is_local,
+            "country": country,
+            "country_id": country_ids[country] if country < len(country_ids) else None,
+            "team": slot["team"],
+            "color": slot["color"],
+            "start_waypoint": slot["start"],
+            "difficulty": difficulty,
+            "house_id": None,
+        })
+    return rows
+
+
+def match_info(config, map_bytes=b""):
+    """Prepared, read-only match facts available before the game enters play."""
+    return {
+        "schema": 1,
+        "source": "prepared",
+        "local_seat": config.get("seat", 0),
+        "options": match_options(config),
+        "map": map_summary(map_bytes),
+        "players": match_players(config, map_country_ids(map_bytes)),
+    }
+
+
+def instance_config(config, map_bytes=b""):
     """Describe the seat this directory plays, for match registration."""
     players = spawn_players(config)
     agents = seat_agents(players)
@@ -829,6 +971,7 @@ def instance_config(config):
         "seats": [seat_name(spawn_settings(config), agents, index)
                   for index in range(len(agents))],
         "player_count": len(agents),
+        "match_info": match_info(config, map_bytes),
     }
 
 
@@ -989,7 +1132,8 @@ def build_target(ctx, writer, previous=None, only=None):
             "ra2yrcpp.json", probe_config(ctx["config"].get("port", DEFAULT_SERVICE_PORT)).encode())
     if wanted(INSTANCE_NAME):
         generated[INSTANCE_NAME] = writer.bytes(
-            INSTANCE_NAME, (json.dumps(instance_config(ctx["config"]), indent=2) + "\n").encode())
+            INSTANCE_NAME, (json.dumps(instance_config(ctx["config"], ctx["map_data"]),
+                                       indent=2) + "\n").encode())
     for name, digest in generated.items():
         entries.append({"file": name, "role": "runtime-config", "method": "generated",
                         "sha256": digest})
@@ -1134,7 +1278,8 @@ def scoped_update_blockers(ctx, record, only):
         blockers.append("map_file")
     rendered = {
         "spawn.ini": spawn_config(ctx["config"], ctx["map_data"]).replace("\n", "\r\n").encode(),
-        "instance.json": (json.dumps(instance_config(ctx["config"]), indent=2) + "\n").encode(),
+        "instance.json": (json.dumps(instance_config(ctx["config"], ctx["map_data"]),
+                                    indent=2) + "\n").encode(),
         "ra2yrcpp.json": probe_config(ctx["config"].get("port", DEFAULT_SERVICE_PORT)).encode(),
     }
     for name, data in rendered.items():

@@ -170,6 +170,31 @@ class MCPServer:
                 seat_index=seat.index)
         return seat
 
+    def _match_info_for(self, client: str | None) -> dict[str, Any]:
+        """Read prepared match metadata through the caller's bound seat."""
+        from ra2yr_agent.mcp.game_python import GamePythonError
+
+        if self._registry is None:
+            raise GamePythonError("match information is unavailable without a match registry")
+        try:
+            seat = self._bound_seat(client)
+        except ToolError as error:
+            raise GamePythonError(error.message) from error
+        if seat is None:
+            raise GamePythonError("no game seat is bound: call connect_seat first")
+        reader = getattr(self._registry, "match_info", None)
+        if not callable(reader):
+            raise GamePythonError("match information is unavailable")
+        try:
+            setup = reader(seat)
+        except (MatchError, GameProcessError) as error:
+            raise GamePythonError(str(error)) from error
+        if not isinstance(setup, Mapping):
+            raise GamePythonError("match information is unavailable")
+        result = dict(setup)
+        result["match_id"] = self._registry.match_of(seat)
+        return result
+
     def _seat_engine_ready(self, seat: Any) -> bool:
         """Whether the monitored process record says the game reached its service port."""
         monitor = (getattr(self._registry, "monitor", None)
@@ -568,6 +593,7 @@ class MCPServer:
                     client=client,
                     prepare_layout=session_workspace is None,
                     gate=self._gate_for(client),
+                    match_info=lambda: self._match_info_for(client),
                     on_run_end=self._run_ended))
                 self._game_runners[runner_key] = entry
             runner = entry[2]

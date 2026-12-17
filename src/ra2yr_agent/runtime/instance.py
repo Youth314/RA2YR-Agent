@@ -271,8 +271,10 @@ def read_instance(target) -> dict:
     name = data.get("name")
     udp = data.get("udp_port")
     count = data.get("player_count")
+    setup = data.get("match_info")
     return {"seat": seat, "port": port,
             "name": name if isinstance(name, str) and name else f"Player{seat + 1}",
             "udp_port": udp if isinstance(udp, int) and not isinstance(udp, bool) else None,
             "player_count": count if isinstance(count, int) and not isinstance(count, bool) else None,
-            "seats": data.get("seats") if isinstance(data.get("seats"), list) else []}
+            "seats": data.get("seats") if isinstance(data.get("seats"), list) else [],
+            "match_info": setup if isinstance(setup, dict) else None}

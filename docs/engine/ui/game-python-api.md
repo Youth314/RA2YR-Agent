@@ -44,6 +44,13 @@
 - `exclusive(timeout=2.0) -> contextmanager`：独占该席位的写入租约，覆盖块内多个 `game.*` 调用；拿不到时抛 `SeatBusy`
 - `notify(message, data=None, urgent=False) -> dict`：主动向模型发通知。普通通知在模型空闲时唤醒模型，忙碌时按宿主策略排队或送入；`urgent=True` 请求宿主立即提醒（当前 DSH 宿主会取消当前模型回合并立即投递，可能打断进行中的工具调用），只用于真正紧急的事件；通知发送后不等待模型处理。
 
+## 对局准备信息
+
+- `match_info() -> dict`：读取准备阶段固化的本局信息；绑定席位后即可调用，不要求进入 `in_game`。返回 `schema`、`source`、`match_id`、`local_seat`、`options`、`map`、`players`。数据来自实际准备结果，不是调用时读取当前配置；未绑定席位或没有已注册对局时调用失败。
+- `options` 是生效的本局 spawn 选项，布尔值为 JSON 布尔值，并包含 `seed`；玩家相关的 `name`/`color` 与旧字段 `ai_players`/`ai_difficulty` 不在这层，参与者见 `players`。
+- `map` 包含 `name`、`theater`、`min_players`、`max_players`、`starting_waypoints`、`sha256`（准备后地图文件的实际哈希），缺失值为 `null` 或空列表。地图尺寸与格坐标仍从 `observe.map_cells` 获取。
+- `players` 只列出非空槽位，按准备配置顺序，字段为 `slot`（槽位下标）、`multi_id`（spawner Multi 编号）、`seat_index`（agent 席位下标，电脑为 `null`）、`name`、`type`（`human`/`computer`）、`is_local`、`country`（0–9）、`country_id`、`team`（初始队伍；之后可能因结盟变化）、`color`（lobby 颜色下标）、`start_waypoint`、`difficulty`（仅电脑：0=困难、1=普通、2=简单；人类为 `null`）、`house_id`。`human` 表示准备配置中的人类席位，不区分真人或其他 agent；电脑名字由游戏生成，准备阶段为 `null`，进入对局后从 `game_info()` 获取；`start_waypoint` 若不在 `map.starting_waypoints` 中，spawner 会省略该位置并由游戏自行选择；`house_id` 当前为 `null`，进局后以 `game_info()` 的玩家行为准。
+
 ## 事件回调
 
 - `callbacks.register(name, file, types=None, where=None, cooldown_frames=0, timeout_s=30) -> dict`：注册会话级事件回调。`file` 是工作区内已存在的脚本；`types`/`where`/`cooldown_frames` 的匹配规则与 `events.subscribe` 相同。事件命中时服务端在独立 worker 中运行脚本，脚本可用完整的 `game` API（写操作走席位写入租约、可 `game.notify` 唤醒模型，必要时传 `urgent=True`），触发事件在全局变量 `event`（`{event, frame, data, interrupt}`），回调名在全局变量 `callback`。默认超时 30 秒、硬上限 5 分钟。
@@ -182,4 +189,4 @@
 - 每个 run 使用独立 worker，命名空间只在本次运行内有效；取消/硬上限/崩溃会终止该 run 的 worker；前台等待预算到期只是转后台，不杀 worker；
 - 只读写工作区内的文件；不访问网络、子进程、系统命令或其他席位；
 - 不提供原始 EnginePort、地址、proto 或 Action；
-- `docs.*`、`capabilities()`、`events.*` 与 `callbacks.*` 不依赖席位或对局：未 `connect_seat` 或对局未开始时也能读 API 文档、注册/读取事件订阅与回调；其他 `game.*` 调用需要已绑定席位并进入 `in_game`，否则抛错（无席位 / `not_in_game`）。
+- `docs.*`、`capabilities()`、`events.*` 与 `callbacks.*` 不依赖席位或对局：未 `connect_seat` 或对局未开始时也能读 API 文档、注册/读取事件订阅与回调；`match_info()` 需要绑定席位但不要求进入对局；其他 `game.*` 调用需要已绑定席位并进入 `in_game`，否则抛错（无席位 / `not_in_game`）。
