@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from .live import scene_from_snapshot
-from .mapfile import static_map_facts
+from .mapfile import static_map_facts, static_scene
 from .paint import (MAX_CELL_SIZE, MIN_CELL_SIZE, PaintItem, PaintPlan, View)
 from .preview import PreviewError, extract_preview
 from .renderer import render_plan
@@ -310,17 +310,30 @@ def render_live(port: Any, workspace: Path, request: Mapping[str, Any],
     return value
 
 
-def render_static(workspace: Path, request: Mapping[str, Any],
-                  map_source: Any) -> dict[str, Any]:
-    """Extract and save the prepared map's embedded preview image."""
+def _validate_cell_options(request: Mapping[str, Any]) -> tuple[int, Any]:
+    cell_size = request.get("cell_size")
+    if cell_size is None:
+        cell_size = DEFAULT_CELL_SIZE
+    if isinstance(cell_size, bool) or not isinstance(cell_size, int) \
+            or not MIN_CELL_SIZE <= cell_size <= MAX_CELL_SIZE:
+        raise ValueError(
+            f"cell_size must be an integer from {MIN_CELL_SIZE} to {MAX_CELL_SIZE}")
+    background = request.get("background")
+    if background is None:
+        background = (0, 0, 0, 255)
+    return cell_size, background
+
+
+def _static_preview(workspace: Path, request: Mapping[str, Any],
+                    map_source: Any) -> dict[str, Any]:
     layers = _layers(request.get("layers"))
     if layers is not None and list(layers) != ["preview"]:
-        raise ValueError("static map rendering currently supports only the preview layer")
+        raise ValueError("static preview uses only the preview layer")
     for key in ("bounds", "colors", "items", "cell_size", "background"):
         if request.get(key) is not None:
             raise ValueError(
-                f"static preview rendering does not support {key}; "
-                "use mode='live' for cell rendering")
+                f"static preview does not support {key}; "
+                "choose a text layer such as markers for cell rendering")
     name = request.get("name") or "preview"
     _safe_slug(name, "output name")
     _require_pillow()
@@ -332,13 +345,72 @@ def render_static(workspace: Path, request: Mapping[str, Any],
         raise MapRenderError(str(error)) from error
     if preview is None:
         raise MapRenderError(
-            "this map has no visible embedded preview; only live map rendering is available")
+            "this map has no visible embedded preview; use a text layer such as markers")
     target, relative = _output_path(workspace, match_id, name)
     path = _write_output(target, relative, preview.png, max_bytes=MAX_OUTPUT_BYTES)
     value = _base_result("static", ("preview",), path, preview.width,
                          preview.height, map_sha, map_path)
     value["source"] = "preview"
     return value
+
+
+def _static_text(workspace: Path, request: Mapping[str, Any],
+                 map_source: Any, layers: tuple[str, ...], *,
+                 style: Any = DEFAULT_STYLE) -> dict[str, Any]:
+    allowed = {"buildings", "markers"}
+    unknown = sorted(set(layers) - allowed)
+    if unknown:
+        raise ValueError(
+            "unknown static text layer(s): " + ", ".join(unknown)
+            + "; use 'preview' for the embedded image")
+    custom = _items(request.get("items"))
+    if not layers and not custom:
+        raise ValueError("select at least one static text layer or provide paint items")
+    name = request.get("name") or "static"
+    _safe_slug(name, "output name")
+    bounds = _bounds(request.get("bounds"))
+    cell_size, background = _validate_cell_options(request)
+    _require_pillow()
+    match_id, map_sha, map_bytes = _map_source(map_source)
+    map_path = _workspace_map(workspace, map_bytes, map_sha)
+    facts = static_map_facts(map_bytes)
+    scene = static_scene(facts, map_bytes=map_bytes)
+    if scene.width < 1 or scene.height < 1:
+        raise MapRenderError("prepared map has no usable cell grid")
+    if bounds is not None:
+        x, y, width, height = bounds
+        if x + width > scene.width or y + height > scene.height:
+            raise ValueError("render bounds are outside the map")
+        view = View(x=x, y=y, width=width, height=height,
+                    cell_size=cell_size, background=background)
+    else:
+        view = View(width=scene.width, height=scene.height,
+                    cell_size=cell_size, background=background)
+    plan = style.plan(scene, layers=layers, colors=request.get("colors"))
+    if custom:
+        plan = PaintPlan(items=(*plan.items, *custom), legend=plan.legend)
+    result = render_plan(plan, view, scene)
+    target, relative = _output_path(workspace, match_id, name)
+    path = _write_output(target, relative, result.png, max_bytes=MAX_OUTPUT_BYTES)
+    value = _base_result("static", layers, path, result.pixel_width,
+                         result.pixel_height, map_sha, map_path)
+    value.update({
+        "source": "text",
+        "bounds": {"x": result.bounds[0], "y": result.bounds[1],
+                   "width": result.bounds[2], "height": result.bounds[3]},
+        "cell_size": result.cell_size,
+        "legend": {key: dict(item) for key, item in result.legend.items()},
+    })
+    return value
+
+
+def render_static(workspace: Path, request: Mapping[str, Any],
+                  map_source: Any, *, style: Any = DEFAULT_STYLE) -> dict[str, Any]:
+    """Save the embedded preview or render verified map-text layers."""
+    layers = _layers(request.get("layers"))
+    if layers is None or layers == ("preview",):
+        return _static_preview(workspace, request, map_source)
+    return _static_text(workspace, request, map_source, layers, style=style)
 
 
 def render_map(port: Any, workspace: Path, request: Mapping[str, Any],
@@ -350,5 +422,5 @@ def render_map(port: Any, workspace: Path, request: Mapping[str, Any],
     if mode == "live":
         return render_live(port, workspace, request, map_source, style=style)
     if mode == "static":
-        return render_static(workspace, request, map_source)
+        return render_static(workspace, request, map_source, style=style)
     raise ValueError("mode must be 'live' or 'static'")

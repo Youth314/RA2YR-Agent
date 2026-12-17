@@ -36,10 +36,13 @@ from ra2yr_agent.map_render.style import DEFAULT_STYLE
 
 PREVIEW_B64 = "EAAMAB0AAP8A/wD/AAD///8RAAA="
 MAP_TEXT = (
+    "[Header]\r\nNumberStartingPoints=2\r\n"
     "[Basic]\r\nName=Preview Map\r\nMinPlayer=1\r\nMaxPlayer=2\r\n"
     "[Map]\r\nSize=0,0,3,2\r\nTheater=NEWURBAN\r\n"
     "[Preview]\r\nSize=0,0,2,2\r\n"
     "[PreviewPack]\r\n1=" + PREVIEW_B64 + "\r\n"
+    "[Waypoints]\r\n0=2001\r\n1=3002\r\n"
+    "[Structures]\r\n0=Neutral,INPURPLAMP,256,3,4,64,None,1,0,1,0,0,None,None,None,0,0\r\n"
 )
 MAP_BYTES = MAP_TEXT.encode("latin-1")
 
@@ -191,9 +194,16 @@ class MapFileTests(unittest.TestCase):
                          ("Preview Map", "NEWURBAN", 3, 2))
         self.assertEqual((facts.min_players, facts.max_players), (1, 2))
         self.assertEqual(facts.sha256, hashlib.sha256(MAP_BYTES).hexdigest())
-        scene = static_scene(facts, has_preview=True)
-        self.assertEqual(scene.capabilities, frozenset({"preview"}))
-        self.assertEqual((scene.width, scene.height), (3, 2))
+        scene = static_scene(facts, has_preview=True, map_bytes=MAP_BYTES)
+        self.assertEqual(scene.capabilities,
+                         frozenset({"preview", "objects", "markers"}))
+        self.assertEqual((scene.width, scene.height), (5, 5))
+        self.assertEqual([(marker.x, marker.y, marker.kind, marker.label)
+                          for marker in scene.markers],
+                         [(1, 2, "start", "0"), (2, 3, "start", "1")])
+        self.assertEqual([(obj.kind, obj.x, obj.y, obj.type_name)
+                          for obj in scene.objects],
+                         [("building", 3, 4, "INPURPLAMP")])
 
     def test_sections_preserve_duplicate_keys_and_decode_gbk(self):
         data = "[Basic]\r\nName=测试地图\r\n[PreviewPack]\r\n1=a\r\n2=b\r\n".encode("gb18030")
@@ -364,6 +374,36 @@ class ServiceTests(unittest.TestCase):
         image = _rgba((self.workspace / result["path"]).read_bytes())
         _assert_rgb(self, image.getpixel((0, 0)), (255, 0, 0))
         self.assertEqual(result["layers"], [])
+
+    def test_static_text_layers_render_verified_structures_and_starts(self):
+        result = render_map(
+            None, self.workspace,
+            {"mode": "static", "layers": ["markers", "buildings"],
+             "cell_size": 1, "name": "text"},
+            self._map_source())
+        self.assertEqual(result["mode"], "static")
+        self.assertEqual(result["source"], "text")
+        self.assertEqual((result["width"], result["height"]), (5, 5))
+        self.assertEqual(result["bounds"],
+                         {"x": 0, "y": 0, "width": 5, "height": 5})
+        self.assertEqual(result["legend"]["marker"]["color"], "#ffffff")
+        self.assertEqual(result["legend"]["building.other"]["color"], "#dc3c3c")
+        image = _rgba((self.workspace / result["path"]).read_bytes())
+        _assert_rgb(self, image.getpixel((1, 2)), (255, 255, 255))
+        _assert_rgb(self, image.getpixel((2, 3)), (255, 255, 255))
+        _assert_rgb(self, image.getpixel((3, 4)), (220, 60, 60))
+
+    def test_static_text_bounds_only_render_the_requested_cells(self):
+        result = render_map(
+            None, self.workspace,
+            {"mode": "static", "layers": ["markers"],
+             "bounds": {"x": 1, "y": 2, "width": 2, "height": 2},
+             "cell_size": 2, "name": "crop"},
+            self._map_source())
+        self.assertEqual((result["width"], result["height"]), (4, 4))
+        image = _rgba((self.workspace / result["path"]).read_bytes())
+        _assert_rgb(self, image.getpixel((0, 0)), (255, 255, 255))
+        _assert_rgb(self, image.getpixel((0, 2)), (0, 0, 0))
 
     def test_static_rejects_live_only_options(self):
         for key, value in (("colors", {"water": "#000000"}),
