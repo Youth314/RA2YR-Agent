@@ -240,6 +240,40 @@ class SeatRoutingTest(unittest.TestCase):
         self.assertTrue(again["result"]["isError"])
         self.assertIn("unknown seat key", again["result"]["content"][0]["text"])
 
+    def test_static_map_render_is_available_before_the_game_starts(self):
+        import hashlib
+        import tempfile
+        from pathlib import Path
+
+        preview = ("EAAMAB0AAP8A/wD/AAD///8RAAA=")
+        data = (
+            "[Basic]\r\nName=Preview Map\r\n"
+            "[Map]\r\nSize=0,0,3,2\r\n"
+            "[Preview]\r\nSize=0,0,2,2\r\n"
+            "[PreviewPack]\r\n1=" + preview + "\r\n"
+        ).encode("latin-1")
+        sha = hashlib.sha256(data).hexdigest()
+        seat_dir = self.root / "a"
+        (seat_dir / "spawnmap.ini").write_bytes(data)
+        instance = json.loads((seat_dir / "instance.json").read_text())
+        instance["match_info"]["map"] = {"sha256": sha}
+        (seat_dir / "instance.json").write_text(json.dumps(instance))
+        self._call("connect_seat", {"key": self.match.keys[0]}, "s1")
+        with tempfile.TemporaryDirectory() as workspace:
+            response = self._call(
+                "game_python",
+                {"code": "import json; print(json.dumps(game.map.render(mode='static')))"},
+                "s1", workspace)
+            self.assertFalse(response["result"].get("isError"), response)
+            body = response["result"]["structuredContent"]
+            self.assertEqual(body["status"], "ok", body.get("exception"))
+            payload = json.loads(body["stdout"])
+            self.assertEqual(payload["mode"], "static")
+            self.assertEqual((payload["width"], payload["height"]), (2, 2))
+            self.assertTrue((Path(workspace) / payload["path"]).is_file())
+            self.assertEqual((Path(workspace) / payload["map"]["path"]).read_bytes(),
+                             data)
+
     def test_match_info_is_available_before_the_game_starts(self):
         self._call("connect_seat", {"key": self.match.keys[0]}, "s1")
         result = self._game(
