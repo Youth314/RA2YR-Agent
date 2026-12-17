@@ -51,6 +51,27 @@
 - `map` 包含 `name`、`theater`、`min_players`、`max_players`、`starting_waypoints`、`sha256`（准备后地图文件的实际哈希），缺失值为 `null` 或空列表。地图尺寸与格坐标仍从 `observe.map_cells` 获取。
 - `players` 只列出非空槽位，按准备配置顺序，字段为 `slot`（槽位下标）、`multi_id`（spawner Multi 编号）、`seat_index`（agent 席位下标，电脑为 `null`）、`name`、`type`（`human`/`computer`）、`is_local`、`country`（0–9）、`country_id`、`team`（初始队伍；之后可能因结盟变化）、`color`（lobby 颜色下标）、`start_waypoint`、`difficulty`（仅电脑：0=困难、1=普通、2=简单；人类为 `null`）、`house_id`。`human` 表示准备配置中的人类席位，不区分真人或其他 agent；电脑名字由游戏生成，准备阶段为 `null`，进入对局后从 `game_info()` 获取；`start_waypoint` 若不在 `map.starting_waypoints` 中，spawner 会省略该位置并由游戏自行选择；`house_id` 当前为 `null`，进局后以 `game_info()` 的玩家行为准。
 
+`options` 各键的含义：
+
+| 键 | 含义 |
+| --- | --- |
+| `credits` | 起始资金 |
+| `unit_count` | 开局除基地车外赠送的小队总数；由该国基础步兵与坦克组成（盟军 GI+灰熊、苏军动员兵+犀牛坦克、尤里：尤里新兵+狂风坦克），两类单位的具体比例未确认 |
+| `game_speed` | 玩家口径的游戏速度 0–6，数值越大越快 |
+| `game_speed_raw` | spawn.ini 原始 `GameSpeed` 0–6，数值越大越慢；仅用于原值对照 |
+| `tech_level` | 科技等级上限 |
+| `seed` | 随机种子；固定后的完整复现范围未确认 |
+| `short_game` | 所有建筑被摧毁即判负；不包含驻军的中立建筑、已占领的科技建筑等，具体范围未完全确认 |
+| `bases` | 开局基地车是否预先展开；具体 `true`/`false` 表现待实机确认 |
+| `mcv_redeploy` | 基地展开后是否可收起；开启时选中基地并下达移动命令会收起为基地车 |
+| `build_off_ally` | 是否允许在盟友建筑旁建造 |
+| `crates` | 地图是否生成箱子 |
+| `multi_engineer` | 特殊工程师机制：关闭时单个工程师即可立即占领敌建筑；开启时工程师进入只使建筑掉血，需要多个工程师才能占领；具体细节未确认 |
+| `superweapons` | 是否启用六种阵营可建造超武（铁幕、核弹、超时空、闪电风暴、基因突变器、心灵控制器）；伞兵、电力护盾等支援技能不是此处所说的超武 |
+| `harvester_truce` | 疑似已废弃；原始意图是开启后电脑 AI 不自动攻击矿车，不代表矿车无敌；当前是否生效未确认 |
+| `bridge_destroy` | 桥梁是否可被摧毁 |
+| `allies_allowed` | 是否允许更改结盟；关闭时既不能结盟，也不能解除已有结盟 |
+
 ## 事件回调
 
 - `callbacks.register(name, file, types=None, where=None, cooldown_frames=0, timeout_s=30) -> dict`：注册会话级事件回调。`file` 是工作区内已存在的脚本；`types`/`where`/`cooldown_frames` 的匹配规则与 `events.subscribe` 相同。事件命中时服务端在独立 worker 中运行脚本，脚本可用完整的 `game` API（写操作走席位写入租约、可 `game.notify` 唤醒模型，必要时传 `urgent=True`），触发事件在全局变量 `event`（`{event, frame, data, interrupt}`），回调名在全局变量 `callback`。默认超时 30 秒、硬上限 5 分钟。
