@@ -594,11 +594,11 @@ class Map:
         self._rpc = rpc
 
     def render(self, mode="live", layers=None, bounds=None, cell_size=None,
-               colors=None, items=None, name=None, background=None):
+               colors=None, items=None, name=None, background=None, rules=None):
         return self._rpc.call("map.render", {
             "mode": mode, "layers": layers, "bounds": bounds,
             "cell_size": cell_size, "colors": colors, "items": items,
-            "name": name, "background": background})
+            "name": name, "background": background, "rules": rules})
 
 
 class Docs:

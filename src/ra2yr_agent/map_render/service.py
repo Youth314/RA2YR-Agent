@@ -10,11 +10,13 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from .document import MapParseError
 from .live import scene_from_snapshot
 from .mapfile import static_map_facts, static_scene
 from .paint import (MAX_CELL_SIZE, MIN_CELL_SIZE, PaintItem, PaintPlan, View)
 from .preview import PreviewError, extract_preview
 from .renderer import render_plan
+from .rules import Rule, cell_fields_for_rules, parse_rules, rule_plan
 from .style import DEFAULT_STYLE, DEFAULT_LAYERS, LAYERS
 
 
@@ -232,6 +234,24 @@ def _layers(value: Any) -> tuple[str, ...] | None:
     return tuple(value)
 
 
+
+def _merge_plans(plans: Sequence[PaintPlan]) -> PaintPlan:
+    items: list[PaintItem] = []
+    legend: dict[str, dict[str, Any]] = {}
+    for plan in plans:
+        items.extend(plan.items)
+        for key, value in plan.legend.items():
+            if key in legend:
+                raise ValueError(f"duplicate legend key: {key!r}")
+            legend[key] = dict(value)
+    return PaintPlan(items=tuple(items), legend=legend)
+
+
+def _with_custom(plan: PaintPlan, custom: Sequence[PaintItem]) -> PaintPlan:
+    if not custom:
+        return plan
+    return PaintPlan(items=(*plan.items, *custom), legend=plan.legend)
+
 def _base_result(mode: str, layers: Sequence[str], path: str, width: int,
                  height: int, map_sha: str, map_path: str) -> dict[str, Any]:
     return {
@@ -251,12 +271,14 @@ def render_live(port: Any, workspace: Path, request: Mapping[str, Any],
     """Render one same-frame live scene into the workspace and describe it."""
     layers = _layers(request.get("layers"))
     custom = _items(request.get("items"))
+    rules = parse_rules(request.get("rules"))
     if layers is None:
         layers = DEFAULT_LAYERS
     if any(not isinstance(layer, str) or layer not in LAYERS for layer in layers):
         raise ValueError("unknown map layer(s)")
-    if not layers and not custom:
-        raise ValueError("select at least one layer or provide paint items")
+    if not layers and not custom and not rules:
+        raise ValueError(
+            "select at least one layer, rule or paint item")
     name = request.get("name") or "live"
     _safe_slug(name, "output name")
     bounds = _bounds(request.get("bounds"))
@@ -274,11 +296,16 @@ def render_live(port: Any, workspace: Path, request: Mapping[str, Any],
     match_id, map_sha, map_bytes = _map_source(map_source)
     map_path = _workspace_map(workspace, map_bytes, map_sha)
     size = bounds[2:] if bounds else (None, None)
+    extra_cell_fields = cell_fields_for_rules(rules)
+    snapshot_kwargs = {}
+    if extra_cell_fields:
+        snapshot_kwargs["cell_fields"] = extra_cell_fields
     if bounds is None:
-        snapshot = snapshot_method()
+        snapshot = snapshot_method(**snapshot_kwargs)
     else:
         snapshot = snapshot_method(
-            x=bounds[0], y=bounds[1], width=bounds[2], height=bounds[3])
+            x=bounds[0], y=bounds[1], width=bounds[2], height=bounds[3],
+            **snapshot_kwargs)
     scene = scene_from_snapshot(snapshot, map_sha256=map_sha)
     actual = snapshot.get("bounds", {})
     if not isinstance(actual, Mapping):
@@ -287,9 +314,9 @@ def render_live(port: Any, workspace: Path, request: Mapping[str, Any],
     view_y = int(actual.get("y", bounds[1] if bounds else 0))
     view_width = int(actual.get("width", size[0] or scene.width))
     view_height = int(actual.get("height", size[1] or scene.height))
-    plan = style.plan(scene, layers=layers, colors=request.get("colors"))
-    if custom:
-        plan = PaintPlan(items=(*plan.items, *custom), legend=plan.legend)
+    base_plan = style.plan(scene, layers=layers, colors=request.get("colors"))
+    plan = _merge_plans((base_plan, rule_plan(scene, rules)))
+    plan = _with_custom(plan, custom)
     background = request.get("background")
     if background is None:
         background = (0, 0, 0, 255)
@@ -329,6 +356,8 @@ def _static_preview(workspace: Path, request: Mapping[str, Any],
     layers = _layers(request.get("layers"))
     if layers is not None and list(layers) != ["preview"]:
         raise ValueError("static preview uses only the preview layer")
+    if request.get("rules") is not None:
+        raise ValueError("static preview does not support rules")
     for key in ("bounds", "colors", "items", "cell_size", "background"):
         if request.get(key) is not None:
             raise ValueError(
@@ -355,17 +384,19 @@ def _static_preview(workspace: Path, request: Mapping[str, Any],
 
 
 def _static_text(workspace: Path, request: Mapping[str, Any],
-                 map_source: Any, layers: tuple[str, ...], *,
+                 map_source: Any, layers: tuple[str, ...],
+                 rules: Sequence[Rule], *,
                  style: Any = DEFAULT_STYLE) -> dict[str, Any]:
-    allowed = {"buildings", "markers"}
+    allowed = {"buildings", "units", "markers"}
     unknown = sorted(set(layers) - allowed)
     if unknown:
         raise ValueError(
             "unknown static text layer(s): " + ", ".join(unknown)
             + "; use 'preview' for the embedded image")
     custom = _items(request.get("items"))
-    if not layers and not custom:
-        raise ValueError("select at least one static text layer or provide paint items")
+    if not layers and not custom and not rules:
+        raise ValueError(
+            "select at least one static text layer, rule or paint item")
     name = request.get("name") or "static"
     _safe_slug(name, "output name")
     bounds = _bounds(request.get("bounds"))
@@ -374,7 +405,10 @@ def _static_text(workspace: Path, request: Mapping[str, Any],
     match_id, map_sha, map_bytes = _map_source(map_source)
     map_path = _workspace_map(workspace, map_bytes, map_sha)
     facts = static_map_facts(map_bytes)
-    scene = static_scene(facts, map_bytes=map_bytes)
+    try:
+        scene = static_scene(facts, map_bytes=map_bytes)
+    except MapParseError as error:
+        raise MapRenderError(str(error)) from error
     if scene.width < 1 or scene.height < 1:
         raise MapRenderError("prepared map has no usable cell grid")
     if bounds is not None:
@@ -386,9 +420,9 @@ def _static_text(workspace: Path, request: Mapping[str, Any],
     else:
         view = View(width=scene.width, height=scene.height,
                     cell_size=cell_size, background=background)
-    plan = style.plan(scene, layers=layers, colors=request.get("colors"))
-    if custom:
-        plan = PaintPlan(items=(*plan.items, *custom), legend=plan.legend)
+    base_plan = style.plan(scene, layers=layers, colors=request.get("colors"))
+    plan = _merge_plans((base_plan, rule_plan(scene, rules)))
+    plan = _with_custom(plan, custom)
     result = render_plan(plan, view, scene)
     target, relative = _output_path(workspace, match_id, name)
     path = _write_output(target, relative, result.png, max_bytes=MAX_OUTPUT_BYTES)
@@ -406,11 +440,16 @@ def _static_text(workspace: Path, request: Mapping[str, Any],
 
 def render_static(workspace: Path, request: Mapping[str, Any],
                   map_source: Any, *, style: Any = DEFAULT_STYLE) -> dict[str, Any]:
-    """Save the embedded preview or render verified map-text layers."""
+    """Save the embedded preview or render parsed map layers/rules."""
     layers = _layers(request.get("layers"))
+    rules = parse_rules(request.get("rules"))
+    if layers == ("preview",) and rules:
+        raise ValueError("preview cannot be combined with rules")
+    if layers is None and rules:
+        layers = ()
     if layers is None or layers == ("preview",):
         return _static_preview(workspace, request, map_source)
-    return _static_text(workspace, request, map_source, layers, style=style)
+    return _static_text(workspace, request, map_source, layers, rules, style=style)
 
 
 def render_map(port: Any, workspace: Path, request: Mapping[str, Any],

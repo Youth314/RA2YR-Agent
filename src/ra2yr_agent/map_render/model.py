@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -22,6 +23,13 @@ class MapCell:
     land_type: str | None = None
     shrouded: bool = False
     visible: bool = True
+    #: Adapter fields used by declarative filter rules, not by the default style.
+    fields: Mapping[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.fields, Mapping):
+            raise ValueError("cell fields must be a mapping")
+        object.__setattr__(self, "fields", dict(self.fields))
 
 
 @dataclass(frozen=True)
@@ -37,6 +45,30 @@ class MapObject:
     owner_house_id: int | None = None
     is_mine: bool = False
     visible: bool = True
+    #: The object's center cell and its complete footprint when the adapter knows it.
+    center: tuple[int, int] | None = None
+    full_cells: tuple[tuple[int, int], ...] = ()
+    #: Adapter fields used by declarative filter rules, not by the default style.
+    fields: Mapping[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.fields, Mapping):
+            raise ValueError("object fields must be a mapping")
+        object.__setattr__(self, "fields", dict(self.fields))
+        if self.center is not None:
+            cell = tuple(self.center)
+            if len(cell) != 2 or any(
+                    isinstance(value, bool) or not isinstance(value, int)
+                    for value in cell):
+                raise ValueError("object center must be a pair of cell integers")
+            object.__setattr__(self, "center", cell)
+        cells = tuple(self.full_cells)
+        for cell in cells:
+            if len(cell) != 2 or any(
+                    isinstance(value, bool) or not isinstance(value, int)
+                    for value in cell):
+                raise ValueError("object footprint cells must be cell pairs")
+        object.__setattr__(self, "full_cells", cells)
 
 
 @dataclass(frozen=True)

@@ -22,15 +22,22 @@ from PIL import Image
 
 from test_current_state import Reader, unit
 from ra2yr_agent.engine_port import EnginePort
+from ra2yr_agent.map_render.document import MapParseError, parse_map_document
+from ra2yr_agent.map_render.ini import parse_ini
 from ra2yr_agent.map_render.live import scene_from_snapshot
 from ra2yr_agent.map_render.lzo import LzoError, decompress
 from ra2yr_agent.map_render.mapfile import (map_sections, map_text,
                                             static_map_facts, static_scene)
-from ra2yr_agent.map_render.model import MapCell, MapObject, MapScene
+from ra2yr_agent.map_render.model import (MapCell, MapMarker, MapObject,
+                                          MapScene)
 from ra2yr_agent.map_render.paint import (PaintItem, PaintPlan, View)
+from ra2yr_agent.map_render.packed import (PackedError,
+                                           decode_format80_lcw)
 from ra2yr_agent.map_render.preview import PreviewError, extract_preview
 from ra2yr_agent.map_render.raster import RasterError
 from ra2yr_agent.map_render.renderer import render_plan, render_scene
+from ra2yr_agent.map_render.rules import (cell_fields_for_rules, parse_rules,
+                                         rule_plan)
 from ra2yr_agent.map_render.service import (MapRenderError, render_map)
 from ra2yr_agent.map_render.style import DEFAULT_STYLE
 
@@ -45,6 +52,92 @@ MAP_TEXT = (
     "[Structures]\r\n0=Neutral,INPURPLAMP,256,3,4,64,None,1,0,1,0,0,None,None,None,0,0\r\n"
 )
 MAP_BYTES = MAP_TEXT.encode("latin-1")
+
+
+def _lcw_chunk(raw: bytes) -> bytes:
+    """Small test encoder for Format80/LCW raw runs and RLE fills."""
+    out = bytearray()
+    index = 0
+    length = len(raw)
+    while index < length:
+        run = 1
+        while (index + run < length and raw[index + run] == raw[index]
+               and run < 0xFFFF):
+            run += 1
+        if run >= 4:
+            out.extend((0xFE, run & 0xFF, run >> 8, raw[index]))
+            index += run
+            continue
+        start = index
+        index += 1
+        while index < length and index - start < 0x3F:
+            run = 1
+            while (index + run < length and raw[index + run] == raw[index]
+                   and run < 4):
+                run += 1
+            if run != 4:
+                break
+            index += 1
+        out.append(0x80 | (index - start))
+        out.extend(raw[start:index])
+    out.append(0x80)
+    return bytes(out)
+
+
+def _format80_lcw(raw: bytes) -> bytes:
+    chunks = []
+    for start in range(0, len(raw), 8192):
+        block = raw[start:start + 8192]
+        encoded = _lcw_chunk(block)
+        chunks.append(struct.pack("<HH", len(encoded), len(block)) + encoded)
+    return b"".join(chunks)
+
+
+def _format5_lzo(raw: bytes) -> bytes:
+    """One chunk with an LZO literal run; fixtures stay under 239 bytes."""
+    if len(raw) > 238:
+        raise ValueError("test fixture is too large for a literal LZO chunk")
+    block = bytes((17 + len(raw),)) + raw + b"\x11\x00\x00"
+    return struct.pack("<HH", len(block), len(raw)) + block
+
+
+def _packed_and_split(encoded: bytes) -> str:
+    text = base64.b64encode(encoded).decode("ascii")
+    middle = len(text) // 2
+    return f"2={text[middle:]}\r\n1={text[:middle]}\r\n"
+
+
+def _full_map_text() -> str:
+    tiles = (
+        struct.pack("<hhI3B", 0, 1, 0x12345678, 2, 3, 4)
+        + struct.pack("<hhI3B", 1, 1, 1, 0, 4, 5)
+        + b"\x00\x00\x00\x00"
+    )
+    overlay_types = bytearray([0xFF]) * (512 * 512)
+    overlay_types[3 + 512] = 112
+    overlay_data = bytearray(512 * 512)
+    overlay_data[3 + 512] = 7
+    return (
+        "[Header]\r\nNumberStartingPoints=2\r\n"
+        "[Basic]\r\nName=Full Map\r\nNewINIFormat=4\r\nMinPlayer=1\r\nMaxPlayer=2\r\n"
+        "[Map]\r\nSize=0,0,2,2\r\nTheater=TEMPERATE\r\n"
+        "[IsoMapPack5]\r\n" + _packed_and_split(_format5_lzo(tiles)) +
+        "[OverlayPack]\r\n1=" + base64.b64encode(
+            _format80_lcw(bytes(overlay_types))).decode("ascii") + "\r\n"
+        "[OverlayDataPack]\r\n1=" + base64.b64encode(
+            _format80_lcw(bytes(overlay_data))).decode("ascii") + "\r\n"
+        "[Structures]\r\n0=Neutral,CABHUT,128,1,2,0,None,1,0,1,0,0,None,None,None,1,0\r\n"
+        "[Units]\r\n0=Americans,TRUCKB,200,2,3,0,Guard,None,100,-1,0,-1,0,0\r\n"
+        "[Infantry]\r\n0=Americans,GI,150,3,3,2,Guard,64,None,100,-1,0,0,0\r\n"
+        "[Aircraft]\r\n0=Americans,ORCA,90,0,0,0,Guard,None,0,-1,0,0\r\n"
+        "[Terrain]\r\n3001=TREE01\r\n"
+        "[Waypoints]\r\n0=2001\r\n1=3002\r\n"
+        "[Houses]\r\n0=Neutral\r\n1=Americans\r\n"
+    )
+
+
+FULL_MAP_TEXT = _full_map_text()
+FULL_MAP_BYTES = FULL_MAP_TEXT.encode("latin-1")
 
 
 def _rgba(png: bytes) -> Image.Image:
@@ -212,6 +305,119 @@ class MapFileTests(unittest.TestCase):
         self.assertEqual(sections["previewpack"], [("1", "a"), ("2", "b")])
 
 
+
+class PackedMapTests(unittest.TestCase):
+    def test_format80_literal_copy_and_backreference(self):
+        payload = bytes.fromhex("824142c1000080")
+        data = struct.pack("<HH", len(payload), 6) + payload
+        self.assertEqual(decode_format80_lcw(data), b"ABABAB")
+        relative = bytes.fromhex("83414243000380")
+        data = struct.pack("<HH", len(relative), 6) + relative
+        self.assertEqual(decode_format80_lcw(data), b"ABCABC")
+
+    def test_format80_output_limit_is_enforced(self):
+        payload = bytes.fromhex("fe0a004180")
+        data = struct.pack("<HH", len(payload), 5) + payload
+        with self.assertRaises(PackedError):
+            decode_format80_lcw(data)
+
+
+class MapDocumentTests(unittest.TestCase):
+    def test_full_map_parses_tiles_overlay_objects_and_waypoints(self):
+        document = parse_map_document(FULL_MAP_BYTES)
+        self.assertEqual((document.name, document.theater),
+                         ("Full Map", "TEMPERATE"))
+        self.assertEqual((document.width, document.height), (2, 2))
+        self.assertEqual((document.grid_width, document.grid_height), (4, 4))
+        self.assertEqual(document.new_ini_format, 4)
+        self.assertEqual(len(document.tiles), 2)
+        first = document.tiles[0]
+        self.assertEqual((first.x, first.y), (0, 1))
+        self.assertEqual(first.tile_index, 0x12345678)
+        self.assertEqual((first.tile_index_low, first.tile_index_high),
+                         (0x5678, 0x1234))
+        self.assertEqual((first.tile_sub_index, first.level, first.ice_growth),
+                         (2, 3, 4))
+        self.assertIsNone(document.overlay_type_at(0, 0))
+        self.assertEqual(document.overlay_type_at(3, 1), 112)
+        self.assertEqual(document.overlay_data_at(3, 1), 7)
+        self.assertEqual(len(document.structures), 1)
+        self.assertEqual((document.structures[0].type_name,
+                          document.structures[0].fields["health"]),
+                         ("CABHUT", 128))
+        self.assertEqual((document.units[0].type_name,
+                          document.units[0].fields["mission"]),
+                         ("TRUCKB", "Guard"))
+        self.assertEqual((document.infantry[0].type_name,
+                          document.infantry[0].fields["sub_cell"]),
+                         ("GI", 2))
+        self.assertEqual(document.aircraft[0].type_name, "ORCA")
+        self.assertEqual((document.terrain[0].type_name,
+                          document.terrain[0].x, document.terrain[0].y),
+                         ("TREE01", 1, 3))
+        self.assertEqual(dict(document.waypoints), {0: (1, 2), 1: (2, 3)})
+        self.assertEqual(document.starting_point_count, 2)
+        self.assertEqual(dict(document.houses), {0: "Neutral", 1: "Americans"})
+
+    def test_static_scene_contains_raw_cells_and_preplaced_objects(self):
+        facts = static_map_facts(FULL_MAP_BYTES)
+        scene = static_scene(facts, map_bytes=FULL_MAP_BYTES)
+        self.assertEqual(scene.capabilities,
+                         frozenset({"cells", "objects", "markers"}))
+        cells = {(cell.x, cell.y): cell for cell in scene.cells}
+        self.assertEqual(set(cells), {(0, 1), (1, 1), (3, 1)})
+        self.assertEqual(cells[(0, 1)].fields["tile_index"], 0x12345678)
+        self.assertEqual(cells[(0, 1)].fields["level"], 3)
+        self.assertNotIn("overlay_type_index", cells[(0, 1)].fields)
+        self.assertEqual(cells[(3, 1)].fields["overlay_type_index"], 112)
+        self.assertEqual(cells[(3, 1)].fields["overlay_data"], 7)
+        self.assertEqual([(obj.kind, obj.type_name, obj.x, obj.y)
+                          for obj in scene.objects],
+                         [("building", "CABHUT", 1, 2),
+                          ("unit", "TRUCKB", 2, 3),
+                          ("unit", "GI", 3, 3),
+                          ("unit", "ORCA", 0, 0),
+                          ("terrain", "TREE01", 1, 3)])
+        starts = [marker for marker in scene.markers if marker.kind == "start"]
+        self.assertEqual([(marker.x, marker.y, marker.label) for marker in starts],
+                         [(1, 2, "0"), (2, 3, "1")])
+
+    def test_newiniformat_five_uses_two_byte_overlay_types(self):
+        overlay_types = bytearray([0xFF]) * (512 * 512 * 2)
+        offset = (2 + 512 * 1) * 2
+        overlay_types[offset:offset + 2] = (112).to_bytes(2, "little")
+        text = (
+            "[Basic]\r\nName=Overlay 5\r\nNewINIFormat=5\r\n"
+            "[Map]\r\nSize=0,0,2,2\r\n"
+            "[OverlayPack]\r\n1=" + base64.b64encode(
+                _format80_lcw(bytes(overlay_types))).decode("ascii") + "\r\n"
+        )
+        document = parse_map_document(text.encode("latin-1"))
+        self.assertEqual(document.overlay_type_width, 2)
+        self.assertEqual(document.overlay_type_at(2, 1), 112)
+        self.assertIsNone(document.overlay_type_at(0, 0))
+        self.assertIsNone(document.overlay_data_at(2, 1))
+
+    def test_ini_document_preserves_order_duplicates_and_unknown_sections(self):
+        document = parse_ini(b"[Custom]\r\nKey=1\r\nKey=2\r\n"
+                             b"[Basic]\r\nName=x\r\n", encoding="latin-1")
+        self.assertEqual([section.name for section in document.sections],
+                         ["Custom", "Basic"])
+        self.assertEqual([(entry.key, entry.value, entry.line)
+                          for entry in document.sections[0].entries],
+                         [("Key", "1", 2), ("Key", "2", 3)])
+        self.assertEqual(document.encoding, "latin-1")
+        self.assertEqual(document.section_map()["custom"],
+                         [("key", "1"), ("key", "2")])
+
+    def test_invalid_packed_sections_raise_map_parse_error(self):
+        bad_iso = (b"[Map]\r\nSize=0,0,2,2\r\n[IsoMapPack5]\r\n1=AAAA\r\n")
+        with self.assertRaises(MapParseError):
+            parse_map_document(bad_iso)
+        bad_overlay = (b"[Map]\r\nSize=0,0,2,2\r\n[OverlayPack]\r\n1=AAAA\r\n")
+        with self.assertRaises(MapParseError):
+            parse_map_document(bad_overlay)
+
 class LiveAdapterTests(unittest.TestCase):
     def test_snapshot_becomes_a_scene_and_hidden_objects_are_dropped(self):
         snapshot = {
@@ -246,6 +452,28 @@ class LiveAdapterTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             scene_from_snapshot(bad)
 
+
+    def test_adapter_keeps_fields_center_and_full_footprint(self):
+        snapshot = {
+            "frame": 3, "map": {"width": 2, "height": 2},
+            "cells": [{"x": 0, "y": 0, "land_type": 0, "shrouded": False,
+                       "visible": True, "height": 3, "overlay_type_index": 112}],
+            "objects": [{
+                "id": 7, "kind": "building", "type_name": "CABHUT",
+                "owner_house_id": 1, "is_mine": False, "visible": True,
+                "center": [0, 0], "cells": [[0, 0]],
+                "full_cells": [[0, 0], [1, 0]],
+                "fields": {"health": {"current": 50, "maximum": 100}},
+            }],
+        }
+        scene = scene_from_snapshot(snapshot)
+        cell = scene.cells[0]
+        self.assertEqual(cell.fields["height"], 3)
+        self.assertEqual(cell.fields["overlay_type_index"], 112)
+        obj = scene.objects[0]
+        self.assertEqual(obj.center, (0, 0))
+        self.assertEqual(obj.full_cells, ((0, 0), (1, 0)))
+        self.assertEqual(obj.fields["health"]["current"], 50)
 
 class EnginePortSnapshotTests(unittest.TestCase):
     def test_snapshot_has_same_frame_cells_and_visible_objects(self):
@@ -286,6 +514,30 @@ class EnginePortSnapshotTests(unittest.TestCase):
         self.assertEqual(EnginePort(reader).get_map_render_snapshot()["objects"], [])
 
 
+    def test_snapshot_projects_requested_cell_fields_and_object_fields(self):
+        reader = Reader()
+        reader.map = NS(width=4, height=4, cells=[
+            NS(shrouded=False, land_type=0, height=index, level=2,
+               passability=True, overlay_type_index=5, overlay_data=7)
+            for index in range(16)])
+        reader.state.objects = [unit()]
+        snapshot = EnginePort(reader).get_map_render_snapshot(
+            x=0, y=0, width=2, height=2,
+            cell_fields=["height", "passability", "overlay_type_index"])
+        cell = snapshot["cells"][0]
+        self.assertEqual(cell["height"], 0)
+        self.assertTrue(cell["passability"])
+        self.assertEqual(cell["overlay_type_index"], 5)
+        self.assertIn("land_type", cell)
+        self.assertIn("visible", cell)
+        self.assertNotIn("radiation_level", cell)
+        obj = snapshot["objects"][0]
+        self.assertEqual(obj["center"], [1, 1])
+        self.assertEqual(obj["full_cells"], [[1, 1]])
+        self.assertEqual(obj["fields"]["health"]["current"], 75)
+        with self.assertRaises(ValueError):
+            EnginePort(reader).get_map_render_snapshot(cell_fields=["not_a_field"])
+
 class FakeRenderPort:
     def __init__(self, snapshot):
         self.snapshot = snapshot
@@ -324,6 +576,161 @@ SNAPSHOT = {
 }
 
 
+
+class RuleTests(unittest.TestCase):
+    def setUp(self):
+        self.scene = MapScene(
+            width=4, height=2,
+            cells=(
+                MapCell(0, 0, "clear", fields={"height": 2, "overlay_type_index": None}),
+                MapCell(1, 0, "water", fields={"height": 5, "overlay_type_index": 112}),
+                MapCell(2, 0, "clear", fields={"height": 5, "overlay_type_index": None}),
+                MapCell(0, 1, "clear", fields={"height": 1, "overlay_type_index": None}),
+                MapCell(1, 1, "clear", fields={"height": 7, "overlay_type_index": 113}),
+            ),
+            objects=(
+                MapObject(1, "building", 0, 0,
+                          cells=((0, 0), (1, 0), (0, 1)), type_name="CABHUT",
+                          center=(0, 0),
+                          full_cells=((0, 0), (1, 0), (0, 1), (1, 1)),
+                          fields={"section": "structures", "owner": "Neutral",
+                                  "health": 128}),
+                MapObject(2, "unit", 2, 0, cells=((2, 0),), type_name="GI",
+                          is_mine=True, center=(2, 0),
+                          full_cells=((2, 0),),
+                          fields={"section": "infantry", "owner": "Americans",
+                                  "health": 50}),
+                MapObject(3, "terrain", 1, 1, cells=((1, 1),), type_name="TREE01",
+                          center=(1, 1), full_cells=((1, 1),),
+                          fields={"section": "terrain"}),
+            ),
+            markers=(MapMarker(1, 1, "start", "0"),),
+        )
+
+    def _matched_cells(self, where):
+        rules = parse_rules([{
+            "source": "cells", "where": where, "color": "#ff0000",
+            "layer": 7, "name": "matched",
+        }])
+        plan = rule_plan(self.scene, rules)
+        return {(item.x + offset, item.y)
+                for item in plan.items for offset in range(item.width)}
+
+    def test_cell_conditions_and_boolean_groups(self):
+        cases = [
+            ({"height": 5}, {(1, 0), (2, 0)}),
+            ({"height": {"ne": 5}}, {(0, 0), (0, 1), (1, 1)}),
+            ({"height": {"lte": 2}}, {(0, 0), (0, 1)}),
+            ({"height": {"gt": 2, "lte": 5}}, {(1, 0), (2, 0)}),
+            ({"overlay_type_index": {"in": [112, 113]}}, {(1, 0), (1, 1)}),
+            ({"overlay_type_index": None}, {(0, 0), (2, 0), (0, 1)}),
+            ({"not_a_field": {"exists": False}},
+             {(0, 0), (1, 0), (2, 0), (0, 1), (1, 1)}),
+            ({"$all": [{"height": {"gte": 5}},
+                       {"overlay_type_index": None}]}, {(2, 0)}),
+            ({"$any": [{"height": 1},
+                       {"overlay_type_index": 112}]}, {(1, 0), (0, 1)}),
+            ({"$not": {"height": {"gte": 5}}}, {(0, 0), (0, 1)}),
+        ]
+        for where, expected in cases:
+            with self.subTest(where=where):
+                self.assertEqual(self._matched_cells(where), expected)
+
+    def test_object_sources_filters_and_footprint_modes(self):
+        def plan_for(where, *, source="buildings", footprint="visible"):
+            rules = parse_rules([{
+                "source": source, "where": where, "color": "#00ff00",
+                "layer": 3, "name": "objects", "footprint": footprint,
+            }])
+            return rule_plan(self.scene, rules)
+
+        visible = plan_for({"owner": "Neutral", "health": {"lt": 200}})
+        self.assertEqual([(item.x, item.y, item.width, item.layer)
+                          for item in visible.items],
+                         [(0, 0, 2, 3), (0, 1, 1, 3)])
+        center = plan_for({"owner": "Neutral"}, footprint="center")
+        self.assertEqual([(item.x, item.y, item.width) for item in center.items],
+                         [(0, 0, 1)])
+        full = plan_for({"owner": "Neutral"}, footprint="all")
+        self.assertEqual([(item.x, item.y, item.width) for item in full.items],
+                         [(0, 0, 2), (0, 1, 2)])
+        units = plan_for({"type_name": {"startswith": "G"}}, source="units")
+        self.assertEqual([(item.x, item.y) for item in units.items], [(2, 0)])
+        infantry = plan_for({"section": {"contains": "infan"}}, source="objects")
+        self.assertEqual([(item.x, item.y) for item in infantry.items], [(2, 0)])
+        terrain = plan_for({}, source="terrain")
+        self.assertEqual([(item.x, item.y) for item in terrain.items], [(1, 1)])
+
+    def test_markers_legend_and_missing_field_rules(self):
+        marker_rule = parse_rules([{
+            "source": "markers", "where": {"label": "0"},
+            "color": "#123456", "layer": 4, "name": "start",
+        }])
+        plan = rule_plan(self.scene, marker_rule)
+        self.assertEqual([(item.x, item.y, item.layer) for item in plan.items],
+                         [(1, 1, 4)])
+        self.assertEqual(plan.legend,
+                         {"start": {"color": "#123456", "layer": 4}})
+        no_match = parse_rules([{
+            "source": "cells", "where": {"height": 99},
+            "color": "#ffffff", "name": "none",
+        }])
+        self.assertEqual(rule_plan(self.scene, no_match).legend, {})
+
+    def test_cell_field_projection_and_invalid_rules(self):
+        rules = parse_rules([{
+            "source": "cells",
+            "where": {"height": {"gt": 2},
+                      "$any": [{"overlay_type_index": 112},
+                               {"land_type": 0}]},
+            "color": "#ffffff", "name": "cell",
+        }])
+        self.assertEqual(set(cell_fields_for_rules(rules)),
+                         {"height", "overlay_type_index", "land_type"})
+        invalid = [
+            {"source": "unknown", "color": "#fff"},
+            {"source": "cells"},
+            {"source": "cells", "color": "not-a-color"},
+            {"source": "cells", "color": "#fff", "unknown": 1},
+            {"source": "cells", "color": "#fff", "footprint": "center"},
+            {"source": "cells", "color": "#fff", "where": {"$any": "no"}},
+            {"source": "cells", "color": "#fff", "where": {"height": {"in": 1}}},
+            {"source": "cells", "color": "#fff", "where": {"$not": {}}},
+            {"source": "cells", "color": "#fff", "layer": True},
+            {"source": "cells", "color": "#fff", "name": "same"},
+            {"source": "cells", "color": "#fff", "name": "same"},
+        ]
+        for item in invalid:
+            with self.subTest(item=item), self.assertRaises(ValueError):
+                parse_rules([item])
+        with self.assertRaises(ValueError):
+            parse_rules([
+                {"source": "cells", "color": "#fff", "name": "same"},
+                {"source": "cells", "color": "#fff", "name": "same"},
+            ])
+        self.assertEqual(parse_rules([]), ())
+
+
+RULE_SNAPSHOT = {
+    "frame": 20, "map": {"width": 2, "height": 2},
+    "cells": [
+        {"x": 0, "y": 0, "land_type": 0, "shrouded": False,
+         "visible": True, "height": 5},
+        {"x": 1, "y": 0, "land_type": 0, "shrouded": False,
+         "visible": True, "height": 1, "overlay_type_index": 112},
+        {"x": 0, "y": 1, "land_type": 0, "shrouded": False,
+         "visible": True, "height": 4},
+        {"x": 1, "y": 1, "land_type": 0, "shrouded": True,
+         "visible": False, "height": None},
+    ],
+    "objects": [{
+        "id": 1, "kind": "building", "type_name": "CABHUT",
+        "owner_house_id": 1, "is_mine": False, "visible": True,
+        "center": [0, 0], "cells": [[0, 0]], "full_cells": [[0, 0]],
+        "fields": {"health": {"current": 50, "maximum": 100}},
+    }],
+}
+
 class ServiceTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -336,6 +743,78 @@ class ServiceTests(unittest.TestCase):
         sha = hashlib.sha256(data).hexdigest() if sha is None else sha
         return lambda: {"match_id": match_id, "map_sha256": sha,
                         "map_bytes": data}
+
+    def test_static_full_map_rules_filter_cells_and_preplaced_objects(self):
+        result = render_map(
+            None, self.workspace,
+            {"mode": "static", "layers": [], "cell_size": 4, "name": "rules",
+             "rules": [
+                 {"source": "cells", "where": {"overlay_type_index": 112},
+                  "color": "#ffff00", "layer": 0, "name": "overlay"},
+                 {"source": "cells", "where": {"tile_index_high": 0x1234},
+                  "color": "#ff0000", "layer": 1, "name": "tile"},
+                 {"source": "buildings", "where": {"health": {"lt": 200}},
+                  "color": "#00ff00", "layer": 2, "name": "hurt-building"},
+                 {"source": "units", "where": {"section": "infantry"},
+                  "color": "#0000ff", "layer": 3, "name": "infantry"},
+                 {"source": "terrain", "color": "#ffffff", "layer": 4,
+                  "name": "trees"},
+             ]},
+            self._map_source(FULL_MAP_BYTES))
+        self.assertEqual(result["source"], "text")
+        self.assertEqual(result["layers"], [])
+        self.assertEqual((result["width"], result["height"]), (16, 16))
+        self.assertEqual(set(result["legend"]),
+                         {"overlay", "tile", "hurt-building", "infantry", "trees"})
+        image = _rgba((self.workspace / result["path"]).read_bytes())
+        _assert_rgb(self, image.getpixel((0, 4)), (255, 0, 0))
+        _assert_rgb(self, image.getpixel((12, 4)), (255, 255, 0))
+        _assert_rgb(self, image.getpixel((4, 8)), (0, 255, 0))
+        _assert_rgb(self, image.getpixel((12, 12)), (0, 0, 255))
+        _assert_rgb(self, image.getpixel((4, 12)), (255, 255, 255))
+
+    def test_static_rules_without_layers_use_text_mode(self):
+        result = render_map(
+            None, self.workspace,
+            {"mode": "static", "cell_size": 2, "name": "auto-rules",
+             "rules": [{"source": "buildings", "where": {"owner": "Neutral"},
+                        "color": "#00ff00", "name": "neutral"}]},
+            self._map_source(FULL_MAP_BYTES))
+        self.assertEqual(result["source"], "text")
+        self.assertEqual(result["layers"], [])
+        self.assertIn("neutral", result["legend"])
+
+    def test_static_units_layer_uses_preplaced_units(self):
+        result = render_map(
+            None, self.workspace,
+            {"mode": "static", "layers": ["units"], "cell_size": 4,
+             "name": "units"},
+            self._map_source(FULL_MAP_BYTES))
+        self.assertIn("unit.other", result["legend"])
+        image = _rgba((self.workspace / result["path"]).read_bytes())
+        self.assertEqual(image.size, (16, 16))
+        self.assertNotEqual(image.getpixel((12, 12)), (0, 0, 0, 255))
+
+    def test_live_rules_projection_and_layer_order(self):
+        port = FakeRenderPort(RULE_SNAPSHOT)
+        result = render_map(
+            port, self.workspace,
+            {"mode": "live", "layers": [], "cell_size": 4, "name": "live-rules",
+             "rules": [
+                 {"source": "cells", "where": {"height": {"gte": 4}},
+                  "color": "#ff0000", "layer": 8, "name": "high"},
+                 {"source": "buildings",
+                  "where": {"health.current": {"lt": 100}},
+                  "color": "#00ff00", "layer": 9, "name": "hurt"},
+             ]},
+            self._map_source())
+        self.assertEqual(port.calls[0]["cell_fields"], ("height",))
+        self.assertEqual(result["layers"], [])
+        self.assertEqual(result["legend"]["high"]["layer"], 8)
+        self.assertEqual(result["legend"]["hurt"]["layer"], 9)
+        image = _rgba((self.workspace / result["path"]).read_bytes())
+        _assert_rgb(self, image.getpixel((0, 0)), (0, 255, 0))
+        _assert_rgb(self, image.getpixel((0, 4)), (255, 0, 0))
 
     def test_static_preview_copies_map_and_writes_png(self):
         result = render_map(None, self.workspace, {"mode": "static"},
@@ -433,6 +912,11 @@ class ServiceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             render_map(None, self.workspace, {"mode": "live", "bounds": [0, 0, 0, 1]},
                        self._map_source())
+        with self.assertRaises(ValueError):
+            render_map(None, self.workspace,
+                       {"mode": "static", "layers": ["preview"],
+                        "rules": [{"source": "cells", "color": "#ffffff"}]},
+                       self._map_source())
 
     def test_output_limit_counts_only_new_files(self):
         match_dir = self.workspace / "visual" / "maps" / "match-test"
@@ -467,6 +951,7 @@ class ApiWiringTests(unittest.TestCase):
                                                       stub_text)
         self.assertIn("map.render", {item["name"] for item in method_table()})
         self.assertIn("def render(self, mode=", stub_text())
+        self.assertIn("rules=None", stub_text())
         self.assertIn("map: _Map", stub_text())
         self.assertFalse(gate_write("map.render"))
 
@@ -491,6 +976,32 @@ class ApiWiringTests(unittest.TestCase):
             self.assertEqual(result["status"], "ok", result["exception"])
             payload = json.loads(result["stdout"])
             self.assertEqual(payload["width"], 2)
+            self.assertTrue((Path(home) / payload["path"]).is_file())
+
+    def test_worker_passes_static_rules(self):
+        from ra2yr_agent.mcp.game_python import GamePythonRunner
+
+        class Port:
+            def get_game_info(self):
+                return {"stage": 0}
+
+        with tempfile.TemporaryDirectory() as home:
+            data = FULL_MAP_BYTES
+            sha = hashlib.sha256(data).hexdigest()
+            runner = GamePythonRunner(
+                Port(), Path(home), prepare_layout=False,
+                map_source=lambda: {"match_id": "match-test",
+                                    "map_sha256": sha, "map_bytes": data})
+            result = runner.run(
+                code=("import json\n"
+                      "print(json.dumps(game.map.render(mode='static', layers=[], "
+                      "cell_size=2, rules=[{'source':'cells', "
+                      "'where':{'tile_index':0x12345678}, "
+                      "'color':'#ff0000','name':'tile'}])))"),
+                file=None, timeout_s=20)
+            self.assertEqual(result["status"], "ok", result["exception"])
+            payload = json.loads(result["stdout"])
+            self.assertEqual(payload["legend"]["tile"]["layer"], 10)
             self.assertTrue((Path(home) / payload["path"]).is_file())
 
     def test_server_map_source_checks_prepared_file_sha(self):

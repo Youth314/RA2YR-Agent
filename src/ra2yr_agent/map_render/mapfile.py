@@ -5,36 +5,20 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 
-from .model import (CAP_MARKERS, CAP_OBJECTS, CAP_PREVIEW, MapMarker,
-                    MapObject, MapScene)
+from .document import MapDocument, parse_map_document
+from .ini import decode_map_text, parse_ini
+from .model import (CAP_CELLS, CAP_MARKERS, CAP_OBJECTS, CAP_PREVIEW,
+                    MapCell, MapMarker, MapObject, MapScene)
 
 
 def map_text(map_bytes: bytes) -> str:
     """Decode map INI text; official maps may use UTF-8, GBK or legacy bytes."""
-    for encoding in ("utf-8-sig", "gb18030", "latin-1"):
-        try:
-            return map_bytes.decode(encoding)
-        except UnicodeDecodeError:
-            continue
-    return map_bytes.decode("latin-1", errors="replace")
+    return decode_map_text(map_bytes)
 
 
 def map_sections(map_bytes: bytes) -> dict[str, list[tuple[str, str]]]:
     """Map sections with lower-case names and keys, preserving duplicate order."""
-    sections: dict[str, list[tuple[str, str]]] = {}
-    section = None
-    for raw in map_text(map_bytes).splitlines():
-        line = raw.strip()
-        if not line or line.startswith((";", "#")):
-            continue
-        if line.startswith("[") and line.endswith("]"):
-            section = line[1:-1].strip().lower()
-            continue
-        if section is None or "=" not in line:
-            continue
-        key, _, value = line.partition("=")
-        sections.setdefault(section, []).append((key.strip().lower(), value.strip()))
-    return sections
+    return parse_ini(map_bytes).section_map()
 
 
 def _integer(value: object) -> int | None:
@@ -101,87 +85,83 @@ def static_map_facts(map_bytes: bytes) -> StaticMapFacts:
     )
 
 
-def _waypoint_cells(sections) -> dict[int, tuple[int, int]]:
-    """Decode [Waypoints] values: Y * 1000 + X in engine cell coordinates."""
-    result = {}
-    for key, value in sections.get("waypoints", ()):
-        try:
-            index = int(key)
-            packed = int(value)
-        except (TypeError, ValueError):
-            continue
-        if index < 0 or packed < 0:
-            continue
-        y, x = divmod(packed, 1000)
-        result[index] = (x, y)
-    return result
-
-
-def _starting_waypoints(sections, width: int, height: int):
-    waypoints = _waypoint_cells(sections)
-    declared = 0
-    for pairs in sections.values():
-        for key, value in pairs:
-            if key == "numberstartingpoints":
-                declared = _integer(value) or 0
-    if declared <= 0 and waypoints:
-        declared = max(waypoints) + 1
-    declared = min(declared, 8)
-    markers = []
-    for index in range(declared):
-        cell = waypoints.get(index)
-        if cell is None:
-            continue
-        x, y = cell
-        if 0 <= x < width and 0 <= y < height:
-            markers.append(MapMarker(x=x, y=y, kind="start", label=str(index)))
-    return tuple(markers)
-
-
-def _structures(sections, width: int, height: int):
-    objects = []
-    for _key, value in sections.get("structures", ()):
-        parts = [part.strip() for part in value.split(",")]
-        if len(parts) < 5:
-            continue
-        _owner, type_name, _health, x_text, y_text = parts[:5]
-        try:
-            x, y = int(x_text), int(y_text)
-        except ValueError:
-            continue
-        if not (0 <= x < width and 0 <= y < height):
-            continue
-        objects.append(MapObject(
-            id=None, kind="building", x=x, y=y, cells=((x, y),),
-            type_name=type_name or None, owner_house_id=None,
-            is_mine=False, visible=True))
-    return tuple(objects)
+def _cells_from_document(document: MapDocument) -> tuple[MapCell, ...]:
+    """Build cells from tile records and non-empty overlay entries."""
+    width, height = document.grid_width, document.grid_height
+    if width <= 0 or height <= 0:
+        return ()
+    cells: dict[tuple[int, int], dict[str, object]] = {}
+    for tile in document.tiles:
+        cells[(tile.x, tile.y)] = {
+            "tile_index": tile.tile_index,
+            "tile_index_low": tile.tile_index_low,
+            "tile_index_high": tile.tile_index_high,
+            "tile_sub_index": tile.tile_sub_index,
+            "level": tile.level,
+            "ice_growth": tile.ice_growth,
+        }
+    if document.overlay_types is not None:
+        limit_x = min(width, 512)
+        limit_y = min(height, 512)
+        for y in range(limit_y):
+            for x in range(limit_x):
+                overlay_type = document.overlay_type_at(x, y)
+                if overlay_type is None:
+                    continue
+                fields = cells.setdefault((x, y), {})
+                fields["overlay_type_index"] = overlay_type
+                overlay_data = document.overlay_data_at(x, y)
+                if overlay_data is not None:
+                    fields["overlay_data"] = overlay_data
+    result = []
+    for (x, y), fields in sorted(cells.items(), key=lambda item: (item[0][1], item[0][0])):
+        fields = {"x": x, "y": y, **fields}
+        result.append(MapCell(
+            x=x, y=y, land_type=None, shrouded=False, visible=True,
+            fields=fields))
+    return tuple(result)
 
 
 def static_scene(facts: StaticMapFacts, *, has_preview: bool = False,
                  map_bytes: bytes | None = None) -> MapScene:
     """Build the verifiable static scene before the game reveals terrain.
 
-    Positions come only from the map's text sections: starting waypoints use
-    the Y*1000+X cell encoding, and [Structures] fields 4/5 are engine cells.
+    Positions come from the map document: starting waypoints use the
+    Y*1000+X cell encoding, preplaced objects use their section coordinates,
+    and cells carry the raw tile/overlay fields.  The default style only paints
+    the semantic fields it understands; rules may use the rest.
     """
     width = facts.grid_width or facts.width
     height = facts.grid_height or facts.height
     capabilities = {CAP_PREVIEW} if has_preview else set()
-    markers = ()
+    cells = ()
     objects = ()
+    markers = ()
     if map_bytes is not None and width > 0 and height > 0:
-        sections = map_sections(map_bytes)
-        markers = _starting_waypoints(sections, width, height)
-        objects = _structures(sections, width, height)
-        if markers:
-            capabilities.add(CAP_MARKERS)
+        document = parse_map_document(map_bytes)
+        cells = _cells_from_document(document)
+        objects = tuple(document.objects)
+        marker_list = []
+        for index in range(document.starting_point_count):
+            cell = document.waypoints.get(index)
+            if cell is None:
+                continue
+            x, y = cell
+            if 0 <= x < width and 0 <= y < height:
+                marker_list.append(
+                    MapMarker(x=x, y=y, kind="start", label=str(index)))
+        markers = tuple(marker_list)
+        if cells:
+            capabilities.add(CAP_CELLS)
         if objects:
             capabilities.add(CAP_OBJECTS)
+        if markers:
+            capabilities.add(CAP_MARKERS)
     return MapScene(
         width=width,
         height=height,
         capabilities=frozenset(capabilities),
+        cells=cells,
         objects=objects,
         markers=markers,
         source="static",

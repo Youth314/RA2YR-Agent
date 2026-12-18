@@ -114,7 +114,7 @@
 
 ## 地图图像
 
-- `map.render(mode="live", layers=None, bounds=None, cell_size=None, colors=None, items=None, name=None, background=None) -> dict`：把当前席位的实时可见地图或准备地图预览写为工作区 PNG，返回相对路径和像素/颜色元数据。完整参数、图层、颜色、限制和错误见[地图图像渲染](map-render.md)。实时模式要求进入 `in_game` 并在同一帧取出地图格与可见对象；`mode="static"` 只要求绑定席位，默认读取准备地图的内嵌预览，也可用已核实的 `buildings`/`markers` 文本图层绘制预置建筑和起点。渲染不会下标或等待游戏操作，不占写租约；不提供逐格绘图原语或文字/矢量绘制。输出固定在 `visual/maps/<match_id>/`，准备地图复制在 `inputs/maps/<sha256>.map`；返回路径用 `read_image` 查看。地图不可用、预览缺失或输出达到限额时返回不可用错误；参数或范围不合法时为 `invalid_arguments`。静态文本模式不包含地形、黑幕或单位格；完整对局前瓦片地形不在首版范围内。
+- `map.render(mode="live", layers=None, bounds=None, cell_size=None, colors=None, items=None, name=None, background=None, rules=None) -> dict`：把当前席位的实时可见地图或准备地图写为工作区 PNG，返回相对路径和像素/颜色元数据。完整参数、图层、字段规则、颜色、限制和错误见[地图图像渲染](map-render.md)。实时模式要求进入 `in_game` 并在同一帧取出地图格与可见对象；`mode="static"` 只要求绑定席位，默认读取准备地图的内嵌预览，也可绘制解析出的预置建筑、单位、起点和按字段筛选的瓦片/overlay。`rules` 可以在实时或静态格网图上按 cell/对象字段筛选，并自行指定颜色、图层和图例键。渲染不会下标或等待游戏操作，不占写租约；不提供逐格绘图原语或文字/矢量绘制。输出固定在 `visual/maps/<match_id>/`，准备地图复制在 `inputs/maps/<sha256>.map`；返回路径用 `read_image` 查看。地图不可用、预览缺失或输出达到限额时返回不可用错误；参数或范围不合法时为 `invalid_arguments`。静态文本模式不把瓦片索引转换为完整地形语义颜色，也不包含黑幕；完整对局前瓦片贴图渲染不在首版范围内。
 
 ## 语义命令
 

@@ -1764,7 +1764,9 @@ class EnginePort:
     @_state_locked
     def get_map_render_snapshot(self, *, x: int = 0, y: int = 0,
                                 width: int | None = None,
-                                height: int | None = None) -> dict[str, Any]:
+                                height: int | None = None,
+                                cell_fields: Sequence[str] | None = None,
+                                ) -> dict[str, Any]:
         """Copy one consistent in-game frame for the map renderer.
 
         The returned cells and objects are all from the same refresh.  Objects
@@ -1796,14 +1798,16 @@ class EnginePort:
         if width * height > 1_048_576:
             raise QueryValidationError(
                 "map render bounds cover more than 1048576 cells")
+        requested_fields = validate_map_fields(cell_fields)
+        projected_fields = tuple(dict.fromkeys(
+            ("land_type", "shrouded", "visible", *requested_fields)))
 
         def inside(cell_x: int, cell_y: int) -> bool:
             return x <= cell_x < x + width and y <= cell_y < y + height
 
         projected = project_map_cells(
             self._map_data, x=x, y=y, width=width, height=height,
-            fields=("land_type", "shrouded", "visible"),
-            overlay_types=self._overlay_types)
+            fields=projected_fields, overlay_types=self._overlay_types)
 
         objects: list[dict[str, Any]] = []
 
@@ -1815,6 +1819,7 @@ class EnginePort:
             if isinstance(cell_x, bool) or isinstance(cell_y, bool)                     or not isinstance(cell_x, int) or not isinstance(cell_y, int):
                 return
             cells: list[list[int]] = []
+            full_cells: list[list[int]] = []
             if kind == "building":
                 address = None
                 try:
@@ -1825,6 +1830,7 @@ class EnginePort:
                 if address:
                     for cell in footprint_cells(self._map_data, address):
                         cx, cy = int(cell["x"]), int(cell["y"])
+                        full_cells.append([cx, cy])
                         index = cy * map_width + cx
                         if (0 <= index < len(self._map_data.cells)
                                 and not bool(self._map_data.cells[index].shrouded)
@@ -1836,6 +1842,8 @@ class EnginePort:
                 cells = [[cell_x, cell_y]]
             if not cells:
                 return
+            if not full_cells:
+                full_cells = list(cells)
             objects.append({
                 "id": row.get("id"),
                 "kind": kind,
@@ -1843,7 +1851,10 @@ class EnginePort:
                 "owner_house_id": row.get("owner_house_id"),
                 "is_mine": bool(row.get("is_mine", False)),
                 "visible": True,
+                "center": [cell_x, cell_y],
                 "cells": cells,
+                "full_cells": full_cells,
+                "fields": dict(row),
             })
 
         for row in self._pool.rows("units", visible=True):

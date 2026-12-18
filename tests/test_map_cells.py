@@ -101,6 +101,11 @@ class MapCellTests(TestCase):
         self.assertIn("overlay_type_index", full)
         self.assertIn("overlay_type", full)
 
+    def test_tiberium_multiplier_is_projected(self):
+        self.reader.map.cells[3] = cell(tiberium_multiplier=1.5)
+        row = self.call(x=3, y=0, fields=["tiberium_multiplier"])["cells"][0]
+        self.assertEqual(row["tiberium_multiplier"], 1.5)
+
     def test_overlay_type_names_a_known_overlay(self):
         self.reader.state.object_types = [overlay("TROCK02", "Clear Rock #2", 174)]
         self.reader.map.cells[1] = cell(land_type=3, overlay_type_index=174)
