@@ -28,10 +28,10 @@
 
 ## 检查点
 
-- [ ] 无损 INI 与 Format5/LZO、Format80/LCW 解码通过
-- [ ] IsoMapPack5、Overlay、预置对象和 Terrain 解析通过真实地图核对
-- [ ] live/static 场景字段投影与隐藏信息边界测试通过
-- [ ] 声明式规则、字段筛选、自由 layer 和 footprint 模式测试通过
+- [x] 无损 INI 与 Format5/LZO、Format80/LCW 解码通过
+- [x] IsoMapPack5、Overlay、预置对象和 Terrain 解析通过真实地图核对
+- [x] live/static 场景字段投影与隐藏信息边界测试通过
+- [x] 声明式规则、字段筛选、自由 layer 和 footprint 模式测试通过
 - [ ] API、文档、提示词和全量 CI 通过
 
 ## 预计改动范围
