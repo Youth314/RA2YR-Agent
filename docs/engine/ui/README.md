@@ -4,6 +4,7 @@
 
 - [执行约定](conventions.md)：只传 Action + 上下文，由引擎决定 mission/event；`ClickMission`/`ClickEvent` 只用于观察，不作为执行入口。
 - [game_python API](game-python-api.md)：模型侧 `game` 命名空间的观察、命令、事件与时钟接口，以及错误语义。
+- [地图图像渲染](map-render.md)：`game.map.render` 的实时/静态输出、字段筛选规则、静态地图解析、可见性和工作区文件限制。
 - [事件机制测试用例](event-mechanism-tests.md)：账本、订阅、原生事件源、perception 与回执的实机验收步骤。
 - [功能流程](process.md)：G0 能力清单 → G1 边界 → G2 proto → G3 C++ → G4 验证 → G5 API → G6 actions → G7 清理。
 - [上下文捕获](capture.md)：UiCapture 的 schema、锚点、分段与验证方式。

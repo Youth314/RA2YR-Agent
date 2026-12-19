@@ -1762,6 +1762,114 @@ class EnginePort:
         return {}
 
     @_state_locked
+    def get_map_render_snapshot(self, *, x: int = 0, y: int = 0,
+                                width: int | None = None,
+                                height: int | None = None,
+                                cell_fields: Sequence[str] | None = None,
+                                ) -> dict[str, Any]:
+        """Copy one consistent in-game frame for the map renderer.
+
+        The returned cells and objects are all from the same refresh.  Objects
+        are limited to the current visible set; hidden or off-map objects never
+        enter the result.  A caller that renders a large map can name a smaller
+        rectangle instead of requesting every cell.
+        """
+        for value, name in ((x, "x"), (y, "y")):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{name} must be a nonnegative integer cell index")
+        for value, name in ((width, "width"), (height, "height")):
+            if value is not None and (
+                    isinstance(value, bool) or not isinstance(value, int) or value < 1):
+                raise ValueError(f"{name} must be a positive integer or null")
+        self.refresh_state()
+        if self._game_info["stage"] is not GameStage.IN_GAME:
+            raise ActionError("not_in_game", "no active match", retryable=True)
+        if self._map_data is None:
+            raise QueryValidationError("map snapshot is not available yet")
+        map_width, map_height = self._map_size
+        if width is None:
+            width = map_width - x
+        if height is None:
+            height = map_height - y
+        if width < 1 or height < 1:
+            raise ValueError("render bounds do not overlap the map")
+        if x + width > map_width or y + height > map_height:
+            raise ValueError("render bounds are outside the map")
+        if width * height > 1_048_576:
+            raise QueryValidationError(
+                "map render bounds cover more than 1048576 cells")
+        requested_fields = validate_map_fields(cell_fields)
+        projected_fields = tuple(dict.fromkeys(
+            ("land_type", "shrouded", "visible", *requested_fields)))
+
+        def inside(cell_x: int, cell_y: int) -> bool:
+            return x <= cell_x < x + width and y <= cell_y < y + height
+
+        projected = project_map_cells(
+            self._map_data, x=x, y=y, width=width, height=height,
+            fields=projected_fields, overlay_types=self._overlay_types)
+
+        objects: list[dict[str, Any]] = []
+
+        def add_object(row: Mapping[str, Any], kind: str) -> None:
+            position = row.get("position")
+            if not isinstance(position, Mapping):
+                return
+            cell_x, cell_y = position.get("cell_x"), position.get("cell_y")
+            if isinstance(cell_x, bool) or isinstance(cell_y, bool)                     or not isinstance(cell_x, int) or not isinstance(cell_y, int):
+                return
+            cells: list[list[int]] = []
+            full_cells: list[list[int]] = []
+            if kind == "building":
+                address = None
+                try:
+                    address = self._pool.resolve_address(
+                        int(row["id"]), kind="buildings")
+                except Exception:  # noqa: BLE001 - a vanished id is not an object
+                    address = None
+                if address:
+                    for cell in footprint_cells(self._map_data, address):
+                        cx, cy = int(cell["x"]), int(cell["y"])
+                        full_cells.append([cx, cy])
+                        index = cy * map_width + cx
+                        if (0 <= index < len(self._map_data.cells)
+                                and not bool(self._map_data.cells[index].shrouded)
+                                and inside(cx, cy)):
+                            cells.append([cx, cy])
+            if not cells:
+                if not inside(cell_x, cell_y):
+                    return
+                cells = [[cell_x, cell_y]]
+            if not cells:
+                return
+            if not full_cells:
+                full_cells = list(cells)
+            objects.append({
+                "id": row.get("id"),
+                "kind": kind,
+                "type_name": row.get("type_name"),
+                "owner_house_id": row.get("owner_house_id"),
+                "is_mine": bool(row.get("is_mine", False)),
+                "visible": True,
+                "center": [cell_x, cell_y],
+                "cells": cells,
+                "full_cells": full_cells,
+                "fields": dict(row),
+            })
+
+        for row in self._pool.rows("units", visible=True):
+            add_object(row, "unit")
+        for row in self._pool.rows("buildings", visible=True):
+            add_object(row, "building")
+        return {
+            "frame": self._frame,
+            "map": {"width": map_width, "height": map_height},
+            "bounds": {"x": x, "y": y, "width": width, "height": height},
+            "cells": projected["cells"],
+            "objects": objects,
+        }
+
+    @_state_locked
     def get_map_cells(self, *, x: int, y: int, width: int = 1, height: int = 1,
                       fields: Sequence[str] | None = None) -> dict[str, Any]:
         """Read one map rectangle as the local player sees it now.

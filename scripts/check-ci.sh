@@ -186,9 +186,9 @@ check_docs() {
 
 check_python_tests() {
   if python3 -m unittest discover -s tests -v; then
-    printf 'PASS: standard-library offline tests\n'
+    printf 'PASS: offline tests\n'
   else
-    printf 'ERROR: standard-library offline tests failed\n' >&2
+    printf 'ERROR: offline tests failed\n' >&2
     failures=$((failures + 1))
   fi
 }

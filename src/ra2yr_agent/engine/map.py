@@ -26,7 +26,8 @@ class LandType(IntEnum):
 #: Cell fields a caller may request, besides the always-present coordinates.
 MAP_FIELDS = frozenset({
     "land_type", "height", "level", "passability", "overlay_data",
-    "overlay_type", "overlay_type_index", "tiberium_value", "radiation_level",
+    "overlay_type", "overlay_type_index", "tiberium_value",
+    "tiberium_multiplier", "radiation_level",
     "wall_owner_index", "shrouded", "visible", "shroud_state",
 })
 #: Short row: what the player sees at a glance.

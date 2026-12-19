@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import sys
@@ -194,6 +195,48 @@ class MCPServer:
         result = dict(setup)
         result["match_id"] = self._registry.match_of(seat)
         return result
+
+    def _map_source_for(self, client: str | None) -> dict[str, Any]:
+        """Read the bound seat's prepared map bytes for the renderer."""
+        from ra2yr_agent.map_render.service import MAX_MAP_INPUT_BYTES
+        from ra2yr_agent.mcp.game_python import GamePythonError
+
+        if self._registry is None:
+            raise GamePythonError("map rendering is unavailable without a match registry")
+        try:
+            info = self._match_info_for(client)
+            seat = self._bound_seat(client)
+        except ToolError as error:
+            raise GamePythonError(error.message) from error
+        if seat is None:
+            raise GamePythonError("no game seat is bound: call connect_seat first")
+        map_info = info.get("map") if isinstance(info, Mapping) else None
+        expected = map_info.get("sha256") if isinstance(map_info, Mapping) else None
+        if (not isinstance(expected, str) or len(expected) != 64
+                or any(character not in "0123456789abcdef" for character in expected)):
+            raise GamePythonError(
+                "prepared map information is unavailable; re-prepare the match")
+        target = getattr(seat, "target", None)
+        if target is None:
+            raise GamePythonError(
+                "prepared map file is unavailable; re-prepare the match")
+        path = Path(target) / "spawnmap.ini"
+        try:
+            if path.is_symlink() or not path.is_file():
+                raise GamePythonError(
+                    "prepared map file is unavailable; re-prepare the match")
+            if path.stat().st_size > MAX_MAP_INPUT_BYTES:
+                raise GamePythonError("prepared map file exceeds the map-render budget")
+            data = path.read_bytes()
+        except OSError as error:
+            raise GamePythonError(f"cannot read prepared map file: {error}") from error
+        if hashlib.sha256(data).hexdigest() != expected:
+            raise GamePythonError(
+                "prepared map file no longer matches instance metadata; re-prepare the match")
+        match_id = info.get("match_id")
+        if not isinstance(match_id, str) or not match_id:
+            match_id = self._registry.match_of(seat)
+        return {"match_id": match_id, "map_sha256": expected, "map_bytes": data}
 
     def _seat_engine_ready(self, seat: Any) -> bool:
         """Whether the monitored process record says the game reached its service port."""
@@ -594,6 +637,7 @@ class MCPServer:
                     prepare_layout=session_workspace is None,
                     gate=self._gate_for(client),
                     match_info=lambda: self._match_info_for(client),
+                    map_source=lambda: self._map_source_for(client),
                     on_run_end=self._run_ended))
                 self._game_runners[runner_key] = entry
             runner = entry[2]

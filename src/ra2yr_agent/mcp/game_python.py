@@ -70,6 +70,7 @@ DOCS = {
     "event-mechanism-tests": (
         "事件机制测试用例",
         REPO_ROOT / "docs/engine/ui/event-mechanism-tests.md"),
+    "map-render": ("地图图像渲染", REPO_ROOT / "docs/engine/ui/map-render.md"),
 }
 
 
@@ -282,6 +283,7 @@ class GamePythonRunner:
                  events: Any | None = None, callbacks: Any | None = None,
                  client: str | None = None, prepare_layout: bool = True,
                  gate: Any | None = None, match_info: Any | None = None,
+                 map_source: Any | None = None,
                  max_runtime_s: float = MAX_RUNTIME_S,
                  rpc_timeout_s: float = RPC_TIMEOUT_S,
                  rpc_grace_s: float = RPC_GRACE_S,
@@ -294,6 +296,7 @@ class GamePythonRunner:
         self._port = port
         self._seat_gate = gate
         self._match_info = match_info
+        self._map_source = map_source
         self._events = events
         self._callbacks = callbacks
         self._client = client or "<anonymous>"
@@ -882,6 +885,15 @@ class GamePythonRunner:
             if not isinstance(info, Mapping):
                 raise GamePythonError("match information is unavailable")
             return info
+        if method == "map.render":
+            if self._map_source is None:
+                raise GamePythonError("map rendering is unavailable")
+            from ra2yr_agent.map_render.service import MapRenderError, render_map
+            try:
+                return render_map(self._port, self._workspace, params,
+                                  self._map_source)
+            except MapRenderError as error:
+                raise GamePythonError(str(error)) from error
         if method == "docs.list":
             return [{"name": name, "title": title} for name, (title, _path) in DOCS.items()]
         if method == "docs.read":

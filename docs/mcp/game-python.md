@@ -39,10 +39,12 @@ DSH 会话的工作目录就是工作区：由人创建并长期保留，`AGENTS
 ```text
 $RA2YR_AGENT_HOME/state/game_python/seats/<seat>/
 ├── scripts/
-└── lib/
+├── lib/
+├── inputs/maps/       # 按内容哈希复制的准备地图
+└── visual/maps/       # 每次 match 的地图 PNG
 ```
 
-`lib` 与 `helpers/` 在存在时都会加入 `sys.path`，脚本可以 `from your_module import ...`。`file` 是相对工作区的路径。
+`lib` 与 `helpers/` 在存在时都会加入 `sys.path`，脚本可以 `from your_module import ...`。`file` 是相对工作区的路径。`inputs/maps/<sha256>.map` 和 `visual/maps/<match_id>/` 由地图渲染按需创建；输出名、数量和体积受限制，详见[地图图像渲染](../engine/ui/map-render.md)。
 
 ## 运行句柄与后台作业
 
@@ -56,6 +58,9 @@ DSH 适配器（`dsh-ra2yr-agent/game-python`）把运行句柄接到 `ctx.jobs`
 
 ```python
 game.capabilities()
+game.match_info()
+game.map.render(mode="live")
+game.docs.read("map-render")
 ```
 
 ## 提示词约束
@@ -70,12 +75,12 @@ game.capabilities()
 
 ## 无席位时
 
-`game_python` 不要求先 `connect_seat` 或先开对局：`game.docs.*`、`game.capabilities()`、`game.events.*`、`game.callbacks.*` 与 `game.notify` 在无席位、无对局时也可用。事件订阅与回调注册应在 `connect_seat` 前完成：把注册语句保存在工作区脚本中，准备阶段用 `game_python(file=...)` 执行一次；注册只在当前 MCP 进程内按会话保存，MCP 重启或新会话后需要重跑脚本。绑定席位后、进入 `in_game` 前可调用 `game.match_info()` 读取本局准备信息；其他 `game.*` 调用在没有绑定席位时返回明确错误，在对局未进入 `in_game` 时由引擎端口拒绝。
+`game_python` 不要求先 `connect_seat` 或先开对局：`game.docs.*`、`game.capabilities()`、`game.events.*`、`game.callbacks.*` 与 `game.notify` 在无席位、无对局时也可用。事件订阅与回调注册应在 `connect_seat` 前完成：把注册语句保存在工作区脚本中，准备阶段用 `game_python(file=...)` 执行一次；注册只在当前 MCP 进程内按会话保存，MCP 重启或新会话后需要重跑脚本。绑定席位后、进入 `in_game` 前可调用 `game.match_info()` 读取本局准备信息，也可用 `game.map.render(mode="static")` 提取准备地图预览，或用 `layers=["buildings", "units", "markers"]` 绘制解析出的预置对象和起点；`rules` 可以按 cell/对象字段筛选并指定颜色与图层。其他 `game.*` 调用在没有绑定席位时返回明确错误，在对局未进入 `in_game` 时由引擎端口拒绝。
 
 ## 限制
 
 - 每个 run 使用独立 worker，命名空间只在本次运行内有效；
-- `observe`、`clock`、`events`、`callbacks`、`notify`、`commands`、`groups`、`ui`、`docs`；
+- `observe`、`clock`、`events`、`callbacks`、`notify`、`commands`、`groups`、`ui`、`docs`、`map`；
 - 文件访问限制在工作区；DSH 会话通过请求元数据提供工作目录时，`file` 与 `helpers/` 相对该目录解析；
 - 文档通过 `game.docs.read` 只读读取，不写入工作区；
 - 阻止 `subprocess`、`socket`、`ctypes` 等操作；
