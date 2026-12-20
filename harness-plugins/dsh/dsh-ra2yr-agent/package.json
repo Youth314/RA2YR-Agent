@@ -40,6 +40,9 @@
     "typecheck": "node build.mjs typecheck",
     "test": "node build.mjs test"
   },
+  "engines": {
+    "dsh": ">=0.3.0-rc.4 <0.3.0-rc.5"
+  },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"

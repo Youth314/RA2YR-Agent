@@ -5,7 +5,9 @@
  * The preset mounts its own tools and persona; prompt sections are still
  * assembled from every registered row, so sections owned by plugins the preset
  * does not carry (CodeGraph, other MCP servers, deliverable guidance) are
- * filtered out here by exact name.
+ * withdrawn here by exact name with empty text. Retirement notices and
+ * complete sections are preserved; a complete section outside the kept list
+ * cannot be removed and is reported once.
  *
  * @module dsh-ra2yr-agent
  */
@@ -13,13 +15,13 @@ import type { Context } from '@deepseek-ai/cordis';
 import z from '@deepseek-ai/schemastery';
 /** Cordis plugin name used by loader diagnostics. */
 export declare const name = "ra2yr-agent";
-/** Tool and agent registries drive the inherited-tool mask. */
+/** Profile tool registry is the activation prerequisite; sections match by name. */
 export declare const inject: string[];
 /** Resolved plugin config. */
 export interface Config {
     /** Preset whose Agents keep only this server's sections. */
     presetId: string;
-    /** Exact system-prompt section names that preset's Agents may carry. */
+    /** Exact system-prompt section names that preset's Agents may carry; other active sections are withdrawn. */
     keepSections: string[];
     /** Checkout root for preparation and legacy config compatibility; empty resolves from this module. */
     repoRoot: string;

@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { test } from 'node:test'
@@ -11,15 +10,12 @@ const installed = path => import(pathToFileURL(join(dshRoot, path)).href)
 
 test('the bundle patch composes with the real include loader',
   { skip: !dshRoot && 'run through build.mjs test --dsh-root <checkout>' }, async () => {
-  const { entryListSchema, applyEntryPatches } = await installed('vendor/include/lib/index.js')
-  const require = createRequire(join(dshRoot, 'vendor/include/package.json'))
-  const { load } = require('js-yaml')
-  const base = load(readFileSync(join(dshRoot, 'packages/bundle/base/cordis.patch.yml'), 'utf8'),
-    { schema: entryListSchema })
-  const patch = load(readFileSync(join(plugin, 'cordis.patch.yml'), 'utf8'),
-    { schema: entryListSchema })
+  const { applyEntryPatches, parseEntryYaml } = await installed('vendor/include/lib/index.js')
+  const base = parseEntryYaml(
+    readFileSync(join(dshRoot, 'packages/bundle/base/cordis.patch.yml'), 'utf8'))
+  const patch = parseEntryYaml(readFileSync(join(plugin, 'cordis.patch.yml'), 'utf8'))
   const warnings = []
-  const rows = applyEntryPatches([], [...base, ...patch], message => warnings.push(message))
+  const rows = applyEntryPatches([], [...base, ...patch], message => warnings.push(message)).data
   assert.deepEqual(warnings, [])
 
   // The DSH file sandbox keeps its default row so bash and writes stay confined.
@@ -42,6 +38,27 @@ test('the bundle patch composes with the real include loader',
   }
   const gamePython = plugins.find(row => row.id === 'ra2yr-game-python')
   assert.equal(gamePython.name, 'dsh-ra2yr-agent/game-python')
+  const native = plugins.find(row => row.id === 'tool-registry-native')
+  assert.ok(native, 'preset mounts its native tool root')
+  assert.equal(native.name, '@deepseek-ai/dsh-tool-registry-native')
+  assert.deepEqual(native.config.allow, [
+    'read',
+    'read_image',
+    'write',
+    'edit',
+    'glob',
+    'grep',
+    'bash',
+    'job_output',
+    'job_list',
+    'job_kill',
+    'web_search',
+    'web_fetch',
+    'mcp__ra2yr__connect_seat',
+    'mcp__ra2yr__game_python',
+  ])
+  assert.equal(plugins.find(row => row.id === 'tool-fs').config.applyPatch, false)
+  assert.notEqual(plugins.find(row => row.id === 'persona').config.complete, true)
   const web = plugins.find(row => row.id === 'tool-web').config
   assert.equal(web.search, true)
   assert.equal(web.fetch, true)

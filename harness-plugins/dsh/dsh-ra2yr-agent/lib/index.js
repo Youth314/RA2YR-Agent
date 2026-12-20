@@ -5,27 +5,27 @@
  * The preset mounts its own tools and persona; prompt sections are still
  * assembled from every registered row, so sections owned by plugins the preset
  * does not carry (CodeGraph, other MCP servers, deliverable guidance) are
- * filtered out here by exact name.
+ * withdrawn here by exact name with empty text. Retirement notices and
+ * complete sections are preserved; a complete section outside the kept list
+ * cannot be removed and is reported once.
  *
  * @module dsh-ra2yr-agent
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { commonSections, prepareFingerprint, prepareScope, prepareSections } from "./prepare-scope.js";
-import { scopeOf, scopeParentOf } from '@deepseek-ai/dsh-scope';
+import { commonSections, prepareFingerprint, prepareScope, prepareSections } from './prepare-scope.js';
 import z from '@deepseek-ai/schemastery';
-import { ConfigConflictError, ConfigLocationError, MANIFEST_NAME, defaultRepoRoot, prepareMode, readStatus, resolveConfigPath, saveConfig, targetDirectories } from "./config-surface.js";
-import { validateConfig } from "./config-validate.js";
-import { MAP_METHODS, mapReply } from "./map-rpc.js";
-import { MATCH_CHANNEL, MATCH_METHODS, configView, MatchJobRunner, matchResponse } from "./match-surface.js";
-import { PrepareRunner } from "./prepare-runner.js";
-import { prepareStageOrder } from "./prepare-progress.js";
-import { DEFAULT_KEPT_SECTIONS, selectSections } from "./sections.js";
-import { PresetToolMask } from "./tool-mask.js";
+import { ConfigConflictError, ConfigLocationError, MANIFEST_NAME, defaultRepoRoot, prepareMode, readStatus, resolveConfigPath, saveConfig, targetDirectories } from './config-surface.js';
+import { validateConfig } from './config-validate.js';
+import { MAP_METHODS, mapReply } from './map-rpc.js';
+import { MATCH_CHANNEL, MATCH_METHODS, configView, MatchJobRunner, matchResponse } from './match-surface.js';
+import { PrepareRunner } from './prepare-runner.js';
+import { prepareStageOrder } from './prepare-progress.js';
+import { DEFAULT_KEPT_SECTIONS, selectSections } from './sections.js';
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'ra2yr-agent';
-/** Tool and agent registries drive the inherited-tool mask. */
-export const inject = ['tools', 'agents'];
+/** Profile tool registry is the activation prerequisite; sections match by name. */
+export const inject = ['tools'];
 /** Schema with the defaults the loader applies before `apply` runs. */
 export const Config = z.object({
     presetId: z.string().default('ra2yr'),
@@ -53,38 +53,6 @@ const PREPARE_TIMEOUT_MS = 600_000;
 export function apply(ctx, config) {
     const composed = (agent) => ctx.get('agentPresets')?.composedPreset(agent.ctx);
     const inPreset = (preset) => preset === config.presetId;
-    // The profile root owns tools this preset does not carry (CodeGraph, web,
-    // skills, subagent control). A restriction at the Agent scope filters what it
-    // inherits while leaving the preset's own registrations in place.
-    const mask = new PresetToolMask({
-        presetId: config.presetId,
-        composed,
-        inheritedToolNames: (agent) => {
-            const scope = scopeOf(agent.ctx);
-            return scope === undefined
-                ? []
-                : ctx.tools.schemas(scopeParentOf(scope)).map(tool => tool.name);
-        },
-        restrict: (agent, allow) => agent.ctx.tools.restrict({ allow }),
-        warn: (message, error) => { ctx.logger.warn(message, error); },
-    });
-    ctx.on('agent/created', ({ agent }) => {
-        mask.reconcile(agent);
-        return undefined;
-    });
-    ctx.on('agent-preset/selected', () => {
-        mask.reconcileAll(ctx.agents.list());
-        return undefined;
-    });
-    ctx.on('tools/change', () => {
-        mask.reconcileAll(ctx.agents.list());
-        return undefined;
-    });
-    ctx.on('agent/disposed', ({ agent }) => {
-        mask.forget(agent);
-        return undefined;
-    });
-    ctx.effect(() => () => { mask.dispose(); }, 'ra2yr-agent.masks');
     const sourceKind = (message) => message?.source?.kind;
     const dropped = new Set([
         ...config.dropSources.filter(kind => kind !== ''),
@@ -124,12 +92,23 @@ export function apply(ctx, config) {
         return { ...decision, messages: kept };
     });
     // Sections are registered by the plugins that own them, so a game turn
-    // narrows them here: tools the preset does not mount must not be described.
+    // withdraws them here: tools the preset does not mount must not be described.
+    // A complete section survives the filter because assembly restores it as the
+    // sole prompt; warn once so an override outside this preset is visible.
+    const warnedComplete = new Set();
     ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
         const agent = context.agent;
         if (agent === undefined || !inPreset(composed(agent)))
             return next();
         const upstream = await next();
+        for (const section of upstream.sections) {
+            if (section.complete === true
+                && !config.keepSections.includes(section.name)
+                && !warnedComplete.has(section.name)) {
+                warnedComplete.add(section.name);
+                ctx.logger.warn(`dsh-ra2yr-agent: complete prompt section "${section.name}" overrides the ${config.presetId} preset prompt`);
+            }
+        }
         return { ...upstream, sections: selectSections(upstream.sections, config.keepSections) };
     }, { prepend: true });
     // The settings page reads through DSH's authenticated /api bridge: a route

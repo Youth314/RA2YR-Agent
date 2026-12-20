@@ -9,8 +9,8 @@
  * @module dsh-ra2yr-agent/prepare-runner
  */
 import { spawn } from 'node:child_process';
-import { hostLogger, newTraceId } from "./host-log.js";
-import { PrepareProgressTracker } from "./prepare-progress.js";
+import { hostLogger, newTraceId } from './host-log.js';
+import { PrepareProgressTracker } from './prepare-progress.js';
 /** How much of each stream is retained. */
 const TAIL_CHARS = 8192;
 const IDLE = {

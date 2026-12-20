@@ -8,9 +8,9 @@
  * @module dsh-ra2yr-agent/connection
  */
 import { Service } from '@deepseek-ai/cordis';
-import { Config as ConfigSchema } from "./config.js";
-import { open } from "./connector.js";
-import { createBridge } from "./bridge.js";
+import { Config as ConfigSchema } from './config.js';
+import { open } from './connector.js';
+import { createBridge } from './bridge.js';
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'ra2yr-connection';
 /** The bridge delivers through these services, so wait for them. */

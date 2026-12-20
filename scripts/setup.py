@@ -643,7 +643,7 @@ def main(argv: list[str] | None = None) -> int:
             code = run(command, home)
             if code or not args.install:
                 return code
-            return run(["dsh", "plugin", "add", str(PLUGIN), "--profile", args.profile], home)
+            return run(["dsh", "plugin", "--profile", args.profile, "add", str(PLUGIN)], home)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         print(f"Setup failed: {exc}", file=sys.stderr)
         return 1

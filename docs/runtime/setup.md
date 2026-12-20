@@ -13,7 +13,7 @@
 | WSL 网络 | 能把 WSL 的 `127.0.0.1` 转发到 Windows 游戏服务，例如 mirrored networking；默认 NAT 模式通常不可达 |
 | spawner | [CnCNet yr-patches 归档](https://github.com/CnCNet/yr-patches/releases/download/latest/yr-patches.zip)，本地保存为 ZIP；下文说明固定哈希 |
 | 地图 | 需自行准备包含 `[Map]` 和 `[Basic]` 的已解包纯 INI 地图；`.mmx`／`.yro` 容器不能直接使用 |
-| DSH（可选） | 单独安装的 DSH 及其依赖、Node.js 和 pnpm；需核对精确版本／commit，不能将依赖声明中的 `*` 理解为全版本兼容 |
+| DSH（可选） | 单独安装的 DSH 及其依赖、Node.js 和 pnpm；插件 `engines.dsh` 只放行 `>=0.3.0-rc.4 <0.3.0-rc.5`，需核对精确版本／commit，不能将依赖声明中的 `*` 或该范围理解为其他版本的兼容承诺 |
 
 请自行安装所需工具，可使用系统包管理器；setup 不自动执行 sudo、下载游戏或修改 shell 启动文件。安装包名随发行版变化，应按上表核对实际命令和版本；`doctor --stage build` 会报告缺失命令、protoc 版本及目标库。引擎 CMake 首次配置仍会获取固定提交的[独立 GoogleTest](https://github.com/google/googletest/archive/03597a01ee50ed33e9dfd640b249b4be3799d395.zip)，因此 vendor 完整不等于完全离线构建。
 
@@ -104,9 +104,9 @@ python3 scripts/setup.py --home "$HOME/ra2yr-agent-data" verify --json
 
 ### 兼容基线
 
-插件的 peerDependencies 尚未声明可靠的兼容版本区间。部署时应记录 DSH 精确 commit、未提交修改及 Node／pnpm 版本，针对该组合执行插件构建、类型检查与测试，再验收 Host 中的 bundle 激活、设置页及工具／提示词边界。仅能打开 DSH 页面，或通过离线 MCP 握手，不代表整个组合已验收。插件和游戏实机验收见[DSH 验证说明](../plugin/README.md#验证)。
+插件 `package.json` 的 `engines.dsh` 声明 `>=0.3.0-rc.4 <0.3.0-rc.5`，只放行本次验收的 `0.3.0-rc.4` 预发行版本；该范围不是其他版本的兼容承诺，也无法表达同版本号下不同的 checkout commit。部署时应记录 DSH 精确 commit、未提交修改及 Node／pnpm 版本，针对该组合执行插件构建、类型检查与测试，再验收 Host 中的 bundle 激活、设置页及工具／提示词边界。仅能打开 DSH 页面，或通过离线 MCP 握手，不代表整个组合已验收。插件和游戏实机验收见[DSH 验证说明](../plugin/README.md#验证)。
 
-已验证的构建／离线测试组合为 DSH commit `687f282e8625c6b8d11ff58211a90524be2e4317`（无已跟踪源码修改）、Node.js `24.22.0`、pnpm `11.28.5`：插件三套类型检查、构建与 163 个 Node 测试通过。该记录不是实际 Host、GUI 或游戏兼容验收，也不是最低版本承诺；其他组合需重新检查。
+已验证的构建／离线测试组合为 DSH `0.3.0-rc.4`、commit `9e7a0955611d0ce6ad198b8b750cbb90ee1d120b`（无已跟踪源码修改）、Node.js `24.24.0`、pnpm `11.28.5`：插件三套类型检查、构建与 191 个 Node 测试通过。该记录不是实际 Host、GUI 或游戏兼容验收，也不是最低版本承诺；其他组合需重新检查。
 
 将所选 DSH checkout 的绝对路径设置到仅当前 shell 使用的变量，先在该 checkout 按 DSH 自身说明安装依赖并构建其类型声明。下面的命令会从该目录使用构建工具，不联网安装、不修改它的源码或 node_modules：
 
