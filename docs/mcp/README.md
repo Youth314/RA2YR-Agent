@@ -48,6 +48,10 @@ stdio MCP 服务发布固定 11 个工具：6 个生命周期工具、`game_pyth
 
 服务把每个席位的原始游戏事件送入会话级事件账本；模型在 `game_python` 中用 `game.events.subscribe` 订阅、用 `game.events.poll` 按游标读取、用 `game.callbacks.register` 为事件注册工作区脚本（命中时在独立 worker 中运行）、用 `game.notify` 主动通知。命中订阅或主动通知时，服务走 MCP 的 `notifications/message`，`logger` 为 `ra2yr.notices`；事件账本本身不会自动唤醒模型。`game.notify(..., urgent=True)` 会请求宿主立即提醒；当前 DSH 宿主会取消当前模型回合并立即投递，可能打断工具调用，普通事件应保持默认 `urgent=False`。事件订阅与回调注册可在 `connect_seat` 前完成：把注册语句保存在工作区脚本中，准备阶段用 `game_python(file=...)` 执行；注册状态只在当前 MCP 进程内按会话保存，MCP 重启或新会话后需重跑脚本。事件的产生、字段与覆盖范围见[事件推送](../engine/events.md)。
 
+## 事件时间线
+
+每个 `connect_seat` 成功后的席位绑定周期还会把原始游戏事件写入会话工作区的 `events/<capture_id>.jsonl`。时间线由 MCP 服务在事件入口直接写入，独立于订阅、回调和内存事件账本，不会自动唤醒模型或新增工具；重绑、席位接管、对局清理和服务关闭会结束当前文件。文件位置、记录格式、完整性与读取方式见[事件时间线](event-timeline.md)。
+
 ## 端到端测试
 
 真实 MCP 进程、对局生命周期与 `game_python` 的联调见[端到端测试](e2e-testing.md)。

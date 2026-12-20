@@ -30,7 +30,7 @@ flowchart LR
 | 文档 | 职责 | 代码 |
 | --- | --- | --- |
 | [engine/](engine/README.md) | 与游戏进程的连接、观测刷新、事件接收 | `src/ra2yr_agent/engine_port/`、`src/ra2yr_agent/engine/` |
-| [mcp/](mcp/README.md) | 传输、固定工具表、事件账本与 game_python 执行 | `src/ra2yr_agent/mcp/` |
+| [mcp/](mcp/README.md) | 传输、固定工具表、事件账本、事件时间线与 game_python 执行 | `src/ra2yr_agent/mcp/` |
 | [plugin/](plugin/README.md) | 把 MCP 服务接入 Harness，投递事件 | `harness-plugins/dsh/` |
 | [runtime/](runtime/README.md) | 构建、准备、启动、窗口化、进程清理 | `scripts/`、`src/ra2yr_agent/runtime/` |
 | [地图图像渲染](engine/ui/map-render.md) | 地图场景、样式、Pillow 光栅化与工作区输出 | `src/ra2yr_agent/map_render/` |
