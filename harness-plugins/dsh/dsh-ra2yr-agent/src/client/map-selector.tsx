@@ -1,4 +1,4 @@
-import { Button, Input } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Input } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { useEffect, useState } from 'react'
 import type { MapEntry } from '../map-types'
 import type { ClientRpc } from './index'

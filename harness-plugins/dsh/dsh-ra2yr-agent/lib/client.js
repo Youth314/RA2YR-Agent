@@ -4,7 +4,7 @@ window.__ModuleLoader__.load({
 		var module = { exports: {} };
 		var exports = module.exports;
 		Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
-		let _deepseek_ai_dsh_client_ui_primitives = require("@deepseek-ai/dsh-client-ui-primitives");
+		let _deepseek_ai_dsh_client_ui_primitives_client = require("@deepseek-ai/dsh-client-ui-primitives/client");
 		let react = require("react");
 		let react_jsx_runtime = require("react/jsx-runtime");
 		//#region src/client/map-selector.tsx
@@ -104,14 +104,14 @@ window.__ModuleLoader__.load({
 								opacity: .65
 							},
 							children: "地图目录（绝对路径）"
-						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Input, {
 							value: directory,
 							placeholder: "留空则使用手工地图路径",
 							onChange: (event) => {
 								onDirectoryChange(event.target.value);
 							}
 						})]
-					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Button, {
 						variant: "outline",
 						size: "sm",
 						disabled: directory === "" || loading,
@@ -153,7 +153,7 @@ window.__ModuleLoader__.load({
 							flex: "1 1 250px",
 							minWidth: 0
 						},
-						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Input, {
 							"aria-label": "搜索地图",
 							value: search,
 							placeholder: "搜索名称或文件名",
@@ -171,7 +171,7 @@ window.__ModuleLoader__.load({
 							children: loading ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: "正在扫描地图…" }) : filtered.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 								style: { opacity: .65 },
 								children: maps.length === 0 ? "没有可选地图。可在下方手工填写路径。" : "没有匹配的地图。"
-							}) : filtered.map((map) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+							}) : filtered.map((map) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(_deepseek_ai_dsh_client_ui_primitives_client.Button, {
 								variant: map.path === mapPath ? "primary" : "ghost",
 								size: "sm",
 								"aria-pressed": map.path === mapPath,
@@ -258,7 +258,7 @@ window.__ModuleLoader__.load({
 							opacity: .65
 						},
 						children: "所选地图文件（也可手工填写绝对路径）"
-					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Input, {
 						value: mapPath,
 						onChange: (event) => {
 							onSelect(event.target.value);
@@ -449,7 +449,7 @@ window.__ModuleLoader__.load({
 			const copy = (0, react.useCallback)(async (token, text) => {
 				setFlash({
 					token,
-					ok: await (0, _deepseek_ai_dsh_client_ui_primitives.writeClipboard)(text)
+					ok: await (0, _deepseek_ai_dsh_client_ui_primitives_client.writeClipboard)(text)
 				});
 				if (flashTimer.current !== null) window.clearTimeout(flashTimer.current);
 				flashTimer.current = window.setTimeout(() => {
@@ -679,7 +679,7 @@ window.__ModuleLoader__.load({
 					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("code", {
 						style: CODE,
 						children: key
-					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Button, {
 						variant: "ghost",
 						size: "sm",
 						onClick: () => {
@@ -721,7 +721,7 @@ window.__ModuleLoader__.load({
 								},
 								children: status === null ? loading ? "读取中…" : "未读取到状态" : status.config.exists ? `${status.config.map ?? "未选择地图"} · ${status.config.players} 名玩家` : "配置文件不存在"
 							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Button, {
 								variant: "ghost",
 								size: "sm",
 								disabled: busy,
@@ -799,7 +799,7 @@ window.__ModuleLoader__.load({
 								gap: 8,
 								fontSize: 12
 							},
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.StateDot, { state: jobDot(job) }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: job.message === void 0 || job.message === "" ? `${JOB_LABEL[job.kind]}${job.state === "running" ? "进行中…" : "失败"}` : job.message })]
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.StateDot, { state: jobDot(job) }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: job.message === void 0 || job.message === "" ? `${JOB_LABEL[job.kind]}${job.state === "running" ? "进行中…" : "失败"}` : job.message })]
 						})
 					}),
 					status !== null && matches.length === 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Card, {
@@ -812,7 +812,7 @@ window.__ModuleLoader__.load({
 								gap: 8,
 								flexWrap: "wrap"
 							},
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Button, {
 								variant: "primary",
 								size: "sm",
 								disabled: actionsLocked || !configReady,
@@ -838,7 +838,7 @@ window.__ModuleLoader__.load({
 									gap: 6,
 									flexWrap: "wrap"
 								},
-								children: matches.map((candidate) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+								children: matches.map((candidate) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Button, {
 									variant: candidate.id === match.id ? "primary" : "outline",
 									size: "sm",
 									onClick: () => {
@@ -861,7 +861,7 @@ window.__ModuleLoader__.load({
 										style: CODE,
 										title: match.id,
 										children: shortId(match.id)
-									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Button, {
 										variant: "ghost",
 										size: "sm",
 										onClick: () => {
@@ -873,7 +873,7 @@ window.__ModuleLoader__.load({
 							}),
 							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row$1, {
 								label: "状态",
-								children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+								children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Tag, {
 									tone: stateTone(match.state),
 									children: MATCH_STATE_LABEL[match.state]
 								})
@@ -927,7 +927,7 @@ window.__ModuleLoader__.load({
 												gap: 6,
 												flexWrap: "wrap"
 											},
-											children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+											children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Tag, {
 												tone: stateTone(seat.state),
 												children: SEAT_STATE_LABEL[seat.state]
 											}), seat.message === void 0 || seat.message === "" ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
@@ -951,7 +951,7 @@ window.__ModuleLoader__.load({
 								},
 								children: [
 									live ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
-										/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+										/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Button, {
 											variant: "outline",
 											size: "sm",
 											disabled: actionsLocked,
@@ -960,7 +960,7 @@ window.__ModuleLoader__.load({
 											},
 											children: jobRunning && job?.kind === "stop" ? "停止中…" : "停止"
 										}),
-										(stopFailed || live) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+										(stopFailed || live) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Button, {
 											variant: "outline",
 											size: "sm",
 											disabled: actionsLocked,
@@ -976,7 +976,7 @@ window.__ModuleLoader__.load({
 											},
 											children: "启动进行中，MCP 顺序执行，无法中断；结束后可再停止。"
 										})
-									] }) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+									] }) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Button, {
 										variant: "primary",
 										size: "sm",
 										disabled: actionsLocked || !configReady,
@@ -985,7 +985,7 @@ window.__ModuleLoader__.load({
 										},
 										children: jobRunning && job?.kind === "start" ? "启动中…" : "启动"
 									}),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Button, {
 										variant: "outline",
 										size: "sm",
 										disabled: actionsLocked || !configReady,
@@ -1012,7 +1012,7 @@ window.__ModuleLoader__.load({
 									borderTop: "1px solid rgba(128,128,128,0.2)",
 									paddingTop: 8
 								},
-								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Button, {
 									variant: "ghost",
 									size: "sm",
 									disabled: keysLoading || busy,
@@ -1778,19 +1778,19 @@ window.__ModuleLoader__.load({
 		/** A dropdown that matches the surrounding DSH controls. */
 		function Picker({ value, label, options, disabled, onChange }) {
 			const [open, setOpen] = (0, react.useState)(false);
-			return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Menu, {
+			return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Menu, {
 				open,
 				onClose: () => {
 					setOpen(false);
 				},
-				anchor: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+				anchor: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(_deepseek_ai_dsh_client_ui_primitives_client.Button, {
 					variant: "ghost",
 					size: "sm",
 					disabled,
 					onClick: () => {
 						setOpen((next) => !next);
 					},
-					children: [label, /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconChevronDownOutlineRegular, {})]
+					children: [label, /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.IconChevronDownOutlineRegular, {})]
 				}),
 				items: options.map((option) => ({
 					id: option.id,
@@ -1870,7 +1870,7 @@ window.__ModuleLoader__.load({
 							alignItems: "center",
 							gap: 4
 						},
-						children: [label, /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+						children: [label, /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Button, {
 							variant: "ghost",
 							size: "sm",
 							onClick: () => {
@@ -2034,11 +2034,7 @@ window.__ModuleLoader__.load({
 			["resizable", "可缩放"]
 		];
 		/** Cordis services this browser half needs. */
-		const inject = [
-			"slots",
-			"connection",
-			"sessions"
-		];
+		const inject = ["slots", "connection"];
 		/** Read a nested object without trusting its shape. */
 		function group(source, key) {
 			const value = source[key];
@@ -2105,7 +2101,7 @@ window.__ModuleLoader__.load({
 						opacity: .65
 					},
 					children: label
-				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Input, {
 					type: numeric === true ? "number" : "text",
 					value,
 					...placeholder === void 0 ? {} : { placeholder },
@@ -2152,7 +2148,7 @@ window.__ModuleLoader__.load({
 							flex: 1,
 							accentColor: "#3b82f6"
 						}
-					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Input, {
 						type: "number",
 						step,
 						value,
@@ -2477,7 +2473,7 @@ window.__ModuleLoader__.load({
 								},
 								children: status === null ? "读取中…" : `${status.ready.startReady ? "已准备" : status.ready.configLoadable ? "已配置，未准备" : "配置不完整"}${manifest?.exists === true ? ` · ${manifest.fileCount ?? 0} 个文件` : ""} · 修订 ${shortRevision(status.revision)}`
 							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Button, {
 								variant: "ghost",
 								size: "sm",
 								onClick: () => {
@@ -2655,7 +2651,7 @@ window.__ModuleLoader__.load({
 										children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 											style: { color: "#e5484d" },
 											children: "已有玩家超出地图容量或出生点无效，准备前请调整。"
-										}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+										}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Button, {
 											variant: "outline",
 											size: "sm",
 											onClick: () => {
@@ -2697,7 +2693,7 @@ window.__ModuleLoader__.load({
 												gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))",
 												gap: "8px 16px"
 											},
-											children: SPAWN_BOOLS.map(([key, label, fallback]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Checkbox, {
+											children: SPAWN_BOOLS.map(([key, label, fallback]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Checkbox, {
 												label,
 												checked: spawn[key] === void 0 ? fallback : spawn[key] === true,
 												onChange: (next) => {
@@ -2764,7 +2760,7 @@ window.__ModuleLoader__.load({
 												instances === null ? "target_dir" : "instances 列表",
 												"）； 准备与启动仍然可用，转换为目录池后只需维护一个根路径。"
 											]
-										}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+										}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Button, {
 											variant: "outline",
 											size: "sm",
 											onClick: enablePool,
@@ -2811,7 +2807,7 @@ window.__ModuleLoader__.load({
 										gridTemplateColumns: "repeat(auto-fill, minmax(160px, 1fr))",
 										gap: "8px 16px"
 									},
-									children: DISPLAY_BOOLS.map(([key, label]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Checkbox, {
+									children: DISPLAY_BOOLS.map(([key, label]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Checkbox, {
 										label,
 										checked: display[key] !== false,
 										onChange: (next) => {
@@ -2902,7 +2898,7 @@ window.__ModuleLoader__.load({
 							paddingTop: 12
 						},
 						children: [
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Button, {
 								variant: "ghost",
 								size: "sm",
 								onClick: () => {
@@ -2910,7 +2906,7 @@ window.__ModuleLoader__.load({
 								},
 								children: advanced ? "收起高级配置" : "展开高级配置"
 							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Button, {
 								variant: "ghost",
 								size: "sm",
 								onClick: toggleJsonView,
@@ -2923,7 +2919,7 @@ window.__ModuleLoader__.load({
 									marginLeft: "auto"
 								},
 								children: [
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Button, {
 										variant: "outline",
 										size: "sm",
 										disabled: busy,
@@ -2932,7 +2928,7 @@ window.__ModuleLoader__.load({
 										},
 										children: busy ? "处理中…" : "重新读取"
 									}),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Button, {
 										variant: "outline",
 										size: "sm",
 										disabled: busy || status === null || job?.state === "running" || slotsMismatch,
@@ -2941,7 +2937,7 @@ window.__ModuleLoader__.load({
 										},
 										children: job?.state === "running" ? "准备中…" : "准备游戏"
 									}),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Button, {
 										variant: "primary",
 										size: "sm",
 										disabled: busy || status === null,

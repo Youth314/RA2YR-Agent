@@ -9,7 +9,7 @@
  *
  * @module dsh-ra2yr-agent/config-validate
  */
-import { SERVICE_PORT_BASE, SLOT_INTS, SLOT_KINDS, SPAWN_FIELDS, SPAWN_SLOTS, UDP_PORT_BASE } from "./spawn-fields.generated.js";
+import { SERVICE_PORT_BASE, SLOT_INTS, SLOT_KINDS, SPAWN_FIELDS, SPAWN_SLOTS, UDP_PORT_BASE } from './spawn-fields.generated.js';
 /** Required top-level keys; preparation refuses a file without all of them. */
 export const REQUIRED_KEYS = [
     'source_dir',

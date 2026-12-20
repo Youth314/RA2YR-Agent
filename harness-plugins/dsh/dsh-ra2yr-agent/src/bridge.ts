@@ -74,7 +74,9 @@ export interface Bridge {
 
 export function createBridge(ctx: Context, config: BridgeConfig): Bridge {
   const pending = new PendingQueue(config.maxPending)
-  let owner: Agent | undefined
+  // The bound session id, not its Agent: a disposed Agent must not receive
+  // later batches. Delivery resolves the live Agent for this id each time.
+  let ownerId: string | undefined
   // One queue per targeted session: a seat's events belong to its holder, and a
   // seat transfer must not leak the previous holder's backlog into the new one.
   const channels = new Map<string, { queue: PendingQueue, route: RouteState }>()
@@ -96,13 +98,12 @@ export function createBridge(ctx: Context, config: BridgeConfig): Bridge {
     return found
   }
 
-  const agentFor = (id: string): Agent | undefined =>
-    ctx.agents.list().find(candidate => String(candidate.session.id) === id)
+  const agentFor = (id: string): Agent | undefined => ctx.agents.get(SessionId(id))
 
   const target = (): Agent | undefined => {
     const explicit = config.targetSession.trim()
     if (explicit !== '') return ctx.agents.get(SessionId(explicit))
-    return owner
+    return ownerId === undefined ? undefined : ctx.agents.get(SessionId(ownerId))
   }
 
   const render = (entries: readonly QueueEntry[]): string =>
@@ -165,14 +166,15 @@ export function createBridge(ctx: Context, config: BridgeConfig): Bridge {
     const queue = routed?.queue ?? pending
     if (queue.size === 0) return decision
     if (routed === undefined && agent !== target()) return decision
-    return { kind: 'enter', messages: [...decision.messages, message(queue.drain(), false)] }
+    return { ...decision, messages: [...decision.messages, message(queue.drain(), false)] }
   })
 
   // A new binding starts clean: anything queued before connect_seat describes a
   // match this session has not observed, and stale notices mislead.
   const setOwner = (agent: unknown): void => {
-    owner = (agent as Agent | undefined) ?? undefined
-    const routed = owner === undefined ? undefined : channels.get(String(owner.session.id))
+    const bound = (agent as Agent | undefined) ?? undefined
+    ownerId = bound === undefined ? undefined : String(bound.session.id)
+    const routed = ownerId === undefined ? undefined : channels.get(ownerId)
     if (routed !== undefined && routed.queue.size !== 0) {
       const dropped = routed.queue.count
       routed.queue.drain()

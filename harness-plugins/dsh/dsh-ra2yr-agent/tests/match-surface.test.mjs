@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-// The plugin entry needs only schema construction, the sandbox policy service
-// shape and scope lookups from DSH. Stub those dependencies, not the plugin.
+// The plugin entry needs only schema construction and the sandbox policy
+// service shape from DSH. Stub those dependencies, not the plugin.
 const hooks = registerHooks({
   resolve(specifier, context, nextResolve) {
     const source = specifier === '@deepseek-ai/schemastery'
@@ -15,9 +15,7 @@ const hooks = registerHooks({
         ? 'export class SandboxPolicyService { static inject = ["sessionProjections"] }'
         : specifier === '@deepseek-ai/cordis'
           ? 'export const resolveConfig = (runtime, value) => value;'
-          : specifier === '@deepseek-ai/dsh-scope'
-            ? 'export const scopeOf = ctx => ctx.scope; export const scopeParentOf = scope => scope.parent;'
-            : null
+          : null
     return source === null ? nextResolve(specifier, context)
       : { url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true }
   },
@@ -122,22 +120,13 @@ function mount(connection) {
     inject: (_services, callback) => { callback(context) },
     get: name => (name === 'ra2yrConnection' ? connection : undefined),
     logger: { info() {}, warn() {}, error() {} },
-    tools: { schemas: () => [], guard: () => () => {} },
-    agents: { list: () => [] },
-    sessionProjections: { register() {} },
-    systemPrompt: { context: () => {} },
-    workingDirectory: { get: () => undefined },
     connection: { fetch: { register: route => { routes.set(route.path, route.fetch); return () => {} } } },
   }
   apply(context, {
     repoRoot: '',
     presetId: 'ra2yr',
-    hostPresetId: 'ra2yr-host',
-    toolPrefix: 'mcp__ra2yr__',
     keepSections: [],
-    hostKeepSections: [],
     dropSources: [],
-    denyInHost: [],
   })
   return async (method, payload = {}) => {
     const path = `/api/ra2yr-match/${method}`

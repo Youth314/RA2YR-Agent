@@ -15,7 +15,7 @@
  * @module dsh-ra2yr-agent/client
  */
 
-import { Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { type ReactNode, useCallback, useEffect, useState } from 'react'
 import { MapSelector } from './map-selector'
 import { MatchPanel } from './match-panel'
@@ -481,7 +481,7 @@ export interface ClientRpc {
 }
 
 /** Cordis services this browser half needs. */
-export const inject = ['slots', 'connection', 'sessions']
+export const inject = ['slots', 'connection']
 
 /** Component props injected by the slot registration. */
 interface ConfigSectionProps {

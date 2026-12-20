@@ -5,10 +5,14 @@
 # preset's own composition), so a row mounted inside the preset would open its
 # own child process. The connection therefore lives at the profile root and is
 # published as a service; the preset mounts a `tools` row that publishes the
-# subset it may see. Tools registered at the profile root (CodeGraph, skills,
-# subagent control) are still inherited, so the root row masks them down to the
-# preset's own set; a session without a `tools` row sees no game tools at all.
-# The preset mounts its own web tools because the Web app disables the root row.
+# subset it may see.
+#
+# The preset installs its own native tool root whose exact `allow` list limits
+# the model-facing tool face to the names below, independent of tools inherited
+# from the profile root (CodeGraph, skills, subagent control, other MCP). A new
+# model tool must be added to `allow` together with its guidance section in
+# `src/sections.ts` and the tests. The preset mounts its own web tools because
+# the Web app disables the root row.
 #
 # Match lifecycle (register/start/stop/keys) is driven by the settings page on
 # that same connection, so the agent-facing list carries no lifecycle tools.
@@ -62,8 +66,30 @@
             name: '@deepseek-ai/dsh-agent-instructions'
             config:
               maxBytes: 65536
+          - id: tool-registry-native
+            name: '@deepseek-ai/dsh-tool-registry-native'
+            config:
+              # Exact model tool face; keep aligned with src/sections.ts and tests.
+              allow:
+                - read
+                - read_image
+                - write
+                - edit
+                - glob
+                - grep
+                - bash
+                - job_output
+                - job_list
+                - job_kill
+                - web_search
+                - web_fetch
+                - mcp__ra2yr__connect_seat
+                - mcp__ra2yr__game_python
           - id: tool-fs
             name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              # Keep the preset's curated tool face; DSH 0.3 defaults this to the edit setting.
+              applyPatch: false
           - id: tool-fs-search
             name: '@deepseek-ai/dsh-tool-fs-search'
             config:

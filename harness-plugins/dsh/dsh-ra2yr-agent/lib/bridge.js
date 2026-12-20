@@ -17,7 +17,9 @@ import { readEnvelope } from './notice.js';
 import { advanceRoute } from './route-state.js';
 export function createBridge(ctx, config) {
     const pending = new PendingQueue(config.maxPending);
-    let owner;
+    // The bound session id, not its Agent: a disposed Agent must not receive
+    // later batches. Delivery resolves the live Agent for this id each time.
+    let ownerId;
     // One queue per targeted session: a seat's events belong to its holder, and a
     // seat transfer must not leak the previous holder's backlog into the new one.
     const channels = new Map();
@@ -38,12 +40,12 @@ export function createBridge(ctx, config) {
         }
         return found;
     };
-    const agentFor = (id) => ctx.agents.list().find(candidate => String(candidate.session.id) === id);
+    const agentFor = (id) => ctx.agents.get(SessionId(id));
     const target = () => {
         const explicit = config.targetSession.trim();
         if (explicit !== '')
             return ctx.agents.get(SessionId(explicit));
-        return owner;
+        return ownerId === undefined ? undefined : ctx.agents.get(SessionId(ownerId));
     };
     const render = (entries) => `[${config.serverName}] ${String(entries.length)} 类事件\n${JSON.stringify(entries)}`;
     /** Deliver through the subagent service when a settled child is targeted. */
@@ -103,13 +105,14 @@ export function createBridge(ctx, config) {
             return decision;
         if (routed === undefined && agent !== target())
             return decision;
-        return { kind: 'enter', messages: [...decision.messages, message(queue.drain(), false)] };
+        return { ...decision, messages: [...decision.messages, message(queue.drain(), false)] };
     });
     // A new binding starts clean: anything queued before connect_seat describes a
     // match this session has not observed, and stale notices mislead.
     const setOwner = (agent) => {
-        owner = agent ?? undefined;
-        const routed = owner === undefined ? undefined : channels.get(String(owner.session.id));
+        const bound = agent ?? undefined;
+        ownerId = bound === undefined ? undefined : String(bound.session.id);
+        const routed = ownerId === undefined ? undefined : channels.get(ownerId);
         if (routed !== undefined && routed.queue.size !== 0) {
             const dropped = routed.queue.count;
             routed.queue.drain();

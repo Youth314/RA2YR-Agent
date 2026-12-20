@@ -13,9 +13,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { renderConfig } from "./config-validate.js";
-import { PLAYER_COLORS } from "./palette.js";
-import { SPAWN_SLOTS } from "./spawn-fields.generated.js";
+import { renderConfig } from './config-validate.js';
+import { PLAYER_COLORS } from './palette.js';
+import { SPAWN_SLOTS } from './spawn-fields.generated.js';
 /** Environment variable naming the config file; mirrors the Python runtime. */
 export const CONFIG_ENV = 'RA2YR_GAME_CONFIG';
 /** Runtime location variables that must survive the MCP parent's environment scrub. */

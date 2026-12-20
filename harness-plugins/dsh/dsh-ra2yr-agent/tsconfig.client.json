@@ -28,7 +28,10 @@
         "node_modules/@types/react-dom/index.d.ts"
       ],
       "@deepseek-ai/dsh-client-ui-primitives": [
-        "packages/client/ui-primitives/lib/types/index.d.ts"
+        "packages/client/ui-primitives/lib/types/client/index.d.ts"
+      ],
+      "@deepseek-ai/dsh-client-ui-primitives/client": [
+        "packages/client/ui-primitives/lib/types/client/index.d.ts"
       ]
     }
   },

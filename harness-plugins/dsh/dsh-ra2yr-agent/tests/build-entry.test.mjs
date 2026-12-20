@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import test from 'node:test'
 
 const plugin = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -98,18 +98,28 @@ test('test action builds then runs tests without shell glob expansion', t => {
   assert.deepEqual(f.calls().map(call => call.tool), ['tsdown', 'tsc'])
 })
 
-test('checked-in build configuration contains only checkout-relative resolution paths', () => {
+test('checked-in build configuration contains only checkout-relative resolution paths', async () => {
   for (const name of ['tsconfig.json', 'tsconfig.client.json']) {
     const { compilerOptions } = JSON.parse(readFileSync(join(plugin, name), 'utf8'))
     for (const path of [...Object.values(compilerOptions.paths).flat(), ...(compilerOptions.typeRoots ?? [])]) {
       assert.match(path, /^(vendor|packages|node_modules)\//)
     }
   }
+  const clientConfig = JSON.parse(readFileSync(join(plugin, 'tsconfig.client.json'), 'utf8'))
+  assert.deepEqual(clientConfig.compilerOptions.paths['@deepseek-ai/dsh-client-ui-primitives/client'], [
+    'packages/client/ui-primitives/lib/types/client/index.d.ts',
+  ])
   const pkg = JSON.parse(readFileSync(join(plugin, 'package.json'), 'utf8'))
   assert.deepEqual(pkg.scripts, Object.fromEntries(['build', 'typecheck', 'test'].map(name => [name, `node build.mjs ${name}`])))
+  assert.equal(pkg.engines?.dsh, '>=0.3.0-rc.4 <0.3.0-rc.5')
   assert.deepEqual(pkg.exports['./game-python'], {
     types: './lib/game-python.d.ts',
     default: './lib/game-python.js',
   })
   assert.ok(pkg.peerDependencies['@deepseek-ai/dsh-jobs'])
+  const [{ deps }] = (await import(pathToFileURL(join(plugin, 'tsdown.config.mjs')).href)).default
+  for (const specifier of ['@deepseek-ai/dsh-client-ui-primitives', '@deepseek-ai/dsh-client-ui-primitives/client']) {
+    assert.ok(deps.neverBundle.includes(specifier), specifier)
+    assert.equal(deps.alwaysBundle(specifier), false, specifier)
+  }
 })

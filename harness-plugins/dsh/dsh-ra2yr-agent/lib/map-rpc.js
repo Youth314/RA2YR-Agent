@@ -1,5 +1,5 @@
-import { readMapSlots } from "./config-surface.js";
-import { readMapPreview, scanMaps } from "./map-catalog.js";
+import { readMapSlots } from './config-surface.js';
+import { readMapPreview, scanMaps } from './map-catalog.js';
 /** The same list drives host route registration and map request dispatch. */
 export const MAP_METHODS = [
     'ra2yr-config/map', 'ra2yr-config/maps', 'ra2yr-config/map-preview',

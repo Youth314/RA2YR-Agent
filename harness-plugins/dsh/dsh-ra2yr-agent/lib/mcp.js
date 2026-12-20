@@ -6,6 +6,6 @@
  *
  * @module dsh-ra2yr-agent/mcp
  */
-export { apply, inject, name } from "./tools.js";
-export { Config } from "./config.js";
-export { readEnvelope } from "./notice.js";
+export { apply, inject, name } from './tools.js';
+export { Config } from './config.js';
+export { readEnvelope } from './notice.js';

@@ -15,7 +15,7 @@ import { randomUUID } from 'node:crypto';
 import { HarnessError } from '@deepseek-ai/dsh-llm';
 import { TOOL_ABORTED, defineTool } from '@deepseek-ai/dsh-tools';
 import z from '@deepseek-ai/schemastery';
-import { publicName } from "./tools.js";
+import { publicName } from './tools.js';
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'ra2yr-game-python';
 /** The preset publishes this row only after the shared connection and tools exist. */

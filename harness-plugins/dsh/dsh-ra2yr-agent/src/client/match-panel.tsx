@@ -18,7 +18,7 @@
  * @module dsh-ra2yr-agent/client/match-panel
  */
 
-import { Button, StateDot, Tag, writeClipboard, type TagTone } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, StateDot, Tag, writeClipboard, type TagTone } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import type { ClientRpc } from './index'
 import type {

@@ -236,7 +236,7 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(self.main("init"), 0)
         dsh_root = self.base / "DSH checkout"
         build = ["node", str(setup.PLUGIN / "build.mjs"), "build", "--dsh-root", str(dsh_root)]
-        install = ["dsh", "plugin", "add", str(setup.PLUGIN), "--profile", "test-profile"]
+        install = ["dsh", "plugin", "--profile", "test-profile", "add", str(setup.PLUGIN)]
         args = ["plugin", "--dsh-root", str(dsh_root)]
         with patch.object(setup, "run", return_value=0) as run:
             self.assertEqual(self.main(*args), 0)

@@ -5,7 +5,9 @@
  * The preset mounts its own tools and persona; prompt sections are still
  * assembled from every registered row, so sections owned by plugins the preset
  * does not carry (CodeGraph, other MCP servers, deliverable guidance) are
- * filtered out here by exact name.
+ * withdrawn here by exact name with empty text. Retirement notices and
+ * complete sections are preserved; a complete section outside the kept list
+ * cannot be removed and is reported once.
  *
  * @module dsh-ra2yr-agent
  */
@@ -17,11 +19,9 @@ import { commonSections, prepareFingerprint, prepareScope, prepareSections } fro
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { scopeOf, scopeParentOf } from '@deepseek-ai/dsh-scope'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-system-prompt'
-import type {} from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { ConfigConflictError, ConfigLocationError, MANIFEST_NAME, defaultRepoRoot,
   prepareMode, readStatus, resolveConfigPath, saveConfig,
@@ -33,19 +33,18 @@ import { MATCH_CHANNEL, MATCH_METHODS, configView, type MatchConfigSnapshot,
 import { type PreparePlan, PrepareRunner } from './prepare-runner.ts'
 import { prepareStageOrder } from './prepare-progress.ts'
 import { DEFAULT_KEPT_SECTIONS, selectSections } from './sections.ts'
-import { PresetToolMask } from './tool-mask.ts'
 
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'ra2yr-agent'
 
-/** Tool and agent registries drive the inherited-tool mask. */
-export const inject = ['tools', 'agents']
+/** Profile tool registry is the activation prerequisite; sections match by name. */
+export const inject = ['tools']
 
 /** Resolved plugin config. */
 export interface Config {
   /** Preset whose Agents keep only this server's sections. */
   presetId: string
-  /** Exact system-prompt section names that preset's Agents may carry. */
+  /** Exact system-prompt section names that preset's Agents may carry; other active sections are withdrawn. */
   keepSections: string[]
   /** Checkout root for preparation and legacy config compatibility; empty resolves from this module. */
   repoRoot: string
@@ -94,39 +93,6 @@ export function apply(ctx: Context, config: Config): void {
     (ctx.get('agentPresets') as AgentPresetLookup | undefined)?.composedPreset(agent.ctx)
   const inPreset = (preset: string | undefined): boolean => preset === config.presetId
 
-  // The profile root owns tools this preset does not carry (CodeGraph, web,
-  // skills, subagent control). A restriction at the Agent scope filters what it
-  // inherits while leaving the preset's own registrations in place.
-  const mask = new PresetToolMask<Agent>({
-    presetId: config.presetId,
-    composed,
-    inheritedToolNames: (agent) => {
-      const scope = scopeOf(agent.ctx)
-      return scope === undefined
-        ? []
-        : ctx.tools.schemas(scopeParentOf(scope)).map(tool => tool.name)
-    },
-    restrict: (agent, allow) => agent.ctx.tools.restrict({ allow }),
-    warn: (message, error) => { ctx.logger.warn(message, error) },
-  })
-  ctx.on('agent/created', ({ agent }): undefined => {
-    mask.reconcile(agent)
-    return undefined
-  })
-  ctx.on('agent-preset/selected', (): undefined => {
-    mask.reconcileAll(ctx.agents.list())
-    return undefined
-  })
-  ctx.on('tools/change', (): undefined => {
-    mask.reconcileAll(ctx.agents.list())
-    return undefined
-  })
-  ctx.on('agent/disposed', ({ agent }): undefined => {
-    mask.forget(agent)
-    return undefined
-  })
-  ctx.effect(() => () => { mask.dispose() }, 'ra2yr-agent.masks')
-
   const sourceKind = (message: unknown): string | undefined =>
     (message as { source?: { kind?: unknown } } | undefined)?.source?.kind as string | undefined
   const dropped = new Set([
@@ -167,11 +133,23 @@ export function apply(ctx: Context, config: Config): void {
   })
 
   // Sections are registered by the plugins that own them, so a game turn
-  // narrows them here: tools the preset does not mount must not be described.
+  // withdraws them here: tools the preset does not mount must not be described.
+  // A complete section survives the filter because assembly restores it as the
+  // sole prompt; warn once so an override outside this preset is visible.
+  const warnedComplete = new Set<string>()
   ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
     const agent = context.agent
     if (agent === undefined || !inPreset(composed(agent))) return next()
     const upstream = await next()
+    for (const section of upstream.sections) {
+      if (section.complete === true
+          && !config.keepSections.includes(section.name)
+          && !warnedComplete.has(section.name)) {
+        warnedComplete.add(section.name)
+        ctx.logger.warn(
+          `dsh-ra2yr-agent: complete prompt section "${section.name}" overrides the ${config.presetId} preset prompt`)
+      }
+    }
     return { ...upstream, sections: selectSections(upstream.sections, config.keepSections) }
   }, { prepend: true })
 

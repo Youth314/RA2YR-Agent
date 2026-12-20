@@ -12,9 +12,9 @@ import { scrubbedParentEnv } from '@deepseek-ai/dsh-subprocess';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { LoggingMessageNotificationParamsSchema } from '@modelcontextprotocol/core';
-import { runtimeLocationEnv } from "./config-surface.js";
-import { hostLogger, newTraceId } from "./host-log.js";
-import { resolveAgentRoot } from "./repo-location.js";
+import { runtimeLocationEnv } from './config-surface.js';
+import { hostLogger, newTraceId } from './host-log.js';
+import { resolveAgentRoot } from './repo-location.js';
 /** Metadata key the server reads the calling session from. */
 export const CLIENT_META = 'ra2yr/client';
 /** Metadata key naming the session workspace `game_python` may use. */

@@ -9,8 +9,8 @@
  * @module dsh-ra2yr-agent/tools
  */
 import { createMcpToolDefinition } from '@deepseek-ai/dsh-mcp-client';
-import { Config as ConfigSchema } from "./config.js";
-import { selectTools } from "./tool-selection.js";
+import { Config as ConfigSchema } from './config.js';
+import { selectTools } from './tool-selection.js';
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'ra2yr-tools';
 /** The connection comes from the profile-root row. */
