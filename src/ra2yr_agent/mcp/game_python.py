@@ -70,6 +70,7 @@ DOCS = {
     "event-mechanism-tests": (
         "事件机制测试用例",
         REPO_ROOT / "docs/engine/ui/event-mechanism-tests.md"),
+    "event-timeline": ("事件时间线", REPO_ROOT / "docs/mcp/event-timeline.md"),
     "map-render": ("地图图像渲染", REPO_ROOT / "docs/engine/ui/map-render.md"),
 }
 

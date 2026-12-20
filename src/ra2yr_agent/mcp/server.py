@@ -19,6 +19,7 @@ from ra2yr_agent.mcp.catalog import ToolCatalog, build_catalog
 from ra2yr_agent.mcp.callbacks import (CALLBACK_OUTPUT_TAIL_CHARS,
                                        CallbackRegistry)
 from ra2yr_agent.mcp.event_catalog import event_perception
+from ra2yr_agent.mcp.event_timeline import EventTimelineManager
 from ra2yr_agent.mcp.events import EventHub
 from ra2yr_agent.mcp.errors import (ToolError, game_disconnected, match_ended,
                                    run_limit, run_unknown, seat_closed,
@@ -69,6 +70,8 @@ class MCPServer:
         self._events = EventHub(self._notify_client,
                                 perception=event_perception)
         self._callbacks = CallbackRegistry(self._start_callback_run)
+        self._timelines = EventTimelineManager()
+        self._timeline_ports: dict[int, Any] = {}
         self._event_ports: set[int] = set()
         self._event_clients: dict[int, str] = {}
         self._router = SessionRouter(name="ra2yr")
@@ -94,6 +97,26 @@ class MCPServer:
 
     def _notify_client(self, client: str, envelope: dict[str, Any]) -> None:
         self._notify({**envelope, "target": client})
+
+    def _bind_timeline_events(self, port: Any, seat: Any) -> None:
+        """Install one raw-event observer for this seat's capture."""
+        key = id(port)
+        if key in self._timeline_ports:
+            return
+        subscribe = getattr(port, "subscribe_events", None)
+        if not callable(subscribe):
+            return
+
+        def handle(envelope: dict[str, Any], seat: Any = seat) -> None:
+            self._timelines.record(seat, envelope)
+
+        try:
+            subscribe(handle)
+        except Exception as error:  # noqa: BLE001 - timeline is auxiliary
+            logging.getLogger(__name__).warning(
+                "could not subscribe the event timeline: %s", error)
+            return
+        self._timeline_ports[key] = port
 
     def _bind_events(self, port: Any, client: str | None) -> None:
         if not client or not hasattr(port, "subscribe_events"):
@@ -124,7 +147,8 @@ class MCPServer:
             if holder is not None:
                 self._drop_game_python(holder)
             if self._registry is not None:
-                self._registry.mark_ended(seat)
+                if self._registry.mark_ended(seat):
+                    self._timelines.end_match(match_id, "match_ended")
 
     def _seat_context(self, client: str | None) -> dict[str, Any]:
         """Identity fields shared by seat errors, from the binding or its displacement."""
@@ -260,6 +284,7 @@ class MCPServer:
         if seat is None:
             raise seat_unknown(NO_MATCH_MESSAGE)
         port = self._registry.engine(seat)
+        self._bind_timeline_events(port, seat)
         self._bind_events(port, client)
         port.set_notice_sink(lambda envelope, seat=seat: self._notify_seat(seat, envelope))
         start = getattr(port, "start_events", None)
@@ -478,6 +503,7 @@ class MCPServer:
             except Exception:  # noqa: BLE001 - a dead monitor needs no cleanup
                 logging.getLogger(__name__).exception(
                     "could not unsubscribe from the seat monitor")
+        self._timelines.close("server_closed")
         with self._game_runners_guard:
             runners, self._game_runners = list(self._game_runners.values()), {}
         for _port, _workspace, runner in runners:
@@ -929,12 +955,14 @@ class MCPServer:
                 # A stopped match is retired; re-registering starts a fresh one
                 # so keys cannot be reused across two match runs.
                 self._drop_game_python_for_match(match)
+                self._timelines.end_match(match.id, "match_retired")
                 self._registry.retire(match)
                 match = None
             else:
                 change = self._registry.reconcile(match)
                 if change.configuration:
                     self._drop_game_python_for_match(match)
+                    self._timelines.end_match(match.id, "match_retired")
                     self._registry.retire(match)
                     match = None
                     changed = True
@@ -949,6 +977,7 @@ class MCPServer:
                         raise GameProcessError(
                             f"目录仍属于运行中的对局 {other.id}；先结束整场对局再复用")
                     self._drop_game_python_for_match(other)
+                    self._timelines.end_match(other.id, "match_retired")
                     self._registry.retire(other)
             try:
                 match = self._registry.create(directories,
@@ -1051,7 +1080,10 @@ class MCPServer:
                 raise ValueError("force must be a boolean")
             match = self._registry.get(match_id)
             self._drop_game_python_for_match(match)
-            return self._registry.stop(match_id, force=force)
+            result = self._registry.stop(match_id, force=force)
+            if not any(item is match for item in self._registry.matches()):
+                self._timelines.end_match(match_id, "match_stopped")
+            return result
         raise GameProcessError(f"unknown lifecycle tool: {name}")
 
     def _match_for(self, match_id: Any):
@@ -1090,10 +1122,20 @@ class MCPServer:
         # not leave the caller bound and the entry file silently skipped.
         session_workspace = self._session_workspace(workspace)
         seat, _fresh, previous = self._registry.claim(arguments["key"], client)
+        self._timelines.end_client(client, "rebound")
+        self._timelines.end_seat(
+            seat, "seat_taken_over" if previous is not None else "rebound")
         if previous is not None:
             self._drop_game_python(previous)
         # Reclaiming a seat must not reuse the old seat's interpreter state.
         self._drop_game_python(client)
+        try:
+            self._timelines.start_capture(
+                workspace=session_workspace, seat=seat, client=client,
+                match_id=self._registry.match_of(seat))
+        except Exception as error:  # noqa: BLE001 - binding must still succeed
+            logging.getLogger(__name__).exception(
+                "could not start the event timeline: %s", error)
         identity = self._start_seat_stream(seat)
         entry = self._run_connect_entry(client, session_workspace)
         return {"match_id": self._registry.match_of(seat),
@@ -1141,6 +1183,7 @@ class MCPServer:
         ready = self._seat_engine_ready(seat)
         try:
             port = self._registry.engine(seat)
+            self._bind_timeline_events(port, seat)
             port.set_notice_sink(lambda envelope, seat=seat: self._notify_seat(seat, envelope))
             start = getattr(port, "start_events", None)
             if callable(start):
