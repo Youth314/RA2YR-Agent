@@ -1004,7 +1004,18 @@ void ra2::mark_visible_objects(ra2yrproto::ra2yr::GameState* G,
   }
   const auto width = static_cast<int>(map.width());
   const auto height = static_cast<int>(map.height());
+  std::uint32_t own_house = 0;
+  for (const auto& house : G->houses()) {
+    if (house.current_player() && house.self() != 0) {
+      own_house = house.self();
+      break;
+    }
+  }
   for (auto& object : *G->mutable_objects()) {
+    const bool own = own_house != 0 && object.pointer_house() == own_house;
+    const bool own_visible =
+        own && object.on_map() && !object.in_limbo() &&
+        object.health() > 0;
     const int cell_x = object.coordinates().x() / 256;
     const int cell_y = object.coordinates().y() / 256;
     bool visible = false;
@@ -1017,6 +1028,11 @@ void ra2::mark_visible_objects(ra2yrproto::ra2yr::GameState* G,
     if (object.object_type() == 6) {
       visible = visible ||
           attached.count(object.pointer_self()) > 0;
+    }
+    // Own live objects on the map stay observable even when the map's
+    // Mapped bitmap lags or omits the cell under them.
+    if (own_visible) {
+      visible = true;
     }
     object.set_visibility(visible ? 1u : 2u);
   }

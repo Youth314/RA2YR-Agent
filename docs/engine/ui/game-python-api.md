@@ -96,7 +96,7 @@
 公开 `id` 是随机不透明句柄，不是引擎 `UniqueID`；对象查询默认使用引擎侧可见对象 diff，断档/重连/帧回退时自动回退全量快照；命令涉及的玩家经济、信标、工厂等元数据仍走全量刷新。
 
 - `observe.buildings(**filters) -> dict`：查询已观测建筑；返回 `buildings` 与 `frame`。filters 同 `observe.units`。建筑行含 `can_be_primary_factory`（该类型是否能领导产线：生产建筑或基地车/建造厂）与 `is_primary_factory`（当前是否已是主工厂）。
-- **可见性语义**：`observe.units` 与 `observe.buildings` 都只返回**当前可见**的对象，不是全知列表或历史账本。对象因迷雾、离开视野或其他原因从结果中消失，只说明当前不可见，不代表被摧毁；服务端不保留历史对象，模型需要历史建筑/单位记录时应在工作区自行保存。确认摧毁以相应事件和后续观察为准，不要把“查询结果里没有”当作摧毁。
+- **可见性语义**：`observe.units` 与 `observe.buildings` 返回**当前可见**的对象，不是全知列表或历史账本。己方（当前玩家）存活、在地图上且非 limbo 的单位和建筑始终返回，`visible=true`，不受黑幕/可见性位图滞后或缺失影响。其余对象因迷雾、离开视野或其他原因从结果中消失，只说明当前不可见，不代表被摧毁；服务端不保留历史对象，模型需要历史建筑/单位记录时应在工作区自行保存。确认摧毁以相应事件和后续观察为准，不要把“查询结果里没有”当作摧毁。
 - `observe.game_info() -> dict`：返回 `stage`、`frame`、`game_mode`、`players[]`、`unavailable_fields` 与结算后的 `match_scores`。`stage` 数值：`0`=无对局，`1`=加载中，`2`=对局中（`in_game`），`3`=退出中。玩家项含 `house_id`、`name`、`country_id`、`alive`、`defeated`、`current_player`、`start_credits`、`is_human_player`、`color`、`color_scheme`、`superweapons`；`superweapons` 在玩家行内，不在这层。地图名、地图尺寸与出生点不在其中（`unavailable_fields` 会列出）；地图尺寸用 `observe.map_cells` 返回的 `map` 获取。
 - `observe.player_state() -> dict`：当前玩家的身份、资金、电力与信标（`slot` 用于删除或改字）。
 - `observe.production_state() -> dict`：按侧边栏顺序返回六条产线；`has_factory` 只表示该产线是否设置了主工厂指针，**不是产线可用性**；`current` 是在产物品，`queue` 是后续队列，`ready_to_place` 表示建筑已完工等待放置。该投影按主工厂指针归线，主工厂指针为空时可能漏掉实际产线；`ready_to_place` 也可能比 `building_ready_to_place` 事件晚一帧。需要可靠状态时用 `observe.production_status(type)`。

@@ -289,6 +289,11 @@ def project_state(
         elif engine_visibility == 2:
             visible = False
         owner = houses.get(obj.pointer_house)
+        # Own units and structures are always drawn for their owner. The map's
+        # Mapped bitmap can lag or omit the cell under an own object; filtering
+        # own objects by it would drop a visible unit from queries.
+        if owner is not None and owner == player.array_index:
+            visible = True
         if not visible:
             continue
         key = "buildings" if obj.object_type == 6 else "units"
