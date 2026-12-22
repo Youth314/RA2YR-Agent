@@ -63,6 +63,18 @@ class ObjectDiffTests(unittest.TestCase):
         self.assertEqual(len(reader.calls), calls + 1)
         self.assertEqual(reader.calls[-1], "object_diff")
 
+    def test_own_diff_row_is_kept_when_its_map_cell_is_shrouded(self):
+        reader, engine, first = self.make_engine()
+        reader.map.cells[1 * 4 + 1] = NS(shrouded=True)
+        changed = unit(unique_id=101, health=40, visibility=2)
+        reader.diff = NS(frame=43, revision=2, full=False,
+                         added=[], updated=[changed], removed=[])
+        row = engine.query_units(fields=["*"])["units"][0]
+        self.assertEqual(row["id"], first["id"])
+        self.assertEqual(row["health"]["current"], 40)
+        self.assertTrue(row["visible"])
+        self.assertEqual(row["observed_frame"], 43)
+
     def test_revision_gap_falls_back_to_full_state(self):
         reader, engine, first = self.make_engine()
         reader.diff = NS(frame=43, revision=4, full=False,

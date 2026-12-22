@@ -91,8 +91,9 @@ class CurrentStateTests(unittest.TestCase):
         reader = Reader()
         reader.map.cells[6].shrouded = True
         reader.state.objects = [
-            unit(coordinates=NS(x=513, y=257, z=0)),
-            unit(object_type=6, coordinates=NS(x=513, y=257, z=0)),
+            unit(pointer_house=200, coordinates=NS(x=513, y=257, z=0)),
+            unit(object_type=6, pointer_house=200,
+                 coordinates=NS(x=513, y=257, z=0)),
             unit(in_limbo=True), unit(on_map=False),
             unit(HasField=lambda _: False),
             unit(coordinates=NS(x=2000, y=2000, z=0)), unit(object_type=36),
@@ -191,6 +192,30 @@ class CurrentStateTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertTrue(rows[0]["visible"])
         self.assertTrue(rows[0]["is_mine"])
+
+    def test_own_objects_ignore_shrouded_and_engine_hidden_flags(self):
+        reader = Reader()
+        reader.map.cells[1 * 4 + 1] = NS(shrouded=True)
+        reader.state.objects = [
+            unit(pointer_house=100, visibility=2),
+            unit(object_type=6, pointer_house=100, visibility=2),
+            unit(pointer_house=200, visibility=2),
+            unit(object_type=6, pointer_house=200),
+        ]
+        engine = EnginePort(reader)
+        for owner in ("self", "0", None):
+            kwargs = {} if owner is None else {"owner": owner}
+            with self.subTest(owner=owner):
+                units = engine.query_units(
+                    **kwargs, fields=["visible", "is_mine"])["units"]
+                buildings = engine.query_buildings(
+                    **kwargs, fields=["visible", "is_mine"])["buildings"]
+                self.assertEqual(len(units), 1)
+                self.assertEqual(len(buildings), 1)
+                self.assertTrue(units[0]["visible"])
+                self.assertTrue(buildings[0]["visible"])
+                self.assertTrue(units[0]["is_mine"])
+                self.assertTrue(buildings[0]["is_mine"])
 
     def test_building_without_visible_cells_is_not_registered(self):
         reader = Reader()
