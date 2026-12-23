@@ -135,6 +135,21 @@
 - `commands.enter(unit_ids, target_id) -> dict`：选中单位后点击目标；占领、渗透、维修、进入统一由引擎判定
 - `commands.path(unit_ids, points, loop=False) -> dict`：路径/巡逻，**至少两个点**；只有一个目的地时用 `commands.move`。每个点可以是 `(x, y)`、`{"target": id}` 或带 `mode` 的映射，`mode` 为 `move`、`attack`、`attack_move`、`force_move`、`force_attack`。对象目标可以出现在多个点，执行到该步时按稳定引擎身份重新解析；对象已死则该步失败并返回 `partial`。对象目标支持 `force_attack`（Ctrl 攻击）和 `force_move`（Alt 点击，可碾压步兵）；`force_attack` 指向地面（包括矿石等可破坏覆盖物）时必须是最后一个点
 
+### 路径点上限与原生检查
+
+`commands.path` 在派发前通过原生 `UiWaypointCheck` 读取当前 House 的规划路径状态，不硬编码上限。每条路径的上限是 `RulesClass::MaxWaypointPathLength`（原版 `[General]` 默认 15，可由规则修改）；每个 House 有 12 个 `HouseClass::PlanningPaths` 槽，因此默认单玩家最多 12 条规划路径、180 个待执行点。成环巡逻要在上限内留出一个闭合点，原版默认最多 14 个点（路径满 15 点时 `LoopWaypointPath` 也会被引擎拒绝）。游戏在手动操作超过上限时会显示原生提示；`commands.path` 在派发前用同一组限制拒绝超限请求，不点击地图：`submitted="none"`、`executed="none"`、`changed=false`、`reason="waypoint_limit"`，`details.message` 说明原因，`details.waypoint_check` 是派发前的原生状态，另附 `requested_points` 与 `requested_loop`。成功回执同样在 `details.waypoint_check` 带这份派发前状态。
+
+`details.waypoint_check` 字段：
+
+- `max_points`：当前 `MaxWaypointPathLength`；
+- `planning_path_limit`：每 House 规划路径槽数（12）；
+- `used_paths` / `free_paths`：已有非空路径与可供新路径使用的槽数；
+- `selected_path_index` / `selected_path_points` / `selected_path_current_index`：当前选中路径的下标、点数与当前点下标；
+- `selected_can_add`：原生检查（点数低于上限且路径未处于循环跟随状态）的结果；
+- `can_start_path`：至少有一个空槽且规则允许至少一个点时为 true。
+
+`ui.path_loop` 也经过原生检查：当前路径已满或已有活动路径点时会失败并返回 `reason="step_failed"`，不绕过引擎限制。原始 `ui.sequence` 的逐点点击仍按游戏自身行为处理；需要边界检查时使用 `commands.path`。
+
 ### 建筑
 
 - `commands.repair(building_ids, on=True) -> dict`：设置维修状态；进入维修模式逐座点击，只点击当前状态与目标不同的建筑
@@ -180,7 +195,7 @@
 - `ui.right_click() -> dict`：右键
 - `ui.superweapon_click(index, cell, target_id=None) -> dict`：超武点击
 - `ui.beacon_place(cell) -> dict` / `ui.beacon_select(cell) -> dict` / `ui.beacon_delete() -> dict`：信标原语
-- `ui.path_loop(cell) -> dict`：闭合路径节点
+- `ui.path_loop(cell) -> dict`：闭合路径节点；受当前路径点上限和原生活动状态检查约束
 - `ui.area_guard(cell) -> dict`：Ctrl+Alt 区域守卫点击
 - `ui.sequence(operations) -> dict`：一次 UI 序列
 

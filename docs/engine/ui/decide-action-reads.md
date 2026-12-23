@@ -64,8 +64,8 @@ Action DecideAction(const CellStruct& cell, ObjectClass* object, DWORD unknown);
 | `0x431090` | 用 `0x89C3B0` 和坐标做空间/对象拾取 | 中 |
 | `0x50B6F0` | `HouseClass::IsCurrentPlayer` | 高 |
 | `0x4870D0` | 读取 `CellClass+0x7C` 的 House 占用计数 | 高 |
-| `0x5090F0` | 全局条件检查 | 低 |
-| `0x763BA0` | House 关系判断（疑似结盟/敌对） | 低 |
+| `0x5090F0` | 选中规划路径的可加点检查：点数低于 `MaxWaypointPathLength` 且 `CurrentWaypointIndex == -1` | 高 |
+| `0x763BA0` | `WaypointPathClass::GetWaypointAfter`，判断目标路径点之后是否还有节点 | 高 |
 | `0x578460` | 路径点/规划检查 | 中 |
 | `0x578080` / `0x586360` / `0x5865E0` | 放置/路径点相关检查 | 低 |
 | `0x54F5C0` | `InputManagerClass::IsKeyPressed` | 高 |

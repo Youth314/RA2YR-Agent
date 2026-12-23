@@ -143,6 +143,21 @@ class FakePort:
     def _game_commands(self):
         return self
 
+    waypoint_check = {
+        "max_points": 15,
+        "planning_path_limit": 12,
+        "used_paths": 0,
+        "free_paths": 12,
+        "selected_path_index": -1,
+        "selected_path_points": 0,
+        "selected_path_current_index": -1,
+        "selected_can_add": False,
+        "can_start_path": True,
+    }
+
+    def ui_waypoint_check(self):
+        return dict(self.waypoint_check)
+
     def ui_sequence(self, operations=None, **kwargs):
         operations = operations if operations is not None else kwargs.get("operations")
         self.last_ui = ("sequence", operations)
@@ -446,6 +461,31 @@ class RunnerTests(unittest.TestCase):
             for key in ("'submitted'", "'executed'", "'changed'",
                         "'reason'", "'dropped'", "'details'"):
                 self.assertIn(key, result["stdout"])
+
+    def test_path_receipt_includes_native_waypoint_check(self):
+        port = FakePort()
+        with tempfile.TemporaryDirectory() as home:
+            result = GamePythonRunner(port, Path(home)).run(
+                code="print(game.commands.path([1], [(1, 2), (3, 4)]))",
+                file=None, timeout_s=10)
+            self.assertEqual(result["status"], "ok")
+            self.assertIn("'waypoint_check'", result["stdout"])
+            self.assertIn("'max_points': 15", result["stdout"])
+            self.assertIn("'requested_points': 2", result["stdout"])
+
+    def test_path_native_limit_rejection_is_a_receipt(self):
+        port = FakePort()
+        port.waypoint_check = {**port.waypoint_check, "max_points": 1}
+        with tempfile.TemporaryDirectory() as home:
+            result = GamePythonRunner(port, Path(home)).run(
+                code="print(game.commands.path([1], [(1, 2), (3, 4)]))",
+                file=None, timeout_s=10)
+            self.assertEqual(result["status"], "ok")
+            self.assertIn("'submitted': 'none'", result["stdout"])
+            self.assertIn("'changed': False", result["stdout"])
+            self.assertIn("'reason': 'waypoint_limit'", result["stdout"])
+            self.assertIn("'waypoint_check'", result["stdout"])
+            self.assertNotEqual(getattr(port, "last_ui", (None,))[0], "sequence")
 
     def test_commands_reset_before_dispatch(self):
         port = FakePort()

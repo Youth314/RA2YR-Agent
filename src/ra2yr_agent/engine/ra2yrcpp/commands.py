@@ -272,6 +272,26 @@ class RA2YRCppGameCommands:
                 "completed_steps": int(response.completed_steps),
                 "last_action": int(response.last_action)}
 
+    def ui_waypoint_check(self) -> dict[str, Any]:
+        """Read native planning-path capacity for the local player's house."""
+        request = self.proto.commands_game.UiWaypointCheck()
+        response = self.async_client.execute(request)
+        if not response.submitted:
+            raise RA2YRCppError(
+                "waypoint check submission is unknown: missing game-loop receipt")
+        return {
+            "max_points": int(response.max_points),
+            "planning_path_limit": int(response.planning_path_limit),
+            "used_paths": int(response.used_paths),
+            "free_paths": int(response.free_paths),
+            "selected_path_index": int(response.selected_path_index),
+            "selected_path_points": int(response.selected_path_points),
+            "selected_path_current_index": int(
+                response.selected_path_current_index),
+            "selected_can_add": bool(response.selected_can_add),
+            "can_start_path": bool(response.can_start_path),
+        }
+
     def set_building_repair(self, *, pointers: Sequence[int], on: bool) -> None:
         """Apply an explicit repair state; healing and billing continue afterwards."""
         request = self.proto.commands_game.BuildingRepair()

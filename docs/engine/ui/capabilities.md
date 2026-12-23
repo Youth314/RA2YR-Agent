@@ -158,6 +158,8 @@
 | CAP-WAYPOINT-03 | 删除路径点 | ACT-WAYPOINT-03a | 点按钮 → 点路径点 → DEL | 路径点 | RA2 p.33 | PLAN* | 待验证 | |
 | CAP-PLAN-01 | Planning Mode | ACT-PLAN-01a | 待验证 | — | YR p.12 | PLAN* | 待验证 | 用户未理解其操作；与 Way Points 关系待确认 |
 
+路径点数量上限由规则决定，超出时游戏会显示原生提示并拒绝；上限、检查字段和 API 回执见[路径点上限与原生检查](game-python-api.md#路径点上限与原生检查)。
+
 ## F9 会话与社交
 
 | CAP | 能力 | ACT | 动作 | 目标 | 手册 | 事件 | 状态 | 备注 |

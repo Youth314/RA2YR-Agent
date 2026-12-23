@@ -191,6 +191,30 @@ message UiSequence {
   int32 last_action = 7;
 }
 
+// Reports the local player's planning-path capacity along with the engine's
+// own check for adding a waypoint to the currently selected path.
+message UiWaypointCheck {
+  // Result only: the request was evaluated on the game loop.
+  bool submitted = 1;
+  // Current RulesClass::MaxWaypointPathLength; zero disables adding points.
+  int32 max_points = 2;
+  // Number of per-house planning path slots (HouseClass::PlanningPaths).
+  int32 planning_path_limit = 3;
+  // Slots that currently contain at least one waypoint.
+  int32 used_paths = 4;
+  // Slots the next planning mode can allocate.
+  int32 free_paths = 5;
+  // HouseClass::SelectedPathIndex, or -1 when no path is selected.
+  int32 selected_path_index = 6;
+  int32 selected_path_points = 7;
+  // WaypointPathClass::CurrentWaypointIndex; -1 when the path is idle.
+  int32 selected_path_current_index = 8;
+  // The engine's own check for adding another point to the selected path.
+  bool selected_can_add = 9;
+  // A new path can start when a free slot and at least one point are allowed.
+  bool can_start_path = 10;
+}
+
 // Applies an exact selection set through the game's own Select/Deselect
 // primitives. An empty list clears the current selection.
 message UiSelect {

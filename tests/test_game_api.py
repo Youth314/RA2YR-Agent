@@ -26,6 +26,17 @@ class FakeCommands:
         self.clicks = []
         self.sequences = []
         self.failure = None
+        self.waypoint = {
+            "max_points": 15,
+            "planning_path_limit": 12,
+            "used_paths": 1,
+            "free_paths": 11,
+            "selected_path_index": 0,
+            "selected_path_points": 3,
+            "selected_path_current_index": -1,
+            "selected_can_add": True,
+            "can_start_path": True,
+        }
 
     def ui_click(self, *, cell, object_address=None):
         self.clicks.append((cell, object_address))
@@ -39,6 +50,9 @@ class FakeCommands:
             "submitted": True, "outcome": "ok", "failed_step": -1,
             "completed_steps": len(operations), "error": "",
         }
+
+    def ui_waypoint_check(self):
+        return dict(self.waypoint)
 
 
 class GameAPITests(unittest.TestCase):
@@ -75,6 +89,9 @@ class GameAPITests(unittest.TestCase):
             {"op": "set_mode", "mode": "waypoint", "on": True},
             {"op": "path_loop", "cell": (3, 4)},
         ])
+
+    def test_waypoint_state_reads_native_check(self):
+        self.assertEqual(self.api.waypoint_state(), self.commands.waypoint)
 
     def test_object_after_wait_uses_unique_id(self):
         self.api.sequence(Wait(1), Click((1, 2), object_id=7))
