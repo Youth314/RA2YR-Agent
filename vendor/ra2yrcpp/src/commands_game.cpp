@@ -21,6 +21,7 @@
 #include <CommandClass.h>
 #include <FactoryClass.h>
 #include <TechnoClass.h>
+#include <WaypointPathClass.h>
 
 #include <fmt/core.h>
 
@@ -1329,7 +1330,28 @@ void* find_planning_node(const CellStruct& cell) {
   return nullptr;
 }
 
+constexpr int kPlanningPathLimit = 12;
+
+// HouseClass::CanAddWaypoint at 0x5090F0: the selected planning path must be
+// below RulesClass::MaxWaypointPathLength and not already following a loop.
+bool planning_path_can_add(HouseClass* house) {
+  if (house == nullptr) {
+    return false;
+  }
+  const int index = house->SelectedPathIndex;
+  if (index < 0 || index >= kPlanningPathLimit ||
+      house->PlanningPaths[index] == nullptr) {
+    return false;
+  }
+  using CanAddFn = bool(__thiscall*)(HouseClass*);
+  return reinterpret_cast<CanAddFn>(0x5090F0)(house);
+}
+
 void loop_planning_path(const CellStruct& cell) {
+  if (!planning_path_can_add(HouseClass::CurrentPlayer.get())) {
+    throw std::runtime_error(
+        "planning path cannot accept another point (full or already active)");
+  }
   void* node = find_planning_node(cell);
   if (node == nullptr) {
     throw std::runtime_error("no planning node at this cell");
@@ -1816,6 +1838,50 @@ auto ui_sequence() {
   });
 }
 
+auto ui_waypoint_check() {
+  return get_async_cmd<ra2yrproto::commands::UiWaypointCheck>([](auto* Q) {
+    auto args = Q->command_data();
+    auto* command = Q->c;
+    get_ui_gameloop_command(Q, [args, command](auto* cb) {
+      auto* house = HouseClass::CurrentPlayer.get();
+      if (house == nullptr) {
+        throw std::runtime_error("no local player house");
+      }
+      const int raw_max = RulesClass::Instance->MaxWaypointPathLength;
+      const int max_points = raw_max > 0 ? raw_max : 0;
+      int free_paths = 0;
+      for (int index = 0; index < kPlanningPathLimit; ++index) {
+        auto* path = house->PlanningPaths[index];
+        if (path == nullptr || path->Waypoints.Count == 0) {
+          ++free_paths;
+        }
+      }
+      const int selected_index = house->SelectedPathIndex;
+      WaypointPathClass* selected = nullptr;
+      if (selected_index >= 0 && selected_index < kPlanningPathLimit) {
+        selected = house->PlanningPaths[selected_index];
+      }
+      const bool selected_can_add =
+          selected != nullptr && planning_path_can_add(house);
+
+      auto result = args;
+      result.set_submitted(true);
+      result.set_max_points(max_points);
+      result.set_planning_path_limit(kPlanningPathLimit);
+      result.set_used_paths(kPlanningPathLimit - free_paths);
+      result.set_free_paths(free_paths);
+      result.set_selected_path_index(selected_index);
+      result.set_selected_path_points(
+          selected == nullptr ? 0 : selected->Waypoints.Count);
+      result.set_selected_path_current_index(
+          selected == nullptr ? -1 : selected->CurrentWaypointIndex);
+      result.set_selected_can_add(selected_can_add);
+      result.set_can_start_path(max_points > 0 && free_paths > 0);
+      command->command_data()->M.PackFrom(result);
+    });
+  });
+}
+
 auto ui_select() {
   return get_async_cmd<ra2yrproto::commands::UiSelect>([](auto* Q) {
     auto args = Q->command_data();
@@ -2254,6 +2320,7 @@ ra2yrcpp::commands_game::get_commands() {
       set_beacon_text(),     //
       ui_click(),            //
       ui_sequence(),         //
+      ui_waypoint_check(),   //
       ui_select(),           //
       ui_command(),          //
       ui_right_click(),      //

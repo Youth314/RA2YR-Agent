@@ -67,6 +67,13 @@ class SequenceReceipt:
     last_action: int | None = None
     #: Object ids removed before dispatch because they were no longer available.
     dropped: tuple[int, ...] = ()
+    #: Whether a dispatched sequence changed state; only pre-dispatch refusals
+    #: can state it without observing the game.
+    changed: bool | None = None
+    #: Stable rejection reason when no sequence was dispatched.
+    reason: str | None = None
+    #: Extra receipt details; the native waypoint check uses ``waypoint_check``.
+    details: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -165,6 +172,16 @@ class GameAPI:
 
     def path_loop(self, cell: Cell) -> Receipt:
         return self._receipt(self.sequence(PathLoop(_cell(cell))))
+
+    def waypoint_state(self) -> dict[str, Any]:
+        """Read the local player's planning-path capacity and native add check."""
+        with self._lock:
+            response = self._commands.ui_waypoint_check()
+        if not isinstance(response, dict):
+            raise SubmittedUnknown("waypoint check returned no state")
+        if "submitted" in response and not response.get("submitted"):
+            raise SubmittedUnknown("waypoint check was not evaluated")
+        return dict(response)
 
     def sequence(self, *operations: Operation) -> SequenceReceipt:
         if not operations:

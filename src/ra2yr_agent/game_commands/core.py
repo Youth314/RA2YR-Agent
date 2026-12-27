@@ -235,6 +235,55 @@ class GameCommands:
             raise ValueError("a looped path needs at least three points")
         self._refresh()
         self._validate(units, kind="units", owned=True)
+        waypoint_check = None
+        waypoint_details = None
+        waypoint_state = getattr(self._api, "waypoint_state", None)
+        if callable(waypoint_state):
+            state = waypoint_state()
+            if not isinstance(state, Mapping):
+                raise ValueError("waypoint check returned no state")
+            waypoint_check = dict(state)
+            max_points = waypoint_check.get("max_points")
+            free_paths = waypoint_check.get("free_paths")
+            path_limit = waypoint_check.get("planning_path_limit")
+            for name, value in (("max_points", max_points),
+                                ("free_paths", free_paths),
+                                ("planning_path_limit", path_limit)):
+                if (isinstance(value, bool) or not isinstance(value, int) or
+                        value < 0):
+                    raise ValueError(
+                        f"waypoint check returned an invalid {name}")
+            waypoint_details = {
+                "waypoint_check": waypoint_check,
+                "requested_points": len(parsed),
+                "requested_loop": bool(loop),
+            }
+            if free_paths == 0:
+                message = (
+                    f"all {path_limit} per-house planning paths are in use; "
+                    "execute or clear an existing path before adding another")
+                return SequenceReceipt(
+                    submitted=False, outcome="rejected", failed_step=-1,
+                    completed_steps=0, error=message, changed=False,
+                    reason="waypoint_limit",
+                    details={**waypoint_details, "message": message})
+            # A loop needs one remaining point slot to close the path.
+            allowed_points = max(0, max_points - (1 if loop else 0))
+            if len(parsed) > allowed_points:
+                if loop:
+                    message = (
+                        f"path has {len(parsed)} points; a looped path may "
+                        f"contain at most {allowed_points} points (native "
+                        f"waypoint limit {max_points})")
+                else:
+                    message = (
+                        f"path has {len(parsed)} points; the native waypoint "
+                        f"limit is {max_points}")
+                return SequenceReceipt(
+                    submitted=False, outcome="rejected", failed_step=-1,
+                    completed_steps=0, error=message, changed=False,
+                    reason="waypoint_limit",
+                    details={**waypoint_details, "message": message})
         ops: list = [SetSelection(units), SetMode("waypoint", True)]
         modifiers = (False, False, False)
         for index, (cell, target, mode) in enumerate(parsed):
@@ -253,7 +302,10 @@ class GameCommands:
         if loop:
             ops.append(PathLoop(parsed[0][0]))
         ops.append(SetMode("waypoint", False))
-        return self._api.sequence(*ops)
+        receipt = self._api.sequence(*ops)
+        if waypoint_details is not None:
+            receipt = replace(receipt, details=waypoint_details)
+        return receipt
 
     def _path_point(self, point: object) -> tuple[Cell, int | None, str]:
         if isinstance(point, (list, tuple)):

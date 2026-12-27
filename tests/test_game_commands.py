@@ -17,10 +17,24 @@ from ra2yr_agent.game_commands import GameCommands
 class FakeAPI:
     def __init__(self):
         self.calls = []
+        self.waypoint_state_data = {
+            "max_points": 15,
+            "planning_path_limit": 12,
+            "used_paths": 0,
+            "free_paths": 12,
+            "selected_path_index": -1,
+            "selected_path_points": 0,
+            "selected_path_current_index": -1,
+            "selected_can_add": False,
+            "can_start_path": True,
+        }
 
     def sequence(self, *operations):
         self.calls.append(operations)
         return SequenceReceipt(True, "ok", -1, len(operations), "")
+
+    def waypoint_state(self):
+        return dict(self.waypoint_state_data)
 
 
 class FakeObjects:
@@ -101,6 +115,51 @@ class GameCommandTests(unittest.TestCase):
             PathLoop((1, 2)),
             SetMode("waypoint", False),
         ))
+
+    def test_path_receipt_includes_native_waypoint_check(self):
+        receipt = self.commands.path([1], [(1, 2), (3, 4)])
+        self.assertEqual(receipt.details["waypoint_check"],
+                         self.api.waypoint_state_data)
+        self.assertEqual(receipt.details["requested_points"], 2)
+        self.assertFalse(receipt.details["requested_loop"])
+
+    def test_path_rejects_more_points_than_native_limit_before_dispatch(self):
+        self.api.waypoint_state_data["max_points"] = 4
+        receipt = self.commands.path(
+            [1], [(1, 2), (3, 4), (5, 6), (7, 8), (9, 10)])
+        self.assertFalse(receipt.submitted)
+        self.assertFalse(receipt.changed)
+        self.assertEqual(receipt.outcome, "rejected")
+        self.assertEqual(receipt.reason, "waypoint_limit")
+        self.assertIn("native waypoint limit is 4", receipt.error)
+        self.assertEqual(self.api.calls, [])
+        self.assertEqual(receipt.details["waypoint_check"]["max_points"], 4)
+        self.assertEqual(receipt.details["requested_points"], 5)
+
+    def test_path_loop_reserves_one_native_waypoint_slot(self):
+        self.api.waypoint_state_data["max_points"] = 4
+        receipt = self.commands.path(
+            [1], [(1, 2), (3, 4), (5, 6), (7, 8)], loop=True)
+        self.assertFalse(receipt.submitted)
+        self.assertEqual(receipt.reason, "waypoint_limit")
+        self.assertIn("at most 3 points", receipt.error)
+        self.assertEqual(self.api.calls, [])
+
+    def test_path_rejects_when_all_planning_path_slots_are_used(self):
+        self.api.waypoint_state_data.update(
+            {"used_paths": 12, "free_paths": 0, "can_start_path": False})
+        receipt = self.commands.path([1], [(1, 2), (3, 4)])
+        self.assertFalse(receipt.submitted)
+        self.assertEqual(receipt.reason, "waypoint_limit")
+        self.assertIn("all 12 per-house planning paths are in use",
+                      receipt.error)
+        self.assertEqual(self.api.calls, [])
+
+    def test_path_rejects_invalid_native_check_values(self):
+        self.api.waypoint_state_data["free_paths"] = -1
+        with self.assertRaises(ValueError):
+            self.commands.path([1], [(1, 2), (3, 4)])
+        self.assertEqual(self.api.calls, [])
 
     def test_path_points_can_target_objects_and_set_modifiers(self):
         self.commands.path([1], [
